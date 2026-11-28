@@ -1,6 +1,24 @@
 # 변경 기록
 
-## 0.9.59
+## 0.9.60
+
+### 한국어
+
+- **알림이 몇 초 안에:** 핵심 우체국이 쪽지를 맡자마자 알림 서버에 알려, 폰 알림이 1분이 아니라 몇 초 안에 옵니다(쪽지 내용은 보내지 않습니다).
+- **우체국이 기본으로 함께 일합니다:** 레이븐볼트를 켠 컴퓨터가 늘수록 이야기 길이 넓어집니다. 디스크·연결 수 한도를 지키고, 배터리·데이터 요금제에서는 쉽니다. 빠진 쪽지는 서로 맞춰 채웁니다.
+- **가게 대화방:** 가게 간판으로 손님 쪽지를 받고, 가게 공지 방에 소식을 올릴 수 있습니다.
+- **라비 창 정리:** 라비 입구는 왼쪽 줄 한 곳, 답 칸이 넓어졌고 작은 창에서도 글자가 꺾이지 않습니다. 말로 물으면 라비 목소리로 읽어 주고, 글로 물으면 스피커 단추를 누를 때만 읽습니다.
+- **복구 단어 안전:** 복구 단어를 묻는 사칭을 막는 안내와 점검을 더했습니다.
+
+### English
+
+- **Notifications in seconds:** a core post office tells the push server right away, so phone alerts arrive in seconds instead of a minute (message contents are never sent).
+- **Post offices on by default:** every running RavenVault computer helps carry messages, within disk and connection limits, pausing on battery or metered networks; missing messages are reconciled between offices.
+- **Shop rooms:** receive customer messages under your shop sign and post news in your shop notice room.
+- **Cleaner Ravi panel:** one entry point, a larger answer area, no wrapped text in small windows. Spoken questions are read aloud in Ravi's voice; typed ones only when you tap the speaker.
+- **Recovery-word safety:** added guidance and checks against scams asking for recovery words.
+
+## 0.9.59 (0.9.60 에 함께 나감)
 
 ### 한국어
 
