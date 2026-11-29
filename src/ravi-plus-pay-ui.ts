@@ -2,14 +2,14 @@
  * 11-30 라비+ 바로 결제 — 화면 층. 순서(견적·확인·보내기·확인 바퀴)는 ravi-plus-pay.ts.
  *
  * 자리: 라비 대화창 머리 바로 아래 한 줄(#ravi-plus-bar) **한 곳뿐**(같은 내용 두 번 금지).
- *  - 아직 아니면: 「라비+ 한 달 · 약 N RVN」 단추 하나.
+ *  - 아직 아니면: 「라비+ 한 달 · 4,900원」 단추 하나(RVN 수는 확인 창 견적에서만).
  *  - 쓰는 중이면: 「라비+ 사용 중 · 날짜까지」 글 한 줄(단추 없음).
  *  - 보낸 뒤: 「라비+ 결제 확인 중 · 확인 1/2」 + 「다시 확인」.
  * 확인 창(#rpp-sheet)은 다른 승인 화면처럼 .sheet — 열려 있는 동안 라비 대화창은 물러난다(ravi-home externalApproval).
  */
 import { t, tf } from "./i18n";
 import { fmtCount, fmtRvn, numLocale } from "./amount-ui";
-import { createRaviPlusPay, MIN_LEFT_MS, RECEIVER, rvnTextToNumber, type RpView } from "./ravi-plus-pay";
+import { createRaviPlusPay, MIN_LEFT_MS, PRICE_KRW, RECEIVER, rvnTextToNumber, type RpView } from "./ravi-plus-pay";
 import "./ravi-plus-pay.css";
 
 type Invoke = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -58,7 +58,7 @@ export function mountRaviPlusPay(api: { invoke: Invoke; errText(e: unknown): str
     if (b.kind === "offer") {
       const btn = document.createElement("button");
       btn.type = "button"; btn.id = "ravi-plus-buy";
-      btn.textContent = b.busy ? t("견적 받는 중…") : b.estimate ? tf("라비+ 한 달 · 약 {0} RVN", fmtCount(b.estimate)) : tf("라비+ 한 달 · {0}원", fmtCount(4900));
+      btn.textContent = b.busy ? t("견적 받는 중…") : tf("라비+ 한 달 · {0}원", fmtCount(PRICE_KRW));
       btn.disabled = b.busy;
       btn.onclick = () => { opener = btn; void pay.buy(); };
       const sub = document.createElement("span");

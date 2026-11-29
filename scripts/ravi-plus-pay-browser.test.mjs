@@ -37,7 +37,6 @@ function installRaviPlus(scenario) {
     ravi_plus_check: () => rpp.check === 'paid'
       ? { ...order, status: 'paid', txid: TXID, state: 'paid', ...plus, until: '2026-12-30T03:10:00.000Z' }
       : rpp.check === 'seen' ? { ...order, state: 'seen', confirmations: 1, need: 2 } : { ...order, state: 'waiting', seen: '0.00' },
-    rvn_rate: () => ({ rate: 25, currency: 'KRW' }),
   };
   const orig = window.__TAURI_INTERNALS__.invoke;
   const invoke = async (cmd, args) => {
@@ -95,7 +94,8 @@ for (const [w, h] of [[1440, 900], [400, 800]]) for (const theme of ['light', 'd
   test(`${w}px ${theme}: 단추 → 확인 창 → 보내기(모의) → 확인 중 → 켜짐`, async () => {
     const { page, errors } = await openPage(w, h, theme, 'buy');
     await page.waitForSelector('#ravi-plus-buy', { visible: true });
-    assert.equal(await page.$eval('#ravi-plus-buy', b => b.textContent), '라비+ 한 달 · 약 196 RVN');
+    assert.equal(await page.$eval('#ravi-plus-buy', b => b.textContent), '라비+ 한 달 · 4,900원');
+    assert.ok(!/RVN/.test(await page.$eval('#ravi-plus-bar', el => el.textContent)), '견적 전 단추 줄에 RVN 수량 없음');
     const g = await geometry(page, '#ravi-plus-buy');
     assert.ok(g.nowrap && g.lines === 1 && g.inside && !g.overflow, `단추 글자 한 줄·창 안: ${JSON.stringify(g)}`);
     assert.equal(await page.$$eval('#ravi-plus-buy', els => els.length), 1, '단추는 한 곳뿐');

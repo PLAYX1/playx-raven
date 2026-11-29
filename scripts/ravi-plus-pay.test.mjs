@@ -24,7 +24,6 @@ function rig({ store = new Map(), handlers = {}, now = NOW } = {}) {
   const clock = { now };
   const base = {
     ravi_plus_state: () => ({ ready: true, connected: false, open: true }),
-    rvn_rate: () => ({ rate: 25 }),
     ravi_plus_quote: () => ({ order: order() }),
     preview_send: () => ({ valid: true, held: 500, enough: true }),
     send_fee: () => ({ fee: 0.0113, amount: 196, total: 196.0113, short: false }),
@@ -57,8 +56,9 @@ test('견적 → 확인 창 → 보내기(모의) → seen → paid → 「라�
   const r = rig();
   await r.pay.start();
   let v = r.pay.view();
-  assert.deepEqual(v.bar, { kind: 'offer', estimate: 196, busy: false }, '단추: 라비+ 한 달 · 약 196 RVN(4,900원 ÷ 25원)');
+  assert.deepEqual(v.bar, { kind: 'offer', busy: false }, '견적 전 단추에는 RVN 수가 없다(원화만)');
   assert.ok(!r.cmds().includes('ravi_plus_quote'), '켤 때는 견적(주소)을 받지 않는다');
+  assert.ok(!r.cmds().includes('rvn_rate'), '견적 전 RVN 어림에 쓰던 시세를 묻지 않는다');
 
   await r.pay.buy();
   v = r.pay.view();
@@ -202,7 +202,7 @@ test('서버 주문 모양 검사', () => {
   assert.equal(P.parseOrder(order({ id: 'nope' })), null);
   assert.equal(P.rvnTextToNumber('26.50'), 26.5);
   assert.equal(P.rvnTextToSats('26.50'), 2650000000n);
-  assert.equal(P.estimateRvn(25), 196); assert.equal(P.estimateRvn(0), null); assert.equal(P.estimateRvn(undefined), null);
+  assert.equal(P.estimateRvn, undefined, '견적 전 RVN 어림 함수는 없다');
 });
 
 test('🔴 돈이 나가는 줄은 확인 창 「보내기」 한 곳뿐', () => {

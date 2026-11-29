@@ -75,14 +75,6 @@ export function rvnTextToNumber(text: string): number {
   return n;
 }
 
-/** 단추에 적을 대략의 RVN 수(견적 전). 시세를 모르면 null — 숫자를 짐작하지 않는다. */
-export function estimateRvn(krwPerRvn: unknown, krw = PRICE_KRW): number | null {
-  const r = Number(krwPerRvn);
-  if (!Number.isFinite(r) || r <= 0) return null;
-  const n = Math.ceil(krw / r);
-  return Number.isSafeInteger(n) && n > 0 && n < 10_000_000 ? n : null;
-}
-
 export type Store = { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void };
 export function readPending(store: Store): RpPending | null {
   try {
@@ -103,7 +95,7 @@ export type RpSheet = {
 };
 export type RpBar =
   | { kind: "hidden" }
-  | { kind: "offer"; estimate: number | null; busy: boolean }
+  | { kind: "offer"; busy: boolean }
   | { kind: "using"; until: string | null; fresh: boolean }
   | { kind: "pending"; pending: RpPending };
 export type RpView = { bar: RpBar; sheet: RpSheet | null; note: string };
@@ -120,7 +112,7 @@ export type RpDeps = {
 
 export function createRaviPlusPay(deps: RpDeps) {
   let status: RpStatus | null = null, connected = false, ready = false;
-  let estimate: number | null = null, quoting = false, note = "", fresh = false;
+  let quoting = false, note = "", fresh = false;
   let pending: RpPending | null = readPending(deps.store);
   let sheet: RpSheet | null = null, stopPoll: (() => void) | null = null, checking = false, sheetEpoch = 0;
   try { status = parseStatus(JSON.parse(deps.store.get(STATUS_KEY) || "null")); } catch { status = null; }
@@ -131,7 +123,7 @@ export function createRaviPlusPay(deps: RpDeps) {
     if (plusNow()) return { kind: "using", until: status!.until, fresh };
     // 서버가 RVN 결제를 열어 준 사람에게만(시험 중엔 시험자만). 열쇠가 없으면 /open 으로만 안다.
     const offer = connected ? !!status?.rvnPay : ready && !!status?.open;
-    return offer ? { kind: "offer", estimate, busy: quoting } : { kind: "hidden" };
+    return offer ? { kind: "offer", busy: quoting } : { kind: "hidden" };
   }
   const paint = () => deps.paint({ bar: bar(), sheet: sheet ? { ...sheet } : null, note });
   function keepStatus(next: RpStatus | null) {
@@ -185,11 +177,8 @@ export function createRaviPlusPay(deps: RpDeps) {
     async start(): Promise<void> {
       paint();
       if (pending) { poll(pending.state !== "short"); void check(true); }
-      const [state, rate] = await Promise.all([
-        deps.invoke<Record<string, unknown>>("ravi_plus_state").catch(() => null),
-        deps.invoke<Record<string, unknown>>("rvn_rate", { currency: "KRW" }).catch(() => null),
-      ]);
-      estimate = estimateRvn(rate?.rate);
+      // 11-30 견적 전에는 RVN 수를 어림하지 않는다(단추는 원화만) — RVN 수는 확인 창의 서버 견적에서만.
+      const state = await deps.invoke<Record<string, unknown>>("ravi_plus_state").catch(() => null);
       if (state && state.ready === true) {
         ready = true;
         connected = state.connected === true;
