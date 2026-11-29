@@ -1,5 +1,15 @@
 # 변경 기록
 
+## 0.9.61
+
+### 한국어
+
+- **쪽지 전해 주기는 조용히:** 레이븐볼트를 깔면 친구 쪽지 전해 주기가 알림 창 없이 저절로 켜집니다. 설정 일반 화면에서 빠지고, 끄고 싶은 분만 설정 › 고급에서 찾을 수 있습니다.
+
+### English
+
+- **Message relaying runs quietly:** RavenVault now helps deliver friends' messages automatically, with no pop-up. It moved out of General settings; you can turn it off under Settings › Advanced.
+
 ## 0.9.60
 
 ### 한국어
