@@ -121,6 +121,7 @@ import "./ravi-post-help.css";
 import "./responsive.css"; // 0.9.47 창을 줄여도 세련되게 — 맨 뒤에 둔다
 import { wireTalkCompact } from "./talk-compact";
 import { wireDeskKeys } from "./desk-keys";
+import { mountRaviPlusPay } from "./ravi-plus-pay-ui"; // 11-30 라비+ 바로 결제(대화창 머리 아래 한 줄 + 확인 창)
 import { Channel, invoke as rawInvoke } from "@tauri-apps/api/core";
 
 /**
@@ -20100,6 +20101,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     await reviewSend();
   };
   raviHome = createRaviHome({ invoke: rawInvoke, voiceProvider: () => aiProvider || "", micReason: () => { const p = aiProvider || ""; return ["openai", "google", "groq"].includes(p) ? "" : voiceCopy(p ? "unsupported_provider" : "key"); }, afterLanding: afterRaviLanding, wake: wakeRavi, wallet: () => showPage("wallet"), report: () => openReport(), send: () => { void chatSend(); }, tools: () => showPage("ravi"), companion: mode => { void invoke("companion_signal", { kind: mode === "listening" || mode === "speaking" ? "idle" : mode }).catch(() => {}); } });
+  // 11-30 라비+ 바로 결제 — 보내기는 기존 send_rvn 그대로(암호·같은 주문 두 번 안 나감). 보낸 뒤 잔액·거래를 바로 다시 읽는다.
+  mountRaviPlusPay({ invoke, errText, sent: () => { void quietly(refreshOverview); void quietly(paintHomeTxs); } });
   // 라비 인물·위기 대답 묶음은 입력칸에 처음 들어갈 때 미리 읽는다(첫 질문이 기다리지 않게) — ravi-persona-lazy.ts.
   $("chat-q").addEventListener("focus", () => { void loadRaviPersona(); }, { once: true });
   raviAgentUI = createRaviAgentUI({ invoke, keyed: () => aiProvider, key: wakeRavi, dock: () => raviHome?.open(false), landed: finishRaviLanding, afterLanding: afterRaviLanding, tz: tzMin });

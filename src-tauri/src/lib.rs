@@ -185,6 +185,8 @@ mod relay_share;
 mod post_office;
 mod post_core;
 mod post_bridge;
+// 11-30 라비+ 바로 결제 — 견적·확인만(돈은 화면이 기존 보내기로). 서버 ravi-plus 계약을 그대로 따른다.
+mod ravi_plus;
 mod post_wraps;
 mod talk_live;
 mod relay_keeper;
@@ -421,6 +423,9 @@ pub fn run() {
             receive::receive_address,
             receive::receive_qr_save,
             sendfee::send_fee,
+            ravi_plus::ravi_plus_state,
+            ravi_plus::ravi_plus_quote,
+            ravi_plus::ravi_plus_check,
             whose::owner_tokens_where,
             whose::owner_pin_ready,
             addrbook::watch_add,

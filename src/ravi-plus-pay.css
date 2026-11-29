@@ -1,0 +1,38 @@
+/* 11-30 라비+ 바로 결제 — 대화창 머리 아래 한 줄 + 확인 창. 버튼 글자는 두 줄 금지(nowrap). */
+#ravi-panel #ravi-plus-bar { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; padding:8px 12px; flex:none; border-bottom:1px solid var(--line); background:#fbfaff; }
+#ravi-panel #ravi-plus-bar[hidden] { display:none; }
+#ravi-panel #ravi-plus-buy { min-height:40px; padding:8px 16px; border:0; border-radius:12px; background:#1f224e; color:#fff; font-weight:700; white-space:nowrap; flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+#ravi-panel #ravi-plus-buy:disabled { opacity:.7; }
+#ravi-panel #ravi-plus-check { min-height:36px; padding:6px 12px; white-space:nowrap; flex:none; }
+#ravi-panel .rpp-using, #ravi-panel .rpp-wait { margin:0; font-size:14px; line-height:20px; font-weight:650; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 1 auto; }
+#ravi-panel .rpp-using::before { content:""; display:inline-block; width:8px; height:8px; margin-right:8px; border-radius:50%; background:var(--ok, #1f7a4d); vertical-align:1px; }
+#ravi-panel .rpp-wait::before { content:""; display:inline-block; width:8px; height:8px; margin-right:8px; border-radius:50%; background:#c7861a; vertical-align:1px; }
+#ravi-panel .rpp-note { flex:1 0 100%; margin:0; font-size:13px; line-height:18px; color:#a3341f; }
+
+#rpp-sheet { z-index:9400; align-items:center; }
+#rpp-sheet .rpp-box { width:min(440px, 100%); box-sizing:border-box; }
+#rpp-sheet .sheet-head button, #rpp-sheet .sheet-foot button { white-space:nowrap; flex:none; }
+#rpp-sheet .rpp-row { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 12px; padding:10px 0; border-bottom:1px solid var(--line); }
+#rpp-sheet .rpp-row > span { color:var(--muted); font-size:14px; white-space:nowrap; }
+#rpp-sheet .rpp-row > strong { text-align:right; font-size:16px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+#rpp-sheet .rpp-row > small { grid-column:1 / -1; text-align:right; color:var(--muted); font-size:13px; line-height:18px; overflow-wrap:anywhere; }
+#rpp-sheet .rpp-to > small { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; }
+#rpp-sheet .rpp-total > strong { font-size:18px; }
+#rpp-sheet .rpp-left { margin:10px 0 0; font-size:14px; color:var(--muted); }
+#rpp-sheet .rpp-warn { margin:10px 0 0; padding:10px 12px; border-radius:10px; background:color-mix(in srgb, var(--danger, #c0392b) 12%, transparent); color:var(--text); font-size:14px; line-height:20px; }
+#rpp-sheet .rpp-how { margin:10px 0 0; font-size:13px; line-height:19px; color:var(--muted); }
+#rpp-sheet #rpp-passbox { margin:14px 0 0; }
+#rpp-sheet #rpp-passbox[hidden] { display:none; }
+#rpp-sheet #rpp-error { margin:10px 0 0; color:var(--danger, #c0392b); font-size:14px; }
+#rpp-sheet #rpp-error:empty { display:none; }
+#rpp-sheet .sheet-foot { justify-content:flex-end; flex-wrap:wrap; }
+#rpp-sheet #rpp-go { min-height:44px; padding:10px 20px; font-weight:700; }
+#rpp-sheet #rpp-requote[hidden] { display:none; }
+@media (max-width:480px) {
+  #rpp-sheet { padding:12px; }
+  #rpp-sheet .rpp-box { padding:16px; }
+  #rpp-sheet .sheet-foot > button { flex:1 1 auto; }
+}
+#ravi-panel .rpp-sub { flex:1 1 0; min-width:0; font-size:13px; line-height:18px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* 좁은 창(대화창 320px)에서는 설명을 접는다 — 잘린 글자보다 단추 하나가 낫다. */
+@media (max-width:760px) { #ravi-panel .rpp-sub { display:none; } }

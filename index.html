@@ -6490,6 +6490,16 @@ THE SOFTWARE.</pre></details>
       <h3 id="dropveil-t"></h3>
       <p id="dropveil-p"></p>
     </div></div>
+    <!-- 11-30 라비+ 확인 창. 「보내기」는 기존 지갑 보내기(send_rvn · 암호 확인 · 같은 주문 두 번 안 나감) 그대로. -->
+    <div id="rpp-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="rpp-title">
+      <div class="sheet-box rpp-box">
+        <div class="sheet-head"><span id="rpp-title">라비+ 한 달 결제</span><button class="ghost" id="rpp-cancel" type="button">닫기</button></div>
+        <div id="rpp-body"></div>
+        <label id="rpp-passbox" hidden>지갑 암호 <input id="rpp-pass" type="password" autocomplete="off" spellcheck="false" /></label>
+        <p id="rpp-error" role="alert"></p>
+        <div class="sheet-foot"><button class="ghost" id="rpp-requote" type="button" hidden>새 견적 받기</button><button id="rpp-go" type="button" disabled>보내기</button></div>
+      </div>
+    </div>
   <aside id="ravi-panel" role="region" aria-label="라비와 대화" hidden>
       <header class="ravi-panel-head">
         <button id="ravi-panel-stage" type="button" aria-label="잠든 라비 깨우기"><span id="ravi-panel-rig"></span></button>
@@ -6498,6 +6508,8 @@ THE SOFTWARE.</pre></details>
         <button id="ravi-expand" type="button" aria-pressed="false">크게</button>
         <button id="ravi-collapse" type="button" aria-label="대화창 접기">접기</button>
       </header>
+      <!-- 11-30 라비+ 바로 결제 — 한 곳(여기)뿐. 그리는 것은 ravi-plus-pay-ui.ts. 서버가 열어 준 사람에게만 보인다. -->
+      <div id="ravi-plus-bar" aria-label="라비+" hidden></div>
       <p id="ravi-announcement" class="ravi-sr-only" role="status" aria-live="polite"></p>
       <!-- 11-29 위 두 줄(홍보·묻기 방식)과 늘 떠 있던 「답 읽어 주기」 칩은 여기로. 돈·키·삭제는 여기서도 실제 화면 단추로만 끝난다. -->
       <div id="ravi-menu" class="ravi-menu" role="group" aria-label="더 보기" hidden>
