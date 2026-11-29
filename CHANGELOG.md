@@ -1,5 +1,25 @@
 # 변경 기록
 
+## 0.9.62
+
+### 한국어
+
+- **레이븐볼트 공식 방:** 채팅 목록 맨 위에 「레이븐볼트 공식 방 · 공식」이 늘 고정됩니다(들어간 적 없어도). 미리보기에는 공식 열쇠가 쓴 글만 보입니다.
+- **「공식」 표시는 번호·열쇠로만:** 공식 방과 공식 열쇠 글에 초록 「공식」이 붙습니다. 이름은 누구나 그대로 쓰고, 「레이븐볼트·PLAY X」가 든 다른 분 이름·방 이름 옆에만 작게 「공식 아님」이 붙습니다. 「운영자·관리자」 같은 이름은 공식 방 안·처음 온 쪽지·돈/복구 단어/링크 글에서만 알려 드립니다.
+- **처음 온 쪽지 한 줄:** 모르는 분이 보낸 첫 1:1 쪽지 위에 「운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요」가 보입니다.
+- **초대 링크 확인:** 텔레그램·카카오 오픈채팅·디스코드·왓츠앱 초대 링크는 공식 두 곳(t.me/ravenvault_playx · open.kakao.com/o/gGDPUWwf)이 아니면 열기 전에 한 번 확인합니다.
+- **대화 시각 정리:** 같은 사람이 같은 분에 쓴 글은 시각을 한 번만 적고, 날짜가 바뀌면 가운데에 날짜가 나옵니다. 말풍선에 마우스를 올리거나 오른쪽 누르기 메뉴 맨 위에서 정확한 날짜·시각을 볼 수 있습니다. 대화 목록은 오늘·어제·날짜로 보입니다.
+- **보낸 글 ✓:** 내 글 시각 옆에 ✓ 가 붙습니다(보내는 중·못 보냈으면 다시 보내기). 읽음 표시는 없습니다.
+
+### English
+
+- **Official RavenVault room:** "RavenVault official room · Official" is always pinned at the top of your chats, even if you never joined. Its preview shows only posts signed by the official key.
+- **"Official" only by number and key:** the official room and official-key posts get a green "Official" badge. Names stay as people chose them; others' names or rooms containing "RavenVault / PLAY X" get a small "Not official". Staff-like names are flagged only inside the official room, in a first message, or next to money, recovery-word or link talk.
+- **First-message line:** a first direct message from someone new shows "Staff never message you first and will never ask for your recovery words".
+- **Invite links:** Telegram, KakaoTalk open chat, Discord and WhatsApp invites other than the two official ones (t.me/ravenvault_playx · open.kakao.com/o/gGDPUWwf) ask once before opening.
+- **Cleaner message times:** one time per person per minute, a date pill when the day changes, and the exact date and time on hover or at the top of the right-click menu. The chat list shows today's time, "Yesterday" or the date.
+- **Sent ✓:** your messages show ✓ next to the time (sending… / failed · send again). There are no read receipts.
+
 ## 0.9.61
 
 ### 한국어

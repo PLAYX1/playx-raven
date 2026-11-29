@@ -16,11 +16,11 @@ import { NEVER_ASKS } from "./seed-leak-rule";
 import { copyHtml, setCopyText, t, tf } from "./i18n";
 import { applyFilter, talkIdle, unreadPill } from "./talk-desk";
 import { clockHtml, dayPillText, exactText, listTimeText, sameClockGroup } from "./talk-time";
-import { OFFICIAL_MAIN_ROOM, OFFICIAL_ROOM_TITLE, authorChipHtml, isOfficialRoomId, officialChipHtml } from "./talk-official";
+import { OFFICIAL_MAIN_ROOM, OFFICIAL_ROOM_TITLE, FIRST_DM_LINE, authorChipHtml, isOfficialPubkey, isOfficialRoomId, isRiskyText, officialChipHtml, roomChipHtml } from "./talk-official";
 
 export type DmMsg = { id: string; from: string; to: string; at: number; text: string; wrap: string; members?: string[]; subject?: string; photo?: boolean };
 export type DmThread = { key: string; kind: "dm" | "group"; with?: string; members?: string[]; subject?: string; last: DmMsg; count: number; unread: number };
-type Room = { id: string; name: string; picture?: string };
+type Room = { id: string; name: string; picture?: string; pubkey?: string };
 type Side = "friends" | "chats" | "square";
 type Open = { key: string; with: string; members: string[]; subject: string };
 
@@ -39,6 +39,8 @@ export type DmDeps = {
   openRoom: (id: string) => void;
   openSquare: () => void;
   showPerson: (pk: string) => void;
+  /** 0.9.62 공식 방에서 **공식 열쇠가 쓴** 마지막 글(이 컴퓨터가 읽어 둔 것). 없으면 undefined. */
+  officialLast?: () => { at: number; text: string } | undefined;
   /** 0.9.60 보내기 전 복구 단어 경고(seed-leak.ts confirmSeedLeak). false 면 보내지 않는다. 없으면 묻지 않는다. */
   seedGuard?: (text: string) => Promise<boolean>;
   follows: () => Promise<Set<string> | null>;
@@ -147,7 +149,7 @@ export function wireTalkDm(d: DmDeps) {
     if (r.kind === "room") {
       return `<button type="button" class="tkc-row${on ? " on" : ""}" data-chat-room="${esc(r.room.id)}">` +
         avatar(r.room.id, r.room.name, true, roomPictureSrc(d.rooms().find((x) => x.id === r.room.id)?.picture)) +
-        `<span class="tkc-mid"><span class="tkc-top"><b class="tkc-name" translate="no">${esc(r.room.name)}</b></span>` +
+        `<span class="tkc-mid"><span class="tkc-top"><b class="tkc-name" translate="no">${esc(r.room.name)}</b>${roomChipHtml(r.room)}</span>` +
         `<span class="tkc-last" translate="no">${esc((r.from === d.me() ? `${t("나")}: ` : `${d.nameOf(r.from)}: `) + snip(r.text))}</span></span>` +
         `<span class="tkc-side"><time>${esc(listTime(r.at))}</time>${r.unread ? `<span class="tkc-dot" aria-label="${esc(t("새 글"))}"></span>` : ""}</span></button>`;
     }
@@ -166,13 +168,15 @@ export function wireTalkDm(d: DmDeps) {
     const id = OFFICIAL_MAIN_ROOM;
     if (!id) return "";
     const room = d.rooms().find((x) => x.id === id);
-    const last = roomsLast[id] && !d.muted().includes(roomsLast[id].from) ? roomsLast[id] : undefined;
+    // 미리보기는 **공식 열쇠가 쓴 글만** — 사칭 글이 공식 줄에 올라오면 이름표가 있어도 위험하다(11-30 지적).
+    const fromRelay = roomsLast[id] && isOfficialPubkey(roomsLast[id].from) ? roomsLast[id] : undefined;
+    const seenHere = d.officialLast?.();
+    const last = [fromRelay, seenHere].filter((x): x is { at: number; text: string } => !!x).sort((a, b) => b.at - a.at)[0];
     const seen = read[roomKey(id)];
-    const unread = !!last && seen !== undefined && last.from !== d.me() && last.at > seen;
+    const unread = !!last && seen !== undefined && last.at > seen;
     const on = !open && d.roomOpen() === id;
     const title = t(OFFICIAL_ROOM_TITLE);
-    // 남의 글이면 이름을 붙인다 — 공식 줄 아래 글이 공식이 쓴 말처럼 읽히지 않게(사칭 글이 마지막일 수 있다).
-    const line = last ? (last.from === d.me() ? `${t("나")}: ` : `${d.nameOf(last.from)}: `) + snip(last.text) : t("레이븐볼트 소식과 공지를 여기서 알려 드려요.");
+    const line = last ? snip(last.text) : t("레이븐볼트 소식과 공지를 여기서 알려 드려요.");
     return `<button type="button" class="tkc-row tkc-official${on ? " on" : ""}" data-chat-room="${esc(id)}" aria-label="${esc(`${title} · ${t("공식")}`)}">` +
       avatar(id, title, true, roomPictureSrc(room?.picture)) +
       // 네온 합의(11-30): 이 줄만 시각을 둘째 줄 오른쪽으로 내린다 — 첫 줄은 이름 + 「공식」이 잘리지 않게 다 쓴다.
@@ -363,7 +367,7 @@ export function wireTalkDm(d: DmDeps) {
       const joined = !sep && prev && prev.from === m.from && m.at - prev.at < 이음;
       // 남의 말 무리마다 얼굴·이름 한 번(카톡 PC 처럼 1:1 도). 이어 쓴 말에는 안 단다.
       const head = mine || joined ? ""
-        : `<div class="who" style="--h:${d.hue(m.from)}" data-person="${esc(m.from)}"><span class="rv-avatar" aria-hidden="true">${esc(Array.from(d.nameOf(m.from))[0] || "레")}${avatarImgHtml(d.pictureOf?.(m.from) || "")}</span> <span translate="no">${esc(d.nameOf(m.from))}</span>${authorChipHtml(d.nameOf(m.from), m.from)}</div>`;
+        : `<div class="who" style="--h:${d.hue(m.from)}" data-person="${esc(m.from)}"><span class="rv-avatar" aria-hidden="true">${esc(Array.from(d.nameOf(m.from))[0] || "레")}${avatarImgHtml(d.pictureOf?.(m.from) || "")}</span> <span translate="no">${esc(d.nameOf(m.from))}</span>${authorChipHtml(d.nameOf(m.from), m.from, i === firstIn || isRiskyText(m.text))}</div>`;
       // 0.9.62 시각 묶음은 같은 사람·같은 분만(talk-time.ts). 보내는 중인 글은 묶음에 안 넣는다.
       const showClock = !(next && !next.id.startsWith("pending:") && sameClockGroup({ who: m.from, ms: m.at * 1000 }, { who: next.from, ms: next.at * 1000 }));
       const pending = m.id.startsWith("pending:");
@@ -373,7 +377,8 @@ export function wireTalkDm(d: DmDeps) {
         : pending ? `<time class="tstamp rv-send-status">${copyHtml("보내는 중…")}</time>`
         : showClock ? clockHtml(m.at * 1000, mine, esc) : "";
       const body = m.photo ? `<span class="tkc-photo">${copyHtml("사진 쪽지 — 지금은 폰에서 볼 수 있어요")}</span>` : d.bodyHtml(m.text);
-      const safety = i === firstIn ? `<div class="tkc-safety" role="note">${copyHtml(NEVER_ASKS)}</div>` : "";
+      // 0.9.62 1:1 첫 쪽지(공식 열쇠가 아닌 사람)는 「운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요」 고정 한 줄.
+      const safety = i === firstIn ? `<div class="tkc-safety" role="note">${copyHtml(o.members.length <= 2 && !isOfficialPubkey(m.from) ? FIRST_DM_LINE : NEVER_ASKS)}</div>` : "";
       return sep + safety + head +
         `<div class="line${mine ? " me" : ""}${joined ? " cont" : ""}${pending && !failed ? " pending" : ""}" title="${esc(exactText(m.at * 1000))}"><div class="bub${mine ? " me" : ""}${!m.photo && d.stickerOnly(m.text) ? " stk" : ""}" data-dm="${esc(m.id)}" data-author="${esc(m.from)}" data-at="${m.at * 1000}">${body}</div>${clock}</div>`;
     }).join("");

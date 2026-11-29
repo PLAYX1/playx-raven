@@ -1,6 +1,6 @@
 // 0.9.62 공식 방·공식 열쇠 · 대화 시각 — 화면 없이 도는 규칙(esbuild 로 TS 를 묶어 Node 에서 부른다).
 //  ① 공식 값이 폰 저장소(ravenvault core/talk/safety.ts)와 같다 — 폰 파일을 읽을 수 있으면 비교, 아니면 고정 값.
-//  ② 공식 판정은 이름이 아니라 방 번호·공개키 · 운영자처럼 보이는 남의 이름은 사칭 주의(공식 열쇠는 예외).
+//  ② 공식 판정은 이름이 아니라 방 번호·공개키 · 이름 규칙(상표 낱말 「공식 아님」 · 직함은 경고 자리에서만 · 정규화 우회) · 공식 열쇠는 예외.
 //  ③ 대화 목록 시각(오늘·어제·올해·그 전) · 정확한 시각 · 같은 사람·같은 분 묶음 · 내 글 ✓.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,22 +47,70 @@ test('공식 값 — 데스크탑 고정 값 · 폰 저장소(core/talk/safety.t
   assert.match(phone.text, /OFFICIAL_MAIN_ROOM\s*=\s*OFFICIAL_ROOMS\[0\]/, '폰 고정 방이 첫 공식 방이 아니다');
 });
 
-test('공식 판정은 번호·공개키로만 — 이름은 아니다 · 사칭 주의(공식 열쇠는 예외)', () => {
+test('공식 판정은 번호·공개키로만 — 이름은 아니다 · 공식 열쇠는 늘 예외(이름 그대로 + 「공식」)', () => {
   assert.equal(M.isOfficialRoomId(ROOM), true);
   assert.equal(M.isOfficialRoomId('3'.repeat(64)), false);
   assert.equal(M.isOfficialRoomId(''), false);
   assert.equal(M.isOfficialPubkey(KEY), true);
   assert.equal(M.isOfficialPubkey('b'.repeat(64)), false);
-  const other = 'c'.repeat(64);
-  for (const name of ['레이븐볼트 운영자', 'Raven Vault', 'RAVENVAULT 공지', '관 리 자', '고객센터', 'Official', 'ａｄｍｉｎ']) {
-    assert.equal(M.looksImpersonating(name, other), true, `「${name}」을 사칭으로 못 잡았다`);
-    assert.equal(M.looksImpersonating(name, KEY), false, '공식 열쇠를 사칭이라 불렀다');
+  for (const name of ['레이븐볼트', 'PLAY X 운영자', 'RavenVault 관리자', '공식']) {
+    assert.equal(M.nameMark(name, KEY, true), 'official', `공식 열쇠의 「${name}」을 막았다`);
+    assert.match(M.authorChipHtml(name, KEY, true), /tk-official/);
   }
-  for (const name of ['김무송', '레이븐 이야기 좋아요', 'raven', '']) assert.equal(M.looksImpersonating(name, other), false, `「${name}」을 사칭이라 불렀다`);
-  assert.match(M.authorChipHtml('아무 이름', KEY), /tk-official/);
-  assert.match(M.authorChipHtml('레이븐볼트 운영팀', other), /tk-fakeofficial[^>]*>공식 아님 · 사칭 주의/);
-  assert.equal(M.authorChipHtml('김무송', other), '');
-  assert.match(M.officialChipHtml('room'), />공식</);
+  assert.equal(M.roomMark({ id: 'x', name: 'RavenVault 공지', pubkey: KEY }), '', '공식 열쇠가 만든 방 이름을 「공식 아님」이라 했다');
+});
+
+test('이름 규칙(가벼운 안) — 상표 낱말은 늘 「공식 아님」, 직함 낱말은 경고 자리에서만, 우회 정규화', () => {
+  const other = 'c'.repeat(64);
+  // 상표 낱말: 공백·숫자 닮은 글자·전각·키릴·제로폭·흩어 쓴 자모도 잡는다.
+  for (const name of ['레이븐볼트', 'Raven Vau1t', '레이븐 볼트', 'ＲａｖｅｎＶａｕｌｔ', 'rаvenvault', 'raven​vault', 'ㄹㅔㅇㅣㅂㅡㄴㅂㅗㄹㅌㅡ', 'PLAY X', 'P L A Y X', '플레이 엑스', 'PlayX 공식몰']) {
+    assert.equal(M.hasBrandWord(name), true, `상표 낱말 「${name}」을 못 잡았다`);
+    assert.equal(M.nameMark(name, other), 'not', name);
+    assert.match(M.authorChipHtml(name, other), /tk-notofficial[^>]*>공식 아님</);
+  }
+  for (const name of ['김무송', '레이븐 이야기 좋아요', 'raven', 'play', 'vault 지기', '']) assert.equal(M.hasBrandWord(name), false, `「${name}」을 상표라 했다`);
+  // 직함 낱말: 정규화 우회도 잡고, 낱말 경계 오탐은 없다.
+  for (const name of ['운영자', '운 영 자', 'ㅇㅜㄴㅇㅕㅇㅈㅏ', '고객 센터', 'admin', 'a d m i n', 'Ａｄｍｉｎ', 'adm1n', 'Supp0rt', 'support team', 'Official', 'MODERATOR', '공식 계정']) {
+    assert.equal(M.hasTitleWord(name), true, `직함 「${name}」을 못 잡았다`);
+  }
+  for (const name of ['badminton', 'supporter', 'unofficial', '비공식 모임', 'administration', '김무송', 'moderate']) {
+    assert.equal(M.hasTitleWord(name), false, `「${name}」을 직함이라 했다(오탐)`);
+  }
+  // 직함은 평소 표시 없음 — 공식 방 안·첫 쪽지·돈/링크 글에서만.
+  assert.equal(M.nameMark('운영자', other), '', '평소에도 직함 이름에 표시를 달았다');
+  assert.equal(M.nameMark('운영자', other, true), 'not');
+  assert.equal(M.authorChipHtml('김무송', other, true), '');
+  assert.equal(M.isRiskyText('복구 단어 12개를 보내 주세요'), true);
+  assert.equal(M.isRiskyText('https://example.com 들어가 보세요'), true);
+  assert.equal(M.isRiskyText('50000원 보내 주시면'), true);
+  assert.equal(M.isRiskyText('내일 운동 같이 해요'), false);
+  // 방 이름: 공식 번호 = 공식 · 상표 낱말 남의 방 = 공식 아님 · 직함만 있는 방은 표시 없음.
+  assert.equal(M.roomMark({ id: ROOM, name: '아무 이름' }), 'official');
+  assert.equal(M.roomMark({ id: 'x', name: 'RavenVault 레이븐볼트', pubkey: other }), 'not');
+  assert.equal(M.roomMark({ id: 'x', name: '운영자 모임', pubkey: other }), '');
+  assert.match(M.roomChipHtml({ id: 'x', name: '레이븐 볼트 공지', pubkey: other }), /tk-notofficial/);
+});
+
+test('초대 링크 — 공식 두 곳 말고 t.me·open.kakao.com·discord·wa.me 는 확인 · 첫 1:1 쪽지 한 줄', () => {
+  assert.equal(M.isUnofficialInvite('https://t.me/ravenvault_playx'), false);
+  assert.equal(M.isUnofficialInvite('https://t.me/ravenvault_playx/'), false);
+  assert.equal(M.isUnofficialInvite('https://open.kakao.com/o/gGDPUWwf'), false);
+  for (const u of ['https://t.me/ravenvault_support', 'https://telegram.me/x', 'https://open.kakao.com/o/abc123', 'https://discord.gg/xyz', 'https://discord.com/invite/xyz', 'https://wa.me/821012345678', 'https://chat.whatsapp.com/abc']) {
+    assert.equal(M.isUnofficialInvite(u), true, u);
+  }
+  for (const u of ['https://discord.com/channels/1', 'https://example.com/t.me', 'not a url']) assert.equal(M.isUnofficialInvite(u), false, u);
+  assert.equal(M.FIRST_DM_LINE, '운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요');
+});
+
+test('이름 규칙 낱말 목록 — 폰 core/talk/safety.ts 와 같다(폰에 목록이 있을 때)', (t) => {
+  assert.deepEqual([...M.BRAND_WORDS], ['레이븐볼트', 'ravenvault', 'playx', '플레이엑스']);
+  assert.deepEqual([...M.TITLE_WORDS], ['운영자', '운영팀', '관리자', '고객센터', '공식', 'admin', 'official', 'support', 'moderator']);
+  const phone = phoneSafety();
+  const words = (text, name) => { const m = text.match(new RegExp(`export const ${name}[^=]*=\\s*\\[([^\\]]*)\\]`)); return m ? [...m[1].matchAll(/'([^']*)'|"([^"]*)"/g)].map(x => x[1] ?? x[2]) : null; };
+  const brand = phone && words(phone.text, 'BRAND_WORDS'), title = phone && words(phone.text, 'TITLE_WORDS');
+  if (!brand && !title) { t.diagnostic(`폰(${phone?.from || '없음'})에 BRAND_WORDS·TITLE_WORDS 가 아직 없다 — 데스크탑 고정 값만 봤다. 폰 갈래가 넣으면 여기서 비교한다.`); return; }
+  if (brand) assert.deepEqual(brand, [...M.BRAND_WORDS], '폰과 상표 낱말이 다르다');
+  if (title) assert.deepEqual(title, [...M.TITLE_WORDS], '폰과 직함 낱말이 다르다');
 });
 
 test('대화 목록 시각 — 오늘=시각 · 어제=「어제」 · 올해=「11월 26일」 · 그 전=「2025. 11. 26.」', () => {

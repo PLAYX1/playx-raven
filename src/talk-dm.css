@@ -266,9 +266,11 @@ main:has(> #page-talk.on) { padding:0 !important; }
   font-size: 12.5px; line-height: 1.5; color: var(--muted); background: color-mix(in srgb, var(--line) 45%, transparent); }
 
 /* ── 0.9.62 공식 방·공식 열쇠 배지 · 보낸 글 ✓ · 메뉴 맨 위 정확한 시각 ───────────────────────── */
-.tk-official, .tk-fakeofficial { display:inline-flex; align-items:center; flex:none; margin-left:6px; padding:1px 7px; border-radius:999px; font-size:12px; font-weight:700; line-height:1.5; white-space:nowrap; vertical-align:middle; letter-spacing:.01em; }
+.tk-official, .tk-notofficial { display:inline-flex; align-items:center; flex:none; margin-left:6px; padding:1px 7px; border-radius:999px; font-size:12px; font-weight:700; line-height:1.5; white-space:nowrap; vertical-align:middle; letter-spacing:.01em; }
 .tk-official { color:var(--ok); background:color-mix(in srgb, var(--ok) 13%, transparent); border:1px solid color-mix(in srgb, var(--ok) 40%, transparent); }
-.tk-fakeofficial { color:var(--warn); background:color-mix(in srgb, var(--warn) 13%, transparent); border:1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+/* 「공식 아님」은 작게·옅게 — 이름을 가리지 않는 정보 표시(너무 통제하지 않는다). */
+.tk-notofficial { color:var(--warn); background:transparent; border:1px solid color-mix(in srgb, var(--warn) 45%, transparent); font-weight:600; font-size:11px; }
+#tk-rooms .room .tk-notofficial, .tk-chats .tkc-top .tk-notofficial { margin-left:0; }
 #tk-gate-head { gap:6px; align-items:center; }
 #tk-gate-head .tk-official { margin-left:0; }
 .tk-chats .tkc-top .tk-official { margin-left:0; }

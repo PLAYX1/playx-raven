@@ -338,7 +338,7 @@ import { showRaviCard, hideRaviCard, raviCardKey } from "./ravi-card";
 import { raviShopLinkTellIntent } from "./shop-link";
 import { raviFixedAddressIntent, fixedAddressRunning, TS_BUSY_SAY, TS_START_SAY, TS_SUGGEST_BODY, TS_SUGGEST_NO, TS_SUGGEST_TITLE, TS_SUGGEST_YES, type TsOpen } from "./tailscale-fixed";
 import { nodeLine, simpleLine, type RailLine } from "./rail-status";
-import { OFFICIAL_MAIN_ROOM, OFFICIAL_ROOM_TITLE, authorChipHtml, isOfficialPubkey, isOfficialRoomId, officialChipHtml } from "./talk-official";
+import { OFFICIAL_MAIN_ROOM, OFFICIAL_ROOM_TITLE, authorChipHtml, isOfficialPubkey, isOfficialRoomId, isRiskyText, officialChipHtml, roomChipHtml } from "./talk-official";
 import { clockHtml, dayPillText, exactText, sameClockGroup } from "./talk-time";
 import { askTextSizeOnce } from "./text-size-ask";
 // 11-10 글자 크기 — 화면을 그리기 전에 한 번(늦으면 첫 화면이 작게 깜빡인다).
@@ -6764,7 +6764,8 @@ function tk돈이야기인가(s: string): boolean {
 }
 
 /** 16진수 64자 대신 보여 줄 것. 이름이 있으면 이름, 없으면 앞자리. */
-function tkWho(pk: string): string {
+/** warn = 직함 낱말 이름에도 「공식 아님」을 달 자리(공식 방 안 · 돈/복구 단어/링크 글). 상표 낱말은 늘. */
+function tkWho(pk: string, warn = false): string {
   const p = tkNames.get(pk);
   if (p?.name) {
     const 이름 = String(p.name);
@@ -6772,8 +6773,8 @@ function tkWho(pk: string): string {
     const 겹침 = isOfficialPubkey(pk) ? 0 : tk겹친이름.get(이름.trim());
     return (
       `<span translate="no">${escapeHtml(이름)}</span>` +
-      // 0.9.62 공식 = 공개키로만. 다른 열쇠가 운영자·레이븐볼트 이름을 쓰면 「공식 아님 · 사칭 주의」(talk-official.ts).
-      authorChipHtml(이름, pk) +
+      // 0.9.62 공식 = 공개키로만(초록 「공식」). 상표 낱말 이름은 「공식 아님」, 직함 낱말은 warn 자리에서만(talk-official.ts).
+      authorChipHtml(이름, pk, warn) +
       // 🔴 흉내 내는 사람이 나타난 **그때** 뜬다. 색(`--h`)이 이미 열쇠에서
       //    나오지만, 색만으로는 「다른 색이네」로 끝나고 뜻이 안 전해진다.
       (겹침
@@ -6879,7 +6880,9 @@ function tkWithOfficial(rooms: any[]): any[] {
 }
 /** 방 머리줄 오른쪽 표 — 공식 방이면 초록 「공식」, 그 옆에 기여 표시 방 표(talk-badges.ts). */
 function tkHeadChips(room: string): string {
-  return (isOfficialRoomId(room) ? officialChipHtml("room") : "") + gateChipHtml(gateOfRoom(room));
+  if (!room) return gateChipHtml(gateOfRoom(room));
+  const r = (tkRoomsLast ?? []).find((x: any) => String(x?.id) === room);
+  return roomChipHtml({ id: room, name: String(tkRoomNames.get(room) ?? r?.name ?? ""), pubkey: String(r?.pubkey || "") }) + gateChipHtml(gateOfRoom(room));
 }
 
 function tkPaintRoomList(rooms: any[]) {
@@ -6906,7 +6909,7 @@ function tkPaintRoomList(rooms: any[]) {
           `<button class="room${tkRoom === String(r.id) ? " on" : ""}" data-room="${escapeHtml(String(r.id))}"
              data-initial="${escapeHtml(Array.from(String(r.name || "")).find((c) => c.trim()) || "")}" style="--h:${tkHue(String(r.id))}"
              title="${escapeHtml(String(r.about || ""))}" translate="no">${escapeHtml(String(r.name))}` +
-          (isOfficialRoomId(String(r.id)) ? officialChipHtml("room") : "") +
+          roomChipHtml(r) + // 0.9.62 공식 방 = 초록 「공식」 · 상표 낱말 남의 방 = 「공식 아님」
           // 🔴 자산 방인 것을 **들어가기 전에** 알려 준다. 글을 다 쓰고
           //    보내기를 눌렀을 때 「못 씁니다」가 뜨면 그건 우리 잘못이다.
           (r.asset
@@ -7468,6 +7471,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
       await tkLoadNames(list.map((e) => String(e.pubkey || "")));
       if (읽은방 !== tkRoom) return;
       tkCacheSet(저장키, list);
+      if (isOfficialRoomId(읽은방)) tkDmUi?.roomsChanged(); // 0.9.62 공식 고정 줄 미리보기(공식 열쇠 글)를 새로
     }
     // 11-23 「나만」·「친구만」 글을 소식에 섞는다 — 메모리에만 있다(위의 지난 화면 저장·알림 판단에는 안 들어간다).
     if (!읽은방) {
@@ -7551,7 +7555,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
       const { pic: pic0, 본문, 조심, 인용 } = 조각(e, mine);
       const pic = priv ? null : pic0;
       const hex = /^[0-9a-f]{64}$/.test(id) && !priv;
-      const 이름 = mine ? `<span translate="no">${escapeHtml(String(tkNames.get(who)?.name || t("나")))}</span>` : tkWho(who);
+      const 이름 = mine ? `<span translate="no">${escapeHtml(String(tkNames.get(who)?.name || t("나")))}</span>` : tkWho(who, !!조심 || isRiskyText(본문));
       return `<article class="fcard${mine ? " me" : ""}" data-card="${escapeHtml(id)}">` +
         `<span class="fav" style="--h:${tkHue(who)}" aria-hidden="true">${escapeHtml((tkNames.get(who)?.name || "레").slice(0, 1))}${avatarImgHtml(personPictureSrc(tkNames.get(who)?.picture))}</span>` +
         `<div class="fbody"><div class="fhead"><span class="fname" data-person="${escapeHtml(who)}">${이름}${nip05Slot(who)}</span>` +
@@ -7594,6 +7598,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
           ? ""
           : `<div class="daysep">${escapeHtml(dayPillText(ms))}</div>`;
 
+        const { pic, 본문, 조심, 인용 } = 조각(e, mine);
         // ② 이름은 사람이 바뀌거나·날이 바뀌거나·5분이 지났을 때만.
         //    🔴 예전에는 `who === prev` 만 봤다. 그래서 어제 마지막으로 쓴
         //       사람이 오늘 아침 첫 글을 쓰면 **이름이 안 붙었다** — 밤을
@@ -7607,7 +7612,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
             ? ""
             : mine
             ? myHeadHtml(String(tkNames.get(who)?.name || ""), personPictureSrc(tkNames.get(who)?.picture), isOfficialPubkey(who) ? officialChipHtml("key") : "")
-            : `<div class="who" style="--h:${tkHue(who)}" data-person="${escapeHtml(who)}"><span class="rv-avatar" aria-hidden="true">${escapeHtml((tkNames.get(who)?.name || "레").slice(0,1))}${avatarImgHtml(personPictureSrc(tkNames.get(who)?.picture))}</span> ${tkWho(who)}${nip05Slot(who)}<span class="tk-badges" data-badges-for="${escapeHtml(who)}"></span></div>`;
+            : `<div class="who" style="--h:${tkHue(who)}" data-person="${escapeHtml(who)}"><span class="rv-avatar" aria-hidden="true">${escapeHtml((tkNames.get(who)?.name || "레").slice(0,1))}${avatarImgHtml(personPictureSrc(tkNames.get(who)?.picture))}</span> ${tkWho(who, isOfficialRoomId(읽은방) || !!조심 || isRiskyText(본문))}${nip05Slot(who)}<span class="tk-badges" data-badges-for="${escapeHtml(who)}"></span></div>`;
 
         // ③ 시각은 **덩어리의 마지막 글 옆에** 한 번. 한 사람이 세 줄을
         //    이어 쓰면 시각도 세 번 찍혔는데, 그게 글마다 메타 줄이 붙는
@@ -7616,7 +7621,6 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
         const 다음이어짐 = i + 1 < asc.length && sameClockGroup({ who, ms }, { who: 쓴이[i + 1], ms: 때[i + 1] });
         const clock = 다음이어짐 ? "" : clockHtml(ms, mine, escapeHtml);
 
-        const { pic, 본문, 조심, 인용 } = 조각(e, mine);
 
         return (
           day +
@@ -21068,9 +21072,16 @@ window.addEventListener("DOMContentLoaded", async () => {
     pictureOf: (pk) => personPictureSrc(tkNames.get(pk)?.picture),
     bodyHtml: noteBodyHtml,
     stickerOnly: (s) => !!noteStickerOnly(s),
-    rooms: () => (tkRoomsLast ?? []).map((r: any) => ({ id: String(r.id), name: String(tkRoomNames.get(String(r.id)) || r.name || t("방")), picture: String(tkRoomPics.get(String(r.id)) ?? r.picture ?? "") })).filter((r) => !tkAdmin || tkAdmin.rooms([{ id: r.id, name: r.name }]).length > 0),
+    rooms: () => (tkRoomsLast ?? []).map((r: any) => ({ id: String(r.id), name: String(tkRoomNames.get(String(r.id)) || r.name || t("방")), picture: String(tkRoomPics.get(String(r.id)) ?? r.picture ?? ""), pubkey: String(r.pubkey || "") })).filter((r) => !tkAdmin || tkAdmin.rooms([{ id: r.id, name: r.name }]).length > 0),
     roomOpen: () => tkRoom,
     openRoom: (id) => tkOpenRoom(id),
+    officialLast: () => {
+      // 0.9.62 공식 방 고정 줄 미리보기 — 이 컴퓨터가 읽어 둔 그 방 글 중 **공식 열쇠 글**만(사칭 글은 안 올린다).
+      const key = tkCacheKey(OFFICIAL_MAIN_ROOM);
+      const list = [...(tkLive.get(key)?.list ?? []), ...(tkCacheGet(key) ?? [])];
+      const best = list.filter((e) => isOfficialPubkey(String(e?.pubkey || ""))).sort((a, b) => Number(b?.created_at || 0) - Number(a?.created_at || 0))[0];
+      return best ? { at: Number(best.created_at || 0), text: String(best.content || "") } : undefined;
+    },
     openSquare: () => openFeed(),
     showPerson: (pk) => void tkShowPerson(pk),
     seedGuard: (text: string) => confirmSeedLeak(text),

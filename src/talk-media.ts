@@ -16,6 +16,7 @@ import { DICT } from "./dict";
 import { copyHtml, t } from "./i18n";
 import { TALK_MEDIA_COPY } from "./talk-media-copy";
 import { RISK_TEXT, firstUrl, linkRisk, shortUrl, urlSegments, type LinkRisk } from "./chat-links";
+import { INVITE_WARN, isUnofficialInvite } from "./talk-official";
 
 for (const [source, values] of Object.entries(TALK_MEDIA_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
@@ -152,11 +153,13 @@ function sheetConfirm(title: string, body: string, go: string): Promise<boolean>
 /** 위험한 주소면 경고 시트(why=risky), 오른쪽 클릭이면 전체 주소 시트(why=hold). */
 export function openLinkSheet(href: string, risk: LinkRisk = linkRisk(href)): void {
   const w = sheetHost();
-  const risky = risk.risky;
+  // 0.9.62 공식이 아닌 메신저 초대 링크(t.me·open.kakao.com·discord.gg·wa.me…)도 열기 전에 한 번 확인(talk-official.ts).
+  const invite = isUnofficialInvite(href);
+  const risky = risk.risky || invite;
   w.innerHTML = `<div class="tk-lsheet${risky ? " risky" : ""}" role="dialog" aria-modal="true" aria-labelledby="tk-ls-h">` +
     (risky ? `<h3 id="tk-ls-h" class="tk-ls-warn">⚠ ${copyHtml("이 링크 조심하세요")}</h3>` : `<h3 id="tk-ls-h" class="tk-ls-small">${copyHtml("링크")}</h3>`) +
     `<p class="tk-ls-lbl">${copyHtml("진짜 도메인")}</p><p class="tk-ls-domain" translate="no">${esc(risk.host || href)}</p>` +
-    (risky ? `<ul class="tk-ls-why">${risk.reasons.map((r) => `<li>${copyHtml(RISK_TEXT[r])}</li>`).join("")}</ul><p class="tk-ls-tip">${copyHtml("복구 단어·비밀번호는 어떤 사이트에도 넣지 마세요.")}</p>` : "") +
+    (risky ? `<ul class="tk-ls-why">${invite ? `<li>${copyHtml(INVITE_WARN)}</li>` : ""}${risk.reasons.map((r) => `<li>${copyHtml(RISK_TEXT[r])}</li>`).join("")}</ul><p class="tk-ls-tip">${copyHtml("복구 단어·비밀번호는 어떤 사이트에도 넣지 마세요.")}</p>` : "") +
     `<p class="tk-ls-full" translate="no">${esc(href)}</p><p class="tk-ls-say" role="status"></p>` +
     `<div class="tk-ls-acts"><button type="button" class="ghost" data-ls="close">${copyHtml("닫기")}</button><button type="button" class="ghost" data-ls="copy">${copyHtml("주소 복사")}</button>` +
     `<button type="button" class="${risky ? "danger" : ""}" data-ls="open">${copyHtml(risky ? "그래도 열기" : "열기")}</button></div></div>`;
@@ -173,7 +176,7 @@ export function openLinkSheet(href: string, risk: LinkRisk = linkRisk(href)): vo
 /** 링크 누름: 위험하면 시트, 아니면 바로 기본 브라우저. */
 export function pressLink(href: string): void {
   const risk = linkRisk(href);
-  if (risk.risky) openLinkSheet(href, risk); else void deps?.openUrl(href);
+  if (risk.risky || isUnofficialInvite(href)) openLinkSheet(href, risk); else void deps?.openUrl(href);
 }
 
 // ── 글 → HTML ────────────────────────────────────────────────

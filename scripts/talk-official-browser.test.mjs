@@ -1,6 +1,6 @@
 // 0.9.62 이야기 — 실제 Chrome 에서 빌드된 dist 를 합성 자료(desktop-fixture)로 띄워 본다.
 // ① 채팅 목록 맨 위 고정 줄 「레이븐볼트 공식 방 · 공식」(릴레이 목록에 없어도) · 아래 목록·광장 방 목록에 한 번씩만.
-// ② 공식 방 머리 「공식」 · 공식 열쇠 글쓴이 「공식」 · 남의 열쇠가 운영자·레이븐볼트 이름이면 「공식 아님 · 사칭 주의」.
+// ② 공식 방 머리 「공식」 · 공식 열쇠 글쓴이 「공식」 · 남의 열쇠가 레이븐볼트 이름이면 「공식 아님」 · 첫 1:1 쪽지 고정 한 줄.
 // ③ 시각: 같은 사람·같은 분 묶음(마지막 글에만) · 날짜 알약 · 얹으면 정확한 시각 · 오른쪽 누르기 메뉴 맨 위 같은 줄 · 내 글 ✓.
 // ④ 보내기: 보내는 중 → ✓ · 못 보내면 「못 보냈어요 · 다시 보내기」. 읽음 표시는 없다.
 // ⑤ 1440·900·400 폭 — 가로 넘침 없음 · 고정 줄 글자 한 줄. 사진은 RV_TALK_OFFICIAL_SHOTS 폴더에.
@@ -72,6 +72,7 @@ function installTalkHarness({ me, officialRoom, officialKey, fake, friend, other
       rooms_last: { [officialRoom]: { at: notes[1].created_at, from: fake, text: notes[1].content }, [otherRoom]: { at: at(-40, 9, 0, 0), from: friend, text: '옛 글' } },
       same_as_wallet: true, reached: true,
     };
+    if (cmd === 'talk_dm_read') return { messages: [{ id: 'dm1', from: friend, to: me, at: at(0, 0, 4, 0), text: '내일 봬요', wrap: '' }], same_as_wallet: true, reached: true };
     if (cmd === 'talk_post') {
       if (failSend) throw '릴레이에 닿지 못했어요.';
       const ev = { id: (window.__sent.length + 10).toString(16).padStart(2, '0').repeat(32), pubkey: me, content: args.text, created_at: Math.floor(Date.now() / 1000), tags: [['e', args.room, '', 'root']] };
@@ -117,8 +118,11 @@ test('공식 고정 줄 — 맨 위 · 한 번만 · 누르면 그 방 · 머리
   assert.match(rows[0].text, /^.?레이븐볼트 공식 방공식/, rows[0].text);
   assert.equal(rows.filter(r => r.room === OFFICIAL_ROOM).length, 1, '공식 방이 목록에 두 번 보인다');
   assert.equal(await page.$eval('#tk-chats .tkc-official', r => r.getAttribute('aria-label')), '레이븐볼트 공식 방 · 공식');
-  // 마지막 글은 사칭 글이어도 이름 없이 글만(목록은 짧게) — 시각은 오늘이면 시각.
-  assert.match(await page.$eval('#tk-chats .tkc-official .tkc-lastrow time', e => e.textContent), /^(오전|오후) \d{1,2}:\d{2}$/);
+  // 미리보기는 공식 열쇠 글만 — 그 방 마지막 글이 사칭 글이어도 고정 줄에 안 올라온다. 공식 글을 아직 모르면 안내 문구.
+  const pre = await page.$eval('#tk-chats .tkc-official .tkc-lastrow', e => ({ text: e.textContent, time: !!e.querySelector('time') }));
+  assert.doesNotMatch(pre.text, /운영자입니다|지갑 확인/, '사칭 글이 공식 고정 줄 미리보기에 올라왔다');
+  assert.match(pre.text, /레이븐볼트 소식과 공지를 여기서 알려 드려요\./);
+  assert.equal(pre.time, false, '공식 글이 없는데 시각을 단다');
   // 오래된 방 줄(40일 전)은 날짜로.
   assert.match(await page.$eval(`#tk-chats [data-chat-room="${OTHER_ROOM}"] time`, e => e.textContent), /^(\d{1,2}월 \d{1,2}일|\d{4}\. \d{1,2}\. \d{1,2}\.)$/);
   // 고정 줄 글자는 한 줄(이름·배지 줄바꿈 금지).
@@ -130,6 +134,11 @@ test('공식 고정 줄 — 맨 위 · 한 번만 · 누르면 그 방 · 머리
   assert.equal(await page.$eval('#tk-title', e => e.textContent.trim()), '레이븐볼트 공식 방');
   assert.equal(await page.$eval('#tk-gate-head .tk-official', e => e.textContent.trim()), '공식');
   assert.equal(await page.$eval('#tk-chats .tkc-official', e => e.classList.contains('on')), true, '고정 줄이 선택 표시가 안 된다');
+  // 방을 읽은 뒤: 고정 줄 미리보기 = 공식 열쇠의 마지막 글(어제) — 그 뒤에 온 사칭 글이 아니다.
+  await page.waitForFunction(() => /0\.9\.62 소식이에요/.test(document.querySelector('#tk-chats .tkc-official .tkc-lastrow')?.textContent || ''), { timeout: 8000 });
+  const after = await page.$eval('#tk-chats .tkc-official .tkc-lastrow', e => ({ text: e.textContent, time: e.querySelector('time')?.textContent }));
+  assert.doesNotMatch(after.text, /운영자입니다/);
+  assert.equal(after.time, '어제');
   // 광장 칸의 방 목록에도 한 번(배지 포함) — 릴레이 목록에 없던 방이다.
   await page.click('#tk-side-square');
   await page.waitForFunction(id => document.querySelector(`#tk-rooms [data-room="${id}"]`), {}, OFFICIAL_ROOM);
@@ -139,15 +148,15 @@ test('공식 고정 줄 — 맨 위 · 한 번만 · 누르면 그 방 · 머리
   await page.close();
 });
 
-test('공식 열쇠 「공식」 · 사칭 이름 「공식 아님 · 사칭 주의」 · 시각 묶음 · 날짜 알약 · 정확한 시각 · ✓', async () => {
+test('공식 열쇠 「공식」 · 상표 이름 「공식 아님」 · 시각 묶음 · 날짜 알약 · 정확한 시각 · ✓', async () => {
   const page = await openTalk();
   await openOfficial(page);
-  const who = await page.$$eval('#tk-list .who', ws => ws.map(w => ({ person: w.dataset.person || 'me', text: w.textContent.replace(/\s+/g, ' ').trim(), official: !!w.querySelector('.tk-official'), fake: !!w.querySelector('.tk-fakeofficial') })));
+  const who = await page.$$eval('#tk-list .who', ws => ws.map(w => ({ person: w.dataset.person || 'me', text: w.textContent.replace(/\s+/g, ' ').trim(), official: !!w.querySelector('.tk-official'), fake: !!w.querySelector('.tk-notofficial') })));
   const off = who.find(w => w.person === 'bef1b71150f0630fd0149df8f3075cc373f163e00492f281674d5835be753722');
   const fake = who.find(w => w.person === 'f'.repeat(64));
   assert.ok(off?.official && !off.fake, `공식 열쇠 배지: ${JSON.stringify(off)}`);
   assert.ok(fake?.fake && !fake.official, `사칭 경고: ${JSON.stringify(fake)}`);
-  assert.match(fake.text, /공식 아님 · 사칭 주의/);
+  assert.match(fake.text, /레이븐볼트 운영자\s*공식 아님/, '이름은 그대로 보이고 옆에 「공식 아님」');
   // 날짜 알약: 어제 글 앞에 하나, 오늘 첫 글 앞에 하나.
   const pills = await page.$$eval('#tk-list .daysep', ds => ds.map(d => d.textContent.trim()));
   assert.equal(pills.length, 2, JSON.stringify(pills));
@@ -211,4 +220,15 @@ test('폭 900·400 — 가로 넘침 없음 · 400 은 목록/대화 한 칸(폰
     assert.deepEqual(page.__errors, []);
     await page.close();
   }
+});
+
+test('모르는 사람 첫 1:1 쪽지 — 「운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요」 한 줄', async () => {
+  const page = await openTalk();
+  await page.click(`#tk-chats [data-chat-key="${FRIEND}"]`);
+  await page.waitForFunction(() => document.querySelector('#tk-list .tkc-safety'), { timeout: 8000 });
+  assert.equal(await page.$eval('#tk-list .tkc-safety', e => e.textContent.trim()), '운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요');
+  assert.equal(await page.$$eval('#tk-list .tkc-safety', e => e.length), 1);
+  await shot(page, 'dm-first-1440');
+  assert.deepEqual(page.__errors, []);
+  await page.close();
 });

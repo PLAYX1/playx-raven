@@ -121,7 +121,8 @@ test('확인 창 기본은 「보내지 않기」 — 처음 초점·Enter·Esc�
 test('받는 쪽 한 줄 — 상대가 보낸 첫 쪽지 위에 한 번', () => {
   const dm = read('src/talk-dm.ts');
   assert.match(dm, /const firstIn = list\.findIndex\(\(m\) => m\.from !== me\)/);
-  assert.match(dm, /i === firstIn \? `<div class="tkc-safety" role="note">\$\{copyHtml\(NEVER_ASKS\)\}<\/div>`/);
+  // 0.9.62 1:1(공식 열쇠 아닌 사람)은 「운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요」, 단톡은 NEVER_ASKS 그대로.
+  assert.match(dm, /i === firstIn \? `<div class="tkc-safety" role="note">\$\{copyHtml\(o\.members\.length <= 2 && !isOfficialPubkey\(m\.from\) \? FIRST_DM_LINE : NEVER_ASKS\)\}<\/div>`/);
   assert.equal(rule.NEVER_ASKS, '레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않습니다');
 });
 
