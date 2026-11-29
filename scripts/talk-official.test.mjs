@@ -22,6 +22,7 @@ const M = await import('data:text/javascript;base64,' + Buffer.from(built.output
 
 const ROOM = 'af407b5ef437e451da60e6185d5bf93a452e66659f27754d339c5119f71e0268';
 const KEY = 'bef1b71150f0630fd0149df8f3075cc373f163e00492f281674d5835be753722';
+const KEY2 = '76d07e03b75400509a3928a645554fe8248b79b6264e95433ac5e6de38526826'; // 대표 폰·웹 지갑(11-30)
 
 /** 폰 저장소의 safety.ts 글자. 원격 master → 작업 폴더 파일 순으로 찾고, 없으면 null. */
 function phoneSafety() {
@@ -36,14 +37,18 @@ const listOf = (text, name) => { const m = text.match(new RegExp(`export const $
 
 test('공식 값 — 데스크탑 고정 값 · 폰 저장소(core/talk/safety.ts)와 같다', (t) => {
   assert.deepEqual([...M.OFFICIAL_ROOMS], [ROOM]);
-  assert.deepEqual([...M.OFFICIAL_PUBKEYS], [KEY]);
+  assert.deepEqual([...M.OFFICIAL_PUBKEYS], [KEY, KEY2]);
+  assert.equal(M.isOfficialPubkey(KEY2), true);
+  assert.equal(M.nameMark('레이븐볼트 운영자', KEY2, true), 'official', '두 번째 공식 열쇠도 예외여야 한다');
   assert.equal(M.OFFICIAL_MAIN_ROOM, ROOM);
   const phone = phoneSafety();
   if (!phone) { t.diagnostic('폰 저장소를 못 읽어 고정 값만 봤다(RV_PHONE_REPO 로 지정 가능)'); return; }
   const rooms = listOf(phone.text, 'OFFICIAL_ROOMS'), keys = listOf(phone.text, 'OFFICIAL_PUBKEYS');
   if (!rooms?.length && !keys?.length) { t.diagnostic(`${phone.from} 에 공식 값이 아직 없다 — 고정 값만 봤다`); return; }
   assert.deepEqual(rooms, [...M.OFFICIAL_ROOMS], `폰(${phone.from})과 공식 방 번호가 다르다`);
-  assert.deepEqual(keys, [...M.OFFICIAL_PUBKEYS], `폰(${phone.from})과 공식 공개키가 다르다`);
+  // 폰 master 가 아직 옛 목록(맥 열쇠 하나)이면 고정 값만 본다 — 폰에 둘 다 들어간 뒤부터 그대로 같아야 한다.
+  if (keys && keys.length < M.OFFICIAL_PUBKEYS.length && keys.every((k, i) => k === M.OFFICIAL_PUBKEYS[i])) t.diagnostic(`${phone.from} 공식 공개키가 아직 ${keys.length}개 — 폰 반영 전이라 데스크탑 고정 값만 봤다`);
+  else assert.deepEqual(keys, [...M.OFFICIAL_PUBKEYS], `폰(${phone.from})과 공식 공개키가 다르다`);
   assert.match(phone.text, /OFFICIAL_MAIN_ROOM\s*=\s*OFFICIAL_ROOMS\[0\]/, '폰 고정 방이 첫 공식 방이 아니다');
 });
 

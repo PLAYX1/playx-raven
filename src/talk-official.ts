@@ -10,7 +10,11 @@
 import { DICT } from "./dict";
 import { t } from "./i18n";
 
-export const OFFICIAL_PUBKEYS: readonly string[] = ["bef1b71150f0630fd0149df8f3075cc373f163e00492f281674d5835be753722"];
+// 대표 결정: 맥 레이븐볼트 지갑(bef1b711…) + 폰·웹 지갑(76d07e03…, 11-30 추가). 두 열쇠 모두 공식.
+export const OFFICIAL_PUBKEYS: readonly string[] = [
+  "bef1b71150f0630fd0149df8f3075cc373f163e00492f281674d5835be753722",
+  "76d07e03b75400509a3928a645554fe8248b79b6264e95433ac5e6de38526826",
+];
 export const OFFICIAL_ROOMS: readonly string[] = ["af407b5ef437e451da60e6185d5bf93a452e66659f27754d339c5119f71e0268"];
 /** 대화 목록 맨 위에 늘 고정해 보이는 공식 방(들어간 적 없어도). */
 export const OFFICIAL_MAIN_ROOM = OFFICIAL_ROOMS[0];
