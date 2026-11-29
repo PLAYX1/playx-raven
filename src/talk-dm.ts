@@ -15,6 +15,8 @@ import "./talk-dm.css";
 import { NEVER_ASKS } from "./seed-leak-rule";
 import { copyHtml, setCopyText, t, tf } from "./i18n";
 import { applyFilter, talkIdle, unreadPill } from "./talk-desk";
+import { clockHtml, dayPillText, exactText, listTimeText, sameClockGroup } from "./talk-time";
+import { OFFICIAL_MAIN_ROOM, OFFICIAL_ROOM_TITLE, authorChipHtml, isOfficialRoomId, officialChipHtml } from "./talk-official";
 
 export type DmMsg = { id: string; from: string; to: string; at: number; text: string; wrap: string; members?: string[]; subject?: string; photo?: boolean };
 export type DmThread = { key: string; kind: "dm" | "group"; with?: string; members?: string[]; subject?: string; last: DmMsg; count: number; unread: number };
@@ -63,13 +65,9 @@ function save(k: string, v: unknown) { try { localStorage.setItem(k, JSON.string
 /** 화면 숫자 배지: 1~99, 그 위는 「99+」(폰 unreadBadge). */
 export function unreadBadge(n: number): string { return n <= 0 ? "" : n > 99 ? "99+" : String(n); }
 
-/** 「오후 3:05 · 어제 · 11월 9일」 — 목록 오른쪽 시각. */
+/** 목록 오른쪽 시각(초 단위 at): 오늘 「오후 3:05」 · 「어제」 · 올해 「11월 9일」 · 그 전 「2025. 11. 9.」 — talk-time.ts. */
 export function listTime(at: number, now = Date.now() / 1000): string {
-  const d = new Date(at * 1000), n = new Date(now * 1000);
-  if (d.toDateString() === n.toDateString()) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const y = new Date(n); y.setDate(n.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return t("어제");
-  return d.toLocaleDateString([], { month: "long", day: "numeric" });
+  return listTimeText(at * 1000, now * 1000);
 }
 
 export type ChatRow =
@@ -163,15 +161,36 @@ export function wireTalkDm(d: DmDeps) {
       `<span class="tkc-side"><time>${esc(listTime(th.last.at))}</time>${n ? `<span class="tkc-n">${esc(n)}</span>` : ""}</span></button>`;
   }
 
+  /** 0.9.62 맨 위 고정 줄 「레이븐볼트 공식 방 · 공식」 — 들어간 적 없어도 늘 보인다(방 번호로 판정, 이름 아님). */
+  function officialRowHtml(): string {
+    const id = OFFICIAL_MAIN_ROOM;
+    if (!id) return "";
+    const room = d.rooms().find((x) => x.id === id);
+    const last = roomsLast[id] && !d.muted().includes(roomsLast[id].from) ? roomsLast[id] : undefined;
+    const seen = read[roomKey(id)];
+    const unread = !!last && seen !== undefined && last.from !== d.me() && last.at > seen;
+    const on = !open && d.roomOpen() === id;
+    const title = t(OFFICIAL_ROOM_TITLE);
+    // 남의 글이면 이름을 붙인다 — 공식 줄 아래 글이 공식이 쓴 말처럼 읽히지 않게(사칭 글이 마지막일 수 있다).
+    const line = last ? (last.from === d.me() ? `${t("나")}: ` : `${d.nameOf(last.from)}: `) + snip(last.text) : t("레이븐볼트 소식과 공지를 여기서 알려 드려요.");
+    return `<button type="button" class="tkc-row tkc-official${on ? " on" : ""}" data-chat-room="${esc(id)}" aria-label="${esc(`${title} · ${t("공식")}`)}">` +
+      avatar(id, title, true, roomPictureSrc(room?.picture)) +
+      // 네온 합의(11-30): 이 줄만 시각을 둘째 줄 오른쪽으로 내린다 — 첫 줄은 이름 + 「공식」이 잘리지 않게 다 쓴다.
+      `<span class="tkc-mid"><span class="tkc-top"><b class="tkc-name">${esc(title)}</b>${officialChipHtml("room")}</span>` +
+      `<span class="tkc-lastrow"><span class="tkc-last" translate="no">${esc(line)}</span>` +
+      `${last ? `<time>${esc(listTime(last.at))}</time>` : ""}${unread ? `<span class="tkc-dot" aria-label="${esc(t("새 글"))}"></span>` : ""}</span></span></button>`;
+  }
+
   function paintChats() {
     const box = $("tk-chats");
-    const rows = chatRows(threads, d.rooms(), roomsLast, read, d.me(), d.muted());
+    // 공식 방은 고정 줄에만 — 아래 목록에서는 뺀다(같은 방이 두 번 보이지 않게).
+    const rows = chatRows(threads, d.rooms(), roomsLast, read, d.me(), d.muted()).filter((r) => !(r.kind === "room" && isOfficialRoomId(r.room.id)));
     // 알릴 것이 있을 때만 한 줄(넘치면 「…」 · 얹으면 전체).
     const noteKey = samePerson === false
       ? "이 컴퓨터의 이야기 이름이 폰과 다릅니다(옛 방식 열쇠). 폰에서 보낸 쪽지는 여기 안 보일 수 있어요 — 「내 이름」에서 같은 이름으로 바꿀 수 있어요."
       : !reached ? "바깥 릴레이에 닿지 못해 이 컴퓨터에 둔 쪽지만 보입니다." : "";
     const note = noteKey ? `<p class="tkc-note" title="${esc(t(noteKey))}">${copyHtml(noteKey)}</p>` : "";
-    box.innerHTML = note +
+    box.innerHTML = note + officialRowHtml() +
       (rows.length ? rows.map(rowHtml).join("") : `<p class="tkc-empty">${copyHtml("아직 대화가 없어요.")}</p>`);
     box.querySelectorAll<HTMLElement>("[data-chat-key]").forEach((b) => {
       b.onclick = () => { const th = threads.find((x) => x.key === b.dataset.chatKey); if (th) void openThread({ key: th.key, with: th.with || "", members: th.members || [], subject: th.subject || "" }); };
@@ -340,22 +359,23 @@ export function wireTalkDm(d: DmDeps) {
     box.innerHTML = list.map((m, i) => {
       const mine = m.from === me;
       const prev = list[i - 1], next = list[i + 1];
-      const sep = !prev || day(prev.at) !== day(m.at) ? `<div class="daysep">${esc(new Date(m.at * 1000).toLocaleDateString([], { month: "long", day: "numeric", weekday: "short" }))}</div>` : "";
+      const sep = !prev || day(prev.at) !== day(m.at) ? `<div class="daysep">${esc(dayPillText(m.at * 1000))}</div>` : "";
       const joined = !sep && prev && prev.from === m.from && m.at - prev.at < 이음;
       // 남의 말 무리마다 얼굴·이름 한 번(카톡 PC 처럼 1:1 도). 이어 쓴 말에는 안 단다.
       const head = mine || joined ? ""
-        : `<div class="who" style="--h:${d.hue(m.from)}" data-person="${esc(m.from)}"><span class="rv-avatar" aria-hidden="true">${esc(Array.from(d.nameOf(m.from))[0] || "레")}${avatarImgHtml(d.pictureOf?.(m.from) || "")}</span> <span translate="no">${esc(d.nameOf(m.from))}</span></div>`;
-      const showClock = !(next && next.from === m.from && day(next.at) === day(m.at) && next.at - m.at < 이음);
+        : `<div class="who" style="--h:${d.hue(m.from)}" data-person="${esc(m.from)}"><span class="rv-avatar" aria-hidden="true">${esc(Array.from(d.nameOf(m.from))[0] || "레")}${avatarImgHtml(d.pictureOf?.(m.from) || "")}</span> <span translate="no">${esc(d.nameOf(m.from))}</span>${authorChipHtml(d.nameOf(m.from), m.from)}</div>`;
+      // 0.9.62 시각 묶음은 같은 사람·같은 분만(talk-time.ts). 보내는 중인 글은 묶음에 안 넣는다.
+      const showClock = !(next && !next.id.startsWith("pending:") && sameClockGroup({ who: m.from, ms: m.at * 1000 }, { who: next.from, ms: next.at * 1000 }));
       const pending = m.id.startsWith("pending:");
       const failed = m.id.startsWith("pending:x:");
       const clock = failed
         ? `<button type="button" class="tstamp rv-send-status tkc-retry" data-retry="${esc(m.id)}">${copyHtml("못 보냈어요 · 다시 보내기")}</button>`
         : pending ? `<time class="tstamp rv-send-status">${copyHtml("보내는 중…")}</time>`
-        : showClock ? `<time class="tstamp" title="${esc(new Date(m.at * 1000).toLocaleString())}">${esc(new Date(m.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</time>` : "";
+        : showClock ? clockHtml(m.at * 1000, mine, esc) : "";
       const body = m.photo ? `<span class="tkc-photo">${copyHtml("사진 쪽지 — 지금은 폰에서 볼 수 있어요")}</span>` : d.bodyHtml(m.text);
       const safety = i === firstIn ? `<div class="tkc-safety" role="note">${copyHtml(NEVER_ASKS)}</div>` : "";
       return sep + safety + head +
-        `<div class="line${mine ? " me" : ""}${joined ? " cont" : ""}${pending && !failed ? " pending" : ""}"><div class="bub${mine ? " me" : ""}${!m.photo && d.stickerOnly(m.text) ? " stk" : ""}" data-dm="${esc(m.id)}" data-author="${esc(m.from)}">${body}</div>${clock}</div>`;
+        `<div class="line${mine ? " me" : ""}${joined ? " cont" : ""}${pending && !failed ? " pending" : ""}" title="${esc(exactText(m.at * 1000))}"><div class="bub${mine ? " me" : ""}${!m.photo && d.stickerOnly(m.text) ? " stk" : ""}" data-dm="${esc(m.id)}" data-author="${esc(m.from)}" data-at="${m.at * 1000}">${body}</div>${clock}</div>`;
     }).join("");
     box.dataset.dmPainted = o.key;
     if (wasBottom) box.scrollTop = box.scrollHeight;
@@ -424,7 +444,8 @@ export function wireTalkDm(d: DmDeps) {
     if (busy && !local) return;
     if (!local) busy = true;
     try {
-      const rooms = d.rooms().map((r) => r.id);
+      // 0.9.62 공식 방은 들어간 적 없어도 늘 고정 줄에 보이므로 마지막 글도 같이 묻는다.
+      const rooms = [...new Set([OFFICIAL_MAIN_ROOM, ...d.rooms().map((r) => r.id)].filter(Boolean))];
       const r = await d.invoke<any>("talk_dm_threads", { local, read, muted: d.muted(), rooms, quiet });
       if (r?.none) return;
       if (typeof r?.same_as_wallet === "boolean") samePerson = r.same_as_wallet;

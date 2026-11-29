@@ -40,7 +40,7 @@ before(async () => {
 after(async () => { await browser?.close(); server?.close(); if (work) rmSync(work, { recursive: true, force: true }); });
 
 const ME = 'a'.repeat(64), OTHER = 'b'.repeat(64);
-const MINE = '1'.repeat(64), THEIRS = '2'.repeat(64), OFFICIAL = '3'.repeat(64);
+const MINE = '1'.repeat(64), THEIRS = '2'.repeat(64), OFFICIAL = 'af407b5ef437e451da60e6185d5bf93a452e66659f27754d339c5119f71e0268'; // 0.9.62 진짜 공식 방 번호(talk-official.ts)
 
 /** 합성 이야기 하네스. 비밀(암호·열쇠·12단어)은 받지도 남기지도 않는다 — 암호는 「불렸다」만 적는다. */
 function installTalkHarness({ me, mine, theirs, official, other, locked }) {

@@ -8,6 +8,9 @@
  */
 import { copyHtml, setCopyText, t, tf } from "./i18n";
 import { reportClose, reportOpen } from "./talk-report";
+import { exactText } from "./talk-time";
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -212,7 +215,10 @@ export function wireTalkDesk(d: DeskDeps) {
     const author = String(bub.dataset.author || "");
     if (author && author !== d.me()) items.push({ label: "신고", icon: ICON.flag, harm: true, run: () => d.report(bub, copyOf(bub)) });
     if (items.length > harmStart && harmStart > 0) items.splice(harmStart, 0, "sep");
-    menu.innerHTML = items.map((it, i) => it === "sep" ? "<hr />" : `<button type="button" role="menuitem" data-i="${i}"${it.harm ? ' class="harm"' : ""}>${it.icon}${copyHtml(it.label)}</button>`).join("");
+    // 0.9.62 맨 위 한 줄 = 그 글의 정확한 날짜·시각(「11월 29일 (일) 오후 4:52」, talk-time.ts). 누르는 칸이 아니다.
+    const at = Number(bub.dataset.at || 0);
+    const when = at > 0 ? `<div class="tk-ctx-when" role="presentation">${esc(exactText(at))}</div>` : "";
+    menu.innerHTML = when + items.map((it, i) => it === "sep" ? "<hr />" : `<button type="button" role="menuitem" data-i="${i}"${it.harm ? ' class="harm"' : ""}>${it.icon}${copyHtml(it.label)}</button>`).join("");
     menu.querySelectorAll<HTMLElement>("button[data-i]").forEach((b) => {
       b.onclick = () => { const it = items[Number(b.dataset.i)]; closeMenu(); if (it !== "sep") it.run(); };
     });

@@ -51,10 +51,12 @@ test('「방 설정」 권한 — 서명 확인된 만든 사람이 나일 때�
   assert.equal(M.canEditRoom(undefined, ME), false);
 });
 
-test('공식 방 알아보기 — 이름(띄어쓰기·대소문자 무시)으로, 비슷한 다른 이름은 아님', () => {
-  assert.equal(M.isOfficialRoom({ id: 'x', name: 'RavenVault 레이븐볼트' }), true);
-  assert.equal(M.isOfficialRoom({ id: 'x', name: 'raven vault' }), true);
-  assert.equal(M.isOfficialRoom({ id: 'x', name: '레이븐 볼트 공지' }), true);
+test('공식 방 알아보기 — 0.9.62 방 번호로만(이름은 누구나 지을 수 있다)', () => {
+  const OFFICIAL = 'af407b5ef437e451da60e6185d5bf93a452e66659f27754d339c5119f71e0268';
+  assert.deepEqual([...M.OFFICIAL_ROOM_IDS], [OFFICIAL]);
+  assert.equal(M.isOfficialRoom({ id: OFFICIAL, name: '아무 이름' }), true);
+  assert.equal(M.isOfficialRoom({ id: 'x', name: 'RavenVault 레이븐볼트' }), false, '이름만 같은 남의 방을 공식이라 불렀다');
+  assert.equal(M.isOfficialRoom({ id: 'x', name: '레이븐 볼트 공지' }), false);
   assert.equal(M.isOfficialRoom({ id: 'x', name: '서울 주짓수 모임' }), false);
   assert.equal(M.isOfficialRoom(undefined), false);
 });

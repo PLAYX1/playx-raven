@@ -27,11 +27,11 @@ export function myFaceHtml(): string {
 }
 
 /** 내 글 머리 — 「김무송 · 나」 + 아이콘. 이름이 없으면 「나」만. */
-export function myHeadHtml(name: string, picture = ""): string {
+export function myHeadHtml(name: string, picture = "", chip = ""): string {
   const shown = name.trim();
   // 11-13 이름표 그림(라비 이모티콘·내 사진)이 있으면 라비 얼굴 위에 덮는다 — 못 읽으면 지워져 라비 얼굴이 보인다.
   const face = picture ? myFaceHtml().replace("</span>", `${avatarImgHtml(picture)}</span>`).replace('class="rv-myface"', 'class="rv-myface has-pic"') : myFaceHtml();
-  return `<div class="who me">` + (shown ? `<span translate="no">${esc(shown)}</span><span class="tk-me-tag">· ${esc(t("나"))}</span>` : `<span>${esc(t("나"))}</span>`) + face + `</div>`;
+  return `<div class="who me">` + (shown ? `<span translate="no">${esc(shown)}</span><span class="tk-me-tag">· ${esc(t("나"))}</span>` : `<span>${esc(t("나"))}</span>`) + chip + face + `</div>`;
 }
 
 /** 지금 알고 있는 내 이름을 이름이 보이는 자리에 적는다(설정 「이야기에서 쓰는 이름」·첫 진입 카드 칸). */

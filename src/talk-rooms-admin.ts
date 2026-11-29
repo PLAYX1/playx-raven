@@ -20,6 +20,7 @@
 import "./talk-rooms-admin-core.css";
 import { DICT } from "./dict";
 import { t, tf, setCopyText } from "./i18n";
+import { OFFICIAL_ROOMS } from "./talk-official";
 
 /** 화면이 받는 방 하나(`talk_rooms`). `pubkey` 는 러스트가 서명을 확인한 만든 사람(없으면 ""). */
 export type TalkRoom = {
@@ -36,8 +37,9 @@ export type HiddenRoom = { at: number; name: string };
 export const HIDDEN_KEY = "playx-raven-talk-hidden-rooms";
 /** main.ts 「어느 방을 지켜볼까」 의 저장 열쇠. 숨긴 방은 알림도 안 울리게 여기서 뺀다. */
 const WATCH_KEY = "playx-raven-talk-watch";
-/** 대표의 공식 방 번호. 회사 열쇠로 만들면 여기에 적는다(설계안 「대표가 정할 것 1번」). 지금은 비어 있다. */
-export const OFFICIAL_ROOM_IDS: readonly string[] = [];
+/** 대표의 공식 방 번호(대표 결정 11-29 · 폰 ravenvault core/talk/safety.ts OFFICIAL_ROOMS 와 같은 값).
+ *  정본 목록은 talk-official.ts(OFFICIAL_ROOMS·OFFICIAL_PUBKEYS) — 여기는 그 값을 그대로 쓴다. */
+export const OFFICIAL_ROOM_IDS: readonly string[] = OFFICIAL_ROOMS; // af407b5ef437e451da60e6185d5bf93a452e66659f27754d339c5119f71e0268
 export const ROOM_NAME_MAX = 40;
 export const ROOM_ABOUT_MAX = 80;
 
@@ -93,12 +95,9 @@ export function unhideRoom(id: string): void {
   saveHidden(h);
 }
 
-/** 공식 방인가. 번호가 정해지기 전에는 이름으로도 본다(숨기기 전 한 번 더 묻는 데만 쓴다 — 표시용 아님). */
+/** 공식 방인가 — 0.9.62 부터 **방 번호로만**(이름은 누구나 지을 수 있다. 「레이븐볼트」라는 남의 방을 공식이라 부르지 않는다). */
 export function isOfficialRoom(room: { id?: string; name?: string } | undefined): boolean {
-  if (!room) return false;
-  if (room.id && OFFICIAL_ROOM_IDS.includes(room.id)) return true;
-  const n = String(room.name || "").toLowerCase().replace(/\s+/g, "");
-  return n.includes("ravenvault") || n.includes("레이븐볼트");
+  return !!room?.id && OFFICIAL_ROOM_IDS.includes(room.id);
 }
 
 /** 내가 만든 방인가 — 러스트가 서명을 확인한 만든 사람과 내 이야기 공개키가 같을 때만. */

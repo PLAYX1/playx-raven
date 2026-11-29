@@ -338,6 +338,8 @@ import { showRaviCard, hideRaviCard, raviCardKey } from "./ravi-card";
 import { raviShopLinkTellIntent } from "./shop-link";
 import { raviFixedAddressIntent, fixedAddressRunning, TS_BUSY_SAY, TS_START_SAY, TS_SUGGEST_BODY, TS_SUGGEST_NO, TS_SUGGEST_TITLE, TS_SUGGEST_YES, type TsOpen } from "./tailscale-fixed";
 import { nodeLine, simpleLine, type RailLine } from "./rail-status";
+import { OFFICIAL_MAIN_ROOM, OFFICIAL_ROOM_TITLE, authorChipHtml, isOfficialPubkey, isOfficialRoomId, officialChipHtml } from "./talk-official";
+import { clockHtml, dayPillText, exactText, sameClockGroup } from "./talk-time";
 import { askTextSizeOnce } from "./text-size-ask";
 // 11-10 글자 크기 — 화면을 그리기 전에 한 번(늦으면 첫 화면이 작게 깜빡인다).
 void applyTextSize();
@@ -6766,9 +6768,12 @@ function tkWho(pk: string): string {
   const p = tkNames.get(pk);
   if (p?.name) {
     const 이름 = String(p.name);
-    const 겹침 = tk겹친이름.get(이름.trim());
+    // 0.9.62 공식 열쇠는 「공식」 배지 — 같은 이름 표시에서도 뺀다(흉내 내는 쪽이 표시를 받는다).
+    const 겹침 = isOfficialPubkey(pk) ? 0 : tk겹친이름.get(이름.trim());
     return (
       `<span translate="no">${escapeHtml(이름)}</span>` +
+      // 0.9.62 공식 = 공개키로만. 다른 열쇠가 운영자·레이븐볼트 이름을 쓰면 「공식 아님 · 사칭 주의」(talk-official.ts).
+      authorChipHtml(이름, pk) +
       // 🔴 흉내 내는 사람이 나타난 **그때** 뜬다. 색(`--h`)이 이미 열쇠에서
       //    나오지만, 색만으로는 「다른 색이네」로 끝나고 뜻이 안 전해진다.
       (겹침
@@ -6778,7 +6783,7 @@ function tkWho(pk: string): string {
   }
   // 🔴 이름을 안 정한 사람. `.key` 는 **색을 안 받는다** — 열쇠 앞자리는
   //    이름이 아니라서, 거기에 사람 색을 칠하면 「이게 이름이구나」로 읽힌다.
-  return `<span class="key">${copyHtml("레이븐")} #${escapeHtml(pk.slice(0, 4).toUpperCase())}</span>`;
+  return `<span class="key">${copyHtml("레이븐")} #${escapeHtml(pk.slice(0, 4).toUpperCase())}</span>` + (isOfficialPubkey(pk) ? officialChipHtml("key") : "");
 }
 
 /**
@@ -6800,28 +6805,7 @@ function tkHue(pk: string): number {
   return h;
 }
 
-/** 「오후 3:12」. 날짜는 안 붙인다 — 날짜는 하루 구분선이 한 번만 말한다. */
-function tkClock(ms: number): string {
-  try {
-    return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  } catch {
-    return "";
-  }
-}
-
-/** 「2026년 8월 29일 금요일」. 하루가 바뀌는 자리에만 쓴다. */
-function tkDay(ms: number): string {
-  try {
-    return new Date(ms).toLocaleDateString(undefined, {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-      weekday: "long",
-    });
-  } catch {
-    return "";
-  }
-}
+// 0.9.62 시각·날짜 글자는 talk-time.ts(clockText·dayPillText·exactText) 한 곳에서 만든다.
 
 /** 같은 사람이 이 시간 안에 이어 쓰면 한 덩어리로 본다. */
 const TK_이음 = 5 * 60 * 1000;
@@ -6887,9 +6871,20 @@ async function talkPaintRooms() {
   tkPaintRoomList(rooms);
 }
 
+/** 0.9.62 공식 방은 릴레이 목록에 아직 없어도 늘 있게 한다(방 번호로만 — talk-official.ts). 맨 앞에, 한 번만. */
+function tkWithOfficial(rooms: any[]): any[] {
+  if (!OFFICIAL_MAIN_ROOM) return rooms;
+  const got = rooms.find((r) => String(r?.id) === OFFICIAL_MAIN_ROOM);
+  return [got ?? { id: OFFICIAL_MAIN_ROOM, name: t(OFFICIAL_ROOM_TITLE), about: "", asset: "", pubkey: "" }, ...rooms.filter((r) => String(r?.id) !== OFFICIAL_MAIN_ROOM)];
+}
+/** 방 머리줄 오른쪽 표 — 공식 방이면 초록 「공식」, 그 옆에 기여 표시 방 표(talk-badges.ts). */
+function tkHeadChips(room: string): string {
+  return (isOfficialRoomId(room) ? officialChipHtml("room") : "") + gateChipHtml(gateOfRoom(room));
+}
+
 function tkPaintRoomList(rooms: any[]) {
   const box = $("tk-rooms");
-  rooms = tkAdmin ? tkAdmin.rooms(rooms) : rooms; // 숨긴 방 빼기·방금 바꾼 이름(talk-rooms-admin.ts)
+  rooms = tkAdmin ? tkAdmin.rooms(tkWithOfficial(rooms)) : tkWithOfficial(rooms); // 숨긴 방 빼기·방금 바꾼 이름(talk-rooms-admin.ts)
   tkRoomNames = new Map(rooms.map((r) => [String(r.id), String(r.name)]));
   for (const r of rooms) {
     const id = String(r.id), pinned = tkRoomPicsAt.get(id);
@@ -6898,7 +6893,8 @@ function tkPaintRoomList(rooms: any[]) {
     tkRoomPics.set(id, String(r.picture || ""));
   }
   setRoomGates(rooms); // 기여 표시 방(kind 40 gate) — talk-badges.ts
-  $("tk-gate-head").innerHTML = gateChipHtml(gateOfRoom(tkRoom));
+  if (tkRoom && !tkRoomNames.has(tkRoom) && isOfficialRoomId(tkRoom)) tkRoomNames.set(tkRoom, t(OFFICIAL_ROOM_TITLE)); // 숨겨 둔 공식 방을 고정 줄로 열었을 때
+  $("tk-gate-head").innerHTML = tkHeadChips(tkRoom);
   if (tkRoom && tkRoomNames.has(tkRoom)) setCopyText($("tk-title"), () => tkRoomNames.get(tkRoom) || t("방")); // 고친 이름을 머리줄에도
   paintInvite();
   box.innerHTML =
@@ -6910,6 +6906,7 @@ function tkPaintRoomList(rooms: any[]) {
           `<button class="room${tkRoom === String(r.id) ? " on" : ""}" data-room="${escapeHtml(String(r.id))}"
              data-initial="${escapeHtml(Array.from(String(r.name || "")).find((c) => c.trim()) || "")}" style="--h:${tkHue(String(r.id))}"
              title="${escapeHtml(String(r.about || ""))}" translate="no">${escapeHtml(String(r.name))}` +
+          (isOfficialRoomId(String(r.id)) ? officialChipHtml("room") : "") +
           // 🔴 자산 방인 것을 **들어가기 전에** 알려 준다. 글을 다 쓰고
           //    보내기를 눌렀을 때 「못 씁니다」가 뜨면 그건 우리 잘못이다.
           (r.asset
@@ -6922,32 +6919,36 @@ function tkPaintRoomList(rooms: any[]) {
       .join("");
   tkDmUi?.roomsChanged();
   box.querySelectorAll("[data-room]").forEach((b) => {
-    (b as HTMLElement).onclick = () => {
-      tkDmUi?.close(false); // 쪽지를 보고 있었으면 닫고 이 방으로
-      talkIdle(false);
-      tkRoom = String((b as HTMLElement).dataset.room || "");
-      tkDmUi?.roomOpened(tkRoom);
-      delete $("tk-list").dataset.loaded;
-      $("tk-new-messages").hidden = true;
-      // 한 번 연 방은 나가 있어도 지켜본다 — 그 방에 새 글이 오면 알린다.
-      방지켜보기(tkRoom);
-      setCopyText($("tk-title"), () => tkRoom
-        ? tkRoomNames.get(tkRoom) || t("방")
-        : t(SQUARE));
-      paintInvite();
-      void talkPaintRooms();
-      void talkPaint();
-      $("rv-person-name").textContent = tkRoom ? tkRoomNames.get(tkRoom) || t("방") : t(SQUARE);
-      for (const avatar of [$("rv-person-avatar"), $("tk-headav")]) {
-        avatar.dataset.initial = ($("rv-person-name").textContent || "광").slice(0, 1);
-        avatar.style.setProperty("--h", String(tkHue(tkRoom || "raven")));
-      }
-      $("rv-person-key").textContent = tkRoom;
-      $("rv-person-badges").hidden = true;
-      tkPaintRoomFace();
-      $("tk-gate-head").innerHTML = gateChipHtml(gateOfRoom(tkRoom));
-    };
+    (b as HTMLElement).onclick = () => tkOpenRoom(String((b as HTMLElement).dataset.room || ""));
   });
+}
+
+/** 방 하나를 연다(왼쪽 방 줄·채팅 목록 줄·공식 고정 줄이 같이 쓴다). 0.9.62 — 목록 단추가 없어도(숨긴 공식 방) 열린다. */
+function tkOpenRoom(id: string) {
+  tkDmUi?.close(false); // 쪽지를 보고 있었으면 닫고 이 방으로
+  talkIdle(false);
+  tkRoom = id;
+  if (tkRoom && !tkRoomNames.has(tkRoom) && isOfficialRoomId(tkRoom)) tkRoomNames.set(tkRoom, t(OFFICIAL_ROOM_TITLE));
+  tkDmUi?.roomOpened(tkRoom);
+  delete $("tk-list").dataset.loaded;
+  $("tk-new-messages").hidden = true;
+  // 한 번 연 방은 나가 있어도 지켜본다 — 그 방에 새 글이 오면 알린다.
+  방지켜보기(tkRoom);
+  setCopyText($("tk-title"), () => tkRoom
+    ? tkRoomNames.get(tkRoom) || t("방")
+    : t(SQUARE));
+  paintInvite();
+  void talkPaintRooms();
+  void talkPaint();
+  $("rv-person-name").textContent = tkRoom ? tkRoomNames.get(tkRoom) || t("방") : t(SQUARE);
+  for (const avatar of [$("rv-person-avatar"), $("tk-headav")]) {
+    avatar.dataset.initial = ($("rv-person-name").textContent || "광").slice(0, 1);
+    avatar.style.setProperty("--h", String(tkHue(tkRoom || "raven")));
+  }
+  $("rv-person-key").textContent = tkRoom;
+  $("rv-person-badges").hidden = true;
+  tkPaintRoomFace();
+  $("tk-gate-head").innerHTML = tkHeadChips(tkRoom);
 }
 
 /**
@@ -7591,7 +7592,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
         // ① 날짜는 **하루에 한 번**. 글마다 날짜를 적는 것이 게시판이다.
         const day = i > 0 && 날[i - 1] === 날[i]
           ? ""
-          : `<div class="daysep">${escapeHtml(tkDay(ms))}</div>`;
+          : `<div class="daysep">${escapeHtml(dayPillText(ms))}</div>`;
 
         // ② 이름은 사람이 바뀌거나·날이 바뀌거나·5분이 지났을 때만.
         //    🔴 예전에는 `who === prev` 만 봤다. 그래서 어제 마지막으로 쓴
@@ -7605,28 +7606,23 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
           이어짐
             ? ""
             : mine
-            ? myHeadHtml(String(tkNames.get(who)?.name || ""), personPictureSrc(tkNames.get(who)?.picture))
+            ? myHeadHtml(String(tkNames.get(who)?.name || ""), personPictureSrc(tkNames.get(who)?.picture), isOfficialPubkey(who) ? officialChipHtml("key") : "")
             : `<div class="who" style="--h:${tkHue(who)}" data-person="${escapeHtml(who)}"><span class="rv-avatar" aria-hidden="true">${escapeHtml((tkNames.get(who)?.name || "레").slice(0,1))}${avatarImgHtml(personPictureSrc(tkNames.get(who)?.picture))}</span> ${tkWho(who)}${nip05Slot(who)}<span class="tk-badges" data-badges-for="${escapeHtml(who)}"></span></div>`;
 
         // ③ 시각은 **덩어리의 마지막 글 옆에** 한 번. 한 사람이 세 줄을
         //    이어 쓰면 시각도 세 번 찍혔는데, 그게 글마다 메타 줄이 붙는
         //    게시판 문법이다. 정확한 날짜·초는 얹으면(title) 나온다.
-        const 다음이어짐 =
-          i + 1 < asc.length &&
-          쓴이[i + 1] === who &&
-          날[i + 1] === 날[i] &&
-          때[i + 1] - ms < TK_이음;
-        const clock = 다음이어짐
-          ? ""
-          : `<time class="tstamp" title="${escapeHtml(new Date(ms).toLocaleString())}">${escapeHtml(tkClock(ms))}</time>`;
+        //    0.9.62 묶음은 **같은 사람·같은 분**만(카톡 PC 처럼) — 분이 바뀌면 시각을 또 단다. 내 글은 시각 옆 ✓(talk-time.ts).
+        const 다음이어짐 = i + 1 < asc.length && sameClockGroup({ who, ms }, { who: 쓴이[i + 1], ms: 때[i + 1] });
+        const clock = 다음이어짐 ? "" : clockHtml(ms, mine, escapeHtml);
 
         const { pic, 본문, 조심, 인용 } = 조각(e, mine);
 
         return (
           day +
           head +
-          `<div class="line${mine ? " me" : ""}${이어짐 ? " cont" : ""}">
-             <div class="bub${mine ? " me" : ""}${!인용 && !pic && noteStickerOnly(본문) ? " stk" : ""}" data-say="${id}" data-author="${escapeHtml(who)}">${인용}${noteBodyHtml(본문)}${pic ? tkPicHtml(pic) : ""}</div>
+          `<div class="line${mine ? " me" : ""}${이어짐 ? " cont" : ""}" title="${escapeHtml(exactText(ms))}">
+             <div class="bub${mine ? " me" : ""}${!인용 && !pic && noteStickerOnly(본문) ? " stk" : ""}" data-say="${id}" data-author="${escapeHtml(who)}" data-at="${ms}">${인용}${noteBodyHtml(본문)}${pic ? tkPicHtml(pic) : ""}</div>
              ${clock}
            </div>` +
           조심 +
@@ -8378,7 +8374,7 @@ async function talkSend() {
     // 또렷해진다. 「올렸습니다」 같은 알림은 안 띄운다 — 풍선이 곧 답이다.
     임시?.classList.remove("pending");
     const 시각 = 임시?.querySelector(".tstamp");
-    if (시각) 시각.textContent = t("✓ 전달됨");
+    if (시각) 시각.outerHTML = clockHtml(Date.now(), true, escapeHtml); // 0.9.62 그려진 내 글과 같은 모양(시각 + ✓)
     void showBackupReminder();
     // 11-12 받은 글(서명된 원본)을 바로 목록에 넣고 다시 그린다 — 릴레이 답을 기다리지 않는다.
     //   🔴 그 뒤에도 두 번 다시 읽는다(새 글만). 그 사이 온 남의 글·지운 글을 맞춘다.
@@ -21074,7 +21070,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     stickerOnly: (s) => !!noteStickerOnly(s),
     rooms: () => (tkRoomsLast ?? []).map((r: any) => ({ id: String(r.id), name: String(tkRoomNames.get(String(r.id)) || r.name || t("방")), picture: String(tkRoomPics.get(String(r.id)) ?? r.picture ?? "") })).filter((r) => !tkAdmin || tkAdmin.rooms([{ id: r.id, name: r.name }]).length > 0),
     roomOpen: () => tkRoom,
-    openRoom: (id) => document.querySelector<HTMLElement>(`#tk-rooms [data-room="${CSS.escape(id)}"]`)?.click(),
+    openRoom: (id) => tkOpenRoom(id),
     openSquare: () => openFeed(),
     showPerson: (pk) => void tkShowPerson(pk),
     seedGuard: (text: string) => confirmSeedLeak(text),
