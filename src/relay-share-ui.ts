@@ -80,7 +80,8 @@ function ensureCard(): HTMLElement | null {
         <span class="meta">${copyHtml("늘 켜 둔 컴퓨터 한 대만 켜요. 큰 릴레이의 새 쪽지·방 글을 곧바로 알림 서버에 넘겨 폰 알림이 바로 울려요. 서명된 원본만 넘기고, 쪽지는 열지 않아요.")}</span></span>
         <input type="checkbox" id="rs-push" role="switch" /></label>
     </details>`;
-  page.append(card);
+  // 11-29 대표: 연결 나누기는 화면에 드러낼 일이 아니다 — 「고급」 접힌 칸 안에만.
+  (page.querySelector<HTMLElement>('section[data-sx-pane="advanced"] details.advanced') || page).append(card);
   (el("rs-on") as HTMLInputElement).addEventListener("change", (e) => void setSwitch({ enabled: (e.target as HTMLInputElement).checked }));
   (el("rs-republish") as HTMLInputElement).addEventListener("change", (e) => void setSwitch({ republish: (e.target as HTMLInputElement).checked }));
   (el("rs-outbox") as HTMLInputElement).addEventListener("change", (e) => void setSwitch({ outboxRead: (e.target as HTMLInputElement).checked }));

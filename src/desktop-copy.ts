@@ -2849,8 +2849,10 @@ export const SETTINGS_TALK_090_COPY: Record<string, [string, string, string]> = 
   "「릴레이 나누기」를 켠 컴퓨터끼리 서로 릴레이가 되어 줍니다. 켠 컴퓨터가 늘수록 큰 릴레이가 끊겨도 글이 잘 돕니다.": ["Computers with “Relay sharing” on act as relays for each other. The more computers turn it on, the better posts keep moving when the big relays go down.", "「リレー共有」をオンにしたパソコン同士がお互いのリレーになります。オンにするパソコンが増えるほど、大きなリレーが止まっても投稿がよく届きます。", "开启“中继共享”的电脑会互相充当中继。开启的电脑越多，即使大型中继中断，帖子也越能顺利传递。"],
 // 11-23 우체국(src/post-office-ui.ts · src-tauri/src/post_office.rs)
   "우체국": ["Post office", "郵便局", "邮局"],
-  "우체국 — 이 컴퓨터가 다른 사람의 잠긴 글을 잠깐 맡았다가 전해 줘요. 내용은 이 컴퓨터도 못 읽어요. 사진·파일은 맡지 않아요. 끄면 맡은 글을 지우고, 내 글만 지켜요.": ["Post office — this computer briefly holds other people’s locked posts and passes them on. Even this computer can’t read them. It doesn’t hold photos or files. Turning it off deletes what it holds and keeps only your own posts.", "郵便局 — このコンピューターが他の人の鍵付き投稿を少しの間預かって届けます。中身はこのコンピューターにも読めません。写真やファイルは預かりません。オフにすると預かった投稿を消し、自分の投稿だけを守ります。", "邮局 — 这台电脑会暂时代管别人的加密帖子再转交。内容连这台电脑也读不了。不代管照片和文件。关闭后会删除代管的帖子，只保护你自己的帖子。"],
+  "이 컴퓨터가 다른 사람의 잠긴 글을 잠깐 맡았다가 전해 줘요. 내용은 이 컴퓨터도 못 읽어요. 사진·파일은 맡지 않아요. 끄면 맡은 글을 지우고, 내 글만 지켜요.": ["This computer briefly holds other people’s locked posts and passes them on. Even this computer can’t read them. It doesn’t hold photos or files. Turning it off deletes what it holds and keeps only your own posts.", "このコンピューターが他の人の鍵付き投稿を少しの間預かって届けます。中身はこのコンピューターにも読めません。写真やファイルは預かりません。オフにすると預かった投稿を消し、自分の投稿だけを守ります。", "这台电脑会暂时代管别人的加密帖子再转交。内容连这台电脑也读不了。不代管照片和文件。关闭后会删除代管的帖子，只保护你自己的帖子。"],
   "우체국 켜기": ["Turn on post office", "郵便局をオンにする", "开启邮局"],
+  "쪽지 전해 주기": ["Help deliver messages", "メッセージの受け渡し", "帮忙传递消息"],
+  "쪽지 전해 주기 켜기": ["Help deliver messages", "メッセージの受け渡しをオンにする", "开启帮忙传递消息"],
   "지금 맡은 글 {0}개 · {1}MB": ["Holding {0} posts · {1} MB", "預かっている投稿 {0}件 · {1}MB", "正在代管 {0} 条 · {1}MB"],
   "바깥 주소가 없어 이 컴퓨터 안에서만 우체국이에요. 바깥 연결을 받으면 다른 분들이 찾을 수 있어요.": ["No outside address, so this is a post office only inside this computer’s network. Accept outside connections so others can find it.", "外部アドレスがないため、このコンピューターのネットワーク内だけの郵便局です。外部からの接続を受け付けると、他の人が見つけられます。", "没有外部地址，所以只是本机网络内的邮局。接受外部连接后，别人就能找到它。"],
   "다른 분들이 찾을 수 있게 이 우체국을 알렸어요.": ["This post office has been announced so others can find it.", "他の人が見つけられるように、この郵便局を知らせました。", "已公布这个邮局，别人可以找到它。"],

@@ -20,7 +20,7 @@ type State = {
 type Choose = (title: string, message: string, yes: string, alt: string) => Promise<"yes" | "alt" | null>;
 
 export const POST_OFFICE_CARD = "post-office-card";
-export const POST_OFFICE_TEXT = "우체국 — 이 컴퓨터가 다른 사람의 잠긴 글을 잠깐 맡았다가 전해 줘요. 내용은 이 컴퓨터도 못 읽어요. 사진·파일은 맡지 않아요. 끄면 맡은 글을 지우고, 내 글만 지켜요.";
+export const POST_OFFICE_TEXT = "이 컴퓨터가 다른 사람의 잠긴 글을 잠깐 맡았다가 전해 줘요. 내용은 이 컴퓨터도 못 읽어요. 사진·파일은 맡지 않아요. 끄면 맡은 글을 지우고, 내 글만 지켜요.";
 
 /** 처음 한 번 알리는 한 줄(11-28 대표 문구). */
 export const POST_OFFICE_NOTICE = "내 컴퓨터가 레이븐볼트 우체국이 되어 친구들의 암호 쪽지를 잠시 맡아 줘요(내용은 못 봐요) · 설정에서 끌 수 있어요";
@@ -78,9 +78,9 @@ function ensureCard(): HTMLElement | null {
   card.id = POST_OFFICE_CARD;
   card.className = "card po-card";
   card.innerHTML = `
-    <h3>${copyHtml("우체국")}</h3>
+    <h3>${copyHtml("쪽지 전해 주기")}</h3>
     <p class="po-what">${copyHtml(POST_OFFICE_TEXT)}</p>
-    <label class="check po-switch"><span class="sx-txt"><b>${copyHtml("우체국 켜기")}</b></span><input type="checkbox" id="po-on" role="switch" /></label>
+    <label class="check po-switch"><span class="sx-txt"><b>${copyHtml("쪽지 전해 주기 켜기")}</b></span><input type="checkbox" id="po-on" role="switch" /></label>
     <div class="po-status" id="po-status" role="status"></div>
     <p class="meta" id="po-find"></p>
     <div class="row po-acts" id="po-outside" hidden><button class="ghost" type="button" id="po-outside-go">${copyHtml("바깥 연결 받기")}</button></div>
@@ -93,8 +93,10 @@ function ensureCard(): HTMLElement | null {
       <div class="row po-acts"><button class="ghost" type="button" id="po-core-save">${copyHtml("저장")}</button></div>
       <p class="meta" id="po-core-status" role="status"></p>
     </details>`;
+  // 11-29 대표: 「우체국이라고 티 내서 화면에 보일 필요가 없다 · 깔면 자동」 — 일반 화면이 아니라 「고급」 접힌 칸 안에만 둔다.
+  const home = page.querySelector<HTMLElement>('section[data-sx-pane="advanced"] details.advanced') || page;
   const share = el("relay-share-card");
-  if (share && share.parentElement === page) share.before(card); else page.append(card);
+  if (share && share.parentElement === home) share.before(card); else home.append(card);
   (el("po-on") as HTMLInputElement).addEventListener("change", (e) => void setOn((e.target as HTMLInputElement).checked));
   // 바깥 연결 화면(왼쪽 「바깥 연결」 표시등과 같은 곳)으로 데려간다 — 여기서 내려받거나 켜지 않는다.
   el("po-outside-go")?.addEventListener("click", () => (document.getElementById("d-out-row") as HTMLButtonElement | null)?.click());
@@ -155,12 +157,10 @@ async function setOn(on: boolean) {
   try { paint(await invoke<State>("post_office_set", { on })); } catch { void refresh(); }
 }
 
-/** 처음 한 번 한 줄로 알린다(이미 켜져 있다). 「알겠어요」 → 그대로 켬 · 「끄기」 → 끔 · 닫으면 다음에 다시 알린다. */
-async function noticeOnce(choose: Choose) {
+/** 11-29 대표: 처음 알림 창도 없다 — 깔면 조용히 켜진 채로 둔다(답 기다림 표시만 지운다). 끄고 싶은 분은 설정 › 고급. */
+async function noticeOnce(_choose: Choose) {
   if (!state?.notice) return;
-  const pick = await choose(t("우체국"), t(POST_OFFICE_NOTICE), t("알겠어요"), t("끄기"));
-  if (pick === "yes") await setOn(true);
-  else if (pick === "alt") await setOn(false);
+  await setOn(true);
 }
 
 /** 설정 화면에 카드를 붙이고, 설정을 열 때마다 다시 읽는다. 기존 설치면 한 번 알린다. */
