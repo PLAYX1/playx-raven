@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 use crate::{identity::hmac_sha512, words::{wipe, wipe_bytes}};
 const AUTH_ERROR: &str = "판매 계정을 열지 못했어요. 암호가 설정된 12단어 지갑과 노드 상태를 확인해 주세요.";
 const READ_ERROR: &str = "금액을 확인하지 못했어요. 메인넷 동기화와 주소 색인을 확인해 주세요. 확인 실패는 잔액 0이 아니에요.";
+/// 이 컴퓨터에 저장해 둔 판매 계정 주소가 지금 열린 지갑의 것이 아닐 때(다른 12단어로 바꾼 뒤).
+pub(crate) const OTHER_WALLET: &str = "저장해 둔 판매 계정 주소가 지금 지갑 것이 아니에요. 지갑 암호로 한 번 다시 보기를 눌러 주세요.";
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 struct Secret<const N: usize>([u8; N]);
 impl<const N: usize> Drop for Secret<N> { fn drop(&mut self) { wipe_bytes(&mut self.0); } }
@@ -85,6 +87,10 @@ async fn reveal_with(rpc: &impl SalesRpc, passphrase: Text) -> Result<String, St
 /// Re-authenticates with the wallet password even when the wallet is already open, derives one
 /// account xpub (public only), and relocks. Callers map the single sanitized error to their own words.
 pub(crate) async fn reveal_account_with(rpc: &impl SalesRpc, passphrase: Text, account: u32) -> Result<String, String> {
+    with_seed(rpc, passphrase, |seed| account_xpub_at(seed, account)).await
+}
+/// 지갑 암호로 다시 인증 → 씨앗으로 `make` 한 번(공개 값만 돌려줄 것) → 바로 잠금. 실패는 한 문장으로.
+pub(crate) async fn with_seed<T>(rpc: &impl SalesRpc, passphrase: Text, make: impl FnOnce(&[u8; 64]) -> Option<T>) -> Result<T, String> {
     let state = rpc.call("getwalletinfo", json!([])).await.map_err(|_| AUTH_ERROR)?;
     if state["unlocked_until"].as_i64().is_none() || passphrase.0.is_empty() { return Err(AUTH_ERROR.into()); }
     // Relock even an already-open wallet: an existing unlocked session is not reauthentication.
@@ -100,7 +106,7 @@ pub(crate) async fn reveal_account_with(rpc: &impl SalesRpc, passphrase: Text, a
         if !extra.is_ascii() { return Err(AUTH_ERROR.to_string()); }
         let checked = crate::words::check(phrase).map_err(|_| AUTH_ERROR)?;
         let seed = Secret(crate::identity::seed_from_words(checked.expose(), extra).ok_or(AUTH_ERROR)?);
-        account_xpub_at(&seed.0, account).ok_or(AUTH_ERROR.to_string())
+        make(&seed.0).ok_or(AUTH_ERROR.to_string())
     }.await;
     let locked = rpc.call("walletlock", json!([])).await;
     if locked.is_err() { return Err(AUTH_ERROR.into()); }
@@ -112,10 +118,21 @@ fn balance_value(value: &Value) -> Option<u64> {
     (sats <= 2_100_000_000_000_000_000).then_some(sats)
 }
 #[tauri::command]
-pub async fn sales_account_balance(addresses: Vec<String>) -> Result<Value, String> {
+pub async fn sales_account_balance(addresses: Vec<String>, owner: Option<String>) -> Result<Value, String> {
+    if let Some(owner) = owner { owner_check(&NativeRpc, &owner).await?; }
     balance_with(&NativeRpc, addresses).await
 }
-async fn balance_with(rpc: &impl SalesRpc, addresses: Vec<String>) -> Result<Value, String> {
+/// 저장해 둔 판매 계정 주소 묶음이 지금 지갑 것인지: 저장할 때 함께 적어 둔 **이 지갑의 받는 주소** 하나를
+/// 노드가 여전히 「내 것」이라고 하는지 본다. 아니면(다른 12단어로 바꿈) 숫자를 보이지 않는다.
+pub(crate) async fn owner_check(rpc: &impl SalesRpc, owner: &str) -> Result<(), String> {
+    if !(26..=35).contains(&owner.len()) || !owner.starts_with('R') || !owner.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(OTHER_WALLET.into());
+    }
+    let v = rpc.call("validateaddress", json!([owner])).await.map_err(|_| READ_ERROR)?;
+    if crate::whose::judge(&v).state != "mine" { return Err(OTHER_WALLET.into()); }
+    Ok(())
+}
+pub(crate) async fn balance_with(rpc: &impl SalesRpc, addresses: Vec<String>) -> Result<Value, String> {
     if addresses.is_empty() || addresses.len() > 100
         || addresses.iter().collect::<std::collections::HashSet<_>>().len() != addresses.len()
         || addresses.iter().any(|a|
@@ -206,6 +223,23 @@ mod tests {
         let rpc=mock(vec![]);
         assert!(balance_with(&rpc,vec![address.clone();101]).await.is_err());
         assert!(balance_with(&rpc,vec![address;2]).await.is_err());
+        assert!(rpc.calls.borrow().is_empty());
+    }
+    #[tokio::test]
+    async fn saved_addresses_must_belong_to_the_open_wallet() {
+        let fixtures: Value=serde_json::from_str(include_str!("../../scripts/fixtures/sales-public-vectors.json")).unwrap();
+        let owner=fixtures[0]["addresses"][0]["address"].as_str().unwrap().to_string();
+        let mine=json!({"isvalid":true,"ismine":true,"iswatchonly":false,"hdkeypath":"m/44'/175'/0'/0/3"});
+        let rpc=mock(vec![Ok(mine)]);
+        assert!(owner_check(&rpc,&owner).await.is_ok());
+        for reply in [json!({"isvalid":true,"ismine":false}), json!({"isvalid":true,"ismine":false,"iswatchonly":true})] {
+            let rpc=mock(vec![Ok(reply)]);
+            assert!(owner_check(&rpc,&owner).await.err().as_deref()==Some(OTHER_WALLET));
+        }
+        let rpc=mock(vec![Err("synthetic-node-detail".into())]);
+        assert!(owner_check(&rpc,&owner).await.err().as_deref()==Some(READ_ERROR));
+        let rpc=mock(vec![]);
+        assert!(owner_check(&rpc,"not-an-address").await.err().as_deref()==Some(OTHER_WALLET));
         assert!(rpc.calls.borrow().is_empty());
     }
     #[test]

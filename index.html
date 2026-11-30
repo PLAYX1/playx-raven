@@ -2387,6 +2387,28 @@
       .wmain svg { width:26px; height:26px; flex:none; }
       .wmore { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
       .wmore button { flex:1 1 auto; }
+      /* 11-30 내 돈이 있는 곳 · 판매 대금 받을 곳 */
+      .wplaces { margin-top:16px; padding-top:12px; border-top:1px solid var(--line); }
+      .wplaces h4 { margin:0 0 6px; font-size:16px; }
+      .wplaces-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+      .wp-row { display:grid; gap:2px; }
+      .wp-row[hidden], #wp-sales-move[hidden], #wpo-addr-row[hidden], .wpo-edit[hidden], .wpo-log[hidden] { display:none !important; }
+      .wp-main { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+      .wp-name { font-size:17px; font-weight:650; }
+      .wp-val { font-size:17px; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+      .wp-d { color:var(--muted); font-size:14px; line-height:1.45; }
+      .wp-acts, .wpo-acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+      .wp-acts:empty { display:none; }
+      .wp-btn { white-space:nowrap; flex-shrink:0; min-height:44px; }
+      .wpayout { margin-bottom:14px; max-width:760px; }
+      .wpo-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+      .wpo-head h3 { margin:0; }
+      .wpo-current { font-size:17px; font-weight:650; margin:8px 0 4px; overflow-wrap:anywhere; }
+      .wpo-log.wpo-recent { color:var(--warn, #b45309); font-weight:650; }
+      .wpo-opt { display:flex; gap:10px; align-items:flex-start; margin:8px 0; }
+      .wpo-opt span { display:grid; gap:2px; }
+      .wpo-opt small { color:var(--muted); }
+      #wpo-check.danger, #wpo-say.danger { color:var(--danger, #b91c1c); }
       .wlock { margin:14px 0; max-width:760px; }
       #page-wallet .sendbox { max-width:760px; }
       .wrecv { margin-bottom:14px; max-width:760px; }
@@ -4561,6 +4583,33 @@
             <button type="button" class="ghost" id="w-restore-words">12단어로 되살리기</button>
             <button type="button" class="ghost" id="w-refresh">새로고침</button>
           </div>
+          <!-- 11-30 「내 돈이 있는 곳」 — 같은 12단어의 다른 칸(판매 계정)에 든 돈이 지갑 탭에서 안 보였다(라비+ 결제 → 「보냄」만).
+               위 큰 숫자를 되풀이하지 않는다(이 컴퓨터 지갑 줄은 「위 금액」). 합계도 내지 않는다 — 판매 계정 돈은 여기서 바로 못 쓴다.
+               그리는 것은 src/money-places.ts. -->
+          <div class="wplaces" id="w-places" role="group" aria-labelledby="w-places-title">
+            <h4 id="w-places-title">내 돈이 있는 곳</h4>
+            <ul class="wplaces-list">
+              <li class="wp-row"><div class="wp-main"><span class="wp-name">이 컴퓨터 지갑</span><span class="wp-val">위 금액</span></div><small class="wp-d">여기서 받고 보내는 돈이에요.</small></li>
+              <li class="wp-row" id="wp-sales"><div class="wp-main"><span class="wp-name">판매 계정</span><span class="wp-val" id="wp-sales-v">읽는 중…</span></div><small class="wp-d" id="wp-sales-d">손님이 낸 돈(라비+·게임 판매)</small><small class="wp-d" id="wp-sales-move" hidden>평소 지갑으로 옮기려면 같은 지갑을 쓰는 폰·웹 앱의 「게임 판매 대금 받기」에서 「내 지갑으로 옮기기」를 눌러요.</small><div class="wp-acts" id="wp-sales-acts"></div></li>
+              <li class="wp-row" id="wp-phone" hidden><div class="wp-main"><span class="wp-name">연결된 폰</span><span class="wp-val" id="wp-phone-n"></span></div><small class="wp-d">이 컴퓨터 지갑을 함께 봐요. 따로 돈이 있는 곳은 아니에요.</small></li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- 11-30 판매 대금 받을 곳 — 한 곳에서 정하고, 상품 올리기 화면이 기본값으로 쓴다. 바꾸기는 늘 지갑 암호(러스트 payout_set). -->
+        <section class="card wpayout" id="w-payout" aria-labelledby="wpo-title">
+          <div class="wpo-head"><h3 id="wpo-title">판매 대금 받을 곳</h3><button type="button" class="ghost wp-btn" id="wpo-change">바꾸기</button></div>
+          <p class="wpo-current" id="wpo-current">이 컴퓨터 지갑 · 상품마다 새 주소</p>
+          <p class="meta wpo-log" id="wpo-log" role="status" hidden></p>
+          <div class="wpo-edit" id="wpo-edit" hidden>
+            <label class="wpo-opt"><input type="radio" name="wpo-mode" value="wallet" /> <span><b>이 컴퓨터 지갑</b><small>상품마다 새 주소 (기본)</small></span></label>
+            <label class="wpo-opt"><input type="radio" name="wpo-mode" value="sales" /> <span><b>판매 계정</b><small>손님 돈과 내 생활비를 나눠 둬요</small></span></label>
+            <label class="wpo-opt"><input type="radio" name="wpo-mode" value="custom" /> <span><b>다른 주소 직접 적기</b><small>다른 지갑으로 받을 때</small></span></label>
+            <div id="wpo-addr-row" hidden><label>받을 주소<input id="wpo-addr" maxlength="40" autocomplete="off" spellcheck="false" translate="no" placeholder="R…" /></label><p class="meta" id="wpo-check" role="status"></p></div>
+            <div class="wpo-acts"><button type="button" class="wp-btn" id="wpo-save">지갑 암호로 저장</button><button type="button" class="ghost wp-btn" id="wpo-cancel">그만두기</button></div>
+            <p class="meta" id="wpo-say" role="status"></p>
+          </div>
+          <p class="meta">새로 올리는 상품부터 이 주소가 기본으로 들어가요(상품마다 바꿀 수 있어요). 이미 올린 상품은 서명한 문서라 바뀌지 않아요.</p>
         </section>
 
         <!-- 받기 칸(누르면 바로 주소 · QR · 복사). 그리는 것은 main.ts openReceive. -->

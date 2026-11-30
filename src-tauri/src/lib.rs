@@ -133,6 +133,7 @@ mod tailscale;
 mod vending;
 mod remote_sales;
 mod sales_account;
+mod money_places;
 mod wallet_link;
 mod update_policy;
 mod pe_version;
@@ -575,6 +576,11 @@ pub fn run() {
             wallet::unlock_for,
             sales_account::sales_account_reveal,
             sales_account::sales_account_balance,
+            money_places::money_places_read,
+            money_places::money_places_save,
+            money_places::money_places_clear,
+            money_places::money_places_balance,
+            money_places::payout_set,
             wallet_link::wallet_link_offer,
             wallet_link::wallet_link_offer_again,
             wallet_link::wallet_link_cancel,

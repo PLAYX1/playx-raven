@@ -23,6 +23,7 @@ import type { ArcadeProduct } from "./arcade-model";
 import { publishListing, runOpenUpload, type OpenStep } from "./arcade-open";
 import type { PhoneMeta } from "./arcade-phone-upload";
 import { mountMaker } from "./arcade-maker";
+import { payoutDefault, payoutLabel, shortAddr, type Payout } from "./money-places";
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 export interface UploadDeps { invoke: Invoke; ensureUnlocked: (why: string) => Promise<boolean>; errText: (e: unknown) => string }
@@ -153,6 +154,17 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     return items.length ? `<ul class="ar-up-list ${cls}">${items.map((p) => `<li>${esc(t(p.say) === p.say ? p.say : t(p.say))}</li>`).join("")}</ul>` : "";
   }
 
+  // 11-30 지갑 탭 「판매 대금 받을 곳」이 기본값. 칸은 그대로 두어 상품마다 바꿀 수 있다. 다르면 눈에 띄게 알린다.
+  let payoutDef: Payout | null = null;
+  const defAddr = () => (payoutDef && payoutDef.mode !== "wallet" ? payoutDef.address : null);
+  function payDiffHtml(value: string): string {
+    const d = defAddr();
+    if (!d || !value || value === d) return d && value === d ? `<p class="meta">${esc(tf("기본 받을 곳: {0}", payoutLabel(payoutDef!)))}</p>` : "";
+    return `<p class="ar-warn">${esc(tf("기본 받을 곳({0})과 다른 주소예요. 맞는지 꼭 확인해 주세요.", shortAddr(d)))}</p>`;
+  }
+  function payRow(payTo: string): string {
+    return `<div class="kv"><b>${copyHtml("판매 대금 받는 곳")}</b><span>${payTo ? `<code translate="no">${esc(shortAddr(payTo))}</code>` : copyHtml("이 지갑의 새 주소")}</span></div>` + payDiffHtml(payTo);
+  }
   function paintForm() {
     if (!scan) return;
     const s = scan;
@@ -179,12 +191,23 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
       `<label class="ar-agree ar-up-ff"><input type="checkbox" data-up-ff="1" checked /> <span>${copyHtml("첫 판 무료 (사는 사람이 먼저 한 판 해 봐요)")}</span></label>` +
       `<label>${copyHtml("시작 파일")}<select data-up-entry="1">${entries.map((p) => `<option>${esc(p)}</option>`).join("")}</select></label>` +
       `<label>${copyHtml("판매 대금 받는 주소 (비우면 이 지갑의 새 주소)")}<input data-up-payto="1" maxlength="40" autocomplete="off" spellcheck="false" translate="no" value="${esc(saved)}" /></label>` +
+      `<div data-up-paynote="1"></div>` +
       `<div data-up-check="1"></div>` +
       `<div class="row"><button type="button" data-up-review="1">${copyHtml("확인하기")}</button></div>` +
       `</div>`;
     const target = $<HTMLSelectElement>("[data-up-target]");
     const syncTag = () => { $("[data-up-tagrow]").hidden = !(target.value.startsWith("new:") || target.value === "open:new"); };
     target.onchange = syncTag; syncTag();
+    { const pay = $<HTMLInputElement>("[data-up-payto]"), note = $("[data-up-paynote]");
+      const syncPay = () => { note.innerHTML = payDiffHtml(pay.value.trim()); };
+      pay.addEventListener("input", syncPay);
+      void payoutDefault(deps.invoke).then((p) => {
+        payoutDef = p;
+        const d = defAddr();
+        // 사람이 이미 고쳐 적은 칸은 덮지 않는다 — 비었거나 예전 저장값(판매자 주소) 그대로일 때만 기본값으로.
+        if (d && (!pay.value.trim() || pay.value.trim() === saved)) pay.value = d;
+        syncPay();
+      }); }
     // 「첫 판 무료」는 유료 게임에서만 뜻이 있다(core: 무료 게임에는 둘 수 없다).
     const price = $<HTMLInputElement>("[data-up-price]"), ff = $<HTMLInputElement>("[data-up-ff]");
     const syncFf = () => { const a = atomsOfRvnText(price.value || "0"); ff.disabled = a === null || a === "0"; };
@@ -256,6 +279,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
       `<div class="kv"><b>${copyHtml("게임 이름")}</b><span translate="no">${esc(title)}</span></div>` +
       `<div class="kv"><b>${copyHtml("한 판 값")}</b><span>${esc(priceText)}</span></div>` +
       firstFreeRow(priceSats, firstFree) +
+      payRow(payTo) +
       `<div class="kv"><b>${copyHtml("소각")}</b><span><b>${copyHtml("없음 (0 RVN · 체인 거래 없음)")}</b></span></div>` +
       `<p class="meta">${copyHtml("장터에는 「일반 판매자」로 보여요. 사는 사람은 첫 결제 전에 「일반 판매자 게임이에요」 안내를 봐요. 신고가 쌓이면 레이븐볼트가 숨길 수 있어요.")}</p>` +
       `<p class="ar-warn">${copyHtml("「올리기」를 누르면 게임 폴더와 상품 문서가 공개 IPFS 에, 알림 쪽지가 공개 릴레이에 올라가요. 게임 파일은 이 컴퓨터가 지켜요 — 켜 두어야 사람들이 받을 수 있어요.")}</p>` +
@@ -327,6 +351,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
       `<div class="kv"><b>${copyHtml("게임 이름")}</b><span translate="no">${esc(title)}</span></div>` +
       `<div class="kv"><b>${copyHtml("한 판 값")}</b><span>${esc(priceText)}</span></div>` +
       firstFreeRow(priceSats, firstFree) +
+      payRow(payTo) +
       `<div class="kv"><b>${copyHtml("소각")}</b><span><b>${esc(tf("{0} RVN", tn.burnRvn))}</b> + ${copyHtml("공개 장부 수수료(노드가 정함, 조금)")}</span></div>` +
       `<p class="meta">${copyHtml(target.mode === "new" ? "고유 자산은 이름을 바꾸거나 나중에 다시 가리키게 할 수 없어요. 값을 바꾸려면 새 꼬리표로 다시 올려요." : "재발행은 수량을 늘리지 않고 붙은 상품 문서만 새 판으로 바꿔요.")}</p>` +
       `<p class="ar-warn">${copyHtml("「올리기」를 누르면 게임 폴더와 상품 문서가 공개 IPFS 에 올라가고, 위 RVN 이 소각돼요. 되돌릴 수 없어요.")}</p>` +

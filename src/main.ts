@@ -17,6 +17,7 @@ void import("./wallet-file"); // 지갑 파일 내보내기·가져오기 + 백�
 import { routeBackupDrop } from "./backup-drop-route"; // 0.9.0 — 놓은 .pxlock·.rvwallet 은 자산 드롭보다 먼저 복원 확인 창으로
 import "./sales-account.css";
 import { wireSalesAccount } from "./sales-account";
+import { isMySalesAddress, wireMoneyPlaces } from "./money-places";
 import "./wallet-link.css";
 import { wireWalletLink, type WalletLinkState } from "./wallet-link-ui";
 import "./creator-publish.css";
@@ -5290,11 +5291,12 @@ async function paintHomeTxs(): Promise<void> {
     if (received?.txid) lastReceivedHomeTx = String(received.txid);
     $("rv-home-txs").innerHTML = txs.slice(0, 3).map(tx => {
       const received = tx.category === "receive";
+      const toSales = !received && isMySalesAddress(String(tx.address || ""));
       const amount = Number(tx.amount || 0);
       const checks = Math.max(0, Number(tx.confirmations || 0));
       const state = checks >= 6 ? t("확인 완료") : tf("확인 중 {0}/6", checks);
       const when = Number(tx.time) > 0 ? new Date(Number(tx.time) * 1000).toLocaleString(lang, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-      return `<div class="rv-home-entry"><span class="rv-home-icon ${received ? "receive" : "send"}" aria-hidden="true">${received ? "↓" : "↑"}</span><span class="rv-home-tx-main">${copyHtml(received ? "받음" : "보냄")} · ${escapeHtml(String(tx.asset_name || "RVN"))}<small>${escapeHtml(when)} · ${escapeHtml(state)}</small></span><strong class="${received ? "ok" : ""}">${received ? "+" : "−"}${escapeHtml(fmtRvn(Math.abs(amount), { code: "" }))}</strong></div>`;
+      return `<div class="rv-home-entry"><span class="rv-home-icon ${received ? "receive" : "send"}" aria-hidden="true">${received ? "↓" : "↑"}</span><span class="rv-home-tx-main">${copyHtml(toSales ? "내 판매 계정으로 옮김" : received ? "받음" : "보냄")} · ${escapeHtml(String(tx.asset_name || "RVN"))}<small>${escapeHtml(when)} · ${escapeHtml(state)}</small></span><strong class="${received ? "ok" : ""}">${received ? "+" : "−"}${escapeHtml(fmtRvn(Math.abs(amount), { code: "" }))}</strong></div>`;
     }).join("") || `<p>${copyHtml("최근 거래가 없습니다")}</p>`;
     setHomeCards({ anyTx: txs.length > 0 });
   } catch { $("rv-home-txs").textContent = t("거래 내역을 읽지 못했습니다"); }
@@ -5351,6 +5353,7 @@ function setupNavMore() {
 const storeDocId = async (): Promise<string | null> => { try { return await (await import("./store-doc-ui")).savedStoreId((cmd, args) => invoke(cmd, args)); } catch { return null; } };
 let salesAccount: ReturnType<typeof wireSalesAccount> | undefined;
 let walletLink: ReturnType<typeof wireWalletLink> | undefined;
+let moneyPlaces: ReturnType<typeof wireMoneyPlaces> | undefined;
 /**
  * 홈 「폰과 지갑 연결」 입구와 사이드바 「승인 대기」 줄(11-03). wallet-link-ui 가 목록을 읽을 때마다 부른다.
  * 연결 전 = 큰 카드 · 연결 뒤 = 한 줄 · 기다리는 요청이 있으면 홈·사이드바 둘 다 주황으로 늘 보인다(접혀 있어도).
@@ -5371,6 +5374,7 @@ function paintHomePhone(st: WalletLinkState) {
     v2.dataset.linked = st.linked > 0 ? "1" : "0"; v2.dataset.waiting = st.waiting > 0 ? "1" : "0";
     const phones = st.phones ?? [];
     const names = phones.map(p => p.name).filter(Boolean);
+    moneyPlaces?.setPhones(st.linked > 0 ? (names.length ? names : [tf("{0}대", st.linked)]) : []);
     const who = names.length === 0 ? "" : names.length === 1 ? names[0] : tf("{0} 외 {1}대", names[0], names.length - 1);
     if (st.linked === 0) setCopyText(v2t, () => t("폰과 지갑 연결"));
     else if (st.waiting > 0) setCopyText(v2t, () => tf("폰 요청 {0}건 · 눌러서 승인하기", st.waiting));
@@ -5608,6 +5612,8 @@ async function walletWaitLine(e: unknown): Promise<string | null> {
 async function loadWallet() {
   // 주인 표 줄은 따로 읽는다 — 느려도 잔액·잠금이 기다리지 않게.
   void paintOwners();
+  // 11-30 내 돈이 있는 곳 — 판매 계정 공개 주소를 읽어 두면 거래 줄이 「내 판매 계정으로 옮김」을 알아본다.
+  const placesP = moneyPlaces?.refresh() ?? Promise.resolve();
   // 11-03 감사 B6: 「—」로 기다리게 하지 않는다 — 홈이 방금 읽은 잔액을 먼저 보이고, 세 가지(잔액·잠금·거래)를 한꺼번에 읽는다.
   if (lastOverviewConfirmed !== null && !$("w-confirmed").textContent?.trim().match(/\d/)) $("w-confirmed").textContent = fmtRvn(lastOverviewConfirmed);
   const balanceP = (async () => { try {
@@ -5690,6 +5696,7 @@ async function loadWallet() {
 
   const txP = (async () => { try {
     const txs: any[] = await 최근거래_모아읽기(15);
+    await placesP.catch(() => {});
     $("w-txs").innerHTML = txs
       .slice()
       .reverse()
@@ -5705,8 +5712,10 @@ async function loadWallet() {
         // knows which of *our* addresses it landed on. That is precisely why
         // orders get their own address: the address becomes the order number.
         const addr = t.address || "";
+        // 11-30 같은 12단어의 판매 계정으로 보낸 돈은 남에게 간 돈이 아니다 — 「보냄」 대신 「옮김」, 색은 중립.
+        const toSales = !incoming && isMySalesAddress(addr);
         const addrLine = addr
-          ? `<div class="meta">${copyHtml(incoming ? "받은 주소" : "보낸 주소")} <code>${addr.slice(0, 12)}…${addr.slice(-6)}</code></div>`
+          ? `<div class="meta">${copyHtml(toSales ? "판매 계정 주소" : incoming ? "받은 주소" : "보낸 주소")} <code>${addr.slice(0, 12)}…${addr.slice(-6)}</code></div>`
           : "";
         // A label is whatever this wallet wrote down locally — an order tag, a
         // note. It never travelled on-chain, so it is ours and only ours.
@@ -5715,11 +5724,11 @@ async function loadWallet() {
 
         return `<tr data-txid="${t.txid || ""}">
           <td>
-            <div>${copyHtml(incoming ? "받음" : "보냄")} · ${escapeHtml(what)}</div>
+            <div>${copyHtml(toSales ? "내 판매 계정으로 옮김" : incoming ? "받음" : "보냄")} · ${escapeHtml(what)}</div>
             ${addrLine}${noteLine}
             <div class="meta">${when}</div>
           </td>
-          <td class="num ${incoming ? "ok" : "danger"}">${fmtRvn(amt, { code: "" })}</td>
+          <td class="num ${toSales ? "" : incoming ? "ok" : "danger"}">${fmtRvn(amt, { code: "" })}</td>
           <td class="num">${t.confirmations ?? 0}</td>
         </tr>`;
       })
@@ -20963,6 +20972,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("sh-sample").addEventListener("click", fillSample);
   salesAccount = wireSalesAccount({ invoke, cancelAsk: () => askClose(null), active: () => currentPage === "sales",
     ask: () => ask("지갑 비밀번호 재인증", "판매 전용 번호를 만든 뒤 지갑을 바로 잠가요.", { password: true }) });
+  moneyPlaces = wireMoneyPlaces({ invoke, ask: (title, message) => ask(title, message, { password: true }) });
+  void moneyPlaces.prime();
   walletLink = wireWalletLink({ invoke,
     ask: (why) => why === "limit"
       ? ask("지갑 비밀번호 재인증", "폰 요청으로 하루에 나갈 수 있는 돈을 바꿔요. 확인한 뒤 지갑을 바로 잠가요.", { password: true })
