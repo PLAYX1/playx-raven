@@ -1,5 +1,10 @@
 # 변경 기록
 
+## 0.9.65
+
+- 지갑 「내 돈이 있는 곳」: 이 컴퓨터 노드에 주소 색인이 꺼져 있어도 판매 계정 금액을 공개 조회처(blockbook.ravencoin.org)에서 읽어 보여 줍니다. 출처를 함께 적습니다.
+- Wallet “Where my money is”: the sales account balance is now read from the public explorer (blockbook.ravencoin.org) when this computer's node has the address index off, with the source shown.
+
 ## 0.9.64
 
 ### 한국어
