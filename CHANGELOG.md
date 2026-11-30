@@ -1,5 +1,25 @@
 # 변경 기록
 
+## 0.9.64
+
+### 한국어
+
+- **업데이트 진행 표시:** 「업데이트」를 누르면 단추에 「받는 중 37%」 → 「서명 확인 중」 → 「노드 정리 중」 → 「설치 중 · 곧 다시 켜져요」가 보입니다. 실패하면 이유가 화면에 뜹니다.
+- **내 돈이 있는 곳:** 지갑 화면에 이 컴퓨터 지갑 · 판매 계정 · 연결된 폰이 나옵니다. 라비+·게임 판매 대금이 들어간 판매 계정 잔액도 보이고, 내 판매 계정으로 보낸 거래는 「내 판매 계정으로 옮김」으로 보입니다.
+- **판매 대금 받을 곳:** 이 컴퓨터 지갑 · 판매 계정 · 직접 적은 주소 중 하나를 정합니다. 지갑 암호로만 바뀌고, 바뀌면 7일 동안 알림이 남습니다.
+- **폰 연결:** 첫 화면 내 돈 카드 아래 한 줄 — 연결된 폰 이름과 승인 대기를 보여 줍니다.
+- **내 프로필:** 내 얼굴·이름을 누르면 사진·이름·한 줄 소개를 바로 바꿉니다.
+- **라비+ 먼저 쓰기:** 결제를 보내면 확인을 기다리지 않고 바로 「먼저 쓸 수 있어요 · 결제 확인 중」으로 켜집니다.
+
+### English
+
+- **Update progress:** The Update button now shows download %, signature check, node shutdown and install steps, and shows the reason if it fails.
+- **Where my money is:** The wallet screen lists this computer's wallet, the sales account and linked phones; transfers to your own sales account are labeled as such.
+- **Sales payout address:** Choose this wallet, the sales account or an address you enter. Changing it requires the wallet password and leaves a 7-day notice.
+- **Phone link:** One line under the money card shows linked phone names and pending approvals.
+- **My profile:** Tap your own face or name to change photo, name and bio.
+- **Ravi+ instant start:** After paying, Ravi+ turns on right away while the payment confirms.
+
 ## 0.9.63
 
 ### 한국어
