@@ -124,7 +124,49 @@ pub async fn money_places_clear() -> Result<Value, String> {
 #[tauri::command]
 pub async fn money_places_balance() -> Result<Value, String> {
     let Some(sales) = load().sales else { return Ok(json!({ "saved": false })) };
-    balance_of(&NativeRpc, &sales).await
+    match balance_of(&NativeRpc, &sales).await {
+        Ok(v) => Ok(v),
+        Err(e) if e == crate::sales_account::OTHER_WALLET => Err(e),
+        // 12-01 실측: 대표 맥 노드는 주소 색인(addressindex)이 꺼져 있다(장부가 먼저 있어 자동으로 못 켠다 —
+        // 켜면 몇 시간 다시 훑는다). 그때 「못 읽었어요」로 끝내지 않고 공개 Blockbook 으로 읽는다.
+        // 🔴 「내 지갑 것인지」는 여전히 이 컴퓨터 노드가 판정한다(그 확인 없이는 바깥에도 묻지 않는다).
+        Err(e) => {
+            owner_check(&NativeRpc, &sales.owner).await.map_err(|_| e.clone())?;
+            let mut all = sales.addresses.clone();
+            all.push(sales.product.clone());
+            public_total(&all).await.map_err(|_| e)
+        }
+    }
+}
+
+/// 공개 Blockbook 에서 주소마다 **확정** 잔액(balance)을 읽어 더한다. 하나라도 못 읽으면 숫자 없이 실패
+/// (일부만 더한 값은 「돈이 줄었다」로 읽힌다). 공개 조회처가 이 주소들을 본다 — 화면이 출처를 적는다.
+async fn public_total(addresses: &[String]) -> Result<Value, String> {
+    use futures_util::stream::{self, StreamExt, TryStreamExt};
+    if addresses.is_empty() || addresses.len() > 101 || !addresses.iter().all(|a| shape_ok(a)) {
+        return Err("주소 묶음이 올바르지 않아요.".into());
+    }
+    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().map_err(|e| e.to_string())?;
+    let sums: Vec<u64> = stream::iter(addresses.iter().cloned().map(|a| {
+        let c = c.clone();
+        async move {
+            let v: Value = c.get(format!("https://blockbook.ravencoin.org/api/v2/address/{a}?details=basic"))
+                .send().await.map_err(|e| e.to_string())?
+                .error_for_status().map_err(|e| e.to_string())?
+                .json().await.map_err(|e| e.to_string())?;
+            book_sats(&v, &a).ok_or_else(|| "답을 읽지 못했어요.".to_string())
+        }
+    })).buffer_unordered(6).try_collect().await?;
+    let total = sums.iter().try_fold(0u64, |t, s| t.checked_add(*s)).ok_or("금액을 확인하지 못했어요.")?;
+    Ok(json!({ "saved": true, "confirmedSats": total.to_string(), "checked": addresses.len(), "source": "public" }))
+}
+
+/// Blockbook 답 하나 → 확정 사토시. 물은 주소의 답이 아니거나 숫자 글자가 아니면 None(0 으로 치지 않는다).
+fn book_sats(v: &Value, addr: &str) -> Option<u64> {
+    if v["address"].as_str() != Some(addr) { return None; }
+    let s = v["balance"].as_str()?;
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    s.parse().ok()
 }
 pub(crate) async fn balance_of(rpc: &impl SalesRpc, sales: &Sales) -> Result<Value, String> {
     owner_check(rpc, &sales.owner).await?;
@@ -206,6 +248,16 @@ mod tests {
         assert!(apply_payout(Store::default(), "custom", Some("nope".into()), 1).is_err());
         assert!(apply_payout(Store::default(), "wallet", Some(a.clone()), 1).is_err());
         assert!(apply_payout(Store::default(), "other", None, 1).is_err());
+    }
+    #[test]
+    fn public_book_answer_is_strict() {
+        let a = "RH8VAJT6r1g9vzt82KpU2y3jNiAp74Q12m";
+        assert_eq!(book_sats(&json!({"address":a,"balance":"436364000000"}), a), Some(436364000000));
+        assert_eq!(book_sats(&json!({"address":a,"balance":"0"}), a), Some(0));
+        assert_eq!(book_sats(&json!({"address":"RGUXWhvPSsLJWDTxEbpM6trSSQ5Jqe3Siv","balance":"5"}), a), None, "다른 주소의 답");
+        assert_eq!(book_sats(&json!({"address":a,"balance":5}), a), None, "숫자형은 받지 않는다");
+        assert_eq!(book_sats(&json!({"address":a,"balance":"-5"}), a), None);
+        assert_eq!(book_sats(&json!({"address":a}), a), None);
     }
     #[test]
     fn tampered_file_is_ignored() {

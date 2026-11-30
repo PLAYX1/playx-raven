@@ -40,7 +40,7 @@ export function wireMoneyPlaces(deps: { invoke: Invoke; ask: (title: string, mes
   const $ = (id: string) => document.getElementById(id) as HTMLElement;
   let loaded: Promise<void> = Promise.resolve();
   let balanceSeq = 0, busy = false, phones: string[] = [];
-  let sales: { kind: "unsaved" } | { kind: "reading" } | { kind: "ok"; sats: string; checked: number } | { kind: "other" } | { kind: "fail" } = { kind: "reading" };
+  let sales: { kind: "unsaved" } | { kind: "reading" } | { kind: "ok"; sats: string; checked: number; pub: boolean } | { kind: "other" } | { kind: "fail" } = { kind: "reading" };
 
   function paintSales() {
     const v = $("wp-sales-v"), d = $("wp-sales-d"), acts = $("wp-sales-acts");
@@ -55,7 +55,9 @@ export function wireMoneyPlaces(deps: { invoke: Invoke; ask: (title: string, mes
     } else if (sales.kind === "ok") {
       const amount = satsText(sales.sats);
       setCopyText(v, () => amount === null ? t("지금은 못 읽었어요") : `${amount} RVN`);
-      setCopyText(d, () => tf("손님이 낸 돈(라비+·게임 판매) · 확정된 돈만 · 받는 주소 {0}~{1}번과 상품용 주소까지 읽어요(그 뒤 번호는 여기 안 보여요)", cache!.first, cache!.last));
+      const pub = sales.pub;
+      setCopyText(d, () => tf("손님이 낸 돈(라비+·게임 판매) · 확정된 돈만 · 받는 주소 {0}~{1}번과 상품용 주소까지 읽어요(그 뒤 번호는 여기 안 보여요)", cache!.first, cache!.last)
+        + (pub ? " · " + t("공개 조회처(blockbook.ravencoin.org)에서 읽었어요 — 이 컴퓨터 노드는 주소 색인이 꺼져 있어요") : ""));
       acts.innerHTML = btn("wp-sales-refresh", "새로고침", true) + btn("wp-sales-clear", "이 컴퓨터에서 지우기", true);
     } else if (sales.kind === "other") {
       setCopyText(v, () => t("다시 봐야 해요"));
@@ -63,7 +65,7 @@ export function wireMoneyPlaces(deps: { invoke: Invoke; ask: (title: string, mes
       acts.innerHTML = btn("wp-sales-open", "판매 계정 보기 · 지갑 암호 한 번") + btn("wp-sales-clear", "이 컴퓨터에서 지우기", true);
     } else {
       setCopyText(v, () => t("지금은 못 읽었어요"));
-      setCopyText(d, () => t("노드가 준비되지 않았거나 주소 색인이 없어요. 돈이 0이라는 뜻은 아니에요."));
+      setCopyText(d, () => t("이 컴퓨터 노드도, 공개 조회처도 지금 답하지 않아요. 돈이 0이라는 뜻은 아니에요. 잠시 뒤 「다시 읽기」를 눌러 주세요."));
       acts.innerHTML = btn("wp-sales-refresh", "다시 읽기", true) + btn("wp-sales-clear", "이 컴퓨터에서 지우기", true);
     }
     const open = document.getElementById("wp-sales-open"), refresh = document.getElementById("wp-sales-refresh"), clear = document.getElementById("wp-sales-clear");
@@ -106,9 +108,9 @@ export function wireMoneyPlaces(deps: { invoke: Invoke; ask: (title: string, mes
     if (!cache?.saved) { sales = { kind: "unsaved" }; paintSales(); return; }
     const at = ++balanceSeq; sales = { kind: "reading" }; paintSales();
     try {
-      const r = await deps.invoke<{ saved: boolean; confirmedSats?: string; checked?: number }>("money_places_balance");
+      const r = await deps.invoke<{ saved: boolean; confirmedSats?: string; checked?: number; source?: string }>("money_places_balance");
       if (at !== balanceSeq) return;
-      sales = !r.saved ? { kind: "unsaved" } : r.confirmedSats && /^\d+$/.test(r.confirmedSats) ? { kind: "ok", sats: r.confirmedSats, checked: Number(r.checked) || 0 } : { kind: "fail" };
+      sales = !r.saved ? { kind: "unsaved" } : r.confirmedSats && /^\d+$/.test(r.confirmedSats) ? { kind: "ok", sats: r.confirmedSats, checked: Number(r.checked) || 0, pub: r.source === "public" } : { kind: "fail" };
     } catch (e) {
       if (at !== balanceSeq) return;
       sales = String((e as Error)?.message ?? e).includes(OTHER_WALLET_HINT) ? { kind: "other" } : { kind: "fail" };
