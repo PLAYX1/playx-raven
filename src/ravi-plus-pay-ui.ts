@@ -4,7 +4,7 @@
  * 자리: 라비 대화창 머리 바로 아래 한 줄(#ravi-plus-bar) **한 곳뿐**(같은 내용 두 번 금지).
  *  - 아직 아니면: 「라비+ 한 달 · 4,900원」 단추 하나(RVN 수는 확인 창 견적에서만).
  *  - 쓰는 중이면: 「라비+ 사용 중 · 날짜까지」 글 한 줄(단추 없음).
- *  - 보낸 뒤: 「라비+ 결제 확인 중 · 확인 1/2」 + 「다시 확인」.
+ *  - 보낸 뒤: 「라비+ 결제 확인 중 · 확인 1/2」 + 「다시 확인」. 두 출처가 보았으면(2확인 전) 「먼저 쓸 수 있어요 · 결제 확인 중」(숫자 접음).
  * 확인 창(#rpp-sheet)은 다른 승인 화면처럼 .sheet — 열려 있는 동안 라비 대화창은 물러난다(ravi-home externalApproval).
  */
 import { t, tf } from "./i18n";
@@ -75,7 +75,8 @@ export function mountRaviPlusPay(api: { invoke: Invoke; errText(e: unknown): str
     } else if (b.kind === "pending") {
       const p = document.createElement("p"), x = b.pending;
       p.className = "rpp-wait"; p.setAttribute("role", "status");
-      p.textContent = x.state === "seen" ? tf("라비+ 결제 확인 중 · 확인 {0}/{1}", x.confirmations ?? 0, x.need ?? 2)
+      p.textContent = x.state === "provisional" ? t("먼저 쓸 수 있어요 · 결제 확인 중")
+        : x.state === "seen" ? tf("라비+ 결제 확인 중 · 확인 {0}/{1}", x.confirmations ?? 0, x.need ?? 2)
         : x.state === "short" ? tf("{0} RVN만 들어왔어요 · 금액이 모자라요", x.seen ?? "0.00")
         : x.txid ? t("라비+ 결제 보냄 · 들어오기를 기다려요") : t("라비+ 결제 확인 중");
       const again = document.createElement("button");

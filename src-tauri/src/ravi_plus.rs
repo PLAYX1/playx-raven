@@ -232,12 +232,23 @@ pub async fn ravi_plus_quote() -> Result<Value, String> {
 /// 들어온 돈 확인(서버가 두 체인 출처로 대조). 다 되면 요금제 필드도 함께 온다.
 /// `renew` = 사람이 「다시 확인」을 눌렀을 때만 참(열쇠가 죽었으면 그때만 다시 받는다).
 #[tauri::command]
-pub async fn ravi_plus_check(id: String, renew: Option<bool>) -> Result<Value, String> {
+pub async fn ravi_plus_check(id: String, renew: Option<bool>, txid: Option<String>) -> Result<Value, String> {
+    call_with_token("rvn/check", &check_body(&id, txid.as_deref())?, renew.unwrap_or(false)).await
+}
+
+/// rvn/check 몸통. txid(보낸 거래 번호 64자 hex)는 힌트일 뿐 — 모양이 틀리면 빼고 보낸다(서버가 두 출처로 대조한다).
+fn check_body(id: &str, txid: Option<&str>) -> Result<Value, String> {
     let ok = id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
     if !ok {
         return Err(message_for("order").into());
     }
-    call_with_token("rvn/check", &json!({ "id": id.to_ascii_lowercase() }), renew.unwrap_or(false)).await
+    let mut body = json!({ "id": id.to_ascii_lowercase() });
+    if let Some(t) = txid.map(|t| t.to_ascii_lowercase()) {
+        if t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()) {
+            body["txid"] = Value::String(t);
+        }
+    }
+    Ok(body)
 }
 
 #[cfg(test)]
@@ -248,6 +259,16 @@ mod tests {
         let mut k = [0u8; 32];
         k[31] = b.max(1);
         k
+    }
+
+    #[test]
+    fn check_body_passes_only_valid_txid() {
+        let id = "0f8a2c1e-5b7d-4c3a-9e21-6d4b8a7c1f00";
+        let tx = "AB".repeat(32);
+        assert_eq!(check_body(id, Some(&tx)).unwrap(), json!({ "id": id, "txid": "ab".repeat(32) }));
+        assert_eq!(check_body(id, Some("zz")).unwrap(), json!({ "id": id }));
+        assert_eq!(check_body(id, None).unwrap(), json!({ "id": id }));
+        assert!(check_body("nope", Some(&tx)).is_err());
     }
 
     #[test]
