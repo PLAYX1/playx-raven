@@ -4174,7 +4174,7 @@
         </div>
         <div class="card">
           <h2>3단계 · 내 지갑으로 옮기기 안내</h2>
-          <p>판매 계정의 돈을 평소 지갑으로 옮기는 화면은 아직 없어요(폰·웹·컴퓨터 모두). 돈은 같은 12단어 지갑의 판매 계정에 그대로 있어요. 옮기는 화면이 나오면 여기서 알려 드릴게요.</p>
+          <p>같은 12단어로 연 폰·웹 레이븐볼트의 지갑 화면에서 「판매 대금 … 내 지갑으로 옮기기」를 누르세요(설정 → 복구 단어 확인 · 주소 찾기 → 판매 대금 옮기기에도 있어요). 받는 주소 0~99번과 상품용 999번을 모두 읽고, 옮길 금액·네트워크 수수료·받는 곳(평소 지갑)을 확인한 뒤 직접 승인해요.</p>
           <p>이 화면은 조회와 안내만 해요. 일반 데스크탑 잔액에 판매 계정의 돈이 자동으로 합쳐지지는 않아요. 복구 단어나 개인키를 게임·관리자에게 보내지 마세요.</p>
         </div>
         <button type="button" id="sales-back">홈으로 돌아가기</button>
@@ -4590,7 +4590,7 @@
             <h4 id="w-places-title">내 돈이 있는 곳</h4>
             <ul class="wplaces-list">
               <li class="wp-row"><div class="wp-main"><span class="wp-name">이 컴퓨터 지갑</span><span class="wp-val">위 금액</span></div><small class="wp-d">여기서 받고 보내는 돈이에요.</small></li>
-              <li class="wp-row" id="wp-sales"><div class="wp-main"><span class="wp-name">판매 계정</span><span class="wp-val" id="wp-sales-v">읽는 중…</span></div><small class="wp-d" id="wp-sales-d">손님이 낸 돈(라비+·게임 판매)</small><small class="wp-d" id="wp-sales-move" hidden>판매 계정 돈을 평소 지갑으로 옮기는 화면은 아직 없어요(폰·웹·컴퓨터 모두). 돈은 같은 12단어 지갑의 판매 계정에 그대로 있어요.</small><div class="wp-acts" id="wp-sales-acts"></div></li>
+              <li class="wp-row" id="wp-sales"><div class="wp-main"><span class="wp-name">판매 계정</span><span class="wp-val" id="wp-sales-v">읽는 중…</span></div><small class="wp-d" id="wp-sales-d">손님이 낸 돈(라비+·게임 판매)</small><small class="wp-d" id="wp-sales-move" hidden>평소 지갑으로 옮기려면 같은 12단어로 연 폰·웹 레이븐볼트의 지갑 화면에서 「판매 대금 … 내 지갑으로 옮기기」를 눌러요(설정 → 복구 단어 확인 · 주소 찾기 → 판매 대금 옮기기에도 있어요).</small><div class="wp-acts" id="wp-sales-acts"></div></li>
               <li class="wp-row" id="wp-phone" hidden><div class="wp-main"><span class="wp-name">연결된 폰</span><span class="wp-val" id="wp-phone-n"></span></div><small class="wp-d">이 컴퓨터 지갑을 함께 봐요. 따로 돈이 있는 곳은 아니에요.</small></li>
             </ul>
           </div>
@@ -4603,7 +4603,7 @@
           <p class="meta wpo-log" id="wpo-log" role="status" hidden></p>
           <div class="wpo-edit" id="wpo-edit" hidden>
             <label class="wpo-opt"><input type="radio" name="wpo-mode" value="wallet" /> <span><b>이 컴퓨터 지갑</b><small>상품마다 새 주소 (기본)</small></span></label>
-            <label class="wpo-opt"><input type="radio" name="wpo-mode" value="sales" /> <span><b>판매 계정</b><small>손님 돈과 내 생활비를 나눠 둬요 · 평소 지갑으로 옮기는 화면은 아직 없어요</small></span></label>
+            <label class="wpo-opt"><input type="radio" name="wpo-mode" value="sales" /> <span><b>판매 계정</b><small>손님 돈과 내 생활비를 나눠 둬요 · 옮기기는 폰·웹 레이븐볼트 「판매 대금 옮기기」</small></span></label>
             <label class="wpo-opt"><input type="radio" name="wpo-mode" value="custom" /> <span><b>다른 주소 직접 적기</b><small>다른 지갑으로 받을 때</small></span></label>
             <div id="wpo-addr-row" hidden><label>받을 주소<input id="wpo-addr" maxlength="40" autocomplete="off" spellcheck="false" translate="no" placeholder="R…" /></label><p class="meta" id="wpo-check" role="status"></p></div>
             <div class="wpo-acts"><button type="button" class="wp-btn" id="wpo-save">지갑 암호로 저장</button><button type="button" class="ghost wp-btn" id="wpo-cancel">그만두기</button></div>

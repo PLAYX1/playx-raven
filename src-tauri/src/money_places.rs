@@ -185,6 +185,8 @@ mod tests {
                 if i < SALES_COUNT as usize { assert_eq!(s.addresses[i], v["address"].as_str().unwrap()); }
             }
             assert_eq!(s.addresses.len(), 100);
+            // 999번(상품용) = 데스크탑 xpub 공개 파생(core/official-sales/xpub.ts) = 폰 sales-move 벡터(scripts/fixtures/sales-move-vectors.json).
+            if row["fixtureIndex"] == vectors[0]["fixtureIndex"] { assert_eq!(s.product, "RGUXWhvPSsLJWDTxEbpM6trSSQ5Jqe3Siv"); }
             assert!(shape_ok(&s.product) && !s.addresses.contains(&s.product) && !s.addresses.contains(&s.owner));
             assert!(valid(&Store { sales: Some(s), ..Default::default() }));
         }
