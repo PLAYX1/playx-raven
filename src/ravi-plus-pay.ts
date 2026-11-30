@@ -6,14 +6,17 @@
  *  2. 확인 창: 금액(RVN·원화) · 네트워크 수수료(send_fee) · 잔액(preview_send) · 잠금(wallet_lock_state).
  *  3. 보내기: **기존 지갑 보내기 명령 send_rvn 그대로** — 암호 확인·payout_guard(같은 지급 번호는 두 번 안 나감)·send_ack.
  *     지급 번호는 주문마다 하나(`raviplus-<주문 id>`)라서 두 번 눌러도, 앱이 죽었다 켜져도 같은 주문에 두 번 보내지 않는다.
- *  4. 보낸 뒤: 주문 id·txid 를 이 컴퓨터에 기억 → 20초마다(앱을 다시 켤 때도 먼저) ravi_plus_check → paid 면 「켜짐 · 날짜까지」.
+ *  4. 보낸 뒤: 주문 id·txid 를 이 컴퓨터에 기억 → 바로 ravi_plus_check(txid 힌트 함께) → 보낸 직후 2분은 5초, 그 뒤 20초마다
+ *     (앱을 다시 켤 때도 먼저) → provisional 이면 「먼저 쓸 수 있어요 · 결제 확인 중」(라비+ 바로 켜짐), paid 면 「켜짐 · 날짜까지」.
  *     기억한 주문이 있으면 새 견적을 받지 않는다(덮어쓰지 않는다).
  *
  * 🔴 돈은 확인 창의 「보내기」를 사람이 눌렀을 때만 나간다. 라비(AI)·자동 순서는 send_rvn 을 부르지 않는다.
  */
 
-export type RpStatus = { plan: "free" | "plus"; until: string | null; rvnPay: boolean; open: boolean };
-export type RpOrderState = "waiting" | "seen" | "short" | "paid";
+/** provisional = 2확인 전 「먼저 쓰기」(60분) 중 — 기간(until)이 아니다. */
+export type RpStatus = { plan: "free" | "plus"; until: string | null; rvnPay: boolean; open: boolean; provisional?: boolean };
+/** provisional = 두 체인 출처가 금액 찬 거래를 보았다(2확인 전). 기간 30일은 paid 때 서버가 한 번만 붙인다. */
+export type RpOrderState = "waiting" | "seen" | "short" | "provisional" | "paid";
 export type RpOrder = {
   id: string; address: string; rvn: string; krw: number; days: number; expiresAt: string; state: RpOrderState;
   seen?: string; confirmations?: number; need?: number; txid?: string;
@@ -24,6 +27,12 @@ export type RpPending = { id: string; rvn: string; address: string; expiresAt: s
 export const PENDING_KEY = "rv-raviplus-pending";
 export const STATUS_KEY = "rv-raviplus-status";
 export const POLL_MS = 20_000;
+/** 보낸 직후 FAST_FOR_MS 동안은 FAST_POLL_MS 마다(두 출처가 멤풀에서 보면 바로 먼저 쓰기). 서버 5분 크론은 그대로. */
+export const FAST_POLL_MS = 5_000, FAST_FOR_MS = 120_000;
+/** 지금 다시 확인할 간격: 보낸 뒤 2분 안이면 5초, 아니면 20초. */
+export function pollMs(sentAt: number | null, now: number): number {
+  return sentAt !== null && now - sentAt >= 0 && now - sentAt < FAST_FOR_MS ? FAST_POLL_MS : POLL_MS;
+}
 export const PRICE_KRW = 4900;
 /** 받는 곳 이름(주소 대신 사람이 읽는 말). */
 export const RECEIVER = "레이븐볼트 라비+";
@@ -46,7 +55,9 @@ export function parseOrder(input: unknown): RpOrder | null {
   if (typeof v.rvn !== "string" || !RVN_TEXT.test(v.rvn) || nat(v.krw) === undefined || nat(v.days) === undefined) return null;
   if (typeof v.expiresAt !== "string" || Number.isNaN(Date.parse(v.expiresAt))) return null;
   if (Number(v.rvn) <= 0) return null;
-  const state: RpOrderState = v.state === "seen" || v.state === "short" || v.state === "paid" ? v.state : v.status === "paid" ? "paid" : "waiting";
+  // 모르는 상태를 waiting(「들어오기를 기다려요」)으로 떨어뜨리지 않는다 — 서버가 새 상태를 더해도 적어도 seen.
+  const state: RpOrderState = v.state === "seen" || v.state === "short" || v.state === "paid" || v.state === "provisional" ? v.state
+    : v.status === "paid" ? "paid" : typeof v.state === "string" && v.state !== "waiting" ? "seen" : "waiting";
   return {
     id: v.id, address: v.address, rvn: v.rvn, krw: v.krw as number, days: v.days as number, expiresAt: v.expiresAt, state,
     ...(typeof v.seen === "string" && RVN_TEXT.test(v.seen) ? { seen: v.seen } : {}),
@@ -60,7 +71,7 @@ export function parseStatus(input: unknown): RpStatus | null {
   const v = input as Record<string, unknown> | null;
   if (!v || (v.plan !== "free" && v.plan !== "plus")) return null;
   const until = typeof v.until === "string" && !Number.isNaN(Date.parse(v.until)) ? v.until : null;
-  return { plan: v.plan, until, rvnPay: v.rvnPay === true, open: v.open === true };
+  return { plan: v.plan, until, rvnPay: v.rvnPay === true, open: v.open === true, ...(v.provisional === true ? { provisional: true } : {}) };
 }
 
 /** 「0.01 RVN 단위」 글자 → 사토시. 노드에 넘길 수(Number)가 같은 값을 정확히 담는지도 본다. */
@@ -114,7 +125,7 @@ export function createRaviPlusPay(deps: RpDeps) {
   let status: RpStatus | null = null, connected = false, ready = false;
   let quoting = false, note = "", fresh = false;
   let pending: RpPending | null = readPending(deps.store);
-  let sheet: RpSheet | null = null, stopPoll: (() => void) | null = null, checking = false, sheetEpoch = 0;
+  let sheet: RpSheet | null = null, stopPoll: (() => void) | null = null, checking = false, sheetEpoch = 0, lastAuto = 0;
   try { status = parseStatus(JSON.parse(deps.store.get(STATUS_KEY) || "null")); } catch { status = null; }
 
   const plusNow = () => !!status && status.plan === "plus" && (!status.until || Date.parse(status.until) > deps.now());
@@ -135,9 +146,17 @@ export function createRaviPlusPay(deps: RpDeps) {
     pending = next;
     try { next ? deps.store.set(PENDING_KEY, JSON.stringify(next)) : deps.store.remove(PENDING_KEY); } catch { /* 이번 실행만 */ }
   }
+  /** 5초마다 깨어나, 보낸 뒤 2분 안이면 매번 · 그 뒤엔 20초마다 한 번 확인한다(paid 까지). */
   function poll(on: boolean) {
     stopPoll?.(); stopPoll = null;
-    if (on) stopPoll = deps.every(() => { void check(true); }, POLL_MS);
+    if (!on) return;
+    lastAuto = deps.now();
+    stopPoll = deps.every(() => {
+      const now = deps.now();
+      if (now - lastAuto + 50 < pollMs(pending?.sentAt ?? null, now)) return;
+      lastAuto = now;
+      void check(true);
+    }, FAST_POLL_MS);
   }
 
   /** 기억한 주문을 서버에 확인(조용히 = 20초 바퀴). paid 면 잊고 「켜짐」. */
@@ -147,7 +166,8 @@ export function createRaviPlusPay(deps: RpDeps) {
     const mine = pending;
     try {
       // 조용한 바퀴는 열쇠를 새로 받지 않는다(renew false) — 사람이 「다시 확인」을 누른 때만.
-      const data = await deps.invoke<Record<string, unknown>>("ravi_plus_check", { id: mine.id, renew: !quiet });
+      // 보낸 거래 번호도 넘긴다 — 서버가 주소 기록을 기다리지 않고 바로 두 출처에 묻는다(대조는 그대로).
+      const data = await deps.invoke<Record<string, unknown>>("ravi_plus_check", { id: mine.id, renew: !quiet, ...(mine.txid ? { txid: mine.txid } : {}) });
       const order = parseOrder(data);
       if (!order || order.id !== mine.id || pending !== mine) return;
       if (order.state === "paid") {
@@ -161,6 +181,8 @@ export function createRaviPlusPay(deps: RpDeps) {
         savePending(null); poll(false); note = "";
         return;
       }
+      // 먼저 쓰기: 라비+ 는 서버가 이미 켰다(사용 판정). 상태만 받아 두고 paid 까지 계속 확인한다.
+      if (order.state === "provisional") { keepStatus(parseStatus(data)); connected = true; }
       savePending({ ...mine, state: order.state, confirmations: order.confirmations, need: order.need, seen: order.seen });
       if (order.state === "short") poll(false); // 모자라게 들어온 돈은 기다려도 안 바뀐다 — 사람이 확인.
       note = "";

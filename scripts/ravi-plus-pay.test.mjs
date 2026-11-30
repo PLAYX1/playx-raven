@@ -47,7 +47,8 @@ function rig({ store = new Map(), handlers = {}, now = NOW } = {}) {
   };
   const pay = P.createRaviPlusPay(deps);
   const cmds = () => calls.map(c => c.cmd);
-  const tick = async () => { for (const t of timers.filter(t => t.on)) t.run(); await flush(); };
+  // 바퀴 한 번 = 시계를 ms 만큼(기본 20초) 앞으로 돌리고 켜진 타이머를 부른다.
+  const tick = async (ms = 20_000) => { clock.now += ms; for (const t of timers.filter(t => t.on)) t.run(); await flush(); };
   return { pay, calls, cmds, views, timers, store, clock, h, tick };
 }
 const flush = () => new Promise(r => setTimeout(r, 0));
@@ -84,7 +85,7 @@ test('견적 → 확인 창 → 보내기(모의) → seen → paid → 「라�
   assert.equal(saved.txid, TXID); assert.equal(saved.id, ID);
   assert.equal(r.pay.view().sheet, null, '보낸 뒤 확인 창은 닫힌다');
   assert.equal(r.pay.view().bar.kind, 'pending');
-  assert.equal(r.timers.filter(t => t.on).length, 1); assert.equal(r.timers.find(t => t.on).ms, 20_000, '20초마다 확인');
+  assert.equal(r.timers.filter(t => t.on).length, 1); assert.equal(r.timers.find(t => t.on).ms, 5_000, '5초마다 깨어 보낸 직후 2분은 5초 · 그 뒤 20초');
 
   r.h.ravi_plus_check = () => ({ ...order(), state: 'seen', confirmations: 1, need: 2 });
   await r.tick();
@@ -106,7 +107,7 @@ test('껐다 켜도 기억한 주문을 먼저 확인하고 새 견적으로 덮
   const r = rig({ store });
   await r.pay.start(); await flush();
   assert.equal(r.cmds()[0], 'ravi_plus_check', '켜자마자 기억한 주문부터');
-  assert.deepEqual(r.calls[0].args, { id: ID, renew: false }, '켤 때 확인은 열쇠를 새로 받지 않는다');
+  assert.deepEqual(r.calls[0].args, { id: ID, renew: false, txid: TXID }, '켤 때 확인은 열쇠를 새로 받지 않는다(보낸 거래 번호는 함께)');
   assert.equal(r.pay.view().bar.kind, 'pending');
   await r.pay.buy();
   assert.ok(!r.cmds().includes('ravi_plus_quote'), '대기 주문이 있으면 견적을 받지 않는다');
@@ -212,4 +213,39 @@ test('🔴 돈이 나가는 줄은 확인 창 「보내기」 한 곳뿐', () =>
   assert.ok(!/send_rvn|sendtoaddress/.test(ui.replace(/^\s*(\*|\/\/).*$/gm, '')), '화면 층은 보내기를 직접 부르지 않는다');
   const rust = readFileSync(resolve(root, 'src-tauri/src/ravi_plus.rs'), 'utf8').split('#[cfg(test)]')[0];
   assert.ok(!/call_rpc|sendtoaddress|walletpassphrase/.test(rust), 'Rust 라비+ 모듈은 지갑을 건드리지 않는다');
+});
+
+test('먼저 쓰기(provisional): 보낸 직후 txid 와 함께 바로 확인 → 「먼저 쓸 수 있어요」 → 2분 뒤 20초 간격 → paid', async () => {
+  const r = rig();
+  await r.pay.start(); await r.pay.buy();
+  r.h.ravi_plus_check = () => ({ ...order(), state: 'provisional', confirmations: 0, need: 2, provisionalUntil: new Date(NOW + 3600_000).toISOString(),
+    plan: 'plus', until: null, used: 0, limit: 50, per: 'month', rvnPay: true, open: true, provisional: true });
+  await r.pay.confirm('pw'); await flush();
+  const first = r.calls.filter(c => c.cmd === 'ravi_plus_check')[0];
+  assert.deepEqual(first.args, { id: ID, renew: false, txid: TXID }, '보낸 거래 번호를 바로 넘긴다');
+  let v = r.pay.view();
+  assert.equal(v.bar.kind, 'pending', '기간이 붙기 전까지는 확인 띠'); assert.equal(v.bar.pending.state, 'provisional');
+  assert.equal(JSON.parse(r.store.get(P.STATUS_KEY)).provisional, true, '서버가 켠 먼저 쓰기 상태를 받아 둔다');
+  // 보낸 직후 2분: 5초마다 확인.
+  const n = () => r.cmds().filter(c => c === 'ravi_plus_check').length;
+  let before = n(); await r.tick(5_000); assert.equal(n(), before + 1, '5초 뒤 한 번 더');
+  before = n(); await r.tick(5_000); assert.equal(n(), before + 1);
+  // 2분이 지나면 20초 간격.
+  r.clock.now = NOW + 130_000; await r.tick(0);
+  before = n(); await r.tick(5_000); assert.equal(n(), before, '2분 뒤엔 5초로는 안 묻는다');
+  await r.tick(15_000); assert.equal(n(), before + 1, '20초마다');
+  r.h.ravi_plus_check = () => ({ ...order({ status: 'paid', txid: TXID }), state: 'paid', plan: 'plus', until: '2026-12-30T03:10:00.000Z', rvnPay: true, open: true });
+  await r.tick(20_000);
+  assert.deepEqual(r.pay.view().bar, { kind: 'using', until: '2026-12-30T03:10:00.000Z', fresh: true }, 'paid 면 기존대로');
+  assert.equal(r.cmds().filter(c => c === 'send_rvn').length, 1);
+});
+
+test('parseOrder: provisional 을 읽고, 모르는 상태는 waiting 으로 떨어지지 않는다', () => {
+  assert.equal(P.parseOrder({ ...order(), state: 'provisional' }).state, 'provisional');
+  assert.equal(P.parseOrder({ ...order(), state: 'something-new' }).state, 'seen');
+  assert.equal(P.parseOrder({ ...order() }).state, 'waiting');
+  assert.equal(P.parseOrder({ ...order(), state: 'waiting' }).state, 'waiting');
+  assert.equal(P.pollMs(NOW, NOW + 1_000), 5_000); assert.equal(P.pollMs(NOW, NOW + 120_000), 20_000); assert.equal(P.pollMs(null, NOW), 20_000);
+  const ui = readFileSync(resolve(root, 'src/ravi-plus-pay-ui.ts'), 'utf8');
+  assert.match(ui, /x\.state === "provisional" \? t\("먼저 쓸 수 있어요 · 결제 확인 중"\)/, '임시 띠 문구(확인 숫자 접음)');
 });
