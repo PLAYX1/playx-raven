@@ -1806,6 +1806,13 @@ export const DESKTOP_COPY: Record<string, [string, string, string]> = {
   "한 사람에 얼마나 걸리나요": ["How long per person", "1人あたりどのくらいかかりますか", "每人需要多长时间"],
   "한 줄 설명 (없어도 됩니다)": ["One-line description (optional)", "一行説明（なくても大丈夫です）", "一句话说明（可不填）"],
   "한 줄 소개": ["One-line intro", "ひとこと紹介", "一句话介绍"],
+  "한 줄 소개 (없어도 됩니다)": ["One-line intro (optional)", "ひとこと紹介（なくても大丈夫です）", "一句话介绍（可不填）"],
+  // 11-30 내 얼굴을 누르면 여는 「내 프로필」 창(talk-profile-sheet.ts)
+  "내 프로필": ["My profile", "マイプロフィール", "我的资料"],
+  "내 프로필 바꾸기": ["Edit my profile", "マイプロフィールを編集", "编辑我的资料"],
+  "이름표는 공개예요. 누구나 이 이름과 사진을 볼 수 있어요.": ["Your profile is public. Anyone can see this name and photo.", "プロフィールは公開です。誰でもこの名前と写真を見られます。", "资料是公开的，任何人都能看到这个名字和照片。"],
+  "프로필을 저장했어요.": ["Profile saved.", "プロフィールを保存しました。", "资料已保存。"],
+  "지갑이 잠겨 있어 이름표에 서명하지 못했어요. 지갑을 연 뒤 다시 저장해 주세요.": ["Your wallet is locked, so the profile couldn't be signed. Unlock the wallet and save again.", "ウォレットがロックされているため、プロフィールに署名できませんでした。ウォレットを開いてからもう一度保存してください。", "钱包已锁定，无法为资料签名。请先解锁钱包再保存。"],
   "한 줄 안내": ["One-line notice", "ひとことお知らせ", "一句话提示"],
   "한 줄에 하나": ["one per line", "1行に1つ", "每行一个"],
   "한가해지면 알아서 시작하겠습니다. 이 프로그램이 켜져 있어야 합니다.": ["It will start on its own when things are quiet. This app must be running.", "空いたときに自動で始めます。このプログラムが起動している必要があります。", "空闲时会自动开始。此程序必须保持运行。"],

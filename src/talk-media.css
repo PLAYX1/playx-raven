@@ -58,3 +58,19 @@ img.tk-avpic { position: absolute; inset: 0; width: 100%; height: 100%; object-f
 .tkinfo-pic .tkinfo-acts button[hidden] { display: none; }
 #rv-pic-report { white-space: nowrap; }
 #rv-pic-report[hidden] { display: none; }
+
+/* 11-30 내 프로필 창(talk-profile-sheet.ts) — 내 얼굴을 누르면 열린다. 400px 창에서도 한 줄씩 쌓인다. */
+.tk-mysheet { width: min(440px, 100%); }
+.tk-mysheet .tk-my-face { display: grid; justify-items: center; gap: 8px; margin: 4px auto 16px; padding: 6px 12px; border: 0; background: none; color: var(--ravi, #7a69de); cursor: pointer; min-height: 0; }
+.tk-mysheet .tk-my-av { width: 96px; height: 96px; font-size: 38px; color: #fff; background: hsl(var(--h, 260) 45% 50%); }
+.tk-mysheet .tk-my-av::before { content: attr(data-initial); }
+.tk-mysheet .tk-my-av.has-pic::before { content: ""; }
+.tk-mysheet .tk-my-face:hover .tk-my-av, .tk-mysheet .tk-my-face:focus-visible .tk-my-av { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ravi, #7a69de) 45%, transparent); }
+.tk-mysheet .tk-my-cam { font-size: 15px; font-weight: 700; white-space: nowrap; }
+.tk-mysheet .tk-my-lbl { display: block; margin: 0 0 4px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.tk-mysheet .tk-my-in { display: block; width: 100%; box-sizing: border-box; min-height: 44px; margin: 0 0 12px; font-size: 16px; }
+.tk-mysheet .tk-ls-say.ok { color: var(--ok, #1f8a4c); }
+.tk-mysheet .tk-ls-say.bad { color: var(--danger); }
+/* 내 얼굴·내 이름은 누를 수 있다(카톡처럼 바로 내 프로필). */
+#tk-list .who.me[data-my-profile], #tk-list .fav[data-my-profile], #tk-list .fcard.me .fname, #tk-me[data-my-profile] { cursor: pointer; }
+#tk-list .who.me[data-my-profile]:focus-visible, #tk-me[data-my-profile]:focus-visible { outline: 2px solid var(--ravi, #7a69de); outline-offset: 2px; border-radius: 8px; }

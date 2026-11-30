@@ -9,7 +9,7 @@ import { clearMentions, fillNoteLinks, mentionText, nip05Slot, noteBodyHtml, not
 import "./talk-social.css";
 import { addPrivateNote, circleRowHtml, fillPrivatePhotos, forgetPrivateNote, isPrivate, loadPrivate, currentAudience, privateBadgeHtml, privateNotes, privatePhotosHtml, resetAudience, showAudience, wireAudience, wireCircleRow } from "./talk-private"; // 11-23 「나만」·「친구만」 글
 import { avatarImgHtml, personPictureSrc, roomPictureSrc, setAvatarPicture, reportPicture, wireTalkMedia } from "./talk-media"; // 11-13 링크·미리보기·방 사진·내 사진 이름표
-import { openPictureEditor } from "./talk-picture";
+import { openMyProfile } from "./talk-profile-sheet"; // 11-30 내 얼굴 누르면 내 프로필(카톡처럼)
 import { myHeadHtml, nameCardAfterMe, saveTalkName, setMyTalkName, wireTalkIdentity } from "./talk-identity"; // 0.9.0 이야기 이름표 — 레인A
 import "./app-lock"; // 잠긴 기본 화면·매장용 읽기 전용 + 다크 돈 카드(docs/design/lock-and-dark.md)
 import "./wallet-lock-refusal"; // 「지갑 암호 없음」 안내 + 트레이 거절 이벤트 — 시작 때부터 필요한 작은 조각
@@ -6870,6 +6870,10 @@ async function talkPaintMe() {
     const mine = tkNames.get(tkMine);
     nameCardAfterMe(tkNames.has(tkMine), String(mine?.name || "")); // 0.9.0 첫 진입 이름 카드(src/talk-identity.ts)
     const shown = mine?.name ? `<span translate="no">${escapeHtml(String(mine.name))}</span>` : "";
+    // 11-30 머리줄의 내 이름 = 내 프로필 여는 자리(카톡처럼). 이름이 없으면 비어 있어 누를 것도 없다.
+    const meEl = $("tk-me");
+    if (shown && tkMine) { meEl.dataset.myProfile = ""; meEl.setAttribute("role", "button"); meEl.tabIndex = 0; meEl.title = t("내 프로필 바꾸기"); }
+    else { delete meEl.dataset.myProfile; meEl.removeAttribute("role"); meEl.removeAttribute("tabindex"); meEl.removeAttribute("title"); }
     // 머리줄은 좁다. 긴 설명은 「내 이름」 단추 안에서 말한다.
     $("tk-me").innerHTML =
       (shown ? `<b>${shown}</b>` : "") +
@@ -7607,7 +7611,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
       const hex = /^[0-9a-f]{64}$/.test(id) && !priv;
       const 이름 = mine ? `<span translate="no">${escapeHtml(String(tkNames.get(who)?.name || t("나")))}</span>` : tkWho(who, !!조심 || isRiskyText(본문));
       return `<article class="fcard${mine ? " me" : ""}" data-card="${escapeHtml(id)}">` +
-        `<span class="fav" style="--h:${tkHue(who)}" aria-hidden="true">${escapeHtml((tkNames.get(who)?.name || "레").slice(0, 1))}${avatarImgHtml(personPictureSrc(tkNames.get(who)?.picture))}</span>` +
+        `<span class="fav" style="--h:${tkHue(who)}" aria-hidden="true"${mine ? ` data-my-profile title="${escapeHtml(t("내 프로필 바꾸기"))}"` : ""}>${escapeHtml((tkNames.get(who)?.name || "레").slice(0, 1))}${avatarImgHtml(personPictureSrc(tkNames.get(who)?.picture))}</span>` +
         `<div class="fbody"><div class="fhead"><span class="fname" data-person="${escapeHtml(who)}">${이름}${nip05Slot(who)}</span>` +
         `<span class="tk-badges" data-badges-for="${escapeHtml(who)}"></span>` + privateBadgeHtml(e) +
         `<span class="fmeta" translate="no">· …${escapeHtml(who.slice(-4))} · <time class="tstamp" title="${escapeHtml(new Date(ms).toLocaleString())}">${escapeHtml(tkAgo(ms))}</time></span>` +
@@ -8006,28 +8010,16 @@ async function tkLoadNames(pubkeys: string[]) {
   }
 }
 
-/** 내 이름 정하기. 이름표는 표준(kind 0)이라 damus·primal 에서도 보인다. */
-async function talkSetName() {
-  const now = tkNames.get(tkMine);
-  const name = await ask(t("내 이름"), t("대화에서 이 이름으로 보입니다."), {
-    value: String(now?.name || ""),
+/** 11-30 「내 프로필」 창 — 내 얼굴·내 이름·「내 이름」 단추가 모두 이 하나를 연다(같은 일에 두 길 없음).
+ *  이름표는 표준(kind 0)이라 damus·primal 에서도 보인다. 저장은 saveTalkName(서명 확인한 것만 성공). */
+function talkOpenMyProfile() {
+  const cur = () => tkNames.get(tkMine) || {};
+  openMyProfile({
+    invoke: (cmd, args) => invoke(cmd, args),
+    me: () => ({ pubkey: tkMine, name: String(cur()?.name || ""), about: String(cur()?.about || ""), picture: String(cur()?.picture || "") }),
+    hue: tkHue,
+    onSaved: (p) => { tkNames.set(tkMine, { ...cur(), ...p }); void talkPaintMe(); void talkPaint(); },
   });
-  if (!name) return;
-  const about = (await ask(t("한 줄 소개"), t("비워 두셔도 됩니다."), {
-    value: String(now?.about || ""),
-  })) || "";
-  setCopyText($("tk-note"), () => t("올리는 중…"));
-  try {
-    // 0.9.0 — 결과를 확인한 것만 「정했습니다」(talk-identity.ts saveTalkName).
-    const r = await saveTalkName(invoke, name, about, String(now?.picture || ""));
-    if (!r.ok) throw r.error;
-    tkNames.set(tkMine, { name: r.name, about, picture: now?.picture || "" });
-    $("tk-note").innerHTML = `<span class="ok">${copyHtml("이름을 정했습니다")}</span>`;
-    void talkPaintMe();
-    void talkPaint();
-  } catch (e) {
-    $("tk-note").innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
-  }
 }
 
 /** 읽는 사람 말로 바꿔 준다. 원문 아래에 붙인다 — 지우지 않는다. */
@@ -21102,8 +21094,15 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("tk-newroom").addEventListener("click", () => void talkNewRoom());
   // 11-08 글쓴이 이름 → 오른쪽 칸에 「기여 표시」(talk-badges.ts).
   $("tk-list").addEventListener("click", (ev) => {
+    // 11-30 내 얼굴(내 글 머리)·내 이름 → 내 프로필 창. 남의 얼굴은 그대로 오른쪽 정보 칸.
+    if ((ev.target as HTMLElement | null)?.closest(".who.me[data-my-profile], .fav[data-my-profile]")) { talkOpenMyProfile(); return; }
     const who = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".who[data-person], .fname[data-person]");
+    if (who?.dataset.person && tkMine && who.dataset.person === tkMine) { talkOpenMyProfile(); return; }
     if (who?.dataset.person) { void tkShowPerson(who.dataset.person); $("page-talk").classList.add("infoon"); } // 이름을 누르면 오른쪽 정보 칸(텔레그램처럼)
+  });
+  $("tk-list").addEventListener("keydown", (ev) => {
+    const k = (ev as KeyboardEvent).key;
+    if ((k === "Enter" || k === " ") && (ev.target as HTMLElement | null)?.matches?.(".who.me[data-my-profile]")) { ev.preventDefault(); talkOpenMyProfile(); }
   });
   tkAdmin = wireTalkRoomsAdmin({
     call: (cmd, args) => rawInvoke(cmd, args), // 잠김 안내는 시트 안에서 — 페이지 맨 아래 경고 상자를 붙이지 않는다
@@ -21180,15 +21179,12 @@ window.addEventListener("DOMContentLoaded", async () => {
       if ((e as KeyboardEvent).key === "Escape") $("tk-newbox").hidden = true;
     });
   }
-  $("tk-name").addEventListener("click", () => void talkSetName());
+  $("tk-name").addEventListener("click", () => talkOpenMyProfile());
+  // 11-30 머리줄의 내 이름도 누르면 내 프로필.
+  $("tk-me").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest(".tk-me-warn")) return; if ($("tk-me").dataset.myProfile !== undefined) talkOpenMyProfile(); });
+  $("tk-me").addEventListener("keydown", (e) => { const k = (e as KeyboardEvent).key; if ((k === "Enter" || k === " ") && $("tk-me").dataset.myProfile !== undefined) { e.preventDefault(); talkOpenMyProfile(); } });
   // 11-13 링크(기본 브라우저·위험 경고)·미리보기(우리 서버만)·사진 신고 — talk-media.ts
   wireTalkMedia({ invoke: (cmd, args) => invoke(cmd, args), openUrl: (url) => openUrl(url) });
-  document.getElementById("tk-picture")?.addEventListener("click", () => void openPictureEditor({
-    invoke: (cmd, args) => invoke(cmd, args),
-    me: () => ({ pubkey: tkMine, name: String(tkNames.get(tkMine)?.name || ""), about: String(tkNames.get(tkMine)?.about || ""), picture: String(tkNames.get(tkMine)?.picture || "") }),
-    hue: tkHue,
-    onSaved: (picture) => { const now = tkNames.get(tkMine) || {}; tkNames.set(tkMine, { ...now, picture }); void talkPaintMe(); void talkPaint(); },
-  }));
   document.getElementById("rv-pic-report")?.addEventListener("click", async (e) => {
     const b = e.currentTarget as HTMLElement;
     const kind = b.dataset.kind === "room" ? "room" : "profile", target = String(b.dataset.target || ""), url = String(b.dataset.url || "");
