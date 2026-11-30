@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use tauri::Emitter;
 use tauri_plugin_updater::UpdaterExt;
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 fn target() -> String {
@@ -125,6 +126,10 @@ pub async fn install_update(app: tauri::AppHandle, expected_version: String) -> 
     let root = crate::paths::app_file("update-policy");
     std::fs::create_dir_all(&root).map_err(|_| "최소 버전 폴더 오류")?;
     let _disk = crate::payout_guard::ProcessLock::take(&root, "install")?;
+    // 11-30 대표 「업데이트 눌러도 아무 반응이 없다 · 껐다 켜야 했다」 — 80MB 받기·노드 정리(최대 45초) 동안 화면에 아무 표시가 없었다.
+    //    단계마다 화면에 알린다(update-progress). 화면은 이것을 단추 글자로 보여 준다.
+    let say = |stage: &str, pct: Option<u64>| { let _ = app.emit("update-progress", json!({ "stage": stage, "pct": pct })); };
+    say("check", None);
     let update = app
         .updater()
         .map_err(|_| "업데이트 설정 오류")?
@@ -152,10 +157,23 @@ pub async fn install_update(app: tauri::AppHandle, expected_version: String) -> 
         .ok_or("검증키 없음")?;
     let release = crate::update_policy::signed_release(text, sig, key)?;
     // download verifies the existing package signature. Only these exact bytes reach install.
+    say("download", Some(0));
+    let mut got: u64 = 0;
+    let mut last: u64 = 0;
     let bytes = update
-        .download(|_, _| {}, || {})
+        .download(
+            |chunk, total| {
+                got += chunk as u64;
+                if let Some(t) = total.filter(|t| *t > 0) {
+                    let pct = (got * 100 / t).min(100);
+                    if pct != last { last = pct; let _ = app.emit("update-progress", json!({ "stage": "download", "pct": pct })); }
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|_| "패키지 다운로드/서명 검증 실패")?;
+    say("verify", None);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "시계 오류")?
@@ -172,9 +190,11 @@ pub async fn install_update(app: tauri::AppHandle, expected_version: String) -> 
     // 검증을 모두 통과한 뒤에만(= 거부될 업데이트로 가게를 멈추지 않는다) 정리한다.
     // 🔴 맥·리눅스도 같다: 설치 뒤에 우리가 직접 다시 켜므로(아래 restart), 노드를 먼저 정상 종료해 두지
     //    않으면 새 앱이 옛 노드와 데이터 폴더를 놓고 다툰다.
+    say("stop", None);
     if !stop_services_before_install().await {
         eprintln!("update: 설치 전 정리가 시간 안에 끝나지 않았습니다(설치는 계속).");
     }
+    say("install", None);
     update.install(&bytes).map_err(|_| {
         #[cfg(windows)]
         let msg = "업데이트 설치 실패 (최소 허용 버전은 유지됩니다.) 지갑 서버가 멈춰 있을 수 있으니 앱을 껐다가 다시 켜 주세요.";
@@ -184,6 +204,7 @@ pub async fn install_update(app: tauri::AppHandle, expected_version: String) -> 
     })?;
     // 🔴 「업데이트를 눌러도 그대로이고, 껐다 켜야 새 판」 — 맥은 파일만 바꾸고 앱을 다시 켜 주지 않았다
     //    (윈도우는 설치기가 앱을 끝내므로 여기까지 오지 않는다). 설치가 끝났으면 바로 새 판으로 다시 켠다.
+    say("restart", None);
     app.restart()
 }
 

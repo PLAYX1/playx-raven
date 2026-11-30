@@ -2549,9 +2549,28 @@ async function checkForUpdate(quiet = true, manual = false) {
       nag.onclick = async () => {
         if (!await sure(tf("{0} 로 업데이트", version), t("설치하는 동안 앱과 노드가 잠시 꺼졌다가 저절로 다시 켜져요. 그동안 손님 결제·게임도 잠깐 멈춰요. 손님이 없을 때 눌러 주세요."), t("지금 설치"))) return;
         nag.disabled = true;
+        // 11-30 대표 「눌러도 아무 반응이 없다」 — 받는 동안(80MB)·노드 정리(최대 45초) 단추 글자로 단계를 보여 준다.
+        const txt = document.getElementById("upnag-t");
+        const show = (msg: string) => { if (txt) txt.textContent = msg; nag.title = msg; if (note) note.textContent = msg; };
+        show(t("업데이트 확인 중…"));
+        const off = await listen<{ stage: string; pct: number | null }>("update-progress", (ev) => {
+          const { stage, pct } = ev.payload;
+          if (stage === "download") show(tf("받는 중 {0}%", String(pct ?? 0)));
+          else if (stage === "verify") show(t("서명 확인 중…"));
+          else if (stage === "stop") show(t("노드 정리 중…"));
+          else if (stage === "install" || stage === "restart") show(t("설치 중 · 곧 다시 켜져요"));
+        }).catch(() => null);
         try { await invoke("install_update", { expectedVersion: version }); }
-        catch (e) { if (note) note.textContent = errText(e); }
-        finally { nag.disabled = false; }
+        catch (e) {
+          const msg = errText(e);
+          if (note) note.textContent = msg;
+          if (txt) setCopyText(txt, () => t("업데이트"));
+          // 실패를 설정 칸에만 적으면 왼쪽 단추에선 아무 일도 없어 보인다 — 알림으로도 띄운다.
+          const toast = document.createElement("div");
+          toast.className = "rv-update-toast"; toast.setAttribute("role", "alert"); toast.textContent = msg;
+          document.body.appendChild(toast); window.setTimeout(() => toast.remove(), 9000);
+        }
+        finally { nag.disabled = false; off?.(); }
       };
     }
     if (note) note.textContent = "설치 직전에 서명된 버전과 패키지를 검증합니다. 검증 정보가 없는 릴리스는 설치되지 않습니다.";
