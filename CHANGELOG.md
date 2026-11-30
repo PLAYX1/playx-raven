@@ -1,5 +1,15 @@
 # 변경 기록
 
+## 0.9.63
+
+### 한국어
+
+- **라비+ 바로 결제:** 라비 대화창 아래 「라비+ 한 달 · 4,900원」을 누르면 확인 창(금액·수수료·잔액)이 뜨고, 「보내기」로 내 지갑에서 바로 냅니다. 주소 복사·수량 맞추기가 없습니다. 보낸 뒤에는 저절로 확인해 「라비+ 켜짐」으로 바뀌고, 앱을 껐다 켜도 먼저 낸 주문을 이어서 확인합니다. 이미 쓰는 중이면 「라비+ 사용 중 · 날짜」만 보입니다.
+
+### English
+
+- **Ravi+ one-tap payment:** Tap "Ravi+ 1 month · ₩4,900" under the Ravi chat header to see a confirmation (amount, fee, balance) and pay straight from your own wallet — no copying addresses or amounts. The app confirms the payment automatically and resumes a pending order after restart.
+
 ## 0.9.62
 
 ### 한국어
