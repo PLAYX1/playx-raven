@@ -37,7 +37,8 @@ const talkLine = (same: unknown) => same === true ? t("폰과 컴퓨터가 같�
 const limitText = (sats: string) => (sats === NO_LIMIT_SATS ? t("한도 없음") : `${rvn(sats)} RVN`);
 
 /** 홈·사이드바가 듣는 요약: 살아 있는 연결 수 · 승인을 기다리는 요청 수. */
-export type WalletLinkState = { linked: number; waiting: number };
+/** 11-30 대표 「어떤 장비와 이름으로 연결되어 있는지도」 — 연결된 폰 이름·이야기 이름이 같은지. */
+export type WalletLinkState = { linked: number; waiting: number; phones?: { name: string; talkSame: boolean | null }[] };
 
 /** 판매 일 상태 → 쉬운 말. */
 const SELL_STATUS: Record<string, string> = {
@@ -210,7 +211,7 @@ export function wireWalletLink(deps: { invoke: Invoke; ask: (why: "link" | "limi
     const waiting = pending.length + sells.filter(j => j.status === "pending_human").length;
     $("wl-waiting").hidden = waiting === 0;
     $("wl-waiting-n").textContent = tf("폰이 보낸 요청 {0}건이 승인을 기다려요.", waiting);
-    deps.onState?.({ linked: live.length, waiting });
+    deps.onState?.({ linked: live.length, waiting, phones: live.map(l => ({ name: l.name, talkSame: l.talkSame ?? null })) });
   }
   function linkRow(l: LinkRow) {
     const row = document.createElement("div"); row.className = "wl-row";
@@ -224,6 +225,14 @@ export function wireWalletLink(deps: { invoke: Invoke; ask: (why: "link" | "limi
     txt.append(b, d, left);
     const same = talkLine(l.talkSame);
     if (same) { const k = document.createElement("span"); k.className = l.talkSame ? "wl-d" : "wl-d wl-talk-diff"; k.textContent = same; txt.append(k); }
+    // 11-30 대표 「해당 지갑에 얼마 있는지도」 — 폰이 연결 때 알려 준 폰 지갑 받기 주소의 잔액(이 컴퓨터 노드로 읽음).
+    //    폰 지갑의 모든 주소는 아니다 → 「받기 주소 기준」이라고 그대로 적는다(거짓 안심 금지). 노드가 못 읽으면 줄을 안 만든다.
+    if (l.phoneAddresses.length) {
+      const bal = document.createElement("span"); bal.className = "wl-d"; bal.hidden = true; txt.append(bal);
+      void invoke<{ confirmedSats: string }>("sales_account_balance", { addresses: l.phoneAddresses.slice(0, 100) })
+        .then(r => { if (r && /^\d+$/.test(r.confirmedSats)) { bal.textContent = tf("폰 지갑 {0} RVN · 받기 주소 기준", rvn(r.confirmedSats)); bal.hidden = false; } })
+        .catch(() => {});
+    }
     const btns = document.createElement("div"); btns.className = "wl-rowbtns";
     const lim = document.createElement("button"); lim.className = "ghost"; lim.type = "button"; lim.textContent = t("한도 바꾸기");
     const cut = document.createElement("button"); cut.className = "ghost"; cut.type = "button"; cut.textContent = t("끊기");

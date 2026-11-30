@@ -5365,6 +5365,26 @@ function paintHomePhone(st: WalletLinkState) {
     else if (st.waiting > 0) { setCopyText(tt, () => tf("폰 요청 {0}건 · 눌러서 승인하기", st.waiting)); setCopyText(dd, () => tf("연결된 폰 {0}대", st.linked)); }
     else { setCopyText(tt, () => tf("연결된 폰 {0}대 · 요청 확인 중", st.linked)); dd.textContent = ""; }
   }
+  // 11-30 첫 화면(지갑) 내 돈 카드 아래 한 줄 — 같은 상태를 짧게.
+  const v2 = document.getElementById("v2-phone"), v2t = document.getElementById("v2-phone-t");
+  if (v2 && v2t) {
+    v2.dataset.linked = st.linked > 0 ? "1" : "0"; v2.dataset.waiting = st.waiting > 0 ? "1" : "0";
+    const phones = st.phones ?? [];
+    const names = phones.map(p => p.name).filter(Boolean);
+    const who = names.length === 0 ? "" : names.length === 1 ? names[0] : tf("{0} 외 {1}대", names[0], names.length - 1);
+    if (st.linked === 0) setCopyText(v2t, () => t("폰과 지갑 연결"));
+    else if (st.waiting > 0) setCopyText(v2t, () => tf("폰 요청 {0}건 · 눌러서 승인하기", st.waiting));
+    else if (who) setCopyText(v2t, () => tf("연결된 폰 · {0}", who));
+    else setCopyText(v2t, () => tf("연결된 폰 {0}대", st.linked));
+    v2.title = names.join(", ");
+    // 이야기 이름(열쇠)이 이 컴퓨터와 다른 폰이 있으면 그대로 말한다 — 내 글이 폰에 「남의 글」 알림으로 가는 이유.
+    const v2d = document.getElementById("v2-phone-d");
+    if (v2d) {
+      const diff = phones.filter(p => p.talkSame === false).length;
+      v2d.hidden = !(st.linked > 0 && diff > 0);
+      if (!v2d.hidden) setCopyText(v2d, () => t("이야기 이름이 이 컴퓨터와 달라요 · 눌러서 보기"));
+    }
+  }
   const row = document.getElementById("d-link-row"), lt = document.getElementById("d-link-t");
   if (row && lt) { row.hidden = st.waiting === 0; if (st.waiting) setCopyText(lt, () => tf("폰 요청 {0}건 승인 대기", st.waiting)); }
 }
