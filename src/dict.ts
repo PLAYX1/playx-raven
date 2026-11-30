@@ -104,7 +104,7 @@ const RAVI_HOME_COPY: Record<string, [string, string, string]> = {
   "{0} 외 {1}대": ["{0} +{1} more", "{0} ほか {1} 台", "{0} 等 {1} 部"],
   "연결된 폰 · {0}": ["Linked phone · {0}", "連携スマホ・{0}", "已连接手机 · {0}"],
   "이야기 이름이 이 컴퓨터와 달라요 · 눌러서 보기": ["Talk name differs from this computer · tap to see", "トーク名がこのPCと違います・押して確認", "聊天名称与这台电脑不同 · 点按查看"],
-  "폰 지갑 {0} RVN · 받기 주소 기준": ["Phone wallet {0} RVN · receive address only", "スマホのウォレット {0} RVN・受取アドレス基準", "手机钱包 {0} RVN · 仅按收款地址"],
+  "이 폰은 이 컴퓨터 지갑(내 돈)을 함께 봐요": ["This phone views this computer’s wallet (My money)", "このスマホはこのPCのウォレット（マイマネー）を一緒に見ます", "这部手机与这台电脑共用钱包（我的钱）查看"],
   "업데이트 확인 중…": ["Checking for the update…", "アップデートを確認中…", "正在检查更新…"],
   "받는 중 {0}%": ["Downloading {0}%", "ダウンロード中 {0}%", "下载中 {0}%"],
   "서명 확인 중…": ["Verifying signature…", "署名を確認中…", "正在验证签名…"],

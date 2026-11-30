@@ -5381,7 +5381,8 @@ function paintHomePhone(st: WalletLinkState) {
     const v2d = document.getElementById("v2-phone-d");
     if (v2d) {
       const diff = phones.filter(p => p.talkSame === false).length;
-      v2d.hidden = !(st.linked > 0 && diff > 0);
+      // 페이블: 첫 화면 주황은 하나만 — 승인 대기가 먼저, 이야기 이름 다름은 대기 0건일 때만.
+      v2d.hidden = !(st.linked > 0 && diff > 0 && st.waiting === 0);
       if (!v2d.hidden) setCopyText(v2d, () => t("이야기 이름이 이 컴퓨터와 달라요 · 눌러서 보기"));
     }
   }
