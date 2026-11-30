@@ -70,7 +70,8 @@ export function wireMoneyPlaces(deps: { invoke: Invoke; ask: (title: string, mes
     if (open) open.onclick = () => void reveal();
     if (refresh) refresh.onclick = () => void readBalance();
     if (clear) clear.onclick = () => void forget();
-    // 판매 계정에서 평소 지갑으로 옮기는 단추는 여기 없다(돈이 움직이는 일) — 폰·웹의 「게임 판매 대금 받기」로 안내만.
+    // 판매 계정에서 평소 지갑으로 옮기는 단추는 여기 없다(돈이 움직이는 일). 11-30 확인: 지금 폰·웹(2a1abc7)에도 옮기는 화면이 없다
+    // (10-08 claude/sales-account 에만 있고 합쳐지지 않음) → 「아직 없어요」를 정직하게 적는다.
     const move = $("wp-sales-move");
     if (move) move.hidden = !(sales.kind === "ok" && sales.sats !== "0");
   }
