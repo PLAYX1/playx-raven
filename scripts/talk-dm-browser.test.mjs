@@ -108,7 +108,10 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: jo
 test('채팅: 쪽지·단톡·방이 마지막 글 시각순 한 목록 · 안 읽은 수 · 칸 배지', async () => {
   const { page, errors } = await open();
   try {
-    const rows = await page.$$eval('#tk-chats .tkc-row', (r) => r.map((x) => ({ name: x.querySelector('.tkc-name').textContent, n: x.querySelector('.tkc-n')?.textContent || '', dot: !!x.querySelector('.tkc-dot'), last: x.querySelector('.tkc-last').textContent })));
+    const all = await page.$$eval('#tk-chats .tkc-row', (r) => r.map((x) => ({ name: x.querySelector('.tkc-name').textContent, n: x.querySelector('.tkc-n')?.textContent || '', dot: !!x.querySelector('.tkc-dot'), last: x.querySelector('.tkc-last').textContent })));
+    // 0.9.62 부터 「레이븐볼트 공식 방」은 늘 맨 위 고정 줄(들어간 적 없어도) — 시각순 목록은 그 아래.
+    assert.equal(all[0]?.name, '레이븐볼트 공식 방', '공식 방 고정 줄');
+    const rows = all.slice(1);
     assert.deepEqual(rows.map((r) => r.name), ['주말 모임', '김민수', '서울 주짓수 모임'], '최근 글 먼저');
     assert.equal(rows[0].n, '2');
     assert.equal(rows[1].n, '1');
@@ -363,13 +366,14 @@ test('신고: 쪽지 말풍선 → 이유 고르기 → 「문제 알리기」 �
 // 🔴 실제 지갑 단어가 아니다 — BIP39 표준 시험 벡터.
 const SEED = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
-test('0.9.60 받는 쪽: 상대가 보낸 첫 쪽지 위에 「묻지 않습니다」 한 줄 — 한 대화에 한 번', async () => {
+test('0.9.60 받는 쪽: 상대가 보낸 첫 쪽지 위에 안전 한 줄 — 한 대화에 한 번(0.9.62: 1:1 은 「운영자는 먼저 쪽지를 보내지 않고…」)', async () => {
   const { page, errors } = await open();
   try {
     await page.evaluate((k) => document.querySelector(`#tk-chats [data-chat-key="${k}"]`).click(), KIM);
     await page.waitForFunction(() => document.querySelectorAll('#tk-list .bub').length === 3);
     const lines = await page.$$eval('#tk-list .tkc-safety', (l) => l.map((x) => x.textContent.trim()));
-    assert.deepEqual(lines, ['레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요']);
+    // 0.9.62(src/talk-dm.ts · seed-safety 시험): 공식 열쇠가 아닌 사람과의 1:1 첫 쪽지 위는 FIRST_DM_LINE, 단톡은 NEVER_ASKS.
+    assert.deepEqual(lines, ['운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요']);
     // 첫 받은 쪽지(김민수의 첫 말) 바로 위.
     const nextBub = await page.$eval('#tk-list .tkc-safety', (s) => { let n = s.nextElementSibling; while (n && !n.querySelector('.bub')) n = n.nextElementSibling; return n?.querySelector('.bub')?.textContent || ''; });
     assert.match(nextBub, /내일 수업 몇 시/);

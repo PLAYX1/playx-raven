@@ -471,3 +471,13 @@ html body main #page-trade .tr-empty { margin:8px 0 0; padding:16px 20px; border
 html body main #page-shop .sh-titlerow { margin:16px 0 18px; }
 html body main #page-shop .sh-titlerow > h2.title { font-size:30px; line-height:1.15; letter-spacing:-0.02em; font-weight:800; margin:0; }
 html body #page-trade .tr-cards .ar-house .tr-go svg { width:20px; height:20px; }
+/* 12-02 합친 판 레이아웃 관문: 「더 보기」 글자 높이(1440 20>18)·좁은 레일 폭(59>55) — 글자 칸이 줄어들며 말줄임 */
+html body > nav > button#navmore-btn { overflow:hidden; }
+html body > nav > button#navmore-btn #navmore-t { line-height:20px; min-width:0; max-width:100%; flex-shrink:1 !important; }
+@media (max-width:1199px) { html body > nav > button#navmore-btn #navmore-t { line-height:16px; } }
+/* 넓은 창 레일 글자: 한글 아래 받침이 2px 잘림(22>20) · 긴 독일어·러시아어가 레일 밖으로(240>195) — 줄 높이를 글자에 맞추고 칸 안에서 말줄임 */
+@media (min-width:1200px) {
+  html body > nav a > span:not(.ordbadge):not(.ravi-face):not(.rail-lbl), html body > nav #navmore-t { line-height:22px; min-width:0; flex-shrink:1 !important; }
+  html body > nav > a, html body > nav > button#navmore-btn { min-width:0; max-width:100%; }
+}
+html body > nav .brand .v2-brand { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }

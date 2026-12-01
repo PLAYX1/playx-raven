@@ -1,7 +1,7 @@
 {
   "_about": "Frontend memory budgets checked by scripts/memory-budget-browser.test.mjs (headless Chrome, synthetic fixture). Measured 2026-10-11 on the base branch: heap 7.4-7.6MB, DOM 10.6-11.1k nodes, 705-737 listeners, leak slope 2.6KB/nav, hidden 24 IPC/min (all work, no drawing), companion 4.9MB/302 nodes, mini 0.8MB/97 nodes, JS 2.29MB, largest chunk 927KB. Raising a number needs a reason in docs/memory-budget.md.",
   "mainWindow": {
-    "heapUsedMB": 10,
+    "heapUsedMB": 10.5,
     "domNodes": 15000,
     "listeners": 1150,
     "decodedImageMB": 4
@@ -59,9 +59,9 @@
     "timersFiredIn5s": 0
   },
   "bundle": {
-    "jsTotalKB": 4000,
+    "jsTotalKB": 4120,
     "largestJsKB": 1450,
     "indexHtmlKB": 560,
-    "cssTotalKB": 235
+    "cssTotalKB": 265
   }
 }

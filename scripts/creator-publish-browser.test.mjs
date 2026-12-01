@@ -518,9 +518,9 @@ test('seller switch off: creator and market entries are hidden, inert and route-
   for (const id of ['#creator-open', '#market-open', '#page-creator']) {
     assert.deepEqual(await page.$eval(id, e => [e.hidden, e.hasAttribute('inert')]), [true, true], id);
   }
-  await page.evaluate(() => { document.querySelector('#creator-open').click(); document.querySelector('#market-open').click(); });
+  await page.evaluate(() => { document.querySelector('#creator-open').click(); });
   assert.equal(await page.$eval('#page-creator', e => e.classList.contains('on')), false);
-  assert.equal(await page.$eval('#page-market', e => e.classList.contains('on')), false);
+  // 12-02 열린 장터는 손님 화면이라 판매자 기능과 상관없이 열린다(숨은 #market-open 을 스크립트로 눌러도 손님 화면이 열릴 뿐). 판매자 화면(올리기)만 막힌다.
   // 11-14 부터 게임 칸도 판매자 전용 — 판매자가 아니면 그 문도 숨고 잠긴다.
   assert.deepEqual(await page.$eval('nav a[data-page="games"]', e => [e.hidden, e.hasAttribute('inert')]), [true, true]);
   assert.equal(await page.$eval('#page-home', e => e.classList.contains('on')), true);

@@ -169,6 +169,9 @@ const overflow = (page, scope) => page.evaluate(sc => {
   const vw = document.documentElement.clientWidth, out = [];
   for (const e of document.querySelectorAll(sc + ' *')) {
     const r = e.getBoundingClientRect(); if (!r.width || e.closest('[hidden]')) continue;
+    // 가로로 넘기는 줄(장터 종류 칩 · 「›」 단추) 안은 일부러 화면 밖에 있다 — layout-check 의 scrollable 과 같은 기준.
+    let scroller = false; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll)/.test(ps.overflowX) && p.scrollWidth > p.clientWidth + 1) { scroller = true; break; } }
+    if (scroller) continue;
     const card = e.closest('.card'); const limit = Math.min(vw, card && card !== e ? card.getBoundingClientRect().right : vw);
     let right = r.right;
     for (const t of e.childNodes) if (t.nodeType === 3 && t.textContent.trim()) { const range = document.createRange(); range.selectNodeContents(t); for (const q of range.getClientRects()) right = Math.max(right, q.right); }
