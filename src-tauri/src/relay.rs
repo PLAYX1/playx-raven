@@ -71,7 +71,9 @@ use std::sync::Mutex;
 ///   10002 — 릴레이 목록(NIP-65). 릴레이 나누기(docs/RELAY-SHARE.md §6): 이름표처럼 사람마다 하나 · 같은 규칙.
 ///   31405 — 오락실 게임 쪽지(11-26). 모양 검사는 arcade_listing::listing_shape. 이게 없어서 키오스크 우체국에 게임이 하나도 안 남았다.
 ///   31407 — 판매자 상태판 신호(11-28 seller_status.rs). 판매자마다 하나만(d 고정) · 모양 검사는 seller_status::shape.
-const KINDS: [i64; 13] = [30078, 30402, 31405, 31407, 40, 41, 42, 1, 5, 0, 3, 10003, 10002];
+///       7 — 공감(NIP-25, 12-02). 폰·웹 말풍선 공감이 N100 우체국에서 「가게 글만 받습니다」로 버려졌다(실측).
+///           대화 글과 같은 잣대(ravencoin 표 등 — 폰 reactInRoom 이 t=ravencoin 을 단다). 공감 취소는 kind 5(k=7).
+const KINDS: [i64; 14] = [30078, 30402, 31405, 31407, 40, 41, 42, 1, 7, 5, 0, 3, 10003, 10002];
 /// 이 릴레이가 남기는 종류인가(seller_status 시험용).
 #[cfg(test)]
 pub(crate) fn accepts_kind(k: i64) -> bool { KINDS.contains(&k) }
@@ -82,7 +84,7 @@ fn replaceable(kind: i64) -> bool { kind == 0 || kind == 3 || (10000..20000).con
 
 /// 대화 글의 종류. 이 셋은 위의 가게 규칙(JSON·d 태그)을 적용하면 안 된다 —
 /// 사람이 쓴 글은 JSON 이 아니다.
-const TALK_KINDS: [i64; 5] = [40, 41, 42, 1, 5];
+const TALK_KINDS: [i64; 6] = [40, 41, 42, 1, 7, 5];
 
 /// 이 컴퓨터 주인에게 온 쪽지 겉봉(NIP-17 kind 1059)을 들고 있을 최대 수. 남의 글 한도(MAX_EVENTS)와 따로 센다.
 const MAX_WRAPS: usize = 5_000;
@@ -283,6 +285,16 @@ fn e_tags(e: &Value) -> Vec<String> {
     e.get("tags").and_then(Value::as_array).map(|ts| ts.iter()
         .filter(|t| t.get(0).and_then(Value::as_str) == Some("e"))
         .filter_map(|t| t.get(1).and_then(Value::as_str).map(str::to_ascii_lowercase)).collect()).unwrap_or_default()
+}
+/// 공감 취소인가: e 태그가 가리키는 글이 이 릴레이에 있는 **같은 사람의 공감(kind 7)** 이다(하나라도).
+fn deletes_own_reaction(d: &Value) -> bool {
+    let who = d.get("pubkey").and_then(Value::as_str).unwrap_or("");
+    let ids = e_tags(d);
+    !who.is_empty() && !ids.is_empty() && peek(|v| v.iter().any(|x| {
+        x.get("kind").and_then(Value::as_i64) == Some(7)
+            && x.get("pubkey").and_then(Value::as_str) == Some(who)
+            && x.get("id").and_then(Value::as_str).is_some_and(|i| ids.iter().any(|t| t == i))
+    }))
 }
 /// 지운 방의 글인가 — 방 글(40) 자체, 그 방을 가리키는 수정(41)·대화(42).
 pub(crate) fn in_deleted_room(e: &Value) -> bool {
@@ -785,6 +797,9 @@ fn store(e: Value) -> (bool, String) {
     }
     // 11-12 지운 글(NIP-09): 지우기 요청은 저장 여부와 상관없이 기억하고(쓴 사람이 지운 것만 친다),
     //   이미 지운 글은 다시 받지 않는다 — 바깥 릴레이가 옛 사본을 다시 흘려도 되살아나지 않는다.
+    // 12-02 공감 취소(kind 5 · k=7): 표가 없어도, 이 릴레이에 있는 **같은 사람의 공감(7)** 을 지우는 요청이면 저장한다
+    //   (지우기를 적은 뒤에는 대상이 빠지므로 먼저 본다). 남의 공감을 가리키는 요청은 아래 기존 규칙 그대로.
+    let undo_own_reaction = e.get("kind").and_then(Value::as_i64) == Some(5) && deletes_own_reaction(&e);
     if e.get("kind").and_then(Value::as_i64) == Some(5) {
         note_deletions(std::slice::from_ref(&e));
     } else if e.get("kind").and_then(Value::as_i64) != Some(40) && is_gone(&e) {
@@ -814,7 +829,7 @@ fn store(e: Value) -> (bool, String) {
     //    서명은 위에서 확인했다. 주인 열쇠로 서명된 글은 주인이 쓴 것이고, 주인 디스크에 주인 글을 남기는 것은 막을 이유가 없다.
     // 주인 겉봉은 봉한 내용이라 글 모양 규칙을 대지 않는다(풀지 않는다). 크기 한도는 위에서 봤다.
     let mine = wrap || me.as_deref().is_some_and(|o| e.get("pubkey").and_then(Value::as_str) == Some(o));
-    if !mine {
+    if !mine && !undo_own_reaction {
         if let Some(why) = smells_bad(&e) {
             return (false, why);
         }
@@ -2105,6 +2120,47 @@ mod tests {
         assert!(peek(|v| !v.iter().any(|x| x["id"] == new["id"])), "지운 글이 저장분에 남았다");
         assert!(!store(new.clone()).0, "지운 글이 다시 들어왔다");
         *TEST_OWNER.lock().unwrap() = None;
+    }
+
+    /// 12-02 공감(kind 7): 폰·웹 말풍선 공감(t=ravencoin)을 받는다 · 표 없는 남의 공감은 대화 규칙대로 버린다 ·
+    /// 공감 취소(kind 5, k=7)는 쓴 사람 것만 공감을 지우고, 표가 없어도 같은 사람 공감을 지우는 요청이면 저장한다.
+    #[test]
+    fn reactions_kind7_and_unreact_kind5() {
+        use super::*;
+        let _g = OWNER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *TEST_OWNER.lock().unwrap() = Some(crate::shopkey::pubkey_of(&[43u8; 32]).unwrap());
+        *STORE.lock().unwrap() = Some(vec![]);
+        *GONE.lock().unwrap() = Some(Default::default());
+        let (a, b) = ([41u8; 32], [42u8; 32]);
+        let now = now_secs();
+        let msg = crate::shopkey::sign_with(&b, 1, json!([["t", "ravencoin"]]), "레이븐 이야기", now - 10).unwrap();
+        assert!(store(msg.clone()).0);
+        let pb = msg["pubkey"].as_str().unwrap();
+        // ① 폰 reactInRoom 모양: e·p·k=42 + t=ravencoin → 받는다(전에는 「가게 글만 받습니다」).
+        let like = crate::shopkey::sign_with(&a, 7, json!([["e", msg["id"]], ["p", pb], ["k", "1"], ["t", "ravencoin"]]), "👍", now).unwrap();
+        let (ok, why) = store(like.clone());
+        assert!(ok, "공감을 버렸다: {why}");
+        assert!(super::accepts_kind(7));
+        assert_eq!(query_local(&[json!({ "kinds": [7], "#e": [msg["id"]] })]).len(), 1);
+        // ② 레이븐 표·본문이 없는 바깥 공감은 기존 대화 규칙대로 저장하지 않는다.
+        let stray = crate::shopkey::sign_with(&a, 7, json!([["e", "ab".repeat(32)], ["k", "1"]]), "+", now).unwrap();
+        let (ok, why) = store(stray);
+        assert!(!ok && why.contains("레이븐 이야기가 아니라서"), "{why}");
+        // ③ 남(b)의 지우기 요청은 a 의 공감을 못 지운다(표 없음 → 저장도 안 함).
+        let fake = crate::shopkey::sign_with(&b, 5, json!([["e", like["id"]], ["k", "7"]]), "", now).unwrap();
+        assert!(!store(fake).0);
+        assert!(!is_gone(&like) && query_local(&[json!({ "kinds": [7] })]).len() == 1, "남이 내 공감을 지웠다");
+        // ④ 쓴 사람(a)의 공감 취소(k=7, 표 없음) → 공감이 지워지고, 취소 글은 저장돼 다른 기기에도 전해진다.
+        let undo = crate::shopkey::sign_with(&a, 5, json!([["e", like["id"]], ["k", "7"]]), "", now).unwrap();
+        let (ok, why) = store(undo.clone());
+        assert!(ok, "공감 취소를 버렸다: {why}");
+        assert!(is_gone(&like));
+        assert!(query_local(&[json!({ "kinds": [7] })]).is_empty(), "취소한 공감이 남았다");
+        assert_eq!(query_local(&[json!({ "kinds": [5] })]).len(), 1, "취소 글이 저장되지 않았다");
+        assert!(!store(like).0, "취소한 공감이 다시 들어왔다");
+        *TEST_OWNER.lock().unwrap() = None;
+        *STORE.lock().unwrap() = Some(vec![]);
+        *GONE.lock().unwrap() = Some(Default::default());
     }
 
     /// 11-10 방 지우기: 만든 사람의 지우기 요청만 묘비가 되고, 묘비가 다시 온 방 글을 이긴다. 남은 못 지운다.
