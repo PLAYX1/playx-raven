@@ -83,3 +83,13 @@
 #page-creator button:not(.ghost):hover:not(:disabled), #page-market button:not(.ghost):not(.mk-item):hover:not(:disabled) { background: var(--brand-light); border-color: var(--brand-light); color: var(--on-brand, #fff); }
 #page-market .mk-item:hover:not(:disabled) { background: var(--ravi-tint); color: var(--text); border-color: var(--text); }
 #page-creator li, #page-market li, #page-market p, #page-creator p { overflow-wrap: anywhere; }
+/* 12-02 v2 열린 장터(페이블·네온) — 중립 한 줄 · 칩 44px · 좁은 창은 가로로 넘김 · 경매와 같은 글자 링크 · 기록 불릿 없음 */
+#page-market .mk-note { margin: 4px 0 8px; color: var(--muted); }
+#page-market .mk-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+#page-market .mk-tabs::-webkit-scrollbar { display: none; }
+html body #page-market .mk-tabs button, html body #page-market #mk-upload { min-height: 44px !important; height: 44px; padding: 0 16px; flex: none; white-space: nowrap; }
+#page-market .mk-backlink { display: inline-flex; background: none; border: 0; color: var(--muted); padding: 4px 0; min-height: 36px; margin: 0 0 4px; font-size: 15px; cursor: pointer; }
+#page-market .mk-backlink:hover { color: var(--text); }
+#page-market .mk-plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+#page-market .mk-badge[role="button"] { cursor: pointer; }
+#page-market [hidden] { display: none !important; }

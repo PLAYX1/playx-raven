@@ -310,4 +310,5 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   // 12-02 공통 결제 확인 시트를 지날 때(src/pay-confirm.ts)
   "게임 한 판": ["One game play", "ゲーム1回", "游戏一局"],
   "닫기": ["Close", "閉じる", "关闭"],
+  "아직 올라온 게임이 없어요.": ["No games yet.", "まだゲームはありません。", "还没有游戏。"],
 };

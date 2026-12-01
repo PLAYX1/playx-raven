@@ -69,7 +69,7 @@ export function confirmSeedLeak(text: string, kind: LeakKind = "message"): Promi
     const msg = document.createElement("div");
     msg.className = "msg";
     msg.id = "seedleak-msg";
-    msg.textContent = t("레이븐볼트는 누구에게도 복구 단어를 묻지 않습니다. 그래도 보낼까요?");
+    msg.textContent = t("레이븐볼트는 누구에게도 복구 단어를 묻지 않아요. 보내면 돈을 모두 잃을 수 있어요. 그래도 보낼까요?");
     box.append(h, msg);
     if (kind === "ravi") {
       const more = document.createElement("p");

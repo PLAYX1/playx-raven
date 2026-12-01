@@ -313,8 +313,12 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
     if (my !== seq) return;
     // 러스트가 종류로 거르지 않아도 화면이 한 번 더 거른다.
     if (tab === "browse" && cat) items = items.filter((l) => l.category === cat);
+    // 12-02 v2: 둘러보기에 아무것도 없으면 종류 칩·설명을 접고 한 줄만.
+    const lede = page.querySelector<HTMLElement>("#lm-lede");
+    const bare = !items.length && tab === "browse" && !cat;
+    chips.hidden = bare; if (lede) lede.hidden = bare;
     if (!items.length) {
-      setCopyText(say, () => t(tab === "mine" ? "아직 올린 판매 글이 없어요." : cat ? "이 종류에는 아직 없어요." : "아직 올라온 것이 없어요."));
+      setCopyText(say, () => t(tab === "mine" ? "아직 올린 판매 글이 없어요." : cat ? "이 종류에는 아직 없어요." : "아직 올라온 맞교환 제안이 없어요."));
       return;
     }
     say.textContent = "";

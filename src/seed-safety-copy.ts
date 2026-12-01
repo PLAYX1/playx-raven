@@ -3,6 +3,17 @@
  * (scripts/i18n/build-packs.mjs 규칙 2). 폰·웹(~/wt-rv-060-site)과 같은 뜻의 문장이다. */
 export const SEED_SAFETY_COPY: Record<string, [string, string, string]> = {
   "복구 단어처럼 보여요": ["This looks like recovery words", "復元ワードのように見えます", "这看起来像恢复词"],
+  // 12-02 v2: 「묻지 않아요」 말투 + 일반 쪽지에도 잃을 수 있다는 말(옛 열쇠는 아래에 그대로 둔다 — 유럽어 팩이 쓴다).
+  "레이븐볼트는 누구에게도 복구 단어를 묻지 않아요. 보내면 돈을 모두 잃을 수 있어요. 그래도 보낼까요?": [
+    "RavenVault never asks anyone for recovery words. If you send them, you could lose all your money. Send it anyway?",
+    "RavenVaultが復元ワードを誰かに尋ねることはありません。送るとお金をすべて失うおそれがあります。それでも送りますか？",
+    "RavenVault 从不向任何人索要恢复词。发送后你可能会失去全部的钱。仍要发送吗？",
+  ],
+  "레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요": [
+    "RavenVault will never ask for your recovery words or password",
+    "RavenVaultが復元ワードやパスワードを尋ねることは絶対にありません",
+    "RavenVault 绝不会索要你的恢复词或密码",
+  ],
   "레이븐볼트는 누구에게도 복구 단어를 묻지 않습니다. 그래도 보낼까요?": [
     "RavenVault never asks anyone for recovery words. Send it anyway?",
     "RavenVaultが復元ワードを誰かに尋ねることはありません。それでも送りますか？",

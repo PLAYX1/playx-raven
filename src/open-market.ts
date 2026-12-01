@@ -65,12 +65,21 @@ export type MarketDeps = {
   openExternal?: (url: string) => void | Promise<void>;
   /** 구매한 암호화 상품의 열람 요청·허가·열기(lock-ui.ts wireLockBuyer). 없으면 결제 기록에 열람 단추가 없다. */
   lockBuyer?: { open(p: Purchase): void | Promise<void> } | null;
+  /** 12-02 v2 빈 상태 「+ 상품 올리기」 — 판매자 기능이 켜졌을 때만 준다. */
+  onUpload?: (() => void) | null;
+  canUpload?: () => boolean;
   /** 12-02 공통 결제 확인 시트(src/pay-confirm.ts). 있으면 보내기 직전에 반드시 지난다 — false 면 보내지 않는다. */
   confirmPay?: ((s: import('./pay-confirm').PaySheet) => Promise<boolean>) | null;
 };
 export const HIDDEN_KEY = 'rv-market-hidden-v1';
 export const PURCHASES_KEY = 'rv-market-purchases-v1';
 
+/** 상품 등급 설명(배지를 누르면). */
+const TIER_SAY: Record<string, string> = {
+  verified: '「검증됨」 — 레이븐볼트가 검토한 인증 가게예요.',
+  bonded: '「보증 · 미검증」 — 자동 점검과 보증만 통과한 판매자예요.',
+  unverified: '「미검증」 — 검토하지 않은 판매자예요. 외부 링크로만 볼 수 있어요.',
+};
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 function list(target: HTMLElement, items: string[], cls = '') {
   target.replaceChildren(...items.map(text => { const li = document.createElement('li'); li.textContent = text; if (cls) li.className = cls; return li; }));
@@ -129,8 +138,7 @@ export function wireOpenMarket(deps: MarketDeps) {
   function paintTabs() {
     el('mk-tabs').replaceChildren(...([null, ...CONTENT_TYPE_IDS] as Array<ContentType | null>).map(k => {
       const b = document.createElement('button'); b.type = 'button'; b.dataset.kind = k ?? 'all';
-      b.textContent = k ? CONTENT_TYPES[k].label : '전체';
-      b.title = `찾는 이름: ${kindSearchPattern(k)}`;
+      b.textContent = k === 'digital' ? '기타' : k ? CONTENT_TYPES[k].label : '전체';
       b.setAttribute('aria-pressed', String(kind === k));
       b.onclick = () => { if (kind !== k) { kind = k; paintTabs(); void load(); } };
       return b;
@@ -138,10 +146,13 @@ export function wireOpenMarket(deps: MarketDeps) {
   }
 
   // 12-02 정식 화면(장터 안 「열린 장터」) — 「시험」 말을 뺐다. 결제는 공통 확인 시트를 지난다.
-  el('mk-note').textContent = `「검증됨」은 레이븐볼트가 검토한 판매자, 「보증 · 미검증」은 자동 점검과 보증만 통과한 판매자, 「미검증」은 외부 링크로만 볼 수 있어요. ${salesOn ? '값은 판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요.' : '결제는 아직 꺼져 있어요.'}`;
+  //   v2(페이블·네온): 주황 상자 대신 중립 한 줄. 등급 설명은 상세의 배지를 눌렀을 때(TIER_SAY).
+  el('mk-note').textContent = salesOn ? '값은 판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요.' : '결제는 아직 꺼져 있어요.';
   const readPurchases = (): Purchase[] => { try { const a: unknown = JSON.parse(store?.getItem(PURCHASES_KEY) ?? '[]'); return Array.isArray(a) ? a.filter((x): x is Purchase => !!x && typeof x === 'object' && !Array.isArray(x)) : []; } catch { return []; } };
   function paintPurchases() {
     const p = readPurchases();
+    // v2: 기록이 없으면 칸째 숨긴다(빈 칸에 「없어요」를 또 쓰지 않는다).
+    const card = document.getElementById('mk-purchases-card'); if (card) card.hidden = p.length === 0;
     const text = (x: Purchase) => `${x.title} · ${x.asset} · 판매자 ${x.sellerRvn} RVN + 수수료 ${x.feeRvn} RVN${x.networkFeeRvn ? ` + 네트워크 ${x.networkFeeRvn} RVN` : ''} · 거래 ${x.txid.slice(0, 12)}… · 자산은 받지 않았어요(기록만)`;
     if (!deps.lockBuyer) { list(el('mk-purchases'), p.length ? p.map(text) : [T.PURCHASES_EMPTY]); return; }
     const buyer = deps.lockBuyer;
@@ -159,7 +170,8 @@ export function wireOpenMarket(deps: MarketDeps) {
   /* 지금 쓰는 목록 한 줄 + 「목록 새로 받기」(받는 길이 있을 때만). 실패해도 마지막으로 검증된 목록 그대로. */
   function paintListsSay(extra = '') {
     const say = document.getElementById('mk-lists-say');
-    if (say) say.textContent = deps.lists ? deps.lists.current().say + (extra ? ' ' + extra : '') : '';
+    // v2: 「기본 목록을 쓰고 있어요」 같은 늘 같은 기술 문장은 내지 않는다 — 새로 받기를 눌렀을 때 결과만.
+    if (say) say.textContent = extra;
   }
   const refreshBtn = document.getElementById('mk-lists-refresh') as HTMLButtonElement | null;
   if (refreshBtn) {
@@ -213,7 +225,8 @@ export function wireOpenMarket(deps: MarketDeps) {
       b.onclick = () => detail(l);
       li.append(b); return li;
     }));
-    el('mk-list-say').textContent = listings.length ? `${kind ? CONTENT_TYPES[kind].label + ' ' : ''}${listings.length}개` : kind ? `아직 올라온 ${CONTENT_TYPES[kind].label} 상품이 없어요.` : '아직 올라온 상품이 없어요.';
+    el('mk-list-say').textContent = listings.length ? `${kind ? CONTENT_TYPES[kind].label + ' ' : ''}${listings.length}개` : '아직 올라온 상품이 없어요.';
+    const up = document.getElementById('mk-upload'); if (up) up.hidden = listings.length > 0 || !deps.onUpload || !(deps.canUpload?.() ?? true);
   }
 
   function previewBox(l: Shown) {
@@ -221,7 +234,7 @@ export function wireOpenMarket(deps: MarketDeps) {
     for (const u of blobs.splice(0)) URL.revokeObjectURL(u);
     if (l.access === 'external-link-only') {
       const p = document.createElement('p'); p.className = 'meta';
-      p.textContent = `지갑 안에서 열지 않아요. 외부에서 보려면: ipfs://${l.manifestCid}`;
+      p.textContent = '지갑 안에서 열지 않아요. 판매자가 알려 준 곳에서 볼 수 있어요.';
       box.append(p); return;
     }
     const files = (l as { _bytes?: Map<string, Uint8Array> })._bytes;
@@ -239,7 +252,7 @@ export function wireOpenMarket(deps: MarketDeps) {
         audio.addEventListener('loadedmetadata', () => { audio.currentTime = from / 1000; });
         audio.addEventListener('timeupdate', () => { if (audio.currentTime * 1000 >= to) audio.pause(); });
         const p = document.createElement('p'); p.className = 'meta';
-        p.textContent = m.lock ? `미리듣기 ${Math.round((to - from) / 1000)}초 — 따로 잘라 만든 짧은 파일이에요` : `미리듣기 ${Math.round(from / 1000)}초~${Math.round(to / 1000)}초 (옛 형식: 곡 전체가 공개 IPFS 에 있어요)`;
+        p.textContent = m.lock ? `미리듣기 ${Math.round((to - from) / 1000)}초 — 따로 잘라 만든 짧은 파일이에요` : `미리듣기 ${Math.round(from / 1000)}초~${Math.round(to / 1000)}초 (옛 형식: 곡 전체가 공개돼 있어요)`;
         box.append(p, audio);
       }
     } else if (m.type === 'book') {
@@ -260,6 +273,11 @@ export function wireOpenMarket(deps: MarketDeps) {
     current = l; view('detail');
     const m = l.manifest;
     const badge = el('mk-d-badge'); badge.className = badgeClass(l); badge.textContent = l.badge;
+    // v2: 등급 설명은 배지를 누르면 한 줄(목록 위 상자에서 뺐다).
+    const tier = document.getElementById('mk-d-tier');
+    if (tier) { tier.hidden = true; tier.textContent = TIER_SAY[l.status] ?? ''; }
+    badge.setAttribute('role', 'button'); badge.tabIndex = 0; badge.setAttribute('aria-expanded', 'false');
+    badge.onclick = badge.onkeydown = (e: Event) => { if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== ' ') return; if (tier) { tier.hidden = !tier.hidden; badge.setAttribute('aria-expanded', String(!tier.hidden)); } };
     el('mk-d-kind').textContent = CONTENT_TYPES[m.type].label;
     el('mk-d-title').textContent = m.title; el('mk-d-desc').textContent = m.description;
     el('mk-d-warning').textContent = l.status === 'verified' ? '레이븐볼트가 검토한 판매자예요. 그래도 환불·배송 책임은 판매자에게 있어요.'
@@ -280,11 +298,11 @@ export function wireOpenMarket(deps: MarketDeps) {
       rows.push(['형식', b.format.toUpperCase()], ['미리보기', b.previewFile ? `${b.previewPages}쪽` : '없음'], ['전체 쪽수', b.pageCount ? `${b.pageCount}쪽` : '모름']);
     } else if (m.type === 'music') {
       const d = m.details as MusicSection;
-      rows.push(['미리듣기', d.previewFile === null || d.previewStartMs === null || d.previewEndMs === null ? '없음' : m.lock ? `${Math.round((d.previewEndMs - d.previewStartMs) / 1000)}초(따로 잘라 만든 파일)` : `${Math.round(d.previewStartMs / 1000)}~${Math.round(d.previewEndMs / 1000)}초(곡 전체가 공개 IPFS 에 있어요)`]);
+      rows.push(['미리듣기', d.previewFile === null || d.previewStartMs === null || d.previewEndMs === null ? '없음' : m.lock ? `${Math.round((d.previewEndMs - d.previewStartMs) / 1000)}초(따로 잘라 만든 파일)` : `${Math.round(d.previewStartMs / 1000)}~${Math.round(d.previewEndMs / 1000)}초(곡 전체가 공개돼 있어요)`]);
     } else if (m.type === 'game') {
       const g = m.details as GameSection; rows.push(['외부 링크', g.origin ?? '없음']);
     } else rows.push(['종류', (m.details as DigitalSection).label]);
-    rows.push(['파일', m.lock ? `${m.files.length}개 · ${LOCK_COPY.buyerFileFact}` : `${m.files.length}개 · 구매해도 파일은 공개 IPFS 에 있어요(잠금 없음)`]);
+    rows.push(['파일', m.lock ? `${m.files.length}개 · ${LOCK_COPY.buyerFileFact}` : `${m.files.length}개 · 사도 파일은 누구나 받을 수 있어요(잠금 없음)`]);
     facts(el('mk-d-facts'), rows);
     previewBox(l);
     el('mk-d-check').hidden = l.status === 'verified' && !!l.autoCheck;
@@ -356,7 +374,46 @@ export function wireOpenMarket(deps: MarketDeps) {
     rows.push(`네트워크 수수료 약 ${atomsToRvn(p.networkFeeAtoms)} RVN`, `내 지갑에서 나가는 돈(거스름 제외) ${atomsToRvn(p.totalAtoms)} RVN`);
     list(el('mk-c-outputs'), rows);
   }
+  /** 12-02 v2 — 준비 카드 없이 공통 결제 시트 하나로: 막힌 이유는 상세 아래 한 줄 → 거래 준비(돈 안 나감) → 시트 → 보내기. */
+  async function buyDirect() {
+    const l = current, sayEl = el('mk-d-buy-say');
+    if (!l?.manifest.price || busy || !deps.confirmPay) return;
+    const seq = ++confirmSeq; clearPrepared();
+    if (deps.tip) lastTip = await deps.tip().catch(() => null);
+    if (seq !== confirmSeq) return;
+    const rate = rateOf(l), s = rate.bps === null ? null : purchaseSummary(l.manifest, rate.bps), gate = payGate(l);
+    const blockers = [...(salesOn ? [] : ['결제는 아직 꺼져 있어요.']), ...(gate.ok ? [] : [gate.say]), ...(s ? [] : [rate.say]), ...(salesOn && !deps.purchase ? ['이 컴퓨터는 아직 결제 거래를 만들 수 없어요.'] : [])];
+    if (blockers.length || !s || !deps.purchase) { sayEl.textContent = blockers.join(' '); return; }
+    const req = buyRequest(l, s);
+    busy = true; sayEl.textContent = T.PREPARING;
+    let p: Prepared;
+    try { p = await deps.purchase.prepare(req); }
+    catch (e) { console.warn('market prepare', e); busy = false; if (seq === confirmSeq) sayEl.textContent = '거래를 만들지 못했어요. 돈은 나가지 않았어요. 잔액과 노드를 확인해 주세요.'; return; }
+    if (seq !== confirmSeq) { deps.purchase.cancel(); busy = false; return; }
+    const bad = preparedMismatch(l, req, p);
+    if (bad) { deps.purchase.cancel(); busy = false; sayEl.textContent = `${bad} → 보내지 않았어요. 돈은 나가지 않았어요.`; return; }
+    prepared = p; sayEl.textContent = '';
+    const yes = await deps.confirmPay({ receive: `${l.manifest.title} · 결제 기록(상품 등록증은 판매자에게 남아요)`, priceAtoms: (BigInt(req.sellerAtoms) + BigInt(req.feeAtoms)).toString(),
+      feeAtoms: req.feeAtoms, feeIncluded: true, payTo: req.sellerAddress, payToVerified: l.status === 'verified', networkFeeAtoms: p.networkFeeAtoms }).catch(() => false);
+    if (!yes || current !== l || prepared !== p) { clearPrepared(); busy = false; return; }
+    sayEl.textContent = '보내는 중…';
+    try {
+      const r = await deps.purchase.send(p);
+      prepared = null;
+      const rec: Purchase = { asset: l.asset, title: l.manifest.title, txid: r.txid, sellerRvn: s.sellerRvn, feeRvn: s.feeRvn, at: new Date(now()).toISOString(),
+        manifestCid: l.manifestCid, sellerAddress: req.sellerAddress, feeBps: s.feeBps, tier: req.tier, assetReceived: false,
+        networkFeeRvn: atomsToRvn(p.networkFeeAtoms), memoScript: p.memoScript, ownerId: p.ownerId, chain: p.chain };
+      try { store?.setItem(PURCHASES_KEY, JSON.stringify([rec, ...readPurchases()].slice(0, 500))); } catch { /* 저장 못 해도 거래는 체인에 있다 */ }
+      paintPurchases(); sayEl.textContent = T.PAID_SAY;
+    } catch (e) {
+      prepared = null;
+      const m = String((e as Error)?.message ?? e);
+      console.warn('market send', e);
+      sayEl.textContent = m.startsWith('SENT_UNKNOWN') ? T.SENT_UNKNOWN_SAY : '보내지 못했어요. 잔액을 확인하고 다시 해 주세요.';
+    } finally { busy = false; }
+  }
   el('mk-d-buy').onclick = async () => {
+    if (deps.confirmPay) { void buyDirect(); return; }
     if (!current?.payment || !current.manifest.price) return;
     const l = current, seq = ++confirmSeq;
     clearPrepared();
@@ -389,8 +446,6 @@ export function wireOpenMarket(deps: MarketDeps) {
         if (bad) { deps.purchase.cancel(); list(el('mk-c-blockers'), [`${bad} → 보내지 않았어요. 돈은 나가지 않았어요.`], 'creator-bad'); el('mk-c-say').textContent = ''; return; }
         prepared = p; paintPrepared(p); el('mk-c-note').textContent += ' ' + T.PREPARED_NOTE;
         el('mk-c-say').textContent = ''; payBtn().disabled = false;
-        // 12-02 거래가 준비되면 공통 결제 확인 시트를 바로 띄운다(그만두면 이 화면에 남아 「승인하고 보내기」로 다시 연다).
-        if (deps.confirmPay) queueMicrotask(() => payBtn().click());
       } catch (e) {
         if (seq === confirmSeq) { list(el('mk-c-blockers'), [`거래를 만들지 못했어요(${String((e as Error)?.message ?? e)}) → 돈은 나가지 않았어요.`], 'creator-bad'); el('mk-c-say').textContent = ''; }
       } finally { busy = false; }
@@ -408,7 +463,7 @@ export function wireOpenMarket(deps: MarketDeps) {
       busy = true;
       const p0 = prepared;
       const yes = await deps.confirmPay({ receive: `${l.manifest.title} (${l.asset})`, priceAtoms: (BigInt(req.sellerAtoms) + BigInt(req.feeAtoms)).toString(),
-        feeAtoms: req.feeAtoms, feeIncluded: true, payTo: req.sellerAddress, networkFeeAtoms: p0?.networkFeeAtoms ?? null }).catch(() => false);
+        feeAtoms: req.feeAtoms, feeIncluded: true, payTo: req.sellerAddress, payToVerified: l.status === 'verified', networkFeeAtoms: p0?.networkFeeAtoms ?? null }).catch(() => false);
       busy = false;
       if (!yes || l !== current || (deps.purchase && prepared !== p0)) return;
     }
@@ -431,6 +486,7 @@ export function wireOpenMarket(deps: MarketDeps) {
   };
   el('mk-c-cancel').onclick = () => { confirmSeq++; clearPrepared(); if (current) detail(current); };
   el('mk-d-back').onclick = () => view('list');
+  const upBtn = document.getElementById('mk-upload'); if (upBtn) upBtn.onclick = () => deps.onUpload?.();
   el('market-back').onclick = deps.back;
   paintPurchases(); paintTabs();
   return { load };

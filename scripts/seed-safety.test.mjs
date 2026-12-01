@@ -135,7 +135,7 @@ test('받는 쪽 한 줄 — 상대가 보낸 첫 쪽지 위에 한 번', () => 
   assert.match(dm, /const firstIn = list\.findIndex\(\(m\) => m\.from !== me\)/);
   // 0.9.62 1:1(공식 열쇠 아닌 사람)은 「운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요」, 단톡은 NEVER_ASKS 그대로.
   assert.match(dm, /i === firstIn \? `<div class="tkc-safety" role="note">\$\{copyHtml\(o\.members\.length <= 2 && !isOfficialPubkey\(m\.from\) \? FIRST_DM_LINE : NEVER_ASKS\)\}<\/div>`/);
-  assert.equal(rule.NEVER_ASKS, '레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않습니다');
+  assert.equal(rule.NEVER_ASKS, '레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요');
 });
 
 test('「만든 곳」 한 줄 + 번역(영·일·중)', async () => {

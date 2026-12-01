@@ -44,3 +44,10 @@
   #shoptab-talk .st-inbox-grid { grid-template-columns: 1fr; }
   #shoptab-talk .st-attach { grid-template-columns: 1fr; }
 }
+/* 12-02 v2 — 손님 이름은 「손님 9f2e」(고정폭 글꼴 아님) · 답장 단추 오른쪽 44px · 목록 미리보기는 남은 폭 전부 */
+#shoptab-talk .st-who, #shoptab-talk .st-chathead b { font-family: inherit; font-size: 15px; }
+#shoptab-talk .st-sendrow { justify-content: flex-end; }
+#shoptab-talk .st-sendrow .meta { flex: 1; min-width: 0; }
+html body #shoptab-talk #st-send { min-height: 44px !important; height: 44px; padding: 0 18px; flex: none; white-space: nowrap; }
+#shoptab-talk .st-last { flex: 1; min-width: 0; }
+#shoptab-talk .st-msg.mine .st-when { align-self: flex-end; }

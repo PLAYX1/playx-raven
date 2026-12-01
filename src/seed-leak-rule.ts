@@ -5,7 +5,7 @@
 /** 이 수 이상 이어지면 경고한다. 폰·웹과 같은 값. */
 export const SEED_RUN_MIN = 12;
 /** 받는 쪽 한 줄(쪽지). */
-export const NEVER_ASKS = "레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않습니다";
+export const NEVER_ASKS = "레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요";
 
 /** 번호·쉼표·줄바꿈을 지운 낱말들. 소문자로 바꾼다(다른 글자가 섞인 낱말은 그대로 남아 줄을 끊는다). */
 export function seedTokens(text: string): string[] {

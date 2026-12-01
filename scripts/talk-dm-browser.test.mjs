@@ -369,7 +369,7 @@ test('0.9.60 받는 쪽: 상대가 보낸 첫 쪽지 위에 「묻지 않습니�
     await page.evaluate((k) => document.querySelector(`#tk-chats [data-chat-key="${k}"]`).click(), KIM);
     await page.waitForFunction(() => document.querySelectorAll('#tk-list .bub').length === 3);
     const lines = await page.$$eval('#tk-list .tkc-safety', (l) => l.map((x) => x.textContent.trim()));
-    assert.deepEqual(lines, ['레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않습니다']);
+    assert.deepEqual(lines, ['레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요']);
     // 첫 받은 쪽지(김민수의 첫 말) 바로 위.
     const nextBub = await page.$eval('#tk-list .tkc-safety', (s) => { let n = s.nextElementSibling; while (n && !n.querySelector('.bub')) n = n.nextElementSibling; return n?.querySelector('.bub')?.textContent || ''; });
     assert.match(nextBub, /내일 수업 몇 시/);
@@ -391,7 +391,7 @@ test('0.9.60 쪽지에 복구 단어 → 보내기 전 확인 창 · 기본(Ente
     await page.evaluate(() => document.getElementById('tk-send').click());
     await page.waitForSelector('.seedleak-wrap .seedleak-box');
     assert.equal(await page.$eval('.seedleak-box h3', (h) => h.textContent), '복구 단어처럼 보여요');
-    assert.equal(await page.$eval('.seedleak-box .msg', (m) => m.textContent), '레이븐볼트는 누구에게도 복구 단어를 묻지 않습니다. 그래도 보낼까요?');
+    assert.equal(await page.$eval('.seedleak-box .msg', (m) => m.textContent), '레이븐볼트는 누구에게도 복구 단어를 묻지 않아요. 보내면 돈을 모두 잃을 수 있어요. 그래도 보낼까요?');
     await page.waitForFunction(() => document.activeElement?.classList.contains('seedleak-keep'));
     assert.equal(await page.evaluate(() => document.activeElement.textContent), '보내지 않기');
     for (const sel of ['.seedleak-keep', '.seedleak-anyway']) assert.equal(await page.$eval(sel, (b) => getComputedStyle(b).whiteSpace), 'nowrap');

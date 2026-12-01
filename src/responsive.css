@@ -342,15 +342,55 @@ body:has(#page-wallet.on, #page-assets.on) > nav > a[data-page="home"] { backgro
 .rv-wtabs { margin:0 0 14px !important; overflow-x:auto; scrollbar-width:none; }
 .rv-wtabs::-webkit-scrollbar { display:none; }
 .rv-wtabs > .tab { white-space:nowrap; flex:0 0 auto; }
-.rv-shop-seller { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
-.rv-shop-seller[hidden] { display:none; }
-.rv-shop-seller > button { white-space:nowrap; flex-shrink:0; }
 @media (max-width:1199px) {
   html body > nav > button#navmore-btn { flex-direction:column !important; justify-content:center !important; gap:3px; min-height:var(--rv-rail-row) !important; padding:0 2px !important; border-radius:12px; font-size:var(--rv-rail-lbl) !important; font-weight:600; }
   html body > nav > button#navmore-btn .chev { display:none; }
   html body > nav > button#navmore-btn #navmore-t { font-size:var(--rv-rail-lbl); line-height:15px; }
   html body > nav > button#navmore-btn .ordbadge { position:absolute !important; top:3px !important; left:calc(50% + 4px) !important; }
 }
-@media (max-width:520px) {
-  html body > nav > button#navmore-btn #navmore-t, html body > nav > #rv-header-ravi.rv-rail-ravi .rv-header-ravi-name { font-size:0 !important; }
+
+
+/* ── 12-02 v2 장터 첫 화면 — 입구 두 카드는 720 부터 두 칸 · 끝에 「›」 · 칩·작은 단추 44px · 빈 칸은 한 줄 ── */
+#page-trade .tr-cards { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin:8px 0 16px; }
+@media (min-width:720px) { #page-trade .tr-cards { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+html body #page-trade .tr-cards .ar-house { position:relative; max-width:none; width:100%; margin:0; padding-right:44px; }
+html body #page-trade .tr-cards .ar-house::after { content:"›"; position:absolute; right:16px; top:50%; transform:translateY(-50%); font-size:24px; line-height:1; color:var(--muted); }
+#page-trade .lm-chips button, #page-trade .lm-tabs button, #page-trade .ar-chips button, #page-trade .ar-more, #page-trade #lm-refresh { min-height:44px !important; white-space:nowrap; }
+#page-trade .lm-chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+#page-trade .lm-chips::-webkit-scrollbar { display:none; }
+#page-trade [hidden] { display:none !important; }
+#page-trade .ar-empty-line { margin:4px 0 12px; }
+
+/* ── 12-02 v2 레일 · 내 가게 위 줄 ── */
+html body > nav .navfoot { margin-top:0 !important; }
+/* 라비 칸 = 나머지 넷과 같은 높이·글자·정렬 */
+html body > nav > #rv-header-ravi.rv-rail-ravi { min-height:52px !important; padding:0 14px !important; gap:12px !important; border-radius:14px !important; margin:0 0 4px !important; align-self:stretch !important; width:auto !important; }
+html body > nav > #rv-header-ravi.rv-rail-ravi .rv-header-ravi-face, html body > nav > #rv-header-ravi.rv-rail-ravi .rv-header-ravi-face > * { width:24px !important; height:24px !important; }
+html body > nav > #rv-header-ravi.rv-rail-ravi .rv-header-ravi-name { font-size:17px !important; font-weight:600 !important; color:var(--v2-ink, var(--text)) !important; }
+html body > nav > #rv-header-ravi.rv-rail-ravi.on { background:var(--v2-lilac, var(--side)) !important; }
+/* 판 번호 — 「더 보기」를 펼쳤을 때만 맨 아래 작게 */
+html body > nav > #appver.rv-more-ver { order:9 !important; display:block !important; align-self:stretch; width:auto !important; margin:4px 0 0 !important; padding:6px 14px !important; min-height:0 !important; border:0 !important; background:none !important; text-align:left; font-size:13px !important; color:var(--v2-soft, var(--muted)) !important; box-shadow:none !important; }
+html body > nav:not(.more-open) > #appver.rv-more-ver { display:none !important; }
+/* 「지금 백업」은 테두리 단추(화면마다 채운 단추는 하나) */
+html body main .rv-backup-banner button { background:transparent !important; color:var(--rv-orange, #A84B0C) !important; border:1.5px solid currentColor !important; box-shadow:none !important; }
+/* 내 가게 위 줄: 행동 하나 + 메뉴 */
+.rv-shop-top { display:flex; align-items:center; gap:8px; margin:0 0 12px; flex-wrap:nowrap; }
+.rv-shop-top > button { white-space:nowrap; flex-shrink:0; min-height:44px; }
+.rv-shop-top [hidden] { display:none !important; }
+.rv-shop-more { position:relative; }
+.rv-shop-more > summary { list-style:none; cursor:pointer; display:inline-flex; align-items:center; min-height:44px; padding:0 16px; border:1px solid var(--line); border-radius:12px; white-space:nowrap; font-weight:600; }
+.rv-shop-more > summary::-webkit-details-marker { display:none; }
+.rv-shop-more > summary::after { content:"▾"; margin-left:6px; color:var(--muted); }
+.rv-shop-menu { position:absolute; z-index:20; top:calc(100% + 6px); left:0; display:grid; gap:4px; min-width:200px; padding:6px; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 28px -12px rgba(0,0,0,.35); }
+.rv-shop-menu > button { justify-content:flex-start; text-align:left; white-space:nowrap; min-height:44px; margin:0 !important; }
+/* 좁은 창: 가게 탭이 잘리면 오른쪽이 흐려져 「옆으로 더 있다」를 알린다 */
+@media (max-width:1279px) {
+  #page-shop .tabs { overflow-x:auto; flex-wrap:nowrap; scrollbar-width:none; -webkit-mask-image:linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image:linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+  #page-shop .tabs::-webkit-scrollbar { display:none; }
+}
+@media (max-width:1199px) {
+  html body > nav > #rv-header-ravi.rv-rail-ravi { min-height:var(--rv-rail-row) !important; padding:0 2px !important; gap:3px !important; border-radius:12px !important; margin:0 0 2px !important; }
+  html body > nav > #rv-header-ravi.rv-rail-ravi .rv-header-ravi-face, html body > nav > #rv-header-ravi.rv-rail-ravi .rv-header-ravi-face > * { width:var(--rv-rail-ico) !important; height:var(--rv-rail-ico) !important; }
+  html body > nav > #rv-header-ravi.rv-rail-ravi .rv-header-ravi-name { font-size:var(--rv-rail-lbl) !important; line-height:15px; }
+  html body > nav > #appver.rv-more-ver { text-align:center; padding:4px 0 !important; font-size:12px !important; }
 }

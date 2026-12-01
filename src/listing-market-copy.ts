@@ -31,6 +31,7 @@ export const LISTING_MARKET_COPY: Record<string, [string, string, string]> = {
   "장터 가져오는 중…": ["Loading the market…", "マーケットを取得しています…", "正在获取集市…"],
   "장터를 읽지 못했어요.": ["Couldn’t load the market.", "マーケットを読み込めませんでした。", "无法读取集市。"],
   "아직 올라온 것이 없어요.": ["Nothing has been listed yet.", "まだ出品がありません。", "还没有任何出售。"],
+  "아직 올라온 맞교환 제안이 없어요.": ["No swap offers yet.", "まだ交換の提案はありません。", "还没有互换报价。"],
   "이 종류에는 아직 없어요.": ["Nothing in this category yet.", "この種類にはまだありません。", "这个类别还没有。"],
   "새로 읽기": ["Refresh", "読み込み直す", "刷新"],
   "가격": ["Price", "価格", "价格"],

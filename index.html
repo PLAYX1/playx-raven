@@ -3829,16 +3829,19 @@
         <!-- 12-01 경매(src/auction-ui.ts) — 진행 중인 경매 줄(마감 임박 순). 0건이면 「경매 열기」 단추 하나만. 폰·웹과 같은 경매 서버·같은 약속. -->
         <div class="au" id="au-host" hidden></div>
         <!-- 12-02 열린 장터(판매자가 직접 올린 상품) 정식 입구 — 화면은 page-market(src/open-market.ts). -->
+        <!-- 12-02 v2: 두 입구는 한 줄 묶음(.tr-cards) — 720 부터 두 칸이라 왼쪽으로 쏠리지 않는다. 카드 끝에 「›」. -->
+        <div class="tr-cards">
         <button class="card ar-house" id="om-open" type="button"><strong>열린 장터</strong><span>판매자가 직접 올린 상품 · 값은 판매자에게 바로</span></button>
         <!-- 11-12 「바로 해 보는 게임」(오락실) — 폰·웹과 같은 서명 상품 문서. 그리는 곳은 src/arcade-market.ts. 예시 게임 없음. -->
         <!-- 11-14 대표 「라비도 장터 게임에 들어가야」 — 레이븐볼트가 만든 게임은 서명 목록 앞에 늘 둔다. -->
         <button class="card ar-house" id="ravi-story-open" type="button"><strong>라비 스토리</strong><span>레이븐볼트가 만든 게임 · 기본 브라우저에서 열려요</span></button>
+        </div>
         <p id="game-notice" class="meta" role="status"></p>
         <!-- 11-16 대표 「레이븐볼트 데스크탑도 상품 살 수 있어야지」 — 마주 공동구매. 판매 중 상품이 있을 때만 보인다. 그리는 곳은 src/maju-market.ts. -->
         <div class="mj" id="mj-host" hidden></div>
         <div class="ar" id="ar-host"></div>
         <h3 class="ar-swap-head">맞교환 제안</h3>
-        <p class="lede">다른 사람이 올린 맞교환 제안이에요. 돈과 자산이 한 거래 안에서 동시에 오가서, 누구도 먼저 보내지 않아요.</p>
+        <p class="lede" id="lm-lede">다른 사람이 올린 맞교환 제안이에요. 돈과 자산이 한 거래 안에서 동시에 오가서, 누구도 먼저 보내지 않아요.</p>
         <div class="lm-bar">
           <div class="lm-tabs" id="lm-tabs" role="group" aria-label="장터"></div>
           <button type="button" class="ghost" id="lm-refresh">새로 읽기</button>
@@ -4421,9 +4424,9 @@
       <!-- 열린 장터(구매자). 판매 스위치가 꺼져 있고 노드 목록 명령이 아직 없어 판매자 기능 뒤에 둔다(시험). -->
       <!-- 12-02 열린 장터 정식화 — 판매자 「시험」 메뉴에만 있던 사기를 장터 안 입구(#om-open)로. 결제는 공통 확인 시트(src/pay-confirm.ts)를 지난다. -->
       <section class="page" id="page-market">
-        <button type="button" class="ghost" id="market-back">← 장터</button>
+        <button type="button" class="mk-backlink" id="market-back">← 장터</button>
         <h1>열린 장터</h1>
-        <p class="creator-note" role="note" id="mk-note"></p>
+        <p class="meta mk-note" id="mk-note"></p>
         <p class="meta" id="mk-lists-say" role="status"></p>
         <button type="button" class="ghost" id="mk-lists-refresh" hidden>목록 새로 받기</button>
         <p class="meta" id="mk-hidden-say" role="status"></p>
@@ -4432,9 +4435,11 @@
           <div class="mk-tabs" id="mk-tabs" role="group" aria-label="종류별로 보기"></div>
           <ul class="mk-list" id="mk-list"></ul>
           <p id="mk-list-say" role="status"></p>
+          <button type="button" class="ghost" id="mk-upload" hidden>+ 상품 올리기</button>
         </div>
         <div id="mk-detail" class="card" hidden>
           <p><span class="mk-badge" id="mk-d-badge"></span> <span class="meta" id="mk-d-kind"></span></p>
+          <p class="meta" id="mk-d-tier" hidden></p>
           <h2 id="mk-d-title"></h2>
           <p id="mk-d-desc"></p>
           <p class="creator-note" id="mk-d-warning" role="note"></p>
@@ -4443,7 +4448,7 @@
           <div id="mk-d-preview"></div>
           <button type="button" class="ghost" id="mk-d-check">자동 점검</button>
           <div id="mk-d-check-say" role="status"></div>
-          <button type="button" id="mk-d-buy" disabled>결제 내용 보기</button>
+          <button type="button" id="mk-d-buy" disabled>사기</button>
           <p class="meta" id="mk-d-buy-say" role="status"></p>
           <button type="button" class="ghost" id="mk-d-report">이 상품 신고하기</button>
           <button type="button" class="ghost" id="mk-d-hide">이 상품 내 목록에서 숨기기</button>
@@ -4464,9 +4469,9 @@
           <button type="button" class="ghost" id="mk-c-cancel">취소</button>
           <p id="mk-c-say" role="status"></p>
         </div>
-        <div class="card">
+        <div class="card" id="mk-purchases-card" hidden>
           <h2>내 결제 기록</h2>
-          <ul id="mk-purchases"></ul>
+          <ul id="mk-purchases" class="mk-plain"></ul>
         </div>
         <div class="card" id="lk-buyer" hidden>
           <h2>구매한 파일 열기 (암호화된 상품)</h2>
@@ -5065,11 +5070,17 @@
       <section class="page" id="page-shop">
         <h2 class="title">가게</h2>
         <!-- 12-02 판매자 전용 줄 — 왼쪽 레일에서 내려온 「판매 대금 받기」(첫 칸 고정) · 「게임 · 상품」. 판매자 기능을 켠 사람만. -->
-        <div class="rv-shop-seller" data-seller-only hidden inert>
-          <button type="button" class="ghost" data-goto="sales">판매 대금 받기</button>
-          <button type="button" class="ghost" data-goto="games">게임 · 상품 올리기</button>
+        <!-- 12-02 v2: 위 줄은 행동 하나(판매 대금 받기 · 판매자만) + 「메뉴」 — 단추가 두 줄로 꺾이지 않게. -->
+        <div class="rv-shop-top">
+          <button type="button" class="ghost" data-goto="sales" data-seller-only hidden inert>판매 대금 받기</button>
+          <details class="rv-shop-more">
+            <summary>메뉴</summary>
+            <div class="rv-shop-menu">
+              <button type="button" class="ghost" data-goto="games" data-seller-only hidden inert>게임 · 상품 올리기</button>
+              <button id="sh-promo" type="button" class="ghost">홍보 만들기</button>
+            </div>
+          </details>
         </div>
-        <button id="sh-promo" type="button" class="ghost">홍보 만들기</button>
         <!-- 🔴 한 가지 일이 세 화면(자산·가게·출입)에 흩어져 있는데, 셋이
              이어져 있다는 것을 아무 데도 안 알려 줬다. 순서를 여기서 말하고
              안 된 곳으로 데려간다. 화면 구조를 옮기는 큰 일은 그다음에 한다. -->

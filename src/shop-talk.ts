@@ -70,6 +70,12 @@ export async function shopUnreadNow(invoke: Invoke): Promise<number> {
   } catch { return 0; }
 }
 
+/** 12-02 v2 손님 이름 — 지문·npub 대신 「손님 9f2e」(지문 끝 여섯 자 중 앞 넷). 별명 기능이 생기면 별명이 먼저다. */
+export function customerName(fp: string): string {
+  const s = String(fp || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return tf("손님 {0}", s.length >= 6 ? s.slice(-6, -2) : s.slice(-4));
+}
+
 /** 상품 링크를 글 끝에 새 줄로 붙인다(이미 있으면 그대로). */
 export function appendLink(text: string, link: string): string {
   const body = text.replace(/\s+$/, "");
@@ -87,18 +93,18 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
 
   host.innerHTML = `
     <div class="card st-card" id="st-inbox">
-      <h3>손님 쪽지 <span class="st-badge" id="st-inbox-n" hidden></span></h3>
-      <p class="meta">손님이 가게 이름(간판 열쇠)으로 보낸 쪽지예요. 내 개인 쪽지와 섞이지 않아요. 먼저 말을 건 손님에게만 가게 이름으로 답할 수 있어요.</p>
+      <h3>${esc(t("손님 쪽지"))}<span class="st-badge" id="st-inbox-n" hidden></span></h3>
+      <p class="meta">${esc(t("손님이 가게로 보낸 쪽지예요. 먼저 말을 건 손님에게만 답할 수 있어요."))}</p>
       <p class="st-safe">${esc(t(NEVER_ASKS))}</p>
       <div class="st-inbox-grid">
-        <ul class="st-threads" id="st-threads" aria-label="손님 쪽지"><li class="meta">읽는 중…</li></ul>
-        <div class="st-chat" id="st-chat"><p class="meta">왼쪽에서 손님을 고르세요.</p></div>
+        <ul class="st-threads" id="st-threads" aria-label="${esc(t("손님 쪽지"))}"><li class="meta">${esc(t("읽는 중…"))}</li></ul>
+        <div class="st-chat" id="st-chat"><p class="meta">${esc(t("손님을 고르세요."))}</p></div>
       </div>
     </div>
     <div class="card st-card" id="st-room">
-      <h3>가게 공지 방</h3>
-      <p class="meta">단골이 폰에서 이 방을 찾아 읽어요(끌어오기). 올리는 데 돈이 들지 않고, 한꺼번에 보내는 쪽지는 없어요.</p>
-      <div id="st-room-body"><p class="meta">읽는 중…</p></div>
+      <h3>${esc(t("가게 공지 방"))}</h3>
+      <p class="meta">${esc(t("단골이 폰에서 이 방을 찾아 읽어요. 올리는 데 돈이 들지 않고, 한꺼번에 보내는 쪽지는 없어요."))}</p>
+      <div id="st-room-body"><p class="meta">${esc(t("읽는 중…"))}</p></div>
     </div>`;
   const $ = (id: string) => host.querySelector<HTMLElement>(`#${id}`)!;
 
@@ -116,18 +122,17 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
   function paintRoom() {
     const box = $("st-room-body");
     if (room.none) {
-      box.innerHTML = `<p class="meta">가게 간판 열쇠가 아직 없어요. 「가게 정보」에서 가게를 먼저 열어 주세요.</p>`;
+      box.innerHTML = `<p class="meta">${esc(t("아직 가게를 열지 않았어요. 「가게 정보」에서 가게를 먼저 열어 주세요."))}</p>`;
       return;
     }
-    const fp = room.fingerprint ? `<span class="st-fp" translate="no">${esc(room.fingerprint)}</span>` : "";
     if (!room.room) {
       box.innerHTML = `
-        <p class="meta">아직 공지 방이 없어요. 한 번 만들면 링크가 바뀌지 않아요.</p>
-        <label class="st-lbl" for="st-name">방 이름</label>
+        <p class="meta">${esc(t("아직 공지 방이 없어요. 한 번 만들면 링크가 바뀌지 않아요."))}</p>
+        <label class="st-lbl" for="st-name">${esc(t("방 이름"))}</label>
         <input id="st-name" maxlength="60" autocomplete="off" />
-        <label class="st-lbl" for="st-about">한 줄 설명</label>
-        <input id="st-about" maxlength="300" autocomplete="off" placeholder="예: 매주 새 빵 소식" />
-        <div class="row st-row"><button type="button" id="st-make">공지 방 만들기</button><span class="meta">가게 열쇠 ${fp}</span></div>
+        <label class="st-lbl" for="st-about">${esc(t("한 줄 설명"))}</label>
+        <input id="st-about" maxlength="300" autocomplete="off" placeholder="${esc(t("예: 매주 새 빵 소식"))}" />
+        <div class="row st-row"><button type="button" id="st-make">${esc(t("공지 방 만들기"))}</button></div>
         <p class="meta st-say" id="st-room-say" role="status"></p>`;
       void d.shopName().then((n) => { const i = host.querySelector<HTMLInputElement>("#st-name"); if (i && !i.value) i.value = n; });
       $("st-make").onclick = () => void makeRoom();
@@ -137,31 +142,31 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     const left = noticesLeft(room.recent ?? 0, room.per_day ?? 5);
     const list = (room.notices || []).slice(0, 10).map((n) => `<li><span class="st-when">${esc(when(n.at))}</span><div class="st-text" translate="no">${esc(n.text)}</div></li>`).join("");
     box.innerHTML = `
-      <div class="st-roomhead"><b translate="no">${esc(r.name)}</b> ${fp}${r.about ? `<div class="meta" translate="no">${esc(r.about)}</div>` : ""}</div>
+      <div class="st-roomhead"><b translate="no">${esc(r.name)}</b>${r.about ? `<div class="meta" translate="no">${esc(r.about)}</div>` : ""}</div>
       <div class="st-share">
-        <div class="st-qr" id="st-qr" aria-label="방 링크 QR"></div>
+        <div class="st-qr" id="st-qr" aria-label="${esc(t("방 링크 QR"))}"></div>
         <div class="st-sharetext">
-          <div class="meta">단골 모으기 — 이 링크나 QR 을 가게에 붙여 두세요. 손님이 폰으로 열고 「단골 맺기」를 누르면 공지가 그 폰에 들어가요.</div>
+          <div class="meta">${esc(t("단골 모으기 — 이 링크나 QR 을 가게에 붙여 두세요. 손님이 폰으로 열고 「단골 맺기」를 누르면 공지가 그 폰에 들어가요."))}</div>
           <code class="st-link" translate="no">${esc(room.link || "")}</code>
-          <div class="row st-row"><button type="button" class="ghost" id="st-copy">링크 복사</button><span class="meta" id="st-copy-say" role="status"></span></div>
+          <div class="row st-row"><button type="button" class="ghost" id="st-copy">${esc(t("링크 복사"))}</button><span class="meta" id="st-copy-say" role="status"></span></div>
         </div>
       </div>
-      <label class="st-lbl" for="st-notice">공지 쓰기</label>
-      <textarea id="st-notice" rows="4" maxlength="${NOTICE_MAX}" placeholder="예: 오늘 소금빵 30개 구웠어요. 5시까지!"></textarea>
+      <label class="st-lbl" for="st-notice">${esc(t("공지 쓰기"))}</label>
+      <textarea id="st-notice" rows="4" maxlength="${NOTICE_MAX}" placeholder="${esc(t("예: 오늘 소금빵 30개 구웠어요. 5시까지!"))}"></textarea>
       <div class="st-attach">
-        <select id="st-prod" aria-label="내 상품"><option value="">내 상품 고르기…</option></select>
-        <button type="button" class="ghost" id="st-prod-add">상품 붙이기</button>
-        <input id="st-paste" autocomplete="off" placeholder="상품 공유 링크 붙여 넣기 (ravenvault.ex.erci.se/r/… · /g/…)" />
-        <button type="button" class="ghost" id="st-paste-add">링크 붙이기</button>
+        <select id="st-prod" aria-label="${esc(t("내 상품"))}"><option value="">${esc(t("내 상품 고르기…"))}</option></select>
+        <button type="button" class="ghost" id="st-prod-add">${esc(t("상품 붙이기"))}</button>
+        <input id="st-paste" autocomplete="off" placeholder="${esc(t("상품 공유 링크 붙여 넣기 (ravenvault.ex.erci.se/r/… · /g/…)"))}" />
+        <button type="button" class="ghost" id="st-paste-add">${esc(t("링크 붙이기"))}</button>
       </div>
-      <p class="meta">상품 링크를 붙이면 손님 폰에 상품 카드로 보여요(서명을 확인한 것만).</p>
+      <p class="meta">${esc(t("상품 링크를 붙이면 손님 폰에 상품 카드로 보여요(서명을 확인한 것만)."))}</p>
       <div class="row st-row">
-        <button type="button" id="st-post"${left <= 0 ? " disabled" : ""}>공지 올리기</button>
+        <button type="button" id="st-post"${left <= 0 ? " disabled" : ""}>${esc(t("공지 올리기"))}</button>
         <span class="meta" id="st-left">${esc(tf("오늘 올린 공지 {0}/{1}", room.recent ?? 0, room.per_day ?? 5))}</span>
       </div>
-      <p class="meta">손님 화면에는 24시간에 공지 5개까지 펼쳐 보여요. 더 올리면 접혀 보이므로 데스크탑도 5개에서 멈춰요.</p>
+      <p class="meta">${esc(t("손님 화면에는 24시간에 공지 5개까지 펼쳐 보여요. 더 올리면 접혀 보이므로 데스크탑도 5개에서 멈춰요."))}</p>
       <p class="meta st-say" id="st-room-say" role="status"></p>
-      ${list ? `<h4>최근 공지</h4><ul class="st-notices">${list}</ul>` : `<p class="meta">아직 올린 공지가 없어요.</p>`}`;
+      ${list ? `<h4>${esc(t("최근 공지"))}</h4><ul class="st-notices">${list}</ul>` : `<p class="meta">${esc(t("아직 올린 공지가 없어요."))}</p>`}`;
     $("st-copy").onclick = () => {
       void navigator.clipboard?.writeText(room.link || "").then(() => { $("st-copy-say").textContent = t("링크를 복사했어요."); }, () => { $("st-copy-say").textContent = t("복사하지 못했어요."); });
     };
@@ -244,7 +249,7 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     }
     ul.innerHTML = threads.map((th) => `
       <li><button type="button" class="st-th${th.key === openKey ? " on" : ""}" data-key="${esc(th.key)}">
-        <span class="st-who" translate="no">${esc(th.with_fp || th.with.slice(0, 12))}</span>
+        <span class="st-who" translate="no">${esc(customerName(th.with_fp || th.with))}</span>
         <span class="st-last" translate="no">${esc((th.last.from !== th.with ? t("가게") + ": " : "") + (th.last.photo ? t("사진") : snip(th.last.text)))}</span>
         <span class="st-time">${esc(when(th.last.at))}</span>
         ${th.unread > 0 ? `<span class="st-badge">${th.unread > 99 ? "99+" : th.unread}</span>` : ""}
@@ -255,9 +260,9 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
   async function loadThreads(local: boolean) {
     try {
       const v = (await d.invoke<ThreadsView>("shop_dm_threads", { local, read })) || { threads: [] };
-      if (v.none) { threads = []; paintThreads(t("가게 간판 열쇠가 아직 없어요. 「가게 정보」에서 가게를 먼저 열어 주세요.")); badge(); return; }
+      if (v.none) { threads = []; paintThreads(t("아직 가게를 열지 않았어요. 「가게 정보」에서 가게를 먼저 열어 주세요.")); badge(); return; }
       threads = v.threads || [];
-      paintThreads(v.reached === false ? t("바깥 릴레이에 닿지 못했어요. 이 컴퓨터에 있는 것만 보여요.") : "");
+      paintThreads(v.reached === false ? t("인터넷에 닿지 못했어요. 이 컴퓨터에 있는 것만 보여요.") : "");
       badge();
     } catch (e) { paintThreads(d.errText(e)); }
   }
@@ -282,13 +287,13 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
           <div class="st-when">${esc(when(m.at))}</div>
         </div>`).join("");
       chat.innerHTML = `
-        <div class="st-chathead"><b translate="no">${esc(v.with_fp || key.slice(0, 12))}</b> <span class="meta">손님 지문</span></div>
-        <div class="st-msgs" id="st-msgs">${bubbles || `<p class="meta">쪽지가 없어요.</p>`}</div>
+        <div class="st-chathead"><b translate="no">${esc(customerName(v.with_fp || key))}</b></div>
+        <div class="st-msgs" id="st-msgs">${bubbles || `<p class="meta">${esc(t("쪽지가 없어요."))}</p>`}</div>
         ${v.can_reply ? `
-          <textarea id="st-reply" rows="3" maxlength="4000" placeholder="가게 이름으로 답하기"></textarea>
-          <div class="row st-row"><button type="button" id="st-send">답장 보내기</button><span class="meta" id="st-send-say" role="status"></span></div>
-          <p class="meta">이 손님 한 분에게만 가요. 여러 손님에게 한꺼번에 보내기는 없어요.</p>`
-        : `<p class="meta">먼저 말을 건 손님에게만 가게 이름으로 답할 수 있어요.</p>`}`;
+          <textarea id="st-reply" rows="3" maxlength="4000" placeholder="${esc(t("가게 이름으로 답하기"))}"></textarea>
+          <div class="row st-row st-sendrow"><span class="meta" id="st-send-say" role="status"></span><button type="button" id="st-send">${esc(t("답장 보내기"))}</button></div>
+          <p class="meta">${esc(t("이 손님 한 분에게만 가요. 여러 손님에게 한꺼번에 보내기는 없어요."))}</p>`
+        : `<p class="meta">${esc(t("먼저 말을 건 손님에게만 답할 수 있어요."))}</p>`}`;
       const msgs = host.querySelector<HTMLElement>("#st-msgs");
       if (msgs) msgs.scrollTop = msgs.scrollHeight;
       const send = host.querySelector<HTMLElement>("#st-send");

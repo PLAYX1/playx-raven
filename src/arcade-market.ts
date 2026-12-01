@@ -139,9 +139,8 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       (["all", ...gs] as const).map((x) => `<button type="button" data-ar-genre="${x}" aria-pressed="${x === g}">${copyHtml(x === "all" ? "전체" : genreLabel(x))}</button>`).join("") +
       `</div>`;
   };
-  const emptyHtml = () =>
-    `<div class="ar-empty" role="status"><p class="ar-empty-title">${copyHtml("아직 올라온 게임이 없어요")}</p>` +
-    `<p class="meta">${copyHtml("판매자가 서명한 게임을 올리면 여기에 보여요(누구나 0 RVN · RVLT 가게는 「확인 판매자」). 예시 게임은 보여 드리지 않아요.")}</p></div>`;
+  // 12-02 v2: 빈 칸은 상자 없이 한 줄(장터 첫 화면에 「없어요」 상자가 여럿 쌓이지 않게).
+  const emptyHtml = () => `<p class="meta ar-empty-line" role="status">${copyHtml("아직 올라온 게임이 없어요.")}</p>`;
   const failHtml = () =>
     `<div class="ar-empty" role="status"><p class="ar-empty-title">${copyHtml("게임 목록을 읽지 못했어요")}</p>` +
     `<p class="meta">${esc(failed)}</p><div class="row"><button type="button" class="ghost" data-ar-reload="1">${copyHtml("다시 읽기")}</button></div></div>`;
@@ -439,7 +438,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
         say.innerHTML = `<span class="danger">${esc(deps.errText(e))}</span>`;
       }
     };
-    if (deps.confirmPay) void deps.confirmPay({ title: "한 판 넣기", receive: t("게임 한 판"), priceAtoms: plan.priceAtoms, feeAtoms: plan.feeAtoms, feeIncluded: true, payTo: plan.payTo, ok: "넣기" })
+    if (deps.confirmPay) void deps.confirmPay({ title: "한 판 넣기", receive: t("게임 한 판"), priceAtoms: plan.priceAtoms, feeAtoms: plan.feeAtoms, feeIncluded: true, payTo: plan.payTo, payToName: p.sellerName, payToVerified: p.verified, ok: "넣기" })
       .then((yes) => (yes ? go.click() : stop.click()), () => stop.click());
     go.focus();
   }

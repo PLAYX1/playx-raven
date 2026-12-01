@@ -3,7 +3,7 @@
  * 각 길은 이미 있는 화면을 그대로 부른다(새 거래 길을 만들지 않는다):
  *   맞교환 = 자산 화면의 맞교환 칸(돈과 자산이 한 거래 안에서) · 경매 = 기존 경매 입구(auction-ui) ·
  *   가게에서 바로 팔기 = 기존 판매 QR 시트 · 보내기 = 기존 보내기.
- * 1% 이용료는 판매(맞교환·경매·가게 판매)에만 붙는다고 한 줄로 말한다(누가 얹는지는 길마다 달라 여기서 말하지 않는다). 보내기에는 없다.
+ * 1% 이용료는 선택지마다 한 줄 — 맞교환은 사는 분이 더 내고, 경매는 낙찰자가 더 내고, 가게 판매는 100 에 팔면 99 를 받는다. 보내기에는 없다.
  * 채운 단추 없음 — 고르는 시트다. Esc·바깥 누르기 = 닫기.
  */
 import "./pay-confirm.css";
@@ -23,11 +23,12 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 
 export function openResellSheet(o: ResellOptions): void {
   if (document.querySelector(".pc-wrap")) return;
-  const rows: [ResellChoice, string, string][] = [
-    ["swap", "맞교환으로 팔기", "돈과 자산이 한 거래 안에서 함께 오가요. 처음 보는 분과도 안전해요."],
-    ...(o.auctionable ? [["auction", "경매", "마감 시간까지 가장 높게 부른 분에게 팔아요."] as [ResellChoice, string, string]] : []),
-    ["shop", "가게에서 바로 팔기", "값을 정하고 QR 로 받아요. 돈이 들어오면 자산이 자동으로 가요."],
-    ["send", "보내기", "아는 분에게 그냥 보내요. 이용료가 없어요."],
+  // 12-02 v2: 이용료 말을 선택지마다 한 줄(누가 내는지까지) — 아래 따로 적던 줄은 지웠다(같은 말 두 번 금지).
+  const rows: [ResellChoice, string, string, string][] = [
+    ["swap", "맞교환으로 팔기", "돈과 자산이 한 거래 안에서 함께 오가요. 처음 보는 분과도 안전해요.", "사는 분이 1%를 더 내요"],
+    ...(o.auctionable ? [["auction", "경매", "마감 시간까지 가장 높게 부른 분에게 팔아요.", "낙찰자가 1%를 더 내요"] as [ResellChoice, string, string, string]] : []),
+    ["shop", "가게에서 바로 팔기", "값을 정하고 QR 로 받아요. 돈이 들어오면 자산이 자동으로 가요.", "100 RVN에 팔면 99 RVN을 받아요"],
+    ["send", "보내기", "아는 분에게 그냥 보내요.", "이용료가 없어요"],
   ];
   const wrap = document.createElement("div");
   wrap.className = "pc-wrap";
@@ -36,9 +37,8 @@ export function openResellSheet(o: ResellOptions): void {
     `<h3 id="rs-title" translate="no">${esc(o.asset)}</h3>` +
     `<p class="msg">${esc(tf("보유 {0}", o.have))}</p>` +
     `<div class="rs-list">` +
-    rows.map(([k, title, say]) => `<button type="button" class="ghost rs-choice" data-rs="${k}"><b>${esc(t(title))}</b><span>${esc(t(say))}</span></button>`).join("") +
+    rows.map(([k, title, say, fee]) => `<button type="button" class="ghost rs-choice" data-rs="${k}"><b>${esc(t(title))}</b><span>${esc(t(say))}</span><em>${esc(t(fee))}</em></button>`).join("") +
     `</div>` +
-    `<p class="pc-note">${esc(t("팔 때만 레이븐볼트 이용료 1%가 붙어요. 보내기에는 없어요."))}</p>` +
     `<div class="askrow"><button type="button" class="ghost" data-rs-close>${esc(t("닫기"))}</button></div></div>`;
   const close = () => { window.removeEventListener("keydown", onKey, true); wrap.remove(); };
   const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };

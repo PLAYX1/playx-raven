@@ -5365,6 +5365,9 @@ function setupNavMore() {
     sync();
   };
   navMoreSetOpen = setOpen;
+  // 12-02 v2: 판 번호(v0.9.66)는 「더 보기」 안으로 — 레일 맨 위에서 내리고 설정 아래 한 줄로 둔다(id·누르는 일은 그대로).
+  const ver = document.getElementById("appver");
+  if (ver && ver.parentElement !== nav) { ver.classList.add("rv-more-ver"); nav.insertBefore(ver, document.getElementById("navfoot")); }
   btn.onclick = () => setOpen(!nav.classList.contains("more-open"));
   const obs = new MutationObserver(sync);
   for (const id of ["nav-orderbadge", "nav-talkbadge"]) {
@@ -5698,6 +5701,8 @@ async function loadWallet() {
       rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>`;
 
     const l: any = await invoke("wallet_lock_state");
+    // 12-02 답이 비면(노드 시작 중·시험 환경) 아래 catch 로 — 「Cannot read properties of null」 같은 원문을 화면에 내지 않는다.
+    if (!l || typeof l !== "object") throw new Error("wallet_lock_state: no answer");
     const locked = !!l.encrypted && !l.unlocked;
     if (locked && walletWasLocked === false) {
       document.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach((input) => { input.value = ""; });
@@ -5741,7 +5746,9 @@ async function loadWallet() {
     const wait = await walletWaitLine(e);
     $("w-lock").textContent = wait ? t("노드 켜지는 중") : t("확인 불가");
     $("w-lock").className = "state muted";
-    $("w-lock-detail").textContent = wait || errText(e);
+    // 12-02 원문 오류(TypeError·RPC 문장)는 화면에 내지 않는다 — 기록에만.
+    if (!wait) console.warn("wallet_lock_state", e);
+    $("w-lock-detail").textContent = wait || t("지금은 확인할 수 없어요");
   } })();
 
   const txP = (async () => { try {
@@ -17502,8 +17509,8 @@ function labelShopNav() {
   //    「내 가게」만 아이콘이 없었다 — 가게 이름을 넣는 순간 사라진 것이다.
   //    글자가 든 <span> 만 갈아 끼운다.
   const label = link?.querySelector("span");
-  if (label) { label.setAttribute("translate", name ? "no" : "yes"); label.textContent = name || "내 가게"; }
-  else if (link) link.textContent = name || "내 가게";
+  // 12-02 v2(페이블·네온): 레일은 늘 「내 가게」 — 가게 이름은 가게 화면 제목과 마우스 올림(title)에만. 이름이 두 표기로 갈리지 않게.
+  if (label) { label.setAttribute("translate", "yes"); label.textContent = t("내 가게"); }
   // 11-26 대표 「옆에 이름 플레이엑스가 다 안 보인다」 — 좁은 왼쪽 줄은 「내 가게」(rail-lbl, 고정)만, 가게 이름 전체는 마우스를 올리면.
   if (link) { if (name) link.setAttribute("title", name); else link.removeAttribute("title"); }
   // 라비 화면의 인사말과 「아직 안 된 것」 줄도 같이 따라가야 한다.
@@ -21086,7 +21093,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     mine: () => { try { const a = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"); return Array.isArray(a) ? a : []; } catch { return []; } },
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,
     pickFile: async () => { const f = await pickFile({ title: "열쇠 파일(.pxlock)을 고르세요", multiple: false, directory: false, filters: [{ name: "RavenVault lock key", extensions: ["pxlock"] }] }).catch(() => null); return typeof f === "string" ? f : null; } });
-  const market = wireOpenMarket({ back: () => showPage("trade"), lists: mkLists, lockBuyer, confirmPay,
+  const market = wireOpenMarket({ back: () => showPage("trade"), lists: mkLists, lockBuyer, confirmPay, onUpload: () => showPage("creator"), canUpload: sellerModeOn,
     source: nodeMarketSource((cmd, args) => invoke(cmd, args)), tip: () => nodeChainTip((cmd, args) => invoke(cmd, args)),
     purchase: nodePurchase((cmd, args) => invoke(cmd, args), () => ask("지갑 비밀번호", "이 결제를 서명한 뒤 지갑을 바로 잠가요.", { password: true })),
     openExternal: (url) => openUrl(url) });

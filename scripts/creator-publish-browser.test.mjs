@@ -171,6 +171,8 @@ const overflow = (page, scope) => page.evaluate(sc => {
   const out = [];
   for (const e of document.querySelectorAll(sc + ' *')) {
     const r = e.getBoundingClientRect(); if (!r.width || e.closest('[hidden]')) continue;
+    // 12-02 v2: 가로로 미는 줄(종류 칩) 안의 칸은 일부러 화면 밖까지 이어진다 — 넘침이 아니다.
+    if (e.parentElement && /auto|scroll/.test(getComputedStyle(e.parentElement).overflowX)) continue;
     const card = e.closest('.card'); const limit = Math.min(vw, card && card !== e ? card.getBoundingClientRect().right : vw);
     let right = r.right;
     for (const t of e.childNodes) if (t.nodeType === 3 && t.textContent.trim()) { const range = document.createRange(); range.selectNodeContents(t); for (const q of range.getClientRects()) right = Math.max(right, q.right); }
@@ -576,13 +578,13 @@ test('buyer: list → detail → auto-check → preview → confirm (fee split) 
   assert.match(await text(page, '#mk-list'), /바다 이야기.*비슷한 이름 있음/);
   // 종류 탭: 전체 + 다섯 종류, 탭마다 체인 검색어 RV.<글자>.* 로 찾고 그 종류만 보인다.
   assert.deepEqual(await page.$$eval('#mk-tabs button', b => b.map(x => `${x.dataset.kind}:${x.textContent}:${x.getAttribute('aria-pressed')}`)),
-    ['all:전체:true', 'game:게임:false', 'music:음악:false', 'book:책:false', 'ticket:티켓:false', 'digital:그 밖의 디지털 상품:false']);
+    ['all:전체:true', 'game:게임:false', 'music:음악:false', 'book:책:false', 'ticket:티켓:false', 'digital:기타:false']);
   await page.click('#mk-tabs button[data-kind="book"]');
   await page.waitForFunction(() => document.querySelectorAll('#mk-list .mk-item').length === 2);
   assert.deepEqual(await page.$$eval('#mk-list .mk-item', b => b.map(x => x.dataset.asset)), ['RV.B.SEA_B00K', 'RV.B.SEA_BOOK']);
   assert.match(await text(page, '#mk-list-say'), /책 2개/);
   await page.click('#mk-tabs button[data-kind="ticket"]');
-  await page.waitForFunction(() => /아직 올라온 티켓 상품이 없어요/.test(document.querySelector('#mk-list-say').textContent));
+  await page.waitForFunction(() => /아직 올라온 상품이 없어요/.test(document.querySelector('#mk-list-say').textContent));
   const tabReport = {};
   for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await page.setViewport({ width, height: 844 }); await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]); await page.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
@@ -597,7 +599,7 @@ test('buyer: list → detail → auto-check → preview → confirm (fee split) 
   await openItem(page, 'RV.G.STAR_RUN');
   await page.click('#mk-d-check'); await page.waitForFunction(() => /자동 점검:/.test(document.querySelector('#mk-d-check-say').textContent));
   assert.match(await text(page, '#mk-d-warning'), /외부 링크로만.*게임처럼 코드를 실행하는 상품은 검증된 뒤에만/);
-  assert.match(await text(page, '#mk-d-preview'), /지갑 안에서 열지 않아요.*ipfs:\/\/Qm/);
+  assert.match(await text(page, '#mk-d-preview'), /지갑 안에서 열지 않아요. 판매자가 알려 준 곳에서 볼 수 있어요./);
   assert.equal(await disabled(page, '#mk-d-buy'), true);
   await page.click('#mk-d-back');
   // Book: auto-check → bonded → preview link → confirm → pay.
@@ -606,7 +608,7 @@ test('buyer: list → detail → auto-check → preview → confirm (fee split) 
   await page.click('#mk-d-check');
   await page.waitForFunction(() => document.querySelector('#mk-d-badge').textContent === '보증 · 미검증');
   assert.match(await text(page, '#mk-d-warning'), /검토하지 않은 판매자예요. 자동 점검과 보증만.*환불.*판매자에게.*보증 500 RVN 은 수수료가 아니에요/);
-  assert.match(await text(page, '#mk-d-facts'), /RV\.B\.SEA_BOOK.*300 RVN.*미리보기5쪽.*80쪽.*공개 IPFS/);
+  assert.match(await text(page, '#mk-d-facts'), /RV\.B\.SEA_BOOK.*300 RVN.*미리보기5쪽.*80쪽.*누구나 받을 수 있어요/);
   assert.equal(await page.$eval('#mk-d-book-preview', a => a.textContent), '미리보기 5쪽 받기(PDF)');
   assert.equal(await page.$eval('#mk-d-book-preview', a => a.href.startsWith('blob:')), true);
   assert.equal(await disabled(page, '#mk-d-buy'), false);
