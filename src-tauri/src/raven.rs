@@ -357,7 +357,8 @@ pub(crate) async fn sales_secret_rpc(method: &str, mut params: Value) -> Result<
     }
     struct Body(Vec<u8>);
     impl Drop for Body { fn drop(&mut self) { crate::words::wipe_bytes(&mut self.0); } }
-    if !matches!(method, "walletpassphrase" | "getmywords") {
+    // signrawtransaction: 판매 계정 → 내 지갑 옮기기(sales_sweep.rs)가 그 자리에서 만든 판매 주소 열쇠(privkeys)를 싣는다.
+    if !matches!(method, "walletpassphrase" | "getmywords" | "signrawtransaction") {
         wipe(&mut params); return Err("판매 계정 인증 실패".into());
     }
     #[cfg(test)]

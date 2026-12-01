@@ -59,7 +59,7 @@ fn payout_ok(p: &Payout) -> bool {
 }
 
 /// 씨앗 → 공개 값만: 판매 계정 받는 주소 0~99, 상품용 999번, 이 지갑 첫 받는 주소.
-fn sales_from_seed(seed: &[u8; 64]) -> Option<Sales> {
+pub(crate) fn sales_from_seed(seed: &[u8; 64]) -> Option<Sales> {
     let at = |path: String| -> Option<String> {
         let mut key = crate::identity::derive(seed, &path)?;
         let sk = secp256k1::SecretKey::from_byte_array(&key).ok();
@@ -96,6 +96,9 @@ pub(crate) fn apply_payout(mut s: Store, mode: &str, address: Option<String>, at
     s.payout = next;
     Ok(s)
 }
+
+/// 저장해 둔 판매 계정 공개 주소 묶음(없으면 None). 판매 계정 → 내 지갑 옮기기(sales_sweep.rs)가 쓴다.
+pub(crate) fn saved_sales() -> Option<Sales> { load().sales }
 
 #[tauri::command]
 pub async fn money_places_read() -> Value { view(&load()) }

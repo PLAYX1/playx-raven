@@ -134,6 +134,7 @@ mod vending;
 mod remote_sales;
 mod sales_account;
 mod money_places;
+mod sales_sweep;
 mod wallet_link;
 mod update_policy;
 mod pe_version;
@@ -581,6 +582,8 @@ pub fn run() {
             money_places::money_places_clear,
             money_places::money_places_balance,
             money_places::payout_set,
+            sales_sweep::sales_sweep_preview,
+            sales_sweep::sales_sweep_send,
             wallet_link::wallet_link_offer,
             wallet_link::wallet_link_offer_again,
             wallet_link::wallet_link_cancel,

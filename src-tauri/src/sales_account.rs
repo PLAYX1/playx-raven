@@ -1,4 +1,7 @@
-//! Sales account 100. Secrets never cross IPC; no signing, importing or sending.
+//! Sales account 100. Secrets never cross IPC; nothing here signs, imports or sends.
+//! The one narrowly scoped send is `sales_sweep.rs` (sales account → this wallet's own first address only):
+//! it derives just the spent addresses' keys inside `with_seed` and hands them to the node's
+//! `signrawtransaction` through `raven::sales_secret_rpc`. No key is ever imported into the node wallet.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use crate::{identity::hmac_sha512, words::{wipe, wipe_bytes}};

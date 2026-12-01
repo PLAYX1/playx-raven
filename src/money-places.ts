@@ -39,7 +39,7 @@ export function isMySalesAddress(address: string): boolean {
 export function wireMoneyPlaces(deps: { invoke: Invoke; ask: (title: string, message: string) => Promise<string | null> }) {
   const $ = (id: string) => document.getElementById(id) as HTMLElement;
   let loaded: Promise<void> = Promise.resolve();
-  let balanceSeq = 0, busy = false, phones: string[] = [];
+  let balanceSeq = 0, busy = false, phones: string[] = [], moving = false, moveSeq = 0;
   let sales: { kind: "unsaved" } | { kind: "reading" } | { kind: "ok"; sats: string; checked: number; pub: boolean } | { kind: "other" } | { kind: "fail" } = { kind: "reading" };
 
   function paintSales() {
@@ -58,7 +58,8 @@ export function wireMoneyPlaces(deps: { invoke: Invoke; ask: (title: string, mes
       const pub = sales.pub;
       setCopyText(d, () => tf("손님이 낸 돈(라비+·게임 판매) · 확정된 돈만 · 받는 주소 {0}~{1}번과 상품용 주소까지 읽어요(그 뒤 번호는 여기 안 보여요)", cache!.first, cache!.last)
         + (pub ? " · " + t("공개 조회처(blockbook.ravencoin.org)에서 읽었어요 — 이 컴퓨터 노드는 주소 색인이 꺼져 있어요") : ""));
-      acts.innerHTML = btn("wp-sales-refresh", "새로고침", true) + btn("wp-sales-clear", "이 컴퓨터에서 지우기", true);
+      acts.innerHTML = (sales.sats !== "0" ? btn("wp-sales-sweep", "내 지갑으로 옮기기") : "")
+        + btn("wp-sales-refresh", "새로고침", true) + btn("wp-sales-clear", "이 컴퓨터에서 지우기", true);
     } else if (sales.kind === "other") {
       setCopyText(v, () => t("다시 봐야 해요"));
       setCopyText(d, () => t("저장해 둔 판매 계정 주소가 지금 지갑 것이 아니에요(다른 12단어로 바꾸셨나요?). 숫자는 보이지 않을게요."));
@@ -72,9 +73,89 @@ export function wireMoneyPlaces(deps: { invoke: Invoke; ask: (title: string, mes
     if (open) open.onclick = () => void reveal();
     if (refresh) refresh.onclick = () => void readBalance();
     if (clear) clear.onclick = () => void forget();
-    // 판매 계정에서 평소 지갑으로 옮기는 단추는 여기 없다(돈이 움직이는 일 · 열쇠가 폰·웹에 있다) — 폰·웹 「판매 대금 옮기기」(claude/sales-move)로 안내만.
+    const sweep = document.getElementById("wp-sales-sweep");
+    if (sweep) sweep.onclick = () => void openMove();
+    // 12-01 이 컴퓨터에서 바로 옮긴다(sales_sweep.rs) — 폰·웹으로 보내던 안내 줄은 이제 숨긴다.
     const move = $("wp-sales-move");
-    if (move) move.hidden = !(sales.kind === "ok" && sales.sats !== "0");
+    if (move) move.hidden = true;
+    if ((sales.kind === "unsaved" || sales.kind === "other") && !moving) closeMove();
+  }
+
+  // ── 판매 계정 → 내 지갑으로 옮기기(12-01) ──
+  // 받는 곳은 러스트가 정한다(이 지갑의 첫 받는 주소) — 화면은 주소를 넘기지 않는다.
+  // 「옮기기」는 화면이 본 옮길 돈(사토시 글자)을 같이 보낸다. 러스트가 다시 계산해서 다르면 멈춘다.
+  type SweepPreview = { totalSats: string; feeSats: string; sendSats: string; inputs: number; destination: string; more: boolean; source: string };
+  const moveBox = () => document.getElementById("wp-move") as HTMLElement | null;
+  const errText = (e: unknown) => String((e as Error)?.message ?? e);
+  function closeMove() { const box = moveBox(); if (!box) return; moveSeq++; box.hidden = true; box.replaceChildren(); }
+  function moveLine(id: string, render: () => string, danger = false) {
+    const el = document.getElementById(id); if (!el) return;
+    el.classList.toggle("danger", danger); setCopyText(el, render);
+  }
+  async function openMove() {
+    const box = moveBox(); if (!box || moving) return;
+    const at = ++moveSeq;
+    box.hidden = false;
+    box.innerHTML = `<p class="wp-d" id="wpm-say" role="status"></p>`;
+    moveLine("wpm-say", () => t("확인하는 중…"));
+    try {
+      const p = await deps.invoke<SweepPreview>("sales_sweep_preview");
+      if (at === moveSeq) paintPreview(p);
+    } catch (e) {
+      if (at !== moveSeq) return;
+      const msg = errText(e);
+      box.innerHTML = `<p class="wp-d" id="wpm-say" role="status"></p><div class="wp-acts">${moveBtn("wpm-close", "닫기", true)}</div>`;
+      moveLine("wpm-say", () => t(msg), true);
+      document.getElementById("wpm-close")!.onclick = closeMove;
+    }
+  }
+  const moveBtn = (id: string, label: string, ghost = false) => `<button type="button" class="${ghost ? "ghost " : ""}wp-btn" id="${id}">${copyHtml(label)}</button>`;
+  function paintPreview(p: SweepPreview) {
+    const box = moveBox(); if (!box) return;
+    const send = satsText(p.sendSats), fee = satsText(p.feeSats), to = String(p.destination || "");
+    if (send === null || fee === null || !/^R[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(to)) { closeMove(); return; }
+    box.innerHTML = `<dl class="wpm-sum"><dt>${copyHtml("옮길 돈")}</dt><dd id="wpm-send" translate="no"></dd>`
+      + `<dt>${copyHtml("수수료")}</dt><dd id="wpm-fee" translate="no"></dd><dt>${copyHtml("받는 곳")}</dt><dd id="wpm-to"></dd></dl>`
+      + `<p class="wp-d">${copyHtml("판매 계정에 있는 RVN만 옮겨요. 자산(토큰)은 그대로 있어요.")}</p>`
+      + (p.more ? `<p class="wp-d wpm-more">${copyHtml("돈이 여러 번에 나눠 들어와서 한 번에 다 못 옮겨요. 옮긴 뒤 한 번 더 눌러 주세요.")}</p>` : "")
+      + (p.source === "public" ? `<p class="wp-d">${copyHtml("공개 조회처에서 찾은 돈을 이 컴퓨터 노드로 하나하나 다시 확인했어요.")}</p>` : "")
+      + `<label class="wpm-pass">${copyHtml("지갑 암호")}<input type="password" id="wpm-pass" autocomplete="off" spellcheck="false" /></label>`
+      + `<div class="wp-acts">${moveBtn("wpm-go", "옮기기")}${moveBtn("wpm-cancel", "그만두기", true)}</div>`
+      + `<p class="wp-d" id="wpm-say" role="status"></p>`;
+    document.getElementById("wpm-send")!.textContent = `${send} RVN`;
+    document.getElementById("wpm-fee")!.textContent = `${fee} RVN`;
+    moveLine("wpm-to", () => tf("이 지갑 ({0}…{1})", to.slice(0, 6), to.slice(-4)));
+    const pass = document.getElementById("wpm-pass") as HTMLInputElement, go = document.getElementById("wpm-go") as HTMLButtonElement,
+      cancel = document.getElementById("wpm-cancel") as HTMLButtonElement;
+    cancel.onclick = closeMove;
+    go.onclick = async () => {
+      if (moving) return;
+      const passphrase = pass.value;
+      if (!passphrase) { moveLine("wpm-say", () => t("지갑 암호를 넣어 주세요."), true); pass.focus(); return; }
+      moving = true; go.disabled = cancel.disabled = pass.disabled = true;
+      moveLine("wpm-say", () => t("옮기는 중…"));
+      try {
+        const r = await deps.invoke<{ txid: string }>("sales_sweep_send", { passphrase, expectSendSats: p.sendSats });
+        pass.value = "";
+        paintDone(String(r?.txid ?? ""));
+        void readBalance();
+      } catch (e) {
+        pass.value = "";
+        const msg = errText(e);
+        go.disabled = cancel.disabled = pass.disabled = false;
+        moveLine("wpm-say", () => t(msg), true);
+      } finally { moving = false; }
+    };
+    pass.focus();
+  }
+  function paintDone(txid: string) {
+    const box = moveBox(); if (!box) return;
+    box.innerHTML = `<p class="wp-d wpm-ok" id="wpm-say" role="status"></p><p class="wp-d" id="wpm-tx" translate="no"></p>`
+      + `<p class="wp-d">${copyHtml("판매 계정 금액은 확정되면 줄어요.")}</p><div class="wp-acts">${moveBtn("wpm-close", "닫기", true)}</div>`;
+    moveLine("wpm-say", () => t("옮겼어요. 몇 분 뒤 최근 거래에 보여요."));
+    const short = /^[0-9a-f]{64}$/i.test(txid) ? `${txid.slice(0, 8)}…${txid.slice(-6)}` : "";
+    moveLine("wpm-tx", () => short ? tf("거래 번호 {0}", short) : "");
+    document.getElementById("wpm-close")!.onclick = closeMove;
   }
   function paintPhones() {
     const row = $("wp-phone"), n = $("wp-phone-n");

@@ -5859,3 +5859,39 @@ const MONEY_PLACES_COPY: Record<string, [string, string, string]> = {
 for (const [source, values] of Object.entries(MONEY_PLACES_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
+
+// 12-01 판매 계정 → 내 지갑으로 옮기기(src/money-places.ts · src-tauri/src/sales_sweep.rs 의 고정 문장).
+const SALES_SWEEP_COPY: Record<string, [string, string, string]> = {
+  "내 지갑으로 옮기기": ["Move to my wallet", "自分のウォレットへ移す", "转到我的钱包"],
+  "옮길 돈": ["Amount to move", "移す金額", "转出金额"],
+  "수수료": ["Fee", "手数料", "手续费"],
+  "받는 곳": ["Goes to", "受け取り先", "收款处"],
+  "이 지갑 ({0}…{1})": ["This wallet ({0}…{1})", "このウォレット（{0}…{1}）", "此钱包（{0}…{1}）"],
+  "판매 계정에 있는 RVN만 옮겨요. 자산(토큰)은 그대로 있어요.": ["Only the RVN in the sales account moves. Assets (tokens) stay where they are.", "販売アカウントにあるRVNだけを移します。アセット（トークン）はそのまま残ります。", "只转出销售账户里的 RVN。资产（代币）留在原处。"],
+  "돈이 여러 번에 나눠 들어와서 한 번에 다 못 옮겨요. 옮긴 뒤 한 번 더 눌러 주세요.": ["The money came in many small payments, so it cannot all move at once. Press again after this move.", "お金が何回にも分かれて入っているため、一度に全部は移せません。移した後にもう一度押してください。", "钱是分很多次进来的，一次转不完。转完后请再按一次。"],
+  "공개 조회처에서 찾은 돈을 이 컴퓨터 노드로 하나하나 다시 확인했어요.": ["Money found on the public explorer was checked again, one by one, with this computer's node.", "公開エクスプローラーで見つけたお金を、このパソコンのノードで一つずつ確認し直しました。", "在公开浏览器找到的钱，已用这台电脑的节点逐笔重新确认。"],
+  "옮기기": ["Move", "移す", "转出"],
+  "옮기는 중…": ["Moving…", "移しています…", "正在转出…"],
+  "지갑 암호를 넣어 주세요.": ["Enter your wallet password.", "ウォレットのパスワードを入力してください。", "请输入钱包密码。"],
+  "옮겼어요. 몇 분 뒤 최근 거래에 보여요.": ["Moved. It will show in Recent transactions in a few minutes.", "移しました。数分後に最近の取引に表示されます。", "已转出。几分钟后会出现在最近交易中。"],
+  "거래 번호 {0}": ["Transaction {0}", "取引番号 {0}", "交易编号 {0}"],
+  "판매 계정 금액은 확정되면 줄어요.": ["The sales account amount goes down once it is confirmed.", "販売アカウントの金額は確定すると減ります。", "确认后销售账户金额会减少。"],
+  "판매 계정 돈을 확인하지 못했어요. 노드가 켜져 있고 끝까지 따라잡았는지 확인해 주세요.": ["Could not check the sales account money. Make sure the node is running and fully caught up.", "販売アカウントのお金を確認できませんでした。ノードが起動していて最後まで同期しているか確認してください。", "无法确认销售账户里的钱。请确认节点已开启并已完全同步。"],
+  "판매 계정을 먼저 지갑 암호로 한 번 봐 주세요.": ["Please view the sales account once with your wallet password first.", "まずウォレットのパスワードで販売アカウントを一度見てください。", "请先用钱包密码查看一次销售账户。"],
+  "옮길 RVN이 없어요. 확정된 돈만 옮길 수 있어요.": ["There is no RVN to move. Only confirmed money can be moved.", "移せるRVNがありません。確定したお金だけ移せます。", "没有可转出的 RVN。只能转出已确认的钱。"],
+  "옮길 돈이 너무 적어요(수수료를 빼면 0.01 RVN보다 적어요).": ["The amount is too small (less than 0.01 RVN after the fee).", "移す金額が少なすぎます（手数料を引くと0.01 RVN未満です）。", "金额太少（扣除手续费后少于 0.01 RVN）。"],
+  "수수료가 옮길 돈에 비해 너무 커서 멈췄어요. 돈이 조금 더 모이면 옮겨 주세요.": ["Stopped because the fee is too large compared to the amount. Move it once a bit more has come in.", "移す金額に比べて手数料が大きすぎるため止めました。もう少したまってから移してください。", "手续费相对金额太高，已停止。等钱再多一些再转出。"],
+  "금액이 바뀌었어요. 다시 확인해 주세요.": ["The amount changed. Please check again.", "金額が変わりました。もう一度確認してください。", "金额已变化，请重新确认。"],
+  "이미 옮기는 중이에요. 잠시만 기다려 주세요.": ["Already moving. Please wait a moment.", "すでに移しています。少しお待ちください。", "正在转出，请稍候。"],
+  "옮기는 거래를 만들지 못했어요. 잠시 뒤 다시 해 주세요.": ["Could not build the transfer. Please try again in a moment.", "移す取引を作れませんでした。少ししてからもう一度お試しください。", "无法生成转出交易，请稍后再试。"],
+  "판매 계정 열쇠가 저장된 주소와 맞지 않아서 멈췄어요. 아무것도 보내지 않았어요. 「이 컴퓨터에서 지우기」 뒤 「판매 계정 보기」로 다시 저장해 주세요.": ["Stopped because the sales account key does not match the saved addresses. Nothing was sent. Press “Remove from this computer”, then save again with “View sales account”.", "販売アカウントの鍵が保存したアドレスと合わないため止めました。何も送っていません。「このパソコンから消す」の後、「販売アカウントを見る」でもう一度保存してください。", "销售账户密钥与保存的地址不符，已停止。没有发送任何东西。请先“从这台电脑删除”，再用“查看销售账户”重新保存。"],
+  "서명하지 못했어요. 아무것도 보내지 않았어요. 잠시 뒤 다시 해 주세요.": ["Could not sign. Nothing was sent. Please try again in a moment.", "署名できませんでした。何も送っていません。少ししてからもう一度お試しください。", "无法签名。没有发送任何东西。请稍后再试。"],
+  "보냈는지 확인하지 못했어요. 다시 누르지 말고 몇 분 뒤 최근 거래를 확인해 주세요.": ["Could not confirm whether it was sent. Do not press again; check Recent transactions in a few minutes.", "送ったか確認できませんでした。もう一度押さずに、数分後に最近の取引を確認してください。", "无法确认是否已发送。请不要再按，几分钟后查看最近交易。"],
+  "앱이 잠겨서 멈췄어요. 아무것도 보내지 않았어요.": ["Stopped because the app was locked. Nothing was sent.", "アプリがロックされたため止めました。何も送っていません。", "应用已锁定，已停止。没有发送任何东西。"],
+  "판매 계정을 열지 못했어요. 암호가 설정된 12단어 지갑과 노드 상태를 확인해 주세요.": ["Could not open the sales account. Check that this is a password-protected 12-word wallet and that the node is running.", "販売アカウントを開けませんでした。パスワード設定済みの12単語ウォレットか、ノードの状態を確認してください。", "无法打开销售账户。请确认这是设置了密码的 12 词钱包，并检查节点状态。"],
+  "저장해 둔 판매 계정 주소가 지금 지갑 것이 아니에요. 지갑 암호로 한 번 다시 보기를 눌러 주세요.": ["The saved sales account addresses do not belong to the current wallet. Press view again once with your wallet password.", "保存した販売アカウントのアドレスは今のウォレットのものではありません。ウォレットのパスワードでもう一度見るを押してください。", "保存的销售账户地址不属于当前钱包。请用钱包密码重新查看一次。"],
+  "금액을 확인하지 못했어요. 메인넷 동기화와 주소 색인을 확인해 주세요. 확인 실패는 잔액 0이 아니에요.": ["Could not check the amount. Check mainnet sync and the address index. A failed check does not mean the balance is 0.", "金額を確認できませんでした。メインネットの同期とアドレスインデックスを確認してください。確認失敗は残高0ではありません。", "无法确认金额。请检查主网同步和地址索引。确认失败不代表余额为 0。"],
+};
+for (const [source, values] of Object.entries(SALES_SWEEP_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
