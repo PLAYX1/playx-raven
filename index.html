@@ -3834,17 +3834,17 @@
         <button class="card ar-house" id="om-open" type="button"><strong>열린 장터</strong><span>판매자가 직접 올린 상품 · 값은 판매자에게 바로</span></button>
         <!-- 11-12 「바로 해 보는 게임」(오락실) — 폰·웹과 같은 서명 상품 문서. 그리는 곳은 src/arcade-market.ts. 예시 게임 없음. -->
         <!-- 11-14 대표 「라비도 장터 게임에 들어가야」 — 레이븐볼트가 만든 게임은 서명 목록 앞에 늘 둔다. -->
-        <button class="card ar-house" id="ravi-story-open" type="button"><strong>라비 스토리</strong><span>레이븐볼트가 만든 게임 · 기본 브라우저에서 열려요</span></button>
+        <button class="card ar-house tr-ext" id="ravi-story-open" type="button"><strong>라비 스토리</strong><span>레이븐볼트가 만든 게임 · 기본 브라우저에서 열려요</span></button>
         </div>
         <p id="game-notice" class="meta" role="status"></p>
         <!-- 11-16 대표 「레이븐볼트 데스크탑도 상품 살 수 있어야지」 — 마주 공동구매. 판매 중 상품이 있을 때만 보인다. 그리는 곳은 src/maju-market.ts. -->
         <div class="mj" id="mj-host" hidden></div>
         <div class="ar" id="ar-host"></div>
-        <h3 class="ar-swap-head">맞교환 제안</h3>
+        <!-- 12-02 v3: 「새로 읽기」는 탭 칩과 섞이지 않게 머리 오른쪽 아이콘 단추(44px). -->
+        <div class="lm-head"><h3 class="ar-swap-head">맞교환 제안</h3><button type="button" class="ghost lm-iconbtn" id="lm-refresh" aria-label="새로 읽기" title="새로 읽기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button></div>
         <p class="lede" id="lm-lede">다른 사람이 올린 맞교환 제안이에요. 돈과 자산이 한 거래 안에서 동시에 오가서, 누구도 먼저 보내지 않아요.</p>
         <div class="lm-bar">
           <div class="lm-tabs" id="lm-tabs" role="group" aria-label="장터"></div>
-          <button type="button" class="ghost" id="lm-refresh">새로 읽기</button>
         </div>
         <div class="lm-chips" id="lm-chips" role="group" aria-label="종류"></div>
         <p class="meta" id="lm-say" role="status"></p>
@@ -4424,7 +4424,7 @@
       <!-- 열린 장터(구매자). 판매 스위치가 꺼져 있고 노드 목록 명령이 아직 없어 판매자 기능 뒤에 둔다(시험). -->
       <!-- 12-02 열린 장터 정식화 — 판매자 「시험」 메뉴에만 있던 사기를 장터 안 입구(#om-open)로. 결제는 공통 확인 시트(src/pay-confirm.ts)를 지난다. -->
       <section class="page" id="page-market">
-        <button type="button" class="mk-backlink" id="market-back">← 장터</button>
+        <button type="button" class="mk-backlink link" id="market-back">← 장터</button>
         <h1>열린 장터</h1>
         <p class="meta mk-note" id="mk-note"></p>
         <p class="meta" id="mk-lists-say" role="status"></p>
@@ -4434,8 +4434,9 @@
         <div id="mk-list-view">
           <div class="mk-tabs" id="mk-tabs" role="group" aria-label="종류별로 보기"></div>
           <ul class="mk-list" id="mk-list"></ul>
-          <p id="mk-list-say" role="status"></p>
-          <button type="button" class="ghost" id="mk-upload" hidden>+ 상품 올리기</button>
+          <!-- 12-02 v3: 비었으면 경매 빈 카드와 같은 흰 카드 + 채운 행동 단추 하나. -->
+          <div class="mk-status" id="mk-status"><p id="mk-list-say" role="status"></p>
+          <button type="button" id="mk-upload" hidden>+ 상품 올리기</button></div>
         </div>
         <div id="mk-detail" class="card" hidden>
           <p><span class="mk-badge" id="mk-d-badge"></span> <span class="meta" id="mk-d-kind"></span></p>
@@ -4448,7 +4449,7 @@
           <div id="mk-d-preview"></div>
           <button type="button" class="ghost" id="mk-d-check">자동 점검</button>
           <div id="mk-d-check-say" role="status"></div>
-          <button type="button" id="mk-d-buy" disabled>사기</button>
+          <button type="button" id="mk-d-buy" disabled>결제 내용 보기</button>
           <p class="meta" id="mk-d-buy-say" role="status"></p>
           <button type="button" class="ghost" id="mk-d-report">이 상품 신고하기</button>
           <button type="button" class="ghost" id="mk-d-hide">이 상품 내 목록에서 숨기기</button>

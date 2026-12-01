@@ -49,6 +49,7 @@ import { ARCADE_COPY } from "./arcade-copy";
 import { MAJU_COPY } from "./maju-copy";
 import { AUCTION_COPY } from "./auction-copy";
 import { BUNDLE1_COPY } from "./bundle1-copy";
+import { OPEN_MARKET_COPY } from "./open-market-copy";
 import { SEED_SAFETY_COPY } from "./seed-safety-copy";
 
 const ARTIST_PHOTO_COPY: Record<string, [string, string, string]> = {
@@ -5903,5 +5904,9 @@ for (const [source, values] of Object.entries(AUCTION_COPY)) {
 }
 // 12-02 출시판 ① 거래 한 바퀴(src/bundle1-copy.ts) — 결제 확인 시트·서명 확인·되팔기·열린 장터 입구·손님 쪽지·레일. 이미 있는 낱말은 그대로.
 for (const [source, values] of Object.entries(BUNDLE1_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-02 v3 열린 장터(src/open-market-copy.ts) — open-market.ts 의 모든 글 · #page-market 고정 글.
+for (const [source, values] of Object.entries(OPEN_MARKET_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }

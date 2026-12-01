@@ -36,7 +36,7 @@ export const BUNDLE1_COPY: Record<string, [string, string, string]> = {
   "돈과 자산이 한 거래 안에서 함께 오가요. 처음 보는 분과도 안전해요.": ["Money and asset change hands in one transaction. Safe even with strangers.", "お金と資産が1つの取引で同時にやり取りされます。初めての相手でも安全です。", "钱和资产在同一笔交易中同时交换。和陌生人交易也安全。"],
   "마감 시간까지 가장 높게 부른 분에게 팔아요.": ["Sell to the highest bidder when time runs out.", "締め切りまでに一番高く入札した人に売ります。", "截止时卖给出价最高的人。"],
   "가게에서 바로 팔기": ["Sell at your shop", "お店ですぐ売る", "在店里直接卖"],
-  "값을 정하고 QR 로 받아요. 돈이 들어오면 자산이 자동으로 가요.": ["Set a price and get paid by QR. The asset goes out automatically once paid.", "値段を決めてQRで受け取ります。入金されると資産が自動で届きます。", "定好价格用二维码收款。收到钱后资产自动发出。"],
+  "값을 정하고 QR로 받아요. 돈이 들어오면 자산이 자동으로 가요.": ["Set a price and get paid by QR. The asset goes out automatically once paid.", "値段を決めてQRで受け取ります。入金されると資産が自動で届きます。", "定好价格用二维码收款。收到钱后资产自动发出。"],
   "아는 분에게 그냥 보내요. 이용료가 없어요.": ["Just send it to someone you know. No fee.", "知っている人にそのまま送ります。利用料はかかりません。", "直接发给认识的人。不收服务费。"],
   "팔 때만 레이븐볼트 이용료 1%가 붙어요. 보내기에는 없어요.": ["RavenVault's 1% fee applies only when selling. Sending has none.", "レイヴンボルトの1%利用料は売るときだけです。送るときはかかりません。", "只有出售时收取 RavenVault 1% 服务费，发送不收。"],
   // 장터 · 내 가게
@@ -76,7 +76,6 @@ export const BUNDLE1_COPY: Record<string, [string, string, string]> = {
   "결제는 아직 꺼져 있어요.": ["Payments are not switched on yet.", "支払いはまだオフです。", "付款功能尚未开启。"],
   "기타": ["Other", "その他", "其他"],
   "+ 상품 올리기": ["+ List an item", "+ 商品を出す", "+ 上架商品"],
-  "사기": ["Buy", "買う", "购买"],
   "「검증됨」 — 레이븐볼트가 검토한 인증 가게예요.": ["“Verified” — a shop RavenVault has reviewed.", "「検証済み」— レイヴンボルトが審査した認証ショップです。", "“已验证”— RavenVault 审核过的认证店铺。"],
   "「보증 · 미검증」 — 자동 점검과 보증만 통과한 판매자예요.": ["“Bonded · unverified” — passed the automatic check and bond only.", "「保証 · 未検証」— 自動点検と保証だけを通過した販売者です。", "“担保 · 未验证”— 只通过了自动检查和担保。"],
   "「미검증」 — 검토하지 않은 판매자예요. 외부 링크로만 볼 수 있어요.": ["“Unverified” — not reviewed. You can only view it through an outside link.", "「未検証」— 審査していない販売者です。外部リンクでのみ見られます。", "“未验证”— 未经审核的卖家，只能通过外部链接查看。"],
@@ -98,4 +97,14 @@ export const BUNDLE1_COPY: Record<string, [string, string, string]> = {
   "복사하지 못했어요.": ["Couldn't copy.", "コピーできませんでした。", "复制失败。"],
   "방 이름이 필요합니다.": ["The room needs a name.", "ルーム名が必要です。", "需要房间名称。"],
   "보낼 말을 적어 주세요.": ["Write something to send.", "送る言葉を書いてください。", "请写下要发送的内容。"],
+  // 12-02 v3
+  "어떻게 팔까요?": ["How do you want to sell it?", "どう売りますか?", "要怎么卖？"],
+  "값": ["Price", "価格", "价格"],
+  "이 중 1%({0})는 이용료, 판매자는 {1}을 받아요": ["1% of this ({0}) is the fee; the seller gets {1}", "このうち1%({0})は利用料、販売者は{1}を受け取ります", "其中 1%（{0}）是服务费，卖家得到 {1}"],
+  "약 {0}": ["about {0}", "約{0}", "约 {0}"],
+  "모두 보낼 금액 · {0}": ["Total to send · {0}", "送る合計 · {0}", "共需发送 · {0}"],
+  "모두 보낼 금액 · {0} + 송금 수수료": ["Total to send · {0} + transfer fee", "送る合計 · {0} + 送金手数料", "共需发送 · {0} + 转账手续费"],
+  "레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요.": ["RavenVault will never ask for your recovery words or password.", "RavenVaultが復元ワードやパスワードを尋ねることは絶対にありません。", "RavenVault 绝不会索要你的恢复词或密码。"],
+  "새로 읽기": ["Refresh", "再読み込み", "刷新"],
+  "기본 브라우저에서 열려요": ["Opens in your browser", "既定のブラウザで開きます", "在默认浏览器中打开"],
 };

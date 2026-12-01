@@ -27,17 +27,17 @@ export function openResellSheet(o: ResellOptions): void {
   const rows: [ResellChoice, string, string, string][] = [
     ["swap", "맞교환으로 팔기", "돈과 자산이 한 거래 안에서 함께 오가요. 처음 보는 분과도 안전해요.", "사는 분이 1%를 더 내요"],
     ...(o.auctionable ? [["auction", "경매", "마감 시간까지 가장 높게 부른 분에게 팔아요.", "낙찰자가 1%를 더 내요"] as [ResellChoice, string, string, string]] : []),
-    ["shop", "가게에서 바로 팔기", "값을 정하고 QR 로 받아요. 돈이 들어오면 자산이 자동으로 가요.", "100 RVN에 팔면 99 RVN을 받아요"],
+    ["shop", "가게에서 바로 팔기", "값을 정하고 QR로 받아요. 돈이 들어오면 자산이 자동으로 가요.", "100 RVN에 팔면 99 RVN을 받아요"],
     ["send", "보내기", "아는 분에게 그냥 보내요.", "이용료가 없어요"],
   ];
   const wrap = document.createElement("div");
   wrap.className = "pc-wrap";
   wrap.innerHTML =
     `<div class="askbox pc-box rs-box" role="dialog" aria-modal="true" aria-labelledby="rs-title">` +
-    `<h3 id="rs-title" translate="no">${esc(o.asset)}</h3>` +
+    `<h3 id="rs-title"><span translate="no">${esc(o.asset)}</span> · ${esc(t("어떻게 팔까요?"))}</h3>` +
     `<p class="msg">${esc(tf("보유 {0}", o.have))}</p>` +
     `<div class="rs-list">` +
-    rows.map(([k, title, say, fee]) => `<button type="button" class="ghost rs-choice" data-rs="${k}"><b>${esc(t(title))}</b><span>${esc(t(say))}</span><em>${esc(t(fee))}</em></button>`).join("") +
+    rows.map(([k, title, say, fee]) => `<button type="button" class="ghost rs-choice" data-rs="${k}"><b>${esc(t(title))}</b><span>${esc(t(say))}</span><em${k === "send" ? ' class="rs-free"' : ""}>${esc(t(fee))}</em><i class="rs-go" aria-hidden="true">›</i></button>`).join("") +
     `</div>` +
     `<div class="askrow"><button type="button" class="ghost" data-rs-close>${esc(t("닫기"))}</button></div></div>`;
   const close = () => { window.removeEventListener("keydown", onKey, true); wrap.remove(); };

@@ -35,3 +35,27 @@
 .rs-choice span { font-size: 13px; color: var(--muted); font-weight: 400; line-height: 1.45; }
 .rs-choice em { font-style: normal; font-size: 13px; font-weight: 600; color: var(--ok); }
 .rs-choice { word-break: keep-all; }
+/* 12-02 v3 — 되팔기: 선택지 오른쪽 ›, 이용료 줄은 중립색(초록은 「이용료가 없어요」만) */
+.rs-choice { position: relative; padding-right: 40px; }
+.rs-choice .rs-go { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 22px; line-height: 1; color: var(--muted); }
+.rs-choice em { color: var(--text); font-weight: 600; }
+.rs-choice em.rs-free { color: var(--ok); }
+/* 12-02 v3 — 서명 확인: 라벨 줄 오른쪽 붙여넣기 · 칸 전폭 · 입력값만 고정폭(안내 글은 본문 글꼴) · 1px 테두리 + 포커스 브랜드색 */
+.pc-labrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; min-height: 32px; font-size: 14px; color: var(--muted); }
+.pc-labrow label { font-weight: 600; }
+.pc-labrow .pc-paste { min-height: 32px !important; height: 32px; padding: 0 12px !important; font-size: 13px !important; white-space: nowrap; flex: none; }
+.pc-box .pc-input { display: block; width: 100%; margin: 4px 0 0; padding: 10px 12px; box-sizing: border-box; font: inherit; font-size: 15px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: none; outline: none; }
+.pc-box textarea.pc-input { resize: vertical; min-height: 44px; }
+.pc-box .pc-input:focus { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.pc-box .pc-input.pc-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: 13px !important; }
+.pc-box .pc-input::placeholder { font-family: inherit; }
+.pc-box input.pc-input.pc-mono { text-overflow: ellipsis; }
+/* 결제 시트: 수량 · 주소 줄바꿈 */
+.pc-qty { font-weight: 500; color: var(--muted); }
+.pc-to code { word-break: break-all; overflow-wrap: anywhere; }
+.pc-box .askrow button { white-space: nowrap; }
+@media (max-width: 480px) {
+  .pc-box .askrow { flex-direction: column-reverse; align-items: stretch; }
+  .pc-box .askrow button { width: 100%; margin: 0; }
+}
+.pc-qty { white-space: nowrap; }

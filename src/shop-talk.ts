@@ -95,7 +95,7 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     <div class="card st-card" id="st-inbox">
       <h3>${esc(t("손님 쪽지"))}<span class="st-badge" id="st-inbox-n" hidden></span></h3>
       <p class="meta">${esc(t("손님이 가게로 보낸 쪽지예요. 먼저 말을 건 손님에게만 답할 수 있어요."))}</p>
-      <p class="st-safe">${esc(t(NEVER_ASKS))}</p>
+      <p class="st-safe">${esc(t(NEVER_ASKS + "."))}</p>
       <div class="st-inbox-grid">
         <ul class="st-threads" id="st-threads" aria-label="${esc(t("손님 쪽지"))}"><li class="meta">${esc(t("읽는 중…"))}</li></ul>
         <div class="st-chat" id="st-chat"><p class="meta">${esc(t("손님을 고르세요."))}</p></div>
@@ -286,6 +286,7 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
           <div class="st-bubble" translate="no">${m.photo ? esc(t("사진")) : esc(m.text)}</div>
           <div class="st-when">${esc(when(m.at))}</div>
         </div>`).join("");
+      const typed = host.querySelector<HTMLTextAreaElement>("#st-reply")?.value ?? "";
       chat.innerHTML = `
         <div class="st-chathead"><b translate="no">${esc(customerName(v.with_fp || key))}</b></div>
         <div class="st-msgs" id="st-msgs">${bubbles || `<p class="meta">${esc(t("쪽지가 없어요."))}</p>`}</div>
@@ -298,6 +299,13 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
       if (msgs) msgs.scrollTop = msgs.scrollHeight;
       const send = host.querySelector<HTMLElement>("#st-send");
       if (send) send.onclick = () => void reply(key);
+      // 12-02 v3: 빈 칸이면 「답장 보내기」는 눌리지 않는다 · 다시 그릴 때 적던 글은 지키기.
+      const ta = host.querySelector<HTMLTextAreaElement>("#st-reply");
+      if (ta && send) {
+        if (typed && !ta.value) ta.value = typed;
+        const sync = () => { (send as HTMLButtonElement).disabled = !ta.value.trim(); };
+        ta.addEventListener("input", sync); sync();
+      }
       if (local) void openThread(key, false);
     } catch (e) {
       if (openKey === key) chat.innerHTML = `<p class="meta">${esc(d.errText(e))}</p>`;

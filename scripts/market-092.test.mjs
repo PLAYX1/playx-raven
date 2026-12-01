@@ -114,11 +114,15 @@ test('화면 코드는 서명·전파·잠금 해제를 직접 부르지 않는�
     for (const bad of ['signrawtransaction', 'sendrawtransaction', 'sendtoaddress', 'walletpassphrase', 'send_rvn', 'send_asset']) assert.ok(!t.includes(bad), `${f} 가 ${bad} 를 부른다`);
   }
   const m = read('src/open-market.ts');
-  // purchase.send 는 「승인하고 보내기」 단추 핸들러 안에서, 준비된 거래가 있을 때만 불린다.
-  assert.equal((m.match(/purchase\.send\(/g) ?? []).length, 1);
+  // purchase.send 는 두 곳뿐: 「승인하고 보내기」 단추 핸들러(준비된 거래가 있을 때만)와
+  // 12-02 공통 결제 시트 길(buyDirect — 준비된 거래를 화면 약속과 맞춘 뒤, 결제 시트가 「보내기」를 돌려줄 때만).
+  assert.equal((m.match(/purchase\.send\(/g) ?? []).length, 2);
   const handler = m.slice(m.indexOf('payBtn().onclick'));
   assert.ok(handler.indexOf('purchase.send(') > handler.indexOf('if (deps.purchase && !prepared) return;'));
-  assert.ok(m.slice(0, m.indexOf('payBtn().onclick')).indexOf('purchase.send(') === -1);
+  const direct = m.slice(m.indexOf('async function buyDirect()'), m.indexOf('payBtn().onclick'));
+  const sendAt = direct.indexOf('purchase.send(');
+  assert.ok(sendAt > direct.indexOf('preparedMismatch(') && sendAt > direct.indexOf('await deps.confirmPay(') && sendAt > direct.indexOf('if (!yes || current !== l || prepared !== p)'));
+  assert.ok(m.slice(0, m.indexOf('async function buyDirect()')).indexOf('purchase.send(') === -1);
 });
 
 test('문구: 새 장터 문구에 금지어가 없고, 사실 문구 세 가지(자산을 받지 않음 · 공개 IPFS · 환불 불가)가 모두 들어 있다', () => {

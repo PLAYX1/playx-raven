@@ -438,7 +438,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
         say.innerHTML = `<span class="danger">${esc(deps.errText(e))}</span>`;
       }
     };
-    if (deps.confirmPay) void deps.confirmPay({ title: "한 판 넣기", receive: t("게임 한 판"), priceAtoms: plan.priceAtoms, feeAtoms: plan.feeAtoms, feeIncluded: true, payTo: plan.payTo, payToName: p.sellerName, payToVerified: p.verified, ok: "넣기" })
+    if (deps.confirmPay) void deps.confirmPay({ title: "한 판 넣기", receive: t("게임 한 판"), qty: null, priceAtoms: plan.priceAtoms, feeAtoms: plan.feeAtoms, feeIncluded: true, payTo: plan.payTo, payToName: p.sellerName, payToVerified: p.verified, ok: "넣기" })
       .then((yes) => (yes ? go.click() : stop.click()), () => stop.click());
     go.focus();
   }

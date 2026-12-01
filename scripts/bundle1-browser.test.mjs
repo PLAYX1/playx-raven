@@ -1,6 +1,6 @@
 // 12-02 출시판 ① 「거래 한 바퀴」 — 진짜 화면(dist)을 띄우고 러스트 명령만 가짜로 바꿔 본다. 지갑·노드·네트워크·서명·송금 없음.
 //   npx vite build && node --test scripts/bundle1-browser.test.mjs
-//   B1_SHOTS=<폴더> 로 캡처를 남긴다(기본 artifacts/desktop-bundle1). 파일 이름 b1v2-<화면>-<폭>.png · 폭 400 / 720 / 1280.
+//   B1_SHOTS=<폴더> 로 캡처를 남긴다(기본 artifacts/desktop-bundle1). 파일 이름 b1v3-<화면>-<폭>.png · 폭 400 / 720 / 1280.
 // 확인(화면마다): 채운 단추 ≤ 1 · 단추 글자 두 줄 없음 · 화면 글에 UTXO·원자 교환·반쪽 없음.
 //   레일 5칸(대화·장터·내 지갑·내 가게·라비) + 더 보기 · 내 지갑 탭 · 장터 「열린 장터」 입구 · 열린 장터 화면 · 결제 확인 시트(받을 것·낼 RVN·1%·받는 곳·되돌릴 수 없음)
 //   · 서명 확인 · 되팔기 시트(넷) · 손님 쪽지(안 읽음 수) · 한국어 복구 단어 경고 · 보기만 했는데 서명·보내기 명령을 부르지 않았나.
@@ -8,6 +8,10 @@
 //   · 결제 시트 「판매자에게 가는 몫」·「모두 약 …」·「10 RVN 보내기」·가게 이름이 주소 위 · 되팔기 선택지마다 이용료 한 줄
 //   · 열린 장터 중립 안내·「기타」·IPFS·CID·블록·RVLT 없음 · 장터 첫 화면 › · 레일 라비 칸 크기 같음·더 보기 맨 아래·판 번호는 더 보기 안
 //   · 서명 확인 띠(아이콘 15px)·「다른 서명 확인」·Tab 창 안에서만 · 복구 단어 「묻지 않아요」·「그래도 보내기」 위험 색.
+// 12-02 v3(페이블 9.1·네온 8.3): 레일 켜진 칸 하나 · 입력칸 글꼴·1px 테두리 · 본문 keep-all · 내 가게 위 44px·빈 「손님을 받으시려면」 없음·읽으면 배지 사라짐
+//   · 결제 시트 「값」 한 줄 + 이용료 나눔 작은 글·「모두 보낼 금액 · 약 …」 = 단추 금액·「1개」 · 되팔기 제목·›·중립색
+//   · 열린 장터 빈 카드 + 채운 「+ 상품 올리기」·뒤로 링크 24px·칩 화살표 · 「새로 읽기」 아이콘 단추 · 서명 칸 붙여넣기 둘·주소 안 잘림
+//   · 손님 쪽지 빈 칸이면 답장 단추 꺼짐·내 답장 오른쪽 · 복구 단어 경고 아이콘·「잃을 수 있어요」 빨강 굵게.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -65,13 +69,15 @@ async function open(page, width) {
           { key: cust, with: cust, with_fp: 'npub1cust…9f2e1a', count: 3, unread: 2, last: { id: 'm3', from: cust, to: 'a'.repeat(64), at: now - 120, text: '내일 오전에 소금빵 남아 있을까요?' } },
           { key: 'd'.repeat(64), with: 'd'.repeat(64), with_fp: 'npub1dddd…77aa01', count: 1, unread: 0, last: { id: 'm1', from: 'a'.repeat(64), to: 'd'.repeat(64), at: now - 7200, text: '네, 5시까지 열어요.' } }] };
         case 'shop_dm_read': return { shop: 'a'.repeat(64), with_fp: 'npub1cust…9f2e1a', can_reply: true, reached: true, messages: [
-          { id: 'm2', from: cust, to: 'a'.repeat(64), at: now - 300, text: '안녕하세요, 단골이에요.' }, { id: 'm3', from: cust, to: 'a'.repeat(64), at: now - 120, text: '내일 오전에 소금빵 남아 있을까요?' }] };
+          { id: 'm2', from: cust, to: 'a'.repeat(64), at: now - 300, text: '안녕하세요, 단골이에요.' }, { id: 'm3', from: cust, to: 'a'.repeat(64), at: now - 120, text: '내일 오전에 소금빵 남아 있을까요?' },
+          { id: 'm4', from: 'a'.repeat(64), to: cust, at: now - 60, text: '네, 아침 9시에 나와요. 두 개 남겨 둘게요.' }] };
         case 'shop_room_get': return { shop: 'a'.repeat(64), npub: 'npub1shop', fingerprint: 'npub1shop…abc123', room: null, notices: [], recent: 0, per_day: 5, reached: true };
         case 'shop_load': return { name: '무송 베이커리' };
         case 'market_list_assets': return [];
         case 'market_chain_tip': return { height: 1000 };
         case 'market_http_get': return { ok: false, status: 404, text: '' };
         case 'plugin:app|version': return '0.9.66';
+        case 'rvn_rate': return { rate: 32 };
         case 'backup_survey': return { items: [], automatic: null };
         case 'money_status': case 'pos_day': throw 'Synthetic unavailable status';
         case 'pin_list': case 'my_channels': case 'create_fingerprints': case 'market_browse': case 'market_my_listings': return [];
@@ -110,7 +116,7 @@ async function checkScreen(page, scope, label) {
   for (const bad of ['UTXO', '원자 교환', '원자교환', '반쪽']) assert.ok(!r.text.includes(bad), `${label}: 「${bad}」`);
   return r;
 }
-const shot = (page, name, width) => page.screenshot({ path: resolve(out, `b1v2-${name}-${width}.png`) });
+const shot = (page, name, width) => page.screenshot({ path: resolve(out, `b1v3-${name}-${width}.png`) });
 const BANNED_SHOP = ['npub', '지문', '간판 열쇠', '끌어오기', '릴레이'];
 const BANNED_MARKET = ['IPFS', 'CID', '블록', 'RVLT', '기본 목록을 쓰고 있어요', '그 밖의 디지털 상품'];
 
@@ -152,6 +158,11 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       if (railGeo.vertical) assert.ok(railGeo.navBottom - railGeo.moreBottom < 40, `${width}: 더 보기가 레일 맨 아래 ${JSON.stringify(railGeo)}`);
       assert.ok(railGeo.moreLabel.includes('더보기'), `${width}: 더 보기 글자 보임 ${railGeo.moreLabel}`);
       assert.equal(railGeo.verSeen, false, `${width}: 판 번호는 더 보기 안`);
+      assert.ok(width >= 1200 || (await page.$eval('#navmore-t', e => getComputedStyle(e, '::after').content)).includes('▾'), `${width}: 좁은 레일 더 보기에 펼침 화살표`);
+      assert.equal(await page.$eval('nav .navfoot', e => getComputedStyle(e).borderTopWidth), '0px', `${width}: 레일 아래 끝선 없음`);
+      assert.equal(await page.$eval('main', e => getComputedStyle(e).wordBreak), 'keep-all', `${width}: 본문 keep-all`);
+      await page.waitForFunction(() => !/확인 중/.test(document.querySelector('#v2-krw')?.textContent || ''), { timeout: 8000 }).catch(() => {});
+      assert.ok(!/확인 중/.test(await page.$eval('#v2-krw', e => e.textContent)), `${width}: 원화 환산이 시험 데이터로 채워진다`);
       const lock = await page.$eval('#page-home .wlock, .wlock', e => e.innerText).catch(() => '');
       for (const bad of ['TypeError', 'Cannot read', 'undefined', 'null']) assert.ok(!lock.includes(bad), `${width}: 지갑 잠금 카드에 원문 오류 「${bad}」 ${lock}`);
       await checkScreen(page, '#page-home .rv-wtabs', '내 지갑 탭');
@@ -163,9 +174,15 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
 
       // ② 장터 — 「열린 장터」 정식 입구 → 열린 장터 화면
       await go(page, 'trade'); await page.waitForSelector('#om-open', { visible: true });
+      const navOn = await page.evaluate(() => [...document.querySelectorAll('nav > a[data-page], #rv-header-ravi')].filter(a => a.getClientRects().length && getComputedStyle(a).backgroundColor !== 'rgba(0, 0, 0, 0)').map(a => a.dataset.page || a.id));
+      assert.deepEqual(navOn, ['trade'], `${width}: 레일에서 켜진 칸은 장터 하나 ${navOn}`);
       const tr = await checkScreen(page, '#page-trade', '장터'); await shot(page, 'trade', width);
       assert.ok(!tr.text.includes('누구나 0 RVN'), `${width}: 장터 첫 화면에 「누구나 0 RVN」 괄호 없음`);
-      assert.ok(await page.$$eval('#om-open, #ravi-story-open', els => els.every(e => getComputedStyle(e, '::after').content.includes('›'))), `${width}: 열린 장터·라비 스토리 카드에 ›`);
+      assert.ok(await page.$eval('#om-open', e => getComputedStyle(e, '::after').content.includes('›')), `${width}: 열린 장터 카드에 ›`);
+      assert.ok(await page.$eval('#ravi-story-open', e => e.classList.contains('tr-ext') && /svg/.test(getComputedStyle(e, '::after').maskImage || getComputedStyle(e, '::after').webkitMaskImage)), `${width}: 라비 스토리 = 바깥 열림 아이콘`);
+      const rf = await page.$eval('#lm-refresh', e => ({ inHead: !!e.closest('.lm-head'), w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, label: e.getAttribute('aria-label') }));
+      assert.ok(rf.inHead && Math.round(rf.w) === 44 && Math.round(rf.h) === 44 && rf.label === '새로 읽기', `${width}: 「새로 읽기」 = 맞교환 머리 오른쪽 44px 아이콘 ${JSON.stringify(rf)}`);
+      if (width >= 1200) assert.ok(await page.$eval('#page-trade', e => e.getBoundingClientRect().width <= 1040), `${width}: 장터 본문 최대 폭`);
       assert.ok((tr.text.match(/없어요/g) || []).length <= 2, `${width}: 「없어요」 여러 번 ${(tr.text.match(/없어요/g) || []).length}`);
       const small = await page.$$eval('#page-trade button, #page-trade .chip, #page-trade [role="tab"]', els => els.filter(e => e.getClientRects().length && e.getBoundingClientRect().height < 43.5 && !e.closest('.tr-cards') && !e.closest('[class^="au-"], [class*=" au-"]')).map(e => `${e.textContent.trim()}:${Math.round(e.getBoundingClientRect().height)}:${e.className}:${e.parentElement.className}`));
       assert.deepEqual(small, [], `${width}: 장터 단추·칩 44px`);
@@ -176,6 +193,12 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       assert.ok(m.text.includes('값은 판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요.'), `${width}: 중립 안내 한 줄`);
       assert.ok(m.text.includes('기타'), `${width}: 탭 「기타」`);
       assert.ok(!(await page.$eval('#mk-purchases-card', e => !!e.getClientRects().length)), `${width}: 결제 기록이 없으면 칸을 숨긴다`);
+      const mkEmpty = await page.evaluate(() => { const c = document.querySelector('#mk-status'), u = document.querySelector('#mk-upload'), back = document.querySelector('#market-back').getBoundingClientRect(), h1 = document.querySelector('#page-market > h1').getBoundingClientRect();
+        return { card: c.classList.contains('mk-emptycard') && getComputedStyle(c).borderTopWidth === '1px', upSeen: !!u.getClientRects().length, upFilled: !u.classList.contains('ghost'), gap: Math.round(h1.top - back.bottom), arrow: getComputedStyle(document.querySelector('#mk-tabs'), '::after').content }; });
+      assert.ok(mkEmpty.card && mkEmpty.upSeen && mkEmpty.upFilled, `${width}: 빈 장터 = 카드 + 채운 「+ 상품 올리기」 ${JSON.stringify(mkEmpty)}`);
+      assert.ok(mkEmpty.gap >= 24, `${width}: 뒤로 링크와 제목 사이 24px ${mkEmpty.gap}`);
+      if (width < 720) assert.ok(mkEmpty.arrow.includes('›'), `${width}: 칩 줄 오른쪽 화살표`);
+      assert.deepEqual(m.filled, ['+ 상품 올리기'], `${width}: 열린 장터 채운 단추 하나`);
       const mkSmall = await page.$$eval('#page-market .mk-tabs button, #page-market [role="tab"]', els => els.filter(e => e.getClientRects().length && (e.getBoundingClientRect().height < 43.5 || e.getBoundingClientRect().height > 48)).map(e => e.textContent.trim()));
       assert.deepEqual(mkSmall, [], `${width}: 열린 장터 칩 44px`);
       await shot(page, 'market', width);
@@ -184,9 +207,10 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       const answer = page.evaluate(seller => window.__b1.confirmPayment({ receive: 'CAFE#TICKET01', priceAtoms: '1000000000', feeAtoms: '10000000', feeIncluded: true, payTo: seller, payToName: '무송 베이커리', payToVerified: true, networkFeeAtoms: '226000' }), SELLER);
       await page.waitForSelector('.pc-wrap .pc-box');
       const pay = await checkScreen(page, '.pc-wrap', '결제 확인');
-      assert.deepEqual(pay.filled, ['10 RVN 보내기']);
-      for (const want of ['받을 것', 'CAFE#TICKET01', '판매자에게 가는 몫', '9.9 RVN', '1% 이용료', '0.1 RVN', '값 안에 1% 포함 · 판매자가 99%를 받아요', '송금 수수료', '0.00226 RVN', '받는 곳', '무송 베이커리', '인증 가게', SELLER, '모두 약 10.002 RVN', '보낸 RVN은 누구도 되돌릴 수 없어요.']) assert.ok(pay.text.includes(want), `${width}: 결제 확인에 「${want}」`);
-      assert.ok(!pay.text.includes('공개 장부'), `${width}: 「공개 장부 수수료」 → 「송금 수수료」`);
+      assert.deepEqual(pay.filled, ['약 10.002 RVN 보내기'], `${width}: 단추 금액 = 모두 보낼 금액`);
+      for (const want of ['받을 것', 'CAFE#TICKET01', '· 1개', '값', '10 RVN', '이 중 1%(0.1 RVN)는 이용료, 판매자는 9.9 RVN을 받아요', '송금 수수료', '0.00226 RVN', '받는 곳', '무송 베이커리', '인증 가게', SELLER, '모두 보낼 금액 · 약 10.002 RVN', '보낸 RVN은 누구도 되돌릴 수 없어요.']) assert.ok(pay.text.includes(want), `${width}: 결제 확인에 「${want}」`);
+      for (const bad of ['공개 장부', '판매자에게 가는 몫', '1% 이용료']) assert.ok(!pay.text.includes(bad), `${width}: 결제 확인에 중복 줄 「${bad}」`);
+      assert.ok(await page.$eval('.pc-to code', e => e.scrollWidth <= e.clientWidth + 1 && getComputedStyle(e).wordBreak === 'break-all'), `${width}: 받는 주소가 칸 안에서 꺾인다`);
       assert.ok(await page.evaluate(() => { const n = document.querySelector('.pc-shop'), c = document.querySelector('.pc-to code'); return n.getBoundingClientRect().bottom <= c.getBoundingClientRect().top + 1; }), `${width}: 가게 이름이 주소 위`);
       assert.equal(await page.$eval('.pc-grand', e => +getComputedStyle(e).fontWeight >= 600), true, `${width}: 모두 금액은 굵게`);
       assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-pc-stop')), true, '처음 초점은 그만두기');
@@ -197,8 +221,8 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       const auction = page.evaluate(seller => window.__b1.confirmPayment({ receive: 'PLAYX × 1000', priceAtoms: 5_000_000_000, feeAtoms: 50_000_000, feeIncluded: false, payTo: seller, networkFeeAtoms: 400_000, ok: '결제하기' }), SELLER);
       await page.waitForSelector('.pc-wrap [data-pc-go]');
       const au = await checkScreen(page, '.pc-wrap', '경매 결제');
-      assert.ok(au.text.includes('50.5 RVN') && au.text.includes('낙찰자가 1%를 더 내요'), `${width}: 경매는 낙찰가 + 1%`);
-      assert.deepEqual(au.filled, ['50.5 RVN 결제하기']);
+      assert.ok(au.text.includes('1% 이용료') && au.text.includes('낙찰자가 1%를 더 내요') && au.text.includes('모두 보낼 금액 · 약 50.504 RVN'), `${width}: 경매는 낙찰가 + 1% ${au.text}`);
+      assert.deepEqual(au.filled, ['약 50.504 RVN 결제하기']);
       await page.click('.pc-wrap [data-pc-go]');
       assert.equal(await auction, true);
       // 받는 곳이 주소 모양이 아니면 창 없이 거절
@@ -210,10 +234,14 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       await page.click('#whose-verify'); await page.waitForSelector('#pv-addr');
       const addrMono = await page.$eval('#pv-addr', e => /mono|menlo|consolas|courier/i.test(getComputedStyle(e).fontFamily));
       assert.ok(addrMono, `${width}: 주소 칸 고정폭 글꼴`);
-      assert.ok(await page.$('[data-pv-paste]'), `${width}: 붙여넣기 단추`);
+      assert.equal((await page.$$('[data-pv-paste]')).length, 2, `${width}: 주소·서명 칸 붙여넣기`);
+      assert.ok(await page.evaluate(() => { const i = document.querySelector('#pv-addr'), box = document.querySelector('.pc-box'); const cs = getComputedStyle(box); return i.getBoundingClientRect().width >= box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 1; }), `${width}: 주소 칸 전폭`);
+      assert.ok(await page.$$eval('.pc-box textarea', els => els.every(e => getComputedStyle(e).resize === 'vertical')), `${width}: 글 칸은 세로로만 늘린다`);
+      assert.ok(await page.$eval('#pv-msg', e => !/mono/i.test(getComputedStyle(e).fontFamily) && getComputedStyle(e).borderTopWidth === '1px'), `${width}: 원래 글 칸 = 본문 글꼴 · 1px 테두리`);
       for (let i = 0; i < 9; i++) await page.keyboard.press('Tab');
       assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.pc-wrap')), `${width}: Tab 은 서명 확인 창 안에서만`);
-      await page.type('#pv-addr', SELLER); await page.type('#pv-msg', '이 가게 주인 맞나요?'); await page.type('#pv-sig', 'H-good-signature');
+      await page.type('#pv-addr', SELLER);
+      assert.ok(await page.$eval('#pv-addr', e => e.scrollWidth <= e.clientWidth + 1), `${width}: 주소가 칸 안에 다 보인다`); await page.type('#pv-msg', '이 가게 주인 맞나요?'); await page.type('#pv-sig', 'H-good-signature');
       await page.click('[data-pv-go]'); await page.waitForFunction(() => document.querySelector('#pv-out')?.classList.contains('good'));
       const v = await checkScreen(page, '.pc-wrap', '서명 확인'); assert.deepEqual(v.filled, ['다른 서명 확인']);
       const band = await page.$eval('#pv-out', e => { const svg = e.querySelector('svg'); return { svg: !!svg, h: svg ? Math.round(svg.getBoundingClientRect().height) : 0, fs: parseFloat(getComputedStyle(e).fontSize) }; });
@@ -231,6 +259,9 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       assert.deepEqual(rs.filled, [], '고르는 시트에는 채운 단추가 없다');
       for (const want of ['사는 분이 1%를 더 내요', '100 RVN에 팔면 99 RVN을 받아요', '이용료가 없어요']) assert.ok(rs.text.includes(want), `${width}: 되팔기에 「${want}」`);
       assert.equal((rs.text.match(/이용료가 없어요/g) || []).length, 1, `${width}: 「이용료가 없어요」 한 번만`);
+      assert.ok(rs.text.includes('PLAYX · 어떻게 팔까요?') && rs.text.includes('QR로'), `${width}: 되팔기 제목·「QR로」`);
+      const rsLook = await page.evaluate(() => ({ arrows: document.querySelectorAll('.rs-choice .rs-go').length, choices: document.querySelectorAll('.rs-choice').length, shop: getComputedStyle(document.querySelector('[data-rs="shop"] em')).color, send: getComputedStyle(document.querySelector('[data-rs="send"] em')).color }));
+      assert.ok(rsLook.arrows === rsLook.choices && rsLook.shop !== rsLook.send, `${width}: 선택지마다 › · 초록은 「이용료가 없어요」만 ${JSON.stringify(rsLook)}`);
       await shot(page, 'resell', width);
       await page.click('[data-rs="swap"]');
       await page.waitForFunction(() => document.querySelector('#swapbox')?.open && document.querySelector('#sw-asset')?.value === 'PLAYX');
@@ -242,12 +273,26 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       assert.match(await page.$eval('#st-inbox h3', e => e.textContent), /손님 쪽지\s*2/);
       const sh = await checkScreen(page, '#st-inbox', '손님 쪽지');
       assert.ok(sh.text.includes('손님 9f2e'), `${width}: 손님 이름 「손님 9f2e」`);
-      assert.ok(sh.text.includes('손님이 가게로 보낸 쪽지예요. 먼저 말을 건 손님에게만 답할 수 있어요.'), `${width}: 쪽지 안내`);
+      assert.ok(sh.text.includes('손님이 가게로 보낸 쪽지예요. 먼저 말을 건 손님에게만 답할 수 있어요.') && sh.text.includes('절대 묻지 않아요.'), `${width}: 쪽지 안내(마침표)`);
+      assert.ok(await page.$eval('#st-threads .st-last', e => getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).whiteSpace === 'nowrap'), `${width}: 미리보기 한 줄 말줄임`);
+      const shopTop = await page.$$eval('.rv-shop-top > button, .rv-shop-more > summary', els => els.filter(e => e.getClientRects().length).map(e => Math.round(e.getBoundingClientRect().height)));
+      assert.ok(shopTop.length >= 2 && shopTop.every(h => h === 44), `${width}: 내 가게 위 단추 44px ${shopTop}`);
+      assert.equal(await page.$eval('#sh-flow', e => e.innerText.trim()), '', `${width}: 비어 있는 「손님을 받으시려면」 칸 없음`);
       await page.click('#st-threads [data-key]'); await page.waitForFunction(() => document.querySelector('#st-chat')?.innerText.includes('소금빵'));
       const sc = await checkScreen(page, '#st-inbox', '손님 쪽지 대화');
+      const chatLook = await page.evaluate(() => { const on = document.querySelector('#st-threads .st-th.on'); const mine = document.querySelector('#st-chat .st-msg.mine .st-bubble'), chat = document.querySelector('#st-msgs');
+        return { line: on ? getComputedStyle(on).borderLeftWidth : '', mineRight: mine ? Math.round(chat.getBoundingClientRect().right - mine.getBoundingClientRect().right) : -1, sendOff: document.querySelector('#st-send').disabled, badgeSeen: !!document.querySelector('#st-tab-n').getClientRects().length,
+          taFont: getComputedStyle(document.querySelector('#st-reply')).fontFamily, taBorder: getComputedStyle(document.querySelector('#st-reply')).borderTopWidth }; });
+      assert.ok(chatLook.line === '3px', `${width}: 고른 손님 줄 왼쪽 강조선 ${chatLook.line}`);
+      assert.ok(chatLook.mineRight >= 0 && chatLook.mineRight < 24, `${width}: 내 답장은 오른쪽 말풍선 ${chatLook.mineRight}`);
+      assert.ok(chatLook.sendOff, `${width}: 빈 칸이면 답장 단추 꺼짐`);
+      assert.ok(!chatLook.badgeSeen, `${width}: 다 읽으면 탭 배지 숨김`);
+      assert.ok(!/mono/i.test(chatLook.taFont) && chatLook.taBorder === '1px', `${width}: 답장 칸 = 본문 글꼴 · 1px 테두리 ${chatLook.taFont}`);
+      await page.type('#st-reply', '네');
+      assert.equal(await page.$eval('#st-send', e => e.disabled), false, `${width}: 글을 쓰면 답장 단추가 켜진다`);
       const shopAll = await page.$eval('#page-shop', e => e.innerText);
       for (const bad of BANNED_SHOP) assert.ok(!shopAll.includes(bad), `${width}: 내 가게에 「${bad}」`);
-      assert.ok(sc.filled.includes('답장 보내기'), `${width}: 답장 보내기`);
+      assert.ok(chatLook.sendOff, `${width}: 답장 보내기`);
       const send = await page.evaluate(() => { const b = [...document.querySelectorAll('#st-inbox button')].find(x => x.textContent.trim() === '답장 보내기'), box = b.parentElement.getBoundingClientRect(), r = b.getBoundingClientRect(); return { h: r.height, right: box.right - r.right }; });
       assert.ok(send.h >= 44 && send.h <= 48 && send.right <= 2, `${width}: 답장 보내기 44px·오른쪽 ${JSON.stringify(send)}`);
       await page.evaluate(() => document.querySelector('#st-inbox').scrollIntoView());
@@ -262,6 +307,8 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       const sl = await checkScreen(page, '.seedleak-wrap', '복구 단어 경고');
       assert.ok(sl.text.includes('묻지 않아요') && !sl.text.includes('묻지 않습니다'), `${width}: 「묻지 않아요」`);
       assert.ok(sl.text.includes('보내면 돈을 모두 잃을 수 있어요'), `${width}: 잃을 수 있어요`);
+      assert.ok(await page.$eval('.seedleak-box h3 svg', e => !!e.getClientRects().length), `${width}: 경고 제목 아이콘`);
+      assert.ok(await page.$eval('.seedleak-loss', e => { const [r, g] = getComputedStyle(e).color.match(/\d+/g).map(Number); return r > g + 60 && +getComputedStyle(e).fontWeight >= 700; }), `${width}: 「잃을 수 있어요」 빨강 굵게`);
       assert.ok(await page.$eval('.seedleak-anyway', e => { const [r, g, b] = getComputedStyle(e).color.match(/\d+/g).map(Number); return r > g + 60 && r > b + 60; }), `${width}: 「그래도 보내기」 위험 색`);
       await shot(page, 'seed', width);
       await page.keyboard.press('Enter');

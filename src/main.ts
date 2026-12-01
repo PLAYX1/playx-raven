@@ -9082,8 +9082,10 @@ async function paintFlow() {
   }
   const icon = (st: string) =>
     st === "done" ? "✓" : st === "unknown" ? "?" : "·";
-  host.innerHTML = `<div class="card" style="margin:0 0 14px">
-      <h3>${copyHtml("손님을 받으시려면")}</h3>
+  // 12-02 v3: 단계가 없으면(읽지 못함) 빈 칸을 그리지 않는다 · 있으면 접을 수 있는 칸(펼침 화살표).
+  if (!Array.isArray(d?.steps) || !d.steps.length) { host.innerHTML = ""; return; }
+  host.innerHTML = `<details class="card sh-flowcard" open style="margin:0 0 14px">
+      <summary><h3>${copyHtml("손님을 받으시려면")}</h3></summary>
       ${(d?.steps || [])
         .map((s: any, i: number) => {
           const now = s.key === d.next;
@@ -9108,7 +9110,7 @@ async function paintFlow() {
             </div>`;
         })
         .join("")}
-    </div>`;
+    </details>`;
   host.querySelectorAll("[data-flow]").forEach((b) => {
     // 🔴 그냥 `showPage` 만 하면 **화면만 툭 바뀐다.** 대표님: "내 가게 가면
     //    뭘 어떻게 하는 건지 모르겠어." 데려다 놓고 아무 말도 안 하니 그렇다.

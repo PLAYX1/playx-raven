@@ -186,7 +186,7 @@ for (const width of [1120, 1440]) {
       // 게임이 「한 판 넣기」를 묻는다 → 12-02 공통 결제 확인 시트(src/pay-confirm.ts · 아직 보내지 않음)
       await page.waitForSelector('.pc-wrap [data-pc-go]', { timeout: 8000 });
       const coin = (await page.$eval('.pc-wrap', e => e.innerText)).replace(/\u00a0/g, ' ');
-      assert.match(coin, /한 판 넣기/); assert.match(coin, /1 RVN/); assert.match(coin, /0\.01 RVN\n값 안에 1% 포함 · 판매자가 99%를 받아요/); assert.match(coin, /판매자에게 가는 몫\n0\.99 RVN/); assert.ok(coin.includes(seller)); assert.match(coin, /되돌릴 수 없어요/);
+      assert.match(coin, /한 판 넣기/); assert.match(coin, /1 RVN/); assert.match(coin, /이 중 1%\(0\.01 RVN\)는 이용료, 판매자는 0\.99 RVN을 받아요/); assert.doesNotMatch(coin, /판매자에게 가는 몫/); assert.ok(coin.includes(seller)); assert.match(coin, /되돌릴 수 없어요/);
       assert.deepEqual(await page.evaluate(() => window.__arcadePays), [], '묻기만 하고 보내지 않았다');
       // 창 자신(게임 iframe 아님)이 보낸 ask 는 무시된다
       await page.evaluate(() => window.postMessage({ type: 'rv-arcade', v: 1, ask: 'credit' }, '*'));

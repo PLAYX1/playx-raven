@@ -93,3 +93,10 @@ html body #page-market .mk-tabs button, html body #page-market #mk-upload { min-
 #page-market .mk-plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 #page-market .mk-badge[role="button"] { cursor: pointer; }
 #page-market [hidden] { display: none !important; }
+/* 12-02 v3 — 뒤로 링크와 제목 24px · 부제와 칩 사이 넓게 · 빈 상태 = 흰 카드 + 채운 단추 */
+html body #page-market .mk-backlink { margin: 0 0 24px; }
+html body #page-market > h1 { margin-top: 0; }
+html body #page-market .mk-note { margin: 4px 0 16px; }
+html body #page-market .mk-status.mk-emptycard { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-top: 16px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+html body #page-market .mk-status.mk-emptycard #mk-list-say { margin: 0; font-size: 16px; }
+html body #page-market .mk-status #mk-upload { flex: none; }

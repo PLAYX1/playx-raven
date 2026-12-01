@@ -51,3 +51,11 @@
 html body #shoptab-talk #st-send { min-height: 44px !important; height: 44px; padding: 0 18px; flex: none; white-space: nowrap; }
 #shoptab-talk .st-last { flex: 1; min-width: 0; }
 #shoptab-talk .st-msg.mine .st-when { align-self: flex-end; }
+/* 12-02 v3 — 미리보기 한 줄 말줄임 · 고른 손님 줄 진하게 + 왼쪽 강조선 · 입력칸 1px 테두리 · 빈 칸이면 답장 단추 흐리게 */
+html body #shoptab-talk .st-th .st-last { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html body #shoptab-talk .st-th { border-left: 3px solid transparent; }
+html body #shoptab-talk .st-th.on { background: color-mix(in srgb, var(--brand) 10%, var(--panel)); border-left-color: var(--brand); }
+html body #shoptab-talk .st-th.on .st-who { color: var(--brand); }
+html body #shoptab-talk #st-send:disabled { opacity: .45; cursor: not-allowed; }
+html body #shoptab-talk .st-msg.mine { align-items: flex-end; display: flex; flex-direction: column; }
+.ordbadge[hidden], #st-inbox-n[hidden] { display: none !important; }

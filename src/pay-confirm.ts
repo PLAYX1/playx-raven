@@ -36,6 +36,8 @@ export type PaySheet = {
   payToName?: string;
   /** 인증 가게(체인 확인 판매자)면 이름 옆 배지. */
   payToVerified?: boolean;
+  /** 받을 것 수량. 기본 1(「1개」로 붙는다). null 이면 붙이지 않는다(게임 한 판처럼 개수가 아닌 것). 이름에 「×」가 있으면 이미 적힌 것. */
+  qty?: number | null;
 };
 
 const atoms = (v: string | number | bigint | null | undefined): bigint | null => {
@@ -72,15 +74,21 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     const wrap = document.createElement("div");
     wrap.className = "pc-wrap";
     const row = (label: string, value: string, note = "") => `<div class="pc-row"><span>${esc(t(label))}</span><b>${value}${note ? `<small>${esc(note)}</small>` : ""}</b></div>`;
-    const feeNote = fee <= 0n ? "" : s.feeIncluded ? t("값 안에 1% 포함 · 판매자가 99%를 받아요") : t("낙찰자가 1%를 더 내요");
+    // 12-02 v3: 값 한 줄 + 그 아래 작게 이용료 나눔(「판매자에게 가는 몫」 따로 줄은 같은 말이라 뺐다).
+    //   장터·오락실(값 안에 1%) → 「이 중 1%(0.1 RVN)는 이용료, 판매자는 9.9 RVN을 받아요」, 이용료 줄 없음.
+    //   경매·맞교환(값에 1% 더함) → 이용료 줄을 따로 두고 「낙찰자가 1%를 더 내요」.
     const name = String(s.payToName || "").trim();
-    const grand = net === null ? tf("모두 {0} + 송금 수수료", rvnText(total)) : tf("모두 약 {0}", fmtSats(total + net, { maxFraction: 3 }));
+    const qty = s.qty === null || /×/.test(s.receive) ? "" : tf("{0}개", String(s.qty ?? 1));
+    const priceNote = fee > 0n && s.feeIncluded ? tf("이 중 1%({0})는 이용료, 판매자는 {1}을 받아요", rvnText(fee), rvnText(sellerShare(s))) : "";
+    const approx = net === null ? rvnText(total) : tf("약 {0}", fmtSats(total + net, { maxFraction: 3 }));
+    const grand = net === null ? tf("모두 보낼 금액 · {0} + 송금 수수료", rvnText(total)) : tf("모두 보낼 금액 · {0}", approx);
+    const verb = s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : "{0} 보내기";
     wrap.innerHTML =
       `<div class="askbox pc-box" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
       `<h3 id="pc-title">${esc(t(s.title || "결제 확인"))}</h3>` +
-      row("받을 것", esc(s.receive)) +
-      row("판매자에게 가는 몫", esc(rvnText(sellerShare(s)))) +
-      row("1% 이용료", fee > 0n ? esc(rvnText(fee)) : esc(t("없음")), feeNote) +
+      row("받을 것", esc(s.receive) + (qty ? ` <span class="pc-qty">· ${esc(qty)}</span>` : "")) +
+      row("값", esc(rvnText(price)), priceNote) +
+      (fee > 0n && !s.feeIncluded ? row("1% 이용료", esc(rvnText(fee)), t("낙찰자가 1%를 더 내요")) : "") +
       row("송금 수수료", net === null ? esc(t("노드가 정해요(아주 조금)")) : esc(rvnText(net))) +
       `<div class="pc-row pc-to"><span>${esc(t("받는 곳"))}</span><div>` +
       (name || s.payToVerified ? `<b class="pc-shop" translate="no">${esc(name || t("인증 가게"))}${name && s.payToVerified ? ` <em class="pc-badge">${esc(t("인증 가게"))}</em>` : ""}</b>` : "") +
@@ -89,7 +97,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
       `<p class="pc-note">${esc(t("판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}</p>` +
       `<p class="pc-warn">${esc(t("보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
       `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +
-      `<button type="button" data-pc-go>${esc(tf(s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : "{0} 보내기", rvnText(total)))}</button></div></div>`;
+      `<button type="button" data-pc-go>${esc(tf(verb, approx))}</button></div></div>`;
     const go = wrap.querySelector<HTMLButtonElement>("[data-pc-go]")!, stop = wrap.querySelector<HTMLButtonElement>("[data-pc-stop]")!;
     const prev = document.activeElement as HTMLElement | null;
     const done = (yes: boolean) => {
@@ -128,11 +136,13 @@ export function openVerifySheet(invoke: Invoke, errText: (e: unknown) => string 
     `<div class="askbox pc-box" role="dialog" aria-modal="true" aria-labelledby="pv-title">` +
     `<h3 id="pv-title">${esc(t("서명 확인"))}</h3>` +
     `<p class="msg">${esc(t("남이 보낸 서명이 그 주소 주인의 것인지 봐요. 지갑 암호는 필요 없어요."))}</p>` +
-    `<label class="pc-field" for="pv-addr">${esc(t("주소"))}</label>` +
-    `<div class="pc-addrrow"><input id="pv-addr" class="pc-mono" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="R…" />` +
-    `<button type="button" class="ghost" data-pv-paste>${esc(t("붙여넣기"))}</button></div>` +
-    `<label class="pc-field">${esc(t("원래 글"))}<textarea id="pv-msg" rows="3" spellcheck="false"></textarea></label>` +
-    `<label class="pc-field">${esc(t("서명"))}<textarea id="pv-sig" class="pc-mono" rows="2" autocomplete="off" spellcheck="false"></textarea></label>` +
+    // 12-02 v3: 「붙여넣기」는 라벨 줄 오른쪽(칸은 전폭) — 400 에서 주소가 잘리지 않는다. 서명 칸에도 붙여넣기.
+    `<div class="pc-labrow"><label for="pv-addr">${esc(t("주소"))}</label><button type="button" class="ghost pc-paste" data-pv-paste="pv-addr">${esc(t("붙여넣기"))}</button></div>` +
+    `<input id="pv-addr" class="pc-input pc-mono" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="R…" />` +
+    `<div class="pc-labrow"><label for="pv-msg">${esc(t("원래 글"))}</label></div>` +
+    `<textarea id="pv-msg" class="pc-input" rows="3" spellcheck="false"></textarea>` +
+    `<div class="pc-labrow"><label for="pv-sig">${esc(t("서명"))}</label><button type="button" class="ghost pc-paste" data-pv-paste="pv-sig">${esc(t("붙여넣기"))}</button></div>` +
+    `<textarea id="pv-sig" class="pc-input pc-mono" rows="2" autocomplete="off" spellcheck="false"></textarea>` +
     `<p class="pc-result" id="pv-out" role="status" aria-live="polite"></p>` +
     `<div class="askrow"><button type="button" class="ghost" data-pv-close>${esc(t("닫기"))}</button>` +
     `<button type="button" data-pv-go>${esc(t("확인하기"))}</button></div></div>`;
@@ -157,9 +167,12 @@ export function openVerifySheet(invoke: Invoke, errText: (e: unknown) => string 
     }
   };
   $<HTMLButtonElement>("[data-pv-close]").onclick = close;
-  $<HTMLButtonElement>("[data-pv-paste]").onclick = async () => {
-    try { const v = (await navigator.clipboard.readText()).trim(); if (v) { addr.value = v; say("", ""); reset(); } } catch { addr.focus(); }
-  };
+  wrap.querySelectorAll<HTMLButtonElement>("[data-pv-paste]").forEach((b) => {
+    const field = wrap.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#${b.dataset.pvPaste}`)!;
+    b.onclick = async () => {
+      try { const v = (await navigator.clipboard.readText()).trim(); if (v) { field.value = v; say("", ""); reset(); } } catch { field.focus(); }
+    };
+  });
   wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) close(); });
   // 고치면 옛 답을 지운다(다른 글의 답이 남아 있으면 헷갈린다).
   wrap.addEventListener("input", () => { say("", ""); reset(); });

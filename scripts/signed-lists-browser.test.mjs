@@ -105,7 +105,7 @@ test('market badge follows the signed list: unverified → verified → tampered
   const page = await browser.newPage();
   await open(page, 1440);
   assert.deepEqual(await badges(page), ['RV.M.MORNING_SONG:미검증'], 'no list yet');
-  assert.match(await say(page), /기본 목록/);
+  assert.equal(await say(page), '', "12-02 v2: 늘 같은 「기본 목록」 문장은 내지 않는다");
   assert.equal(await page.$eval('#mk-lists-refresh', b => b.hidden), false, 'refresh offered when a source exists');
 
   served = { status: 200, body: V1 };
@@ -156,7 +156,7 @@ test('shipped desktop wiring: no trusted list key and no fetch path → built-in
     source: { assets: async () => assets, fetch: async cid => store[cid] ? Uint8Array.from(store[cid]) : null } }).load(), assets, store);
   assert.deepEqual(await badges(page), ['RV.M.MORNING_SONG:미검증']);
   assert.equal(await page.$eval('#mk-lists-refresh', b => b.hidden), true);
-  assert.match(await say(page), /기본 목록/);
+  assert.equal(await say(page), '', "12-02 v2: 늘 같은 「기본 목록」 문장은 내지 않는다");
   assert.equal(hits, before, 'no request');
   await page.close();
 });

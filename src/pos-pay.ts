@@ -201,7 +201,9 @@ export function mountPosPay(host: HTMLElement, deps: PosPayDeps): { refresh(): P
     try {
       d = await deps.invoke<any>("pos_day", { fromMs: from, toMs: to });
     } catch (e) {
-      total.textContent = deps.errText(e);
+      // 12-02 v3: 읽기 실패의 원문(RPC·내부 문장)은 화면에 내지 않는다 — 기록에만.
+      console.warn("pos_day", e);
+      total.textContent = t("지금은 확인할 수 없어요");
       list.replaceChildren(); perMethod.replaceChildren(); check.hidden = true;
       return;
     }

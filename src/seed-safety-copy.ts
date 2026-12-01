@@ -9,6 +9,11 @@ export const SEED_SAFETY_COPY: Record<string, [string, string, string]> = {
     "RavenVaultが復元ワードを誰かに尋ねることはありません。送るとお金をすべて失うおそれがあります。それでも送りますか？",
     "RavenVault 从不向任何人索要恢复词。发送后你可能会失去全部的钱。仍要发送吗？",
   ],
+  // 12-02 v3: 경고 창은 세 조각(가운데 「잃을 수 있어요」만 빨갛고 굵게).
+  "레이븐볼트는 누구에게도 복구 단어를 묻지 않아요.": ["RavenVault never asks anyone for recovery words.", "RavenVaultが復元ワードを誰かに尋ねることはありません。", "RavenVault 从不向任何人索要恢复词。"],
+  "보내면 돈을 모두 잃을 수 있어요.": ["If you send them, you could lose all your money.", "送るとお金をすべて失うおそれがあります。", "发送后你可能会失去全部的钱。"],
+  "그래도 보낼까요?": ["Send it anyway?", "それでも送りますか？", "仍要发送吗？"],
+  "레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요.": ["RavenVault will never ask for your recovery words or password.", "RavenVaultが復元ワードやパスワードを尋ねることは絶対にありません。", "RavenVault 绝不会索要你的恢复词或密码。"],
   "레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요": [
     "RavenVault will never ask for your recovery words or password",
     "RavenVaultが復元ワードやパスワードを尋ねることは絶対にありません",

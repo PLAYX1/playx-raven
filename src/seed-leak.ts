@@ -65,11 +65,16 @@ export function confirmSeedLeak(text: string, kind: LeakKind = "message"): Promi
     box.dataset.kind = kind;
     const h = document.createElement("h3");
     h.id = "seedleak-title";
-    h.textContent = t("복구 단어처럼 보여요");
+    // 12-02 v3: 제목 앞 경고 그림 · 「보내면 돈을 모두 잃을 수 있어요.」는 빨갛고 굵게(가장 중요한 한 마디).
+    h.innerHTML = `<svg class="seedleak-ico" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4"/><path d="M12 17h.01"/></svg>`;
+    h.append(document.createTextNode(t("복구 단어처럼 보여요")));
     const msg = document.createElement("div");
     msg.className = "msg";
     msg.id = "seedleak-msg";
-    msg.textContent = t("레이븐볼트는 누구에게도 복구 단어를 묻지 않아요. 보내면 돈을 모두 잃을 수 있어요. 그래도 보낼까요?");
+    const loss = document.createElement("strong");
+    loss.className = "seedleak-loss";
+    loss.textContent = t("보내면 돈을 모두 잃을 수 있어요.");
+    msg.append(document.createTextNode(t("레이븐볼트는 누구에게도 복구 단어를 묻지 않아요.") + " "), loss, document.createTextNode(" " + t("그래도 보낼까요?")));
     box.append(h, msg);
     if (kind === "ravi") {
       const more = document.createElement("p");

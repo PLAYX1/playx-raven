@@ -11,6 +11,8 @@ import { paymentGate } from '../core/creator/payment-allowlist';
 import { purchasePlan } from '../core/creator/purchase-plan';
 import * as T from './market-copy';
 import { LOCK_COPY } from './lock-ui';
+// 12-02 v3: 이 화면의 모든 글은 tr()/tf() — 열쇠는 한국어 원문, 값은 src/open-market-copy.ts(4개 언어).
+import { t as tr, tf } from './i18n';
 
 /*
  * 데스크탑 「열린 장터(시험)」 — 구매자 최소 화면: 목록 → 상세(미리듣기·미리보기) → 구매 확인(수수료 분리 금액) → 내 구매 목록.
@@ -103,9 +105,9 @@ export function wireOpenMarket(deps: MarketDeps) {
     if (gate.ok) return { ok: true, say: '' };
     if (gate.reason === 'not-on-payment-allowlist') {
       const anyVerified = (deps.lists?.current().allowlist ?? deps.source?.allowlist ?? null)?.entries?.length;
-      return { ok: false, say: anyVerified ? T.VERIFIED_ONLY_NOT_LISTED : T.VERIFIED_ONLY_EMPTY };
+      return { ok: false, say: tr(anyVerified ? T.VERIFIED_ONLY_NOT_LISTED : T.VERIFIED_ONLY_EMPTY) };
     }
-    return { ok: false, say: '이 상품은 지금 지갑으로 결제할 수 없어요.' };
+    return { ok: false, say: tr('이 상품은 지금 지갑으로 결제할 수 없어요.') };
   };
   const hiddenSet = (): Set<string> => { try { const a = JSON.parse(store?.getItem(HIDDEN_KEY) ?? '[]'); return new Set(Array.isArray(a) ? a.filter((x: unknown) => typeof x === 'string') : []); } catch { return new Set(); } };
   const saveHidden = (h: Set<string>) => { try { store?.setItem(HIDDEN_KEY, JSON.stringify([...h].slice(-500))); } catch { /* 저장 못 하면 이번 화면에서만 숨는다 */ } };
@@ -116,21 +118,21 @@ export function wireOpenMarket(deps: MarketDeps) {
   /** 이 상품의 지금 요율(서명된 일정 · 체인 높이 + 1). 못 정하면 bps null 과 이유 한 줄. */
   function rateOf(l: Shown): { bps: number; say: string } | { bps: null; say: string } {
     const schedule = deps.feeSchedule?.() ?? deps.lists?.current().feeSchedule ?? null;
-    if (!schedule) return { bps: null, say: '수수료 일정을 아직 받지 못했어요 → 서명된 수수료 일정을 받기 전에는 살 수 없어요.' };
-    if (!l.manifest.price) return { bps: null, say: '무료 상품이에요.' };
+    if (!schedule) return { bps: null, say: tr('수수료 일정을 아직 받지 못했어요 → 서명된 수수료 일정을 받기 전에는 살 수 없어요.') };
+    if (!l.manifest.price) return { bps: null, say: tr('무료 상품이에요.') };
     const ceiling = l.status === 'verified' ? l.entry.feeBps : null;
     const ref = manifestFeeRef(l.manifest.fee, ceiling);
-    if (!ref.ok || ref.scheduleId !== schedule.scheduleId) return { bps: null, say: '이 상품의 수수료 칸이 레이븐볼트 수수료 일정과 맞지 않아요 → 살 수 없어요.' };
+    if (!ref.ok || ref.scheduleId !== schedule.scheduleId) return { bps: null, say: tr('이 상품의 수수료 칸이 레이븐볼트 수수료 일정과 맞지 않아요 → 살 수 없어요.') };
     const tip = deps.chainHeight?.() ?? lastTip;
     const height = (tip ?? estimateHeight(schedule, now())) + 1;
     try {
       const r = marketRate({ schedule, kind: l.manifest.type, seller: { address: l.manifest.creator.address, receivingAddress: l.manifest.creator.receivingAddress }, height, priceAtoms: l.manifest.price.atoms, ceilingBps: ceiling });
-      const est = tip === null ? '(예상)' : '';
-      return { bps: r.bps, say: `지금 수수료 ${bpsPercent(r.bps)}%${est}${r.nextChange ? ` → ${heightDateKo(schedule, r.nextChange.height)} 무렵${est}(블록 ${r.nextChange.height})부터 ${bpsPercent(r.nextChange.bps)}%` : ''}. 기간은 체인 블록 높이로 정해요.` };
+      const est = tip === null ? tr('(예상)') : '';
+      return { bps: r.bps, say: tf('지금 수수료 {0}%{1}', bpsPercent(r.bps), est) + (r.nextChange ? tf(' → {0} 무렵{1}(블록 {2})부터 {3}%', heightDateKo(schedule, r.nextChange.height), est, r.nextChange.height, bpsPercent(r.nextChange.bps)) : '') + tr('. 기간은 체인 블록 높이로 정해요.') };
     } catch (e) {
       const c = (e as { code?: string }).code;
-      return { bps: null, say: c === 'before-launch' ? `장터 시작 전이에요 → ${heightDateKo(schedule, schedule.launch.height)} 무렵(블록 ${schedule.launch.height})부터 살 수 있어요.`
-        : c === 'cap-range' ? '가격이 너무 커서 수수료 상한(500 RVN) 안에서 나눌 수 없어요 → 살 수 없어요.' : '수수료를 계산하지 못했어요 → 살 수 없어요.' };
+      return { bps: null, say: c === 'before-launch' ? tf('장터 시작 전이에요 → {0} 무렵(블록 {1})부터 살 수 있어요.', heightDateKo(schedule, schedule.launch.height), schedule.launch.height)
+        : tr(c === 'cap-range' ? '가격이 너무 커서 수수료 상한(500 RVN) 안에서 나눌 수 없어요 → 살 수 없어요.' : '수수료를 계산하지 못했어요 → 살 수 없어요.') };
     }
   }
 
@@ -138,7 +140,7 @@ export function wireOpenMarket(deps: MarketDeps) {
   function paintTabs() {
     el('mk-tabs').replaceChildren(...([null, ...CONTENT_TYPE_IDS] as Array<ContentType | null>).map(k => {
       const b = document.createElement('button'); b.type = 'button'; b.dataset.kind = k ?? 'all';
-      b.textContent = k === 'digital' ? '기타' : k ? CONTENT_TYPES[k].label : '전체';
+      b.textContent = tr(k === 'digital' ? '기타' : k ? CONTENT_TYPES[k].label : '전체');
       b.setAttribute('aria-pressed', String(kind === k));
       b.onclick = () => { if (kind !== k) { kind = k; paintTabs(); void load(); } };
       return b;
@@ -147,20 +149,20 @@ export function wireOpenMarket(deps: MarketDeps) {
 
   // 12-02 정식 화면(장터 안 「열린 장터」) — 「시험」 말을 뺐다. 결제는 공통 확인 시트를 지난다.
   //   v2(페이블·네온): 주황 상자 대신 중립 한 줄. 등급 설명은 상세의 배지를 눌렀을 때(TIER_SAY).
-  el('mk-note').textContent = salesOn ? '값은 판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요.' : '결제는 아직 꺼져 있어요.';
+  el('mk-note').textContent = tr(salesOn ? '값은 판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요.' : '결제는 아직 꺼져 있어요.');
   const readPurchases = (): Purchase[] => { try { const a: unknown = JSON.parse(store?.getItem(PURCHASES_KEY) ?? '[]'); return Array.isArray(a) ? a.filter((x): x is Purchase => !!x && typeof x === 'object' && !Array.isArray(x)) : []; } catch { return []; } };
   function paintPurchases() {
     const p = readPurchases();
     // v2: 기록이 없으면 칸째 숨긴다(빈 칸에 「없어요」를 또 쓰지 않는다).
     const card = document.getElementById('mk-purchases-card'); if (card) card.hidden = p.length === 0;
-    const text = (x: Purchase) => `${x.title} · ${x.asset} · 판매자 ${x.sellerRvn} RVN + 수수료 ${x.feeRvn} RVN${x.networkFeeRvn ? ` + 네트워크 ${x.networkFeeRvn} RVN` : ''} · 거래 ${x.txid.slice(0, 12)}… · 자산은 받지 않았어요(기록만)`;
-    if (!deps.lockBuyer) { list(el('mk-purchases'), p.length ? p.map(text) : [T.PURCHASES_EMPTY]); return; }
+    const text = (x: Purchase) => `${x.title} · ${x.asset} · ` + tf('판매자 {0} RVN + 수수료 {1} RVN', x.sellerRvn, x.feeRvn) + (x.networkFeeRvn ? tf(' + 네트워크 {0} RVN', x.networkFeeRvn) : '') + ' · ' + tf('거래 {0}…', x.txid.slice(0, 12)) + ' · ' + tr('자산은 받지 않았어요(기록만)');
+    if (!deps.lockBuyer) { list(el('mk-purchases'), p.length ? p.map(text) : [tr(T.PURCHASES_EMPTY)]); return; }
     const buyer = deps.lockBuyer;
     el('mk-purchases').replaceChildren(...(p.length ? p.map(x => {
       const li = document.createElement('li'); li.textContent = text(x);
-      if (x.manifestCid) { const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost mk-open-lock'; b.textContent = '열람하기'; b.onclick = () => void buyer.open(x); li.append(' ', b); }
+      if (x.manifestCid) { const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost mk-open-lock'; b.textContent = tr('열람하기'); b.onclick = () => void buyer.open(x); li.append(' ', b); }
       return li;
-    }) : [Object.assign(document.createElement('li'), { textContent: T.PURCHASES_EMPTY })]));
+    }) : [Object.assign(document.createElement('li'), { textContent: tr(T.PURCHASES_EMPTY) })]));
   }
   function view(which: 'list' | 'detail' | 'confirm') {
     el('mk-list-view').hidden = which !== 'list'; el('mk-detail').hidden = which !== 'detail'; el('mk-confirm').hidden = which !== 'confirm';
@@ -170,21 +172,21 @@ export function wireOpenMarket(deps: MarketDeps) {
   /* 지금 쓰는 목록 한 줄 + 「목록 새로 받기」(받는 길이 있을 때만). 실패해도 마지막으로 검증된 목록 그대로. */
   function paintListsSay(extra = '') {
     const say = document.getElementById('mk-lists-say');
-    // v2: 「기본 목록을 쓰고 있어요」 같은 늘 같은 기술 문장은 내지 않는다 — 새로 받기를 눌렀을 때 결과만.
-    if (say) say.textContent = extra;
+    // v2: 「기본 목록을 쓰고 있어요」 같은 늘 같은 기술 문장은 내지 않는다 — 「목록 새로 받기」를 눌렀을 때만 지금 목록과 결과.
+    if (say) say.textContent = extra && deps.lists ? `${tr(deps.lists.current().say)} ${extra}` : extra;
   }
   const refreshBtn = document.getElementById('mk-lists-refresh') as HTMLButtonElement | null;
   if (refreshBtn) {
     refreshBtn.hidden = !deps.lists?.refresh;
     refreshBtn.onclick = async () => {
       if (!deps.lists?.refresh || refreshBtn.disabled) return;
-      refreshBtn.disabled = true; paintListsSay('새 목록을 받는 중…');
+      refreshBtn.disabled = true; paintListsSay(tr('새 목록을 받는 중…'));
       let extra = '';
       try {
         const out = await deps.lists.refresh();
-        extra = out.applied ? (out.changed ? '새 목록을 적용했어요.' : '바뀐 것이 없어요.')
-          : `새 목록을 적용하지 않았어요(${out.tried.map(t => t.reason).join(', ') || '받을 곳 없음'}) → 지금 목록을 그대로 써요.`;
-      } catch { extra = '새 목록을 받지 못했어요 → 지금 목록을 그대로 써요.'; }
+        extra = out.applied ? tr(out.changed ? '새 목록을 적용했어요.' : '바뀐 것이 없어요.')
+          : tf('새 목록을 적용하지 않았어요({0}) → 지금 목록을 그대로 써요.', out.tried.map(x => x.reason).join(', ') || tr('받을 곳 없음'));
+      } catch { extra = tr('새 목록을 받지 못했어요 → 지금 목록을 그대로 써요.'); }
       refreshBtn.disabled = false;
       await load();
       paintListsSay(extra);
@@ -193,15 +195,15 @@ export function wireOpenMarket(deps: MarketDeps) {
 
   function paintHidden() {
     const n = hiddenSet().size, say = document.getElementById('mk-hidden-say'), btn = document.getElementById('mk-hidden-reset');
-    if (say) say.textContent = n ? T.HIDDEN_SAY(n) : '';
+    if (say) say.textContent = n ? tf('내가 숨긴 상품 {0}개', n) : '';
     if (btn) btn.hidden = n === 0;
   }
   const hiddenReset = document.getElementById('mk-hidden-reset');
   if (hiddenReset) hiddenReset.onclick = () => { saveHidden(new Set()); void load(); };
 
   async function load() {
-    view('list'); el('mk-list-say').textContent = '불러오는 중…';
-    if (!deps.source) { el('mk-list').replaceChildren(); el('mk-list-say').textContent = '장터 목록을 읽는 기능이 아직 없어요(다음 단계: 노드 자산 목록·IPFS 읽기 연결).'; return; }
+    view('list'); el('mk-list-say').textContent = tr('불러오는 중…'); document.getElementById('mk-status')?.classList.remove('mk-emptycard');
+    if (!deps.source) { el('mk-list').replaceChildren(); el('mk-list-say').textContent = tr('장터 목록을 아직 읽을 수 없어요.'); return; }
     try {
       if (deps.tip) lastTip = await deps.tip().catch(() => null);
       const assets = await deps.source.assets(kindSearchPattern(kind));
@@ -213,20 +215,21 @@ export function wireOpenMarket(deps: MarketDeps) {
       const hid = hiddenSet();
       listings = listings.filter(l => !hid.has(l.asset));
       paintHidden();
-    } catch (e) { el('mk-list-say').textContent = `목록을 못 읽었어요(${String((e as Error)?.message ?? e)}) → 노드가 켜져 있는지 확인하고 다시 열어 주세요.`; return; }
+    } catch (e) { el('mk-list-say').textContent = tr('목록을 못 읽었어요. 노드가 켜져 있는지 확인하고 다시 열어 주세요.'); return; }
     el('mk-list').replaceChildren(...listings.map(l => {
       const li = document.createElement('li');
       const b = document.createElement('button'); b.type = 'button'; b.className = 'mk-item'; b.dataset.asset = l.asset;
-      const badge = document.createElement('span'); badge.className = badgeClass(l); badge.textContent = l.badge;
+      const badge = document.createElement('span'); badge.className = badgeClass(l); badge.textContent = tr(l.badge);
       const title = document.createElement('b'); title.textContent = l.manifest.title;
       const meta = document.createElement('span'); meta.className = 'meta';
-      meta.textContent = `${CONTENT_TYPES[l.manifest.type].label} · ${l.manifest.price ? atomsToRvn(l.manifest.price.atoms) + ' RVN' : '무료'} · ${l.asset}${l.lookalikes.length ? ' · 비슷한 이름 있음' : ''}`;
+      meta.textContent = `${tr(CONTENT_TYPES[l.manifest.type].label)} · ${l.manifest.price ? atomsToRvn(l.manifest.price.atoms) + ' RVN' : tr('무료')} · ${l.asset}${l.lookalikes.length ? ' · ' + tr('비슷한 이름 있음') : ''}`;
       b.append(badge, title, meta);
       b.onclick = () => detail(l);
       li.append(b); return li;
     }));
-    el('mk-list-say').textContent = listings.length ? `${kind ? CONTENT_TYPES[kind].label + ' ' : ''}${listings.length}개` : '아직 올라온 상품이 없어요.';
+    el('mk-list-say').textContent = listings.length ? (kind ? tr(CONTENT_TYPES[kind].label) + ' ' : '') + tf('{0}개', listings.length) : tr('아직 올라온 상품이 없어요.');
     const up = document.getElementById('mk-upload'); if (up) up.hidden = listings.length > 0 || !deps.onUpload || !(deps.canUpload?.() ?? true);
+    document.getElementById('mk-status')?.classList.toggle('mk-emptycard', listings.length === 0);
   }
 
   function previewBox(l: Shown) {
@@ -234,7 +237,7 @@ export function wireOpenMarket(deps: MarketDeps) {
     for (const u of blobs.splice(0)) URL.revokeObjectURL(u);
     if (l.access === 'external-link-only') {
       const p = document.createElement('p'); p.className = 'meta';
-      p.textContent = '지갑 안에서 열지 않아요. 판매자가 알려 준 곳에서 볼 수 있어요.';
+      p.textContent = tr('지갑 안에서 열지 않아요. 판매자가 알려 준 곳에서 볼 수 있어요.');
       box.append(p); return;
     }
     const files = (l as { _bytes?: Map<string, Uint8Array> })._bytes;
@@ -244,7 +247,7 @@ export function wireOpenMarket(deps: MarketDeps) {
     if (m.type === 'music') {
       const d = m.details as MusicSection;
       if (d.previewFile === null || d.previewStartMs === null || d.previewEndMs === null) {
-        const p = document.createElement('p'); p.className = 'meta'; p.textContent = '이 상품은 미리듣기가 없어요.'; box.append(p);
+        const p = document.createElement('p'); p.className = 'meta'; p.textContent = tr('이 상품은 미리듣기가 없어요.'); box.append(p);
       } else {
         const f = m.files.find(x => x.path === d.previewFile)!, from = d.previewStartMs, to = d.previewEndMs;
         const u = blob(f.path, f.mime); if (!u) return;
@@ -252,67 +255,67 @@ export function wireOpenMarket(deps: MarketDeps) {
         audio.addEventListener('loadedmetadata', () => { audio.currentTime = from / 1000; });
         audio.addEventListener('timeupdate', () => { if (audio.currentTime * 1000 >= to) audio.pause(); });
         const p = document.createElement('p'); p.className = 'meta';
-        p.textContent = m.lock ? `미리듣기 ${Math.round((to - from) / 1000)}초 — 따로 잘라 만든 짧은 파일이에요` : `미리듣기 ${Math.round(from / 1000)}초~${Math.round(to / 1000)}초 (옛 형식: 곡 전체가 공개돼 있어요)`;
+        p.textContent = m.lock ? tf('미리듣기 {0}초 — 따로 잘라 만든 짧은 파일이에요', Math.round((to - from) / 1000)) : tf('미리듣기 {0}초~{1}초 (옛 형식: 곡 전체가 공개돼 있어요)', Math.round(from / 1000), Math.round(to / 1000));
         box.append(p, audio);
       }
     } else if (m.type === 'book') {
       const d = m.details as BookSection;
       if (d.previewFile) {
         const u = blob(d.previewFile, 'application/pdf'); if (!u) return;
-        const a = document.createElement('a'); a.href = u; a.download = d.previewFile; a.textContent = `미리보기 ${d.previewPages}쪽 받기(PDF)`; a.id = 'mk-d-book-preview';
+        const a = document.createElement('a'); a.href = u; a.download = d.previewFile; a.textContent = tf('미리보기 {0}쪽 받기(PDF)', d.previewPages); a.id = 'mk-d-book-preview';
         box.append(a);
       }
     }
     if (m.cover) {
       const u = blob(m.cover.path, m.cover.mime);
-      if (u) { const img = document.createElement('img'); img.src = u; img.alt = `${m.title} 표지`; img.className = 'mk-cover'; box.prepend(img); }
+      if (u) { const img = document.createElement('img'); img.src = u; img.alt = tf('{0} 표지', m.title); img.className = 'mk-cover'; box.prepend(img); }
     }
   }
 
   function detail(l: Shown) {
     current = l; view('detail');
     const m = l.manifest;
-    const badge = el('mk-d-badge'); badge.className = badgeClass(l); badge.textContent = l.badge;
+    const badge = el('mk-d-badge'); badge.className = badgeClass(l); badge.textContent = tr(l.badge);
     // v2: 등급 설명은 배지를 누르면 한 줄(목록 위 상자에서 뺐다).
     const tier = document.getElementById('mk-d-tier');
-    if (tier) { tier.hidden = true; tier.textContent = TIER_SAY[l.status] ?? ''; }
+    if (tier) { tier.hidden = true; tier.textContent = TIER_SAY[l.status] ? tr(TIER_SAY[l.status]) : ''; }
     badge.setAttribute('role', 'button'); badge.tabIndex = 0; badge.setAttribute('aria-expanded', 'false');
     badge.onclick = badge.onkeydown = (e: Event) => { if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== ' ') return; if (tier) { tier.hidden = !tier.hidden; badge.setAttribute('aria-expanded', String(!tier.hidden)); } };
-    el('mk-d-kind').textContent = CONTENT_TYPES[m.type].label;
+    el('mk-d-kind').textContent = tr(CONTENT_TYPES[m.type].label);
     el('mk-d-title').textContent = m.title; el('mk-d-desc').textContent = m.description;
-    el('mk-d-warning').textContent = l.status === 'verified' ? '레이븐볼트가 검토한 판매자예요. 그래도 환불·배송 책임은 판매자에게 있어요.'
-      : l.status === 'bonded' ? `${BONDED_WARNING} ${BOND_SAY}`
-      : `검토하지 않은 판매자예요. 지갑 결제·로그인이 연결되지 않고 외부 링크로만 볼 수 있어요.${l.bondBlockers.length ? ' 이유: ' + l.bondBlockers.map(b => BOND_BLOCKER_SAY[b]).join(' ') : ''}`;
+    el('mk-d-warning').textContent = l.status === 'verified' ? tr('레이븐볼트가 검토한 판매자예요. 그래도 환불·배송 책임은 판매자에게 있어요.')
+      : l.status === 'bonded' ? `${tr(BONDED_WARNING)} ${tr(BOND_SAY)}`
+      : tr('검토하지 않은 판매자예요. 지갑 결제·로그인이 연결되지 않고 외부 링크로만 볼 수 있어요.') + (l.bondBlockers.length ? ' ' + tr('이유:') + ' ' + l.bondBlockers.map(b => tr(BOND_BLOCKER_SAY[b])).join(' ') : '');
     const alerts: string[] = [];
-    if (l.lookalikes.length) alerts.push(`비슷한 이름의 상품이 있어요(${l.lookalikes.join(', ')}). 사칭일 수 있으니 판매자 주소를 꼭 확인하세요.`);
-    if (l.officialLooking && l.status !== 'verified') alerts.push('「공식」처럼 보이는 이름이지만 레이븐볼트 공식 상품이 아니에요.');
-    if (l.autoCheck?.warnings.length) alerts.push(...l.autoCheck.warnings.map(w => '주의 · ' + w));
+    if (l.lookalikes.length) alerts.push(tf('비슷한 이름의 상품이 있어요({0}). 사칭일 수 있으니 판매자 주소를 꼭 확인하세요.', l.lookalikes.join(', ')));
+    if (l.officialLooking && l.status !== 'verified') alerts.push(tr('「공식」처럼 보이는 이름이지만 레이븐볼트 공식 상품이 아니에요.'));
+    if (l.autoCheck?.warnings.length) alerts.push(...l.autoCheck.warnings.map(w => tr('주의') + ' · ' + tr(w)));
     list(el('mk-d-alerts'), alerts, 'creator-warn');
-    const rows: Array<[string, string]> = [['상품 등록증 이름', l.asset], ['가격', m.price ? `${atomsToRvn(m.price.atoms)} RVN` : '무료'], ['판매자 주소', m.creator.address], ['받는 주소', m.creator.receivingAddress]];
+    const rows: Array<[string, string]> = [['상품 등록증 이름', l.asset], ['가격', m.price ? `${atomsToRvn(m.price.atoms)} RVN` : tr('무료')], ['판매자 주소', m.creator.address], ['받는 주소', m.creator.receivingAddress]];
     if (m.type === 'ticket') {
       const t = m.details as TicketSection;
-      rows.push(['행사', t.eventName], ['일시', `${when(t.startsAt)}${t.endsAt ? ' ~ ' + when(t.endsAt) : ''}`], ['장소', t.venue], ['수량', `${t.quantity}장`], ['환불 규정', t.refundPolicy], ['연락처', t.contact],
-        ['입장 확인', '결제 뒤 판매자가 서명한 입장 코드(QR)를 보내 줘요. 재판매·환불·행사 취소 책임은 판매자에게 있어요.']);
+      rows.push(['행사', t.eventName], ['일시', `${when(t.startsAt)}${t.endsAt ? ' ~ ' + when(t.endsAt) : ''}`], ['장소', t.venue], ['수량', tf('{0}장', t.quantity)], ['환불 규정', t.refundPolicy], ['연락처', t.contact],
+        ['입장 확인', tr('결제 뒤 판매자가 서명한 입장 코드(QR)를 보내 줘요. 재판매·환불·행사 취소 책임은 판매자에게 있어요.')]);
     } else if (m.type === 'book') {
       const b = m.details as BookSection;
-      rows.push(['형식', b.format.toUpperCase()], ['미리보기', b.previewFile ? `${b.previewPages}쪽` : '없음'], ['전체 쪽수', b.pageCount ? `${b.pageCount}쪽` : '모름']);
+      rows.push(['형식', b.format.toUpperCase()], ['미리보기', b.previewFile ? tf('{0}쪽', b.previewPages) : tr('없음')], ['전체 쪽수', b.pageCount ? tf('{0}쪽', b.pageCount) : tr('모름')]);
     } else if (m.type === 'music') {
       const d = m.details as MusicSection;
-      rows.push(['미리듣기', d.previewFile === null || d.previewStartMs === null || d.previewEndMs === null ? '없음' : m.lock ? `${Math.round((d.previewEndMs - d.previewStartMs) / 1000)}초(따로 잘라 만든 파일)` : `${Math.round(d.previewStartMs / 1000)}~${Math.round(d.previewEndMs / 1000)}초(곡 전체가 공개돼 있어요)`]);
+      rows.push(['미리듣기', d.previewFile === null || d.previewStartMs === null || d.previewEndMs === null ? tr('없음') : m.lock ? tf('{0}초(따로 잘라 만든 파일)', Math.round((d.previewEndMs - d.previewStartMs) / 1000)) : tf('{0}~{1}초(곡 전체가 공개돼 있어요)', Math.round(d.previewStartMs / 1000), Math.round(d.previewEndMs / 1000))]);
     } else if (m.type === 'game') {
-      const g = m.details as GameSection; rows.push(['외부 링크', g.origin ?? '없음']);
+      const g = m.details as GameSection; rows.push(['외부 링크', g.origin ?? tr('없음')]);
     } else rows.push(['종류', (m.details as DigitalSection).label]);
-    rows.push(['파일', m.lock ? `${m.files.length}개 · ${LOCK_COPY.buyerFileFact}` : `${m.files.length}개 · 사도 파일은 누구나 받을 수 있어요(잠금 없음)`]);
-    facts(el('mk-d-facts'), rows);
+    rows.push(['파일', tf('{0}개', m.files.length) + ' · ' + tr(m.lock ? LOCK_COPY.buyerFileFact : '사도 파일은 누구나 받을 수 있어요(잠금 없음)')]);
+    facts(el('mk-d-facts'), rows.map(([k, v]) => [tr(k), v] as [string, string]));
     previewBox(l);
     el('mk-d-check').hidden = l.status === 'verified' && !!l.autoCheck;
-    el('mk-d-check-say').textContent = l.autoCheck ? `자동 점검: ${l.autoCheck.status === 'fail' ? '통과 못 함 — ' + l.autoCheck.problems[0] : l.autoCheck.status === 'warn' ? '통과(주의 있음)' : '통과'}` : '';
+    el('mk-d-check-say').textContent = l.autoCheck ? tr('자동 점검:') + ' ' + (l.autoCheck.status === 'fail' ? tr('통과 못 함') + ' — ' + tr(l.autoCheck.problems[0]) : tr(l.autoCheck.status === 'warn' ? '통과(주의 있음)' : '통과')) : '';
     const buy = el<HTMLButtonElement>('mk-d-buy');
     const gate = payGate(l);
     buy.disabled = !gate.ok;
-    el('mk-d-buy-say').textContent = gate.ok ? (salesOn ? '' : '결제 내용까지 볼 수 있어요. 판매 기능은 아직 꺼져 있어요.') : gate.say;
+    el('mk-d-buy-say').textContent = gate.ok ? (salesOn ? '' : tr('결제 내용까지 볼 수 있어요. 판매 기능은 아직 꺼져 있어요.')) : gate.say;
     const rs = document.getElementById('mk-d-report-say'); if (rs) rs.textContent = '';
-    const rn = document.getElementById('mk-d-report-note'); if (rn) rn.textContent = `${T.REPORT_NOTE} ${T.HIDE_NOTE}`;
+    const rn = document.getElementById('mk-d-report-note'); if (rn) rn.textContent = `${tr(T.REPORT_NOTE)} ${tr(T.HIDE_NOTE)}`;
   }
 
   /* 신고(메일) · 내 목록에서 숨기기 — 처리 정책은 대표 결정 전이라 문구는 자리표시다. */
@@ -323,16 +326,16 @@ export function wireOpenMarket(deps: MarketDeps) {
     if (!current) return;
     const say = document.getElementById('mk-d-report-say')!;
     const url = `mailto:${T.REPORT_CONTACT}?subject=${encodeURIComponent('[열린 장터 신고] ' + current.asset)}&body=${encodeURIComponent(reportBody(current))}`;
-    try { if (deps.openExternal) { await deps.openExternal(url); say.textContent = T.REPORT_OPENED; return; } } catch { /* 복사로 */ }
-    try { await navigator.clipboard.writeText(`${T.REPORT_CONTACT}\n${reportBody(current)}`); say.textContent = `${T.REPORT_COPIED} ${T.REPORT_CONTACT}`; }
-    catch { say.textContent = `${T.REPORT_FAILED} ${T.REPORT_CONTACT}`; }
+    try { if (deps.openExternal) { await deps.openExternal(url); say.textContent = tr(T.REPORT_OPENED); return; } } catch { /* 복사로 */ }
+    try { await navigator.clipboard.writeText(`${T.REPORT_CONTACT}\n${reportBody(current)}`); say.textContent = `${tr(T.REPORT_COPIED)} ${T.REPORT_CONTACT}`; }
+    catch { say.textContent = `${tr(T.REPORT_FAILED)} ${T.REPORT_CONTACT}`; }
   };
   const hideBtn = document.getElementById('mk-d-hide');
   if (hideBtn) hideBtn.onclick = () => { if (!current) return; const h = hiddenSet(); h.add(current.asset); saveHidden(h); current = null; void load(); };
 
   el('mk-d-check').onclick = async () => {
     if (!current || !deps.source || busy) return;
-    busy = true; el('mk-d-check-say').textContent = '파일을 받아 점검하는 중…';
+    busy = true; el('mk-d-check-say').textContent = tr('파일을 받아 점검하는 중…');
     const bytes = new Map<string, Uint8Array>();
     const byCid = new Map<string, string>([...current.manifest.files.map(f => [f.cid, f.path] as [string, string]), ...(current.manifest.cover ? [[current.manifest.cover.cid, current.manifest.cover.path] as [string, string]] : [])]);
     const c = await autoCheck(current.manifest, async cid => { const b = await deps.source!.fetch(cid); if (b) bytes.set(byCid.get(cid) ?? cid, b); return b; });
@@ -351,27 +354,27 @@ export function wireOpenMarket(deps: MarketDeps) {
   function preparedMismatch(l: Shown, r: BuyRequest, p: Prepared): string | null {
     const out = (role: PreparedOutput['role']) => p.outputs.filter(o => o.role === role);
     const [sellerOut, feeOut] = [out('seller'), out('fee')];
-    if (p.asset !== l.asset) return '준비된 거래의 상품이 달라요.';
+    if (p.asset !== l.asset) return tr('준비된 거래의 상품이 달라요.');
     // 화면에 보인 금액·메모가 지갑 core 의 구매 계획(purchasePlan, 러스트 검사와 같은 공유 벡터)과 같은지 먼저 본다.
     let plan: ReturnType<typeof purchasePlan>;
     try { plan = purchasePlan({ priceAtoms: r.priceAtoms, feeBps: r.feeBps, sellerAddress: r.sellerAddress, feeAddress: MARKET_FEE_ADDRESS, memoScript: p.memoScript }); }
-    catch { return '준비된 거래를 수수료 규칙과 맞춰 볼 수 없어요.'; }
-    if (plan.sellerAtoms !== r.sellerAtoms || plan.feeAtoms !== r.feeAtoms) return '화면에 보인 금액이 수수료 규칙과 달라요.';
-    if (sellerOut.length !== 1 || sellerOut[0].address !== r.sellerAddress || sellerOut[0].atoms !== r.sellerAtoms || p.sellerAtoms !== r.sellerAtoms) return '준비된 거래의 판매자 몫이 화면과 달라요.';
-    if (r.feeAtoms === '0' ? feeOut.length !== 0 : feeOut.length !== 1 || feeOut[0].address !== MARKET_FEE_ADDRESS || feeOut[0].atoms !== r.feeAtoms || p.feeAtoms !== r.feeAtoms) return '준비된 거래의 수수료가 화면과 달라요.';
-    if (out('memo').length !== 1) return '준비된 거래에 기록(메모)이 없어요.';
+    catch { return tr('준비된 거래를 수수료 규칙과 맞춰 볼 수 없어요.'); }
+    if (plan.sellerAtoms !== r.sellerAtoms || plan.feeAtoms !== r.feeAtoms) return tr('화면에 보인 금액이 수수료 규칙과 달라요.');
+    if (sellerOut.length !== 1 || sellerOut[0].address !== r.sellerAddress || sellerOut[0].atoms !== r.sellerAtoms || p.sellerAtoms !== r.sellerAtoms) return tr('준비된 거래의 판매자 몫이 화면과 달라요.');
+    if (r.feeAtoms === '0' ? feeOut.length !== 0 : feeOut.length !== 1 || feeOut[0].address !== MARKET_FEE_ADDRESS || feeOut[0].atoms !== r.feeAtoms || p.feeAtoms !== r.feeAtoms) return tr('준비된 거래의 수수료가 화면과 달라요.');
+    if (out('memo').length !== 1) return tr('준비된 거래에 기록(메모)이 없어요.');
     return null;
   }
   function paintPrepared(p: Prepared) {
     const rows: string[] = [];
     for (const o of p.outputs) {
-      if (o.role === 'seller') rows.push(`판매자 받는 주소 ${o.address} ← ${atomsToRvn(o.atoms)} RVN`);
-      else if (o.role === 'fee') rows.push(`레이븐볼트 수수료 주소 ${o.address} ← ${atomsToRvn(o.atoms)} RVN`);
-      else if (o.role === 'memo') rows.push('체인 기록(메모) — 0 RVN. 이 계정이 이 상품 값을 냈다는 표시만 남아요.');
-      else rows.push(`거스름 ${atomsToRvn(o.atoms)} RVN 은 내 지갑으로 돌아와요(${o.address}).`);
+      if (o.role === 'seller') rows.push(`${tr('판매자 받는 주소')} ${o.address} ← ${atomsToRvn(o.atoms)} RVN`);
+      else if (o.role === 'fee') rows.push(`${tr('레이븐볼트 수수료 주소')} ${o.address} ← ${atomsToRvn(o.atoms)} RVN`);
+      else if (o.role === 'memo') rows.push(tr('체인 기록(메모) — 0 RVN. 이 계정이 이 상품 값을 냈다는 표시만 남아요.'));
+      else rows.push(tf('거스름 {0} RVN 은 내 지갑으로 돌아와요({1}).', atomsToRvn(o.atoms), o.address));
     }
-    if (!p.outputs.some(o => o.role === 'fee')) rows.push('수수료 출력 없음(수수료 0%) — 기록(메모)만 남아요.');
-    rows.push(`네트워크 수수료 약 ${atomsToRvn(p.networkFeeAtoms)} RVN`, `내 지갑에서 나가는 돈(거스름 제외) ${atomsToRvn(p.totalAtoms)} RVN`);
+    if (!p.outputs.some(o => o.role === 'fee')) rows.push(tr('수수료 출력 없음(수수료 0%) — 기록(메모)만 남아요.'));
+    rows.push(tf('네트워크 수수료 약 {0} RVN', atomsToRvn(p.networkFeeAtoms)), tf('내 지갑에서 나가는 돈(거스름 제외) {0} RVN', atomsToRvn(p.totalAtoms)));
     list(el('mk-c-outputs'), rows);
   }
   /** 12-02 v2 — 준비 카드 없이 공통 결제 시트 하나로: 막힌 이유는 상세 아래 한 줄 → 거래 준비(돈 안 나감) → 시트 → 보내기. */
@@ -382,21 +385,21 @@ export function wireOpenMarket(deps: MarketDeps) {
     if (deps.tip) lastTip = await deps.tip().catch(() => null);
     if (seq !== confirmSeq) return;
     const rate = rateOf(l), s = rate.bps === null ? null : purchaseSummary(l.manifest, rate.bps), gate = payGate(l);
-    const blockers = [...(salesOn ? [] : ['결제는 아직 꺼져 있어요.']), ...(gate.ok ? [] : [gate.say]), ...(s ? [] : [rate.say]), ...(salesOn && !deps.purchase ? ['이 컴퓨터는 아직 결제 거래를 만들 수 없어요.'] : [])];
+    const blockers = [...(salesOn ? [] : [tr('결제는 아직 꺼져 있어요.')]), ...(gate.ok ? [] : [gate.say]), ...(s ? [] : [rate.say]), ...(salesOn && !deps.purchase ? [tr('이 컴퓨터는 아직 결제 거래를 만들 수 없어요.')] : [])];
     if (blockers.length || !s || !deps.purchase) { sayEl.textContent = blockers.join(' '); return; }
     const req = buyRequest(l, s);
-    busy = true; sayEl.textContent = T.PREPARING;
+    busy = true; sayEl.textContent = tr(T.PREPARING);
     let p: Prepared;
     try { p = await deps.purchase.prepare(req); }
-    catch (e) { console.warn('market prepare', e); busy = false; if (seq === confirmSeq) sayEl.textContent = '거래를 만들지 못했어요. 돈은 나가지 않았어요. 잔액과 노드를 확인해 주세요.'; return; }
+    catch (e) { busy = false; if (seq === confirmSeq) sayEl.textContent = tr('거래를 만들지 못했어요. 돈은 나가지 않았어요. 잔액과 노드를 확인해 주세요.'); return; }
     if (seq !== confirmSeq) { deps.purchase.cancel(); busy = false; return; }
     const bad = preparedMismatch(l, req, p);
-    if (bad) { deps.purchase.cancel(); busy = false; sayEl.textContent = `${bad} → 보내지 않았어요. 돈은 나가지 않았어요.`; return; }
+    if (bad) { deps.purchase.cancel(); busy = false; sayEl.textContent = `${bad} → ${tr('보내지 않았어요. 돈은 나가지 않았어요.')}`; return; }
     prepared = p; sayEl.textContent = '';
-    const yes = await deps.confirmPay({ receive: `${l.manifest.title} · 결제 기록(상품 등록증은 판매자에게 남아요)`, priceAtoms: (BigInt(req.sellerAtoms) + BigInt(req.feeAtoms)).toString(),
+    const yes = await deps.confirmPay({ receive: `${l.manifest.title} · ${tr('결제 기록(상품 등록증은 판매자에게 남아요)')}`, priceAtoms: (BigInt(req.sellerAtoms) + BigInt(req.feeAtoms)).toString(),
       feeAtoms: req.feeAtoms, feeIncluded: true, payTo: req.sellerAddress, payToVerified: l.status === 'verified', networkFeeAtoms: p.networkFeeAtoms }).catch(() => false);
     if (!yes || current !== l || prepared !== p) { clearPrepared(); busy = false; return; }
-    sayEl.textContent = '보내는 중…';
+    sayEl.textContent = tr('보내는 중…');
     try {
       const r = await deps.purchase.send(p);
       prepared = null;
@@ -404,12 +407,12 @@ export function wireOpenMarket(deps: MarketDeps) {
         manifestCid: l.manifestCid, sellerAddress: req.sellerAddress, feeBps: s.feeBps, tier: req.tier, assetReceived: false,
         networkFeeRvn: atomsToRvn(p.networkFeeAtoms), memoScript: p.memoScript, ownerId: p.ownerId, chain: p.chain };
       try { store?.setItem(PURCHASES_KEY, JSON.stringify([rec, ...readPurchases()].slice(0, 500))); } catch { /* 저장 못 해도 거래는 체인에 있다 */ }
-      paintPurchases(); sayEl.textContent = T.PAID_SAY;
+      paintPurchases(); sayEl.textContent = tr(T.PAID_SAY);
     } catch (e) {
       prepared = null;
       const m = String((e as Error)?.message ?? e);
-      console.warn('market send', e);
-      sayEl.textContent = m.startsWith('SENT_UNKNOWN') ? T.SENT_UNKNOWN_SAY : '보내지 못했어요. 잔액을 확인하고 다시 해 주세요.';
+      
+      sayEl.textContent = tr(m.startsWith('SENT_UNKNOWN') ? T.SENT_UNKNOWN_SAY : '보내지 못했어요. 잔액을 확인하고 다시 해 주세요.');
     } finally { busy = false; }
   }
   el('mk-d-buy').onclick = async () => {
@@ -422,32 +425,32 @@ export function wireOpenMarket(deps: MarketDeps) {
     const rate = rateOf(l);
     const s = rate.bps === null ? null : purchaseSummary(l.manifest, rate.bps);
     view('confirm');
-    list(el('mk-c-lines'), [`${l.manifest.title} (${l.asset})`, ...(s ? s.lines : [`가격 ${atomsToRvn(l.manifest.price!.atoms)} RVN`]), rate.say]);
-    list(el('mk-c-facts'), [...(l.manifest.lock ? T.MARKET_FACTS_LOCKED : T.MARKET_FACTS)]);
+    list(el('mk-c-lines'), [`${l.manifest.title} (${l.asset})`, ...(s ? s.lines : [tf('가격 {0} RVN', atomsToRvn(l.manifest.price!.atoms))]), rate.say]);
+    list(el('mk-c-facts'), (l.manifest.lock ? T.MARKET_FACTS_LOCKED : T.MARKET_FACTS).map(x => tr(x)));
     list(el('mk-c-outputs'), []);
-    el('mk-c-note').textContent = '판매자 몫은 판매자 받는 주소로 바로, 수수료는 레이븐볼트 수수료 주소로 — 한 거래 안에서 지갑이 나눠요. 레이븐볼트가 돈을 맡지 않아요.' +
-      (l.status === 'bonded' ? ' ' + BONDED_WARNING : '');
+    el('mk-c-note').textContent = tr('판매자 몫은 판매자 받는 주소로 바로, 수수료는 레이븐볼트 수수료 주소로 — 한 거래 안에서 지갑이 나눠요. 레이븐볼트가 돈을 맡지 않아요.') +
+      (l.status === 'bonded' ? ' ' + tr(BONDED_WARNING) : '');
     const gate = payGate(l);
-    const blockers = salesOn ? [] : ['판매 기능이 아직 꺼져 있어요(대표 결정 대기). 지금은 결제할 수 없어요.'];
+    const blockers = salesOn ? [] : [tr('판매 기능이 아직 꺼져 있어요. 지금은 결제할 수 없어요.')];
     if (!gate.ok) blockers.push(gate.say);
     if (!s) blockers.push(rate.say);
-    if (salesOn && !deps.purchase && !deps.buy) blockers.push('이 데스크탑은 아직 결제 거래를 만들 수 없어요(지갑 연결 전).');
+    if (salesOn && !deps.purchase && !deps.buy) blockers.push(tr('이 컴퓨터는 아직 결제 거래를 만들 수 없어요.'));
     list(el('mk-c-blockers'), blockers, 'creator-bad');
     payBtn().disabled = true; el('mk-c-say').textContent = '';
     if (blockers.length > 0 || !s) return;
     if (deps.purchase) {
       // 거래를 만들기만 한다(서명·전파 없음). 사람이 받는 곳·금액을 보고 승인해야 한 번 더 부른다.
-      el('mk-c-say').textContent = T.PREPARING; busy = true;
+      el('mk-c-say').textContent = tr(T.PREPARING); busy = true;
       try {
         const req = buyRequest(l, s);
         const p = await deps.purchase.prepare(req);
         if (seq !== confirmSeq) { deps.purchase.cancel(); return; }
         const bad = preparedMismatch(l, req, p);
-        if (bad) { deps.purchase.cancel(); list(el('mk-c-blockers'), [`${bad} → 보내지 않았어요. 돈은 나가지 않았어요.`], 'creator-bad'); el('mk-c-say').textContent = ''; return; }
-        prepared = p; paintPrepared(p); el('mk-c-note').textContent += ' ' + T.PREPARED_NOTE;
+        if (bad) { deps.purchase.cancel(); list(el('mk-c-blockers'), [`${bad} → ${tr('보내지 않았어요. 돈은 나가지 않았어요.')}`], 'creator-bad'); el('mk-c-say').textContent = ''; return; }
+        prepared = p; paintPrepared(p); el('mk-c-note').textContent += ' ' + tr(T.PREPARED_NOTE);
         el('mk-c-say').textContent = ''; payBtn().disabled = false;
       } catch (e) {
-        if (seq === confirmSeq) { list(el('mk-c-blockers'), [`거래를 만들지 못했어요(${String((e as Error)?.message ?? e)}) → 돈은 나가지 않았어요.`], 'creator-bad'); el('mk-c-say').textContent = ''; }
+        if (seq === confirmSeq) { list(el('mk-c-blockers'), [tr('거래를 만들지 못했어요. 돈은 나가지 않았어요. 잔액과 노드를 확인해 주세요.')], 'creator-bad'); el('mk-c-say').textContent = ''; }
       } finally { busy = false; }
     } else payBtn().disabled = false;
   };
@@ -467,7 +470,7 @@ export function wireOpenMarket(deps: MarketDeps) {
       busy = false;
       if (!yes || l !== current || (deps.purchase && prepared !== p0)) return;
     }
-    busy = true; payBtn().disabled = true; el('mk-c-say').textContent = '보내는 중…';
+    busy = true; payBtn().disabled = true; el('mk-c-say').textContent = tr('보내는 중…');
     try {
       const p0 = prepared;
       const r = deps.purchase && p0 ? await deps.purchase.send(p0) : await deps.buy!(req);
@@ -476,11 +479,11 @@ export function wireOpenMarket(deps: MarketDeps) {
         manifestCid: l.manifestCid, sellerAddress: req.sellerAddress, feeBps: s.feeBps, tier: req.tier, assetReceived: false,
         ...(p0 ? { networkFeeRvn: atomsToRvn(p0.networkFeeAtoms), memoScript: p0.memoScript, ownerId: p0.ownerId, chain: p0.chain } : {}) };
       try { store?.setItem(PURCHASES_KEY, JSON.stringify([rec, ...readPurchases()].slice(0, 500))); } catch { /* 저장 못 해도 거래는 체인에 있다 */ }
-      paintPurchases(); el('mk-c-say').textContent = T.PAID_SAY;
+      paintPurchases(); el('mk-c-say').textContent = tr(T.PAID_SAY);
     } catch (e) {
       const m = String((e as Error)?.message ?? e);
-      if (m.startsWith('SENT_UNKNOWN')) { prepared = null; el('mk-c-say').textContent = T.SENT_UNKNOWN_SAY; }
-      else { el('mk-c-say').textContent = `보내지 못했어요(${m}) → 잔액을 확인하고 확인 화면부터 다시 해 주세요.`; if (!deps.purchase) payBtn().disabled = false; }
+      if (m.startsWith('SENT_UNKNOWN')) { prepared = null; el('mk-c-say').textContent = tr(T.SENT_UNKNOWN_SAY); }
+      else { el('mk-c-say').textContent = tr('보내지 못했어요. 잔액을 확인하고 확인 화면부터 다시 해 주세요.'); if (!deps.purchase) payBtn().disabled = false; }
     }
     finally { busy = false; }
   };
