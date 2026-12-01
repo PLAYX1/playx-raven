@@ -113,4 +113,7 @@ export const BUNDLE1_COPY: Record<string, [string, string, string]> = {
   "이용료 1%({0}) 포함 · 판매자 {1}": ["Includes 1% fee ({0}) · seller gets {1}", "利用料1%({0})込み · 販売者 {1}", "含 1% 服务费（{0}）· 卖家 {1}"],
   "모두 보낼 금액": ["Total to send", "送る合計", "共需发送"],
   "{0} + 송금 수수료": ["{0} + transfer fee", "{0} + 送金手数料", "{0} + 转账手续费"],
+  // 12-02 마무리: 들어온 주문 안내 해요체
+  "결제가 아니에요.": ["not a payment yet.", "支払いではありません。", "不算付款。"],
+  "보낸 사람이 같은 돈을 다시 쓸 수 있어요. 커피 한 잔은 1확인, 값비싼 물건은 더 기다려 주세요.": ["The sender can still spend the same money again. One confirmation is fine for a cup of coffee; wait longer for expensive goods.", "送った人が同じお金をもう一度使えます。コーヒー1杯なら1確認、高価な品物はもっと待ってください。", "付款人仍可再次花掉同一笔钱。一杯咖啡等 1 次确认即可，贵重物品请多等一会儿。"],
 };
