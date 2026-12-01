@@ -41,10 +41,8 @@ pub fn min_next(current: f64) -> f64 {
     current + step
 }
 
-/// 경매에 올릴 수 있는 이름인가.
+/// 한 점(고유 자산)인가: `이름#태그`, 수량 1.
 ///
-/// 🔴 **1차는 고유 자산(`이름#태그`, 수량 1)만이다.**
-/// - `PLAYX/앨범` 처럼 여러 장인 것은 묶음 UTXO 가 장마다 달라 한 번에 못 판다.
 /// - `PLAYX!` 는 **발행 권한**이지 팔 물건이 아니다. 이걸 팔면 산 사람이
 ///   그 자산을 무한히 찍을 수 있다.
 pub fn is_unique_asset(name: &str) -> bool {
@@ -57,6 +55,63 @@ pub fn is_unique_asset(name: &str) -> bool {
         Some((root, tag)) => !root.is_empty() && !tag.is_empty() && !tag.contains('#'),
         None => false,
     }
+}
+
+/// 경매에 올릴 수 있는 이름인가 — 폰·웹 `core/market/auction.ts` `auctionableAsset` 과 같은 규칙(12-01).
+///
+/// 🔴 **한 묶음 Q개 전량을 한 사람이 낙찰한다.** 그래서 수량 있는 자산(`PLAYX`·`PLAYX/SUB`)도 된다 —
+///    등록 전에 정확히 Q개만 든 자리를 따로 담아(자기 주소로 Q개 + 나머지) 그 자리 하나를 판다.
+/// 안 되는 것:
+/// - `!` 로 끝남 = 발행 권한(산 사람이 무한히 찍는다).
+/// - `$` 로 시작 = 제한 자산(받는 쪽 자격 검사가 따로 있다).
+/// - `#` 로 시작 = 자격(qualifier) 표.
+/// - `~` 로 시작 = 메시지 채널.
+pub fn is_auctionable_asset(name: &str) -> bool {
+    let n = name.trim();
+    if n.is_empty() || n != name || n.ends_with('!') || n.starts_with('$') || n.starts_with('#') || n.starts_with('~') {
+        return false;
+    }
+    if n.contains('#') {
+        return is_unique_asset(n);
+    }
+    // 뿌리(대문자·숫자·`.`·`_`, 3자 이상) + `/` 아래 이름. 길이는 체인 규칙(30자).
+    n.len() <= 30
+        && n.split('/').enumerate().all(|(i, seg)| {
+            !seg.is_empty()
+                && seg.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '.' || c == '_')
+                && (i > 0 || seg.len() >= 3)
+                && !seg.starts_with(['.', '_'])
+                && !seg.ends_with(['.', '_'])
+        })
+        && !matches!(n.split('/').next(), Some("RVN" | "RAVEN" | "RAVENCOIN"))
+}
+
+/// 1 개 = 1e8 단위(체인 수량 정수). 최대 210억 개.
+pub const ASSET_SCALE: u64 = 100_000_000;
+pub const MAX_ASSET_UNITS: u64 = 21_000_000_000 * ASSET_SCALE;
+
+/// 한 묶음 수량 Q(1e8 단위 정수)가 그 자산의 소수 자릿수(units)에 맞는가.
+/// 0 보다 크고, 210억 이하, `10^(8-units)` 의 배수. 한 점은 정확히 1개.
+pub fn lot_amount_ok(name: &str, amount_units: u64, units: u8) -> bool {
+    if amount_units == 0 || amount_units > MAX_ASSET_UNITS || units > 8 {
+        return false;
+    }
+    if is_unique_asset(name) {
+        return amount_units == ASSET_SCALE;
+    }
+    amount_units % 10u64.pow(8 - units as u32) == 0
+}
+
+/// 결제 기한: 판매자가 낙찰을 확정한(서버가 접수한) 때부터 24시간. 넘기면 판매자가 다음 분에게 넘긴다.
+pub const PAY_WINDOW_SECS: i64 = 24 * 3600;
+
+/// 🔴 **같은 자리(txid:vout)를 두 번 경매에 쓰지 않는다.**
+///
+/// 낙찰 확정 때 판매자가 그 자리에 서명한 제안은, 자산이 그 자리에 있는 한 살아 있다.
+/// 유찰·노쇼 뒤 같은 자리로 다시 올리면 지난 낙찰자가 옛 값으로 사 갈 수 있다 →
+/// 다시 올릴 때는 반드시 새로 담은 묶음(새 자리)으로. `used` = 지금까지 경매가 쓴 모든 자리.
+pub fn outpoint_reusable(used: &[&str], outpoint: &str) -> bool {
+    !used.iter().any(|u| *u == outpoint)
 }
 
 /// 「이 주소가 이 판의 이 사람이다」라고 적는 문장.
@@ -205,7 +260,7 @@ mod tests {
         // 🔴 오너 토큰은 **발행 권한**이다. 팔면 산 사람이 무한히 찍는다.
         assert!(!is_unique_asset("PLAYX!"));
         assert!(!is_unique_asset("PLAYX#001!"));
-        // 여러 장짜리는 1차 범위 밖 — 묶음 UTXO 가 장마다 다르다.
+        // 수량 있는 자산은 한 점이 아니다(수량 경매는 is_auctionable_asset).
         assert!(!is_unique_asset("PLAYX"));
         assert!(!is_unique_asset("PLAYX/MUSIC"));
         // 모양이 깨진 것
@@ -214,6 +269,41 @@ mod tests {
         assert!(!is_unique_asset("PLAYX#a#b"));
         assert!(!is_unique_asset(""));
         assert!(!is_unique_asset("   "));
+    }
+
+    #[test]
+    fn 수량_경매에_올릴_수_있는_것과_없는_것() {
+        // 한 점 · 수량 있는 자산(MAIN·SUB)
+        for ok in ["PLAYX#001", "PLAYX", "PLAYX/GOLD", "PLAYX/MUSIC#A1", "AB_C.D"] {
+            assert!(is_auctionable_asset(ok), "{ok}");
+        }
+        // 🔴 발행 권한 · 제한 · 자격 · 메시지 채널 · 모양 깨짐
+        for no in ["PLAYX!", "PLAYX/GOLD!", "$PLAYX", "#KYC", "#KYC/#A", "~PLAYX", "", " PLAYX", "playx", "AB", "RVN", "PLAYX//A", "PLAYX/_A"] {
+            assert!(!is_auctionable_asset(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn 묶음_수량은_자산_소수_자릿수를_따른다() {
+        let s = ASSET_SCALE;
+        assert!(lot_amount_ok("PLAYX", 1000 * s, 0));
+        assert!(!lot_amount_ok("PLAYX", 1000 * s + s / 2, 0), "정수 자산에 0.5 개");
+        assert!(lot_amount_ok("PLAYX", s / 2, 1));
+        assert!(!lot_amount_ok("PLAYX", s / 4, 1), "소수 1자리 자산에 0.25");
+        assert!(lot_amount_ok("PLAYX", 1, 8));
+        assert!(!lot_amount_ok("PLAYX", 0, 8));
+        assert!(!lot_amount_ok("PLAYX", MAX_ASSET_UNITS + 1, 8));
+        // 한 점은 정확히 1개
+        assert!(lot_amount_ok("PLAYX#1", s, 0));
+        assert!(!lot_amount_ok("PLAYX#1", 2 * s, 0));
+    }
+
+    #[test]
+    fn 다시_올릴_때_같은_자리는_안_된다() {
+        let used = ["aa:0", "bb:1"];
+        assert!(!outpoint_reusable(&used, "aa:0"), "유찰·노쇼 뒤 같은 자리 = 옛 낙찰 서명이 산다");
+        assert!(outpoint_reusable(&used, "cc:0"));
+        assert_eq!(PAY_WINDOW_SECS, 86_400);
     }
 
     #[test]
