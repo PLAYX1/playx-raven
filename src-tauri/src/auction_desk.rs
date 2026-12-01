@@ -38,6 +38,42 @@ const COIN: u64 = 100_000_000;
 
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+// ── regtest(가짜 사슬) 시험 전용 길 — `--features regtest-harness` + `RV_HARNESS_NET=regtest` 일 때만 ─────────────
+// 출시 빌드(기능 꺼짐)에서는 아래 함수가 모두 원래 값(메인넷 경로·주소·창구)을 그대로 돌려준다.
+// 경매 글의 이름(주소)은 서버·core 가 메인넷 글자(R…)로만 받으므로 그대로 두고, **노드에 묻는 자리에서만**
+// 같은 hash160 의 regtest 글자로 바꿔 묻는다. 거래 출력은 hash160 잠금 글자라 두 사슬에서 같다.
+const REGTEST: u8 = 111;
+#[cfg(feature = "regtest-harness")]
+fn harness_regtest() -> bool {
+    std::env::var("RV_HARNESS_NET").ok().as_deref() == Some("regtest")
+}
+#[cfg(not(feature = "regtest-harness"))]
+fn harness_regtest() -> bool {
+    false
+}
+/// 경매 창구 주소. 시험에서는 `RV_HARNESS_AUCTION_ORIGIN`(로컬 메모리 서버)만 — 운영 창구로 새지 않게 비어 있으면 닿지 않는 주소.
+fn origin() -> String {
+    #[cfg(feature = "regtest-harness")]
+    if harness_regtest() {
+        return std::env::var("RV_HARNESS_AUCTION_ORIGIN").ok().filter(|o| o.starts_with("http://127.0.0.1:")).unwrap_or_else(|| "http://127.0.0.1:9".into());
+    }
+    ORIGIN.into()
+}
+/// 경매 이름 열쇠의 길 — regtest 노드 지갑은 coin 1 길(m/44'/1'/…)을 쓴다.
+fn path0() -> &'static str {
+    if harness_regtest() { "m/44'/1'/0'/0/0" } else { PATH0 }
+}
+/// 노드에 묻는 주소 글자(메인넷 R… → 같은 hash160 의 regtest 글자). 시험 밖에서는 그대로.
+fn node_addr(a: &str) -> String {
+    if !harness_regtest() {
+        return a.to_string();
+    }
+    match crate::electrum::base58check(a) {
+        Ok(raw) if raw.len() == 21 => crate::words::base58check(REGTEST, &raw[1..]),
+        _ => a.to_string(),
+    }
+}
+
 const AUTH: &str = "지갑을 열지 못했어요. 지갑 암호를 확인해 주세요.";
 const NODE: &str = "이 컴퓨터 노드에서 확인하지 못했어요. 노드가 켜져 있고 끝까지 따라잡았는지 확인해 주세요.";
 const OTHER: &str = "경매에 쓰던 지갑이 지금 지갑과 달라요. 「경매 지갑 열기」를 다시 눌러 주세요.";
@@ -226,7 +262,7 @@ fn varint(n: usize, out: &mut Vec<u8>) {
 /// P2PKH 주소 → 잠금 글자(25바이트). 레이븐 메인넷 `R` 주소만.
 pub(crate) fn p2pkh(address: &str) -> Result<Vec<u8>, String> {
     let raw = crate::electrum::base58check(address).map_err(|_| "주소를 확인해 주세요.".to_string())?;
-    if raw.len() != 21 || raw[0] != crate::words::MAINNET {
+    if raw.len() != 21 || !(raw[0] == crate::words::MAINNET || (harness_regtest() && raw[0] == REGTEST)) {
         return Err("주소를 확인해 주세요.".into());
     }
     let mut s = vec![0x76, 0xa9, 0x14];
@@ -482,7 +518,7 @@ fn me_saved() -> Option<String> {
 
 async fn me_checked() -> Result<String, String> {
     let me = me_saved().ok_or("먼저 「경매 지갑 열기」를 눌러 주세요.")?;
-    let v = crate::raven::call_rpc("validateaddress", json!([me])).await.map_err(|_| NODE.to_string())?;
+    let v = crate::raven::call_rpc("validateaddress", json!([node_addr(&me)])).await.map_err(|_| NODE.to_string())?;
     if crate::whose::judge(&v).state != "mine" {
         return Err(OTHER.into());
     }
@@ -558,7 +594,7 @@ fn http() -> Result<reqwest::Client, String> {
 }
 
 async fn get_text(path: &str, max: usize) -> Result<String, String> {
-    let r = http()?.get(format!("{ORIGIN}{path}")).header("accept", "application/json").send().await.map_err(|_| "지금은 경매 서버에 닿지 않아요. 잠시 뒤 다시 시도해 주세요.".to_string())?;
+    let r = http()?.get(format!("{}{path}", origin())).header("accept", "application/json").send().await.map_err(|_| "지금은 경매 서버에 닿지 않아요. 잠시 뒤 다시 시도해 주세요.".to_string())?;
     if !r.status().is_success() {
         return Err("지금은 경매 서버에 닿지 않아요. 잠시 뒤 다시 시도해 주세요.".into());
     }
@@ -579,8 +615,11 @@ pub async fn auction_me() -> Value {
 #[tauri::command]
 pub async fn auction_open(passphrase: String) -> Result<Value, String> {
     let _g = GATE.lock().await;
-    let address = with_seed(&NativeRpc, Text(passphrase), |seed| crate::words::address_at(seed, 0, 0, crate::words::MAINNET)).await.map_err(|_| AUTH.to_string())?;
-    let v = crate::raven::call_rpc("validateaddress", json!([address])).await.map_err(|_| NODE.to_string())?;
+    let version = if harness_regtest() { REGTEST } else { crate::words::MAINNET };
+    let address = with_seed(&NativeRpc, Text(passphrase), |seed| crate::words::address_at(seed, 0, 0, version)).await.map_err(|_| AUTH.to_string())?;
+    // 경매 이름은 늘 메인넷 글자(R…) — regtest 시험에서도 같은 hash160 을 R 글자로 적는다.
+    let address = if harness_regtest() { address_of(&p2pkh(&address)?).ok_or(NODE)? } else { address };
+    let v = crate::raven::call_rpc("validateaddress", json!([node_addr(&address)])).await.map_err(|_| NODE.to_string())?;
     if crate::whose::judge(&v).state != "mine" {
         return Err("이 지갑의 첫 주소를 노드에서 찾지 못했어요. 12단어 지갑인지 확인해 주세요.".into());
     }
@@ -601,7 +640,7 @@ pub async fn auction_publish(event: String) -> Result<String, String> {
         return Err("경매 글을 확인해 주세요.".into());
     }
     let r = http()?
-        .post(format!("{ORIGIN}/api/auctions/event"))
+        .post(format!("{}/api/auctions/event", origin()))
         .header("content-type", "application/json")
         .body(event)
         .send()
@@ -656,7 +695,7 @@ pub async fn auction_sign(passphrase: String, body: Value, created_at: u64) -> R
     let mut nonce = [0u8; 16];
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce);
     let event = with_seed(&NativeRpc, Text(passphrase), |seed| {
-        let mut key = crate::identity::derive(seed, PATH0)?;
+        let mut key = crate::identity::derive(seed, path0())?;
         let out = sign_event(&key, &body, created_at, &nonce).ok();
         crate::words::wipe_bytes(&mut key);
         out
@@ -750,6 +789,7 @@ pub async fn auction_lot(passphrase: String, asset: String, amount_units: u64, f
             let r = match was {
                 Ok(was) => {
                     let qty = amount_units as f64 / 1e8;
+                    let me = node_addr(&me);
                     let r = crate::raven::call_rpc("transfer", json!([asset, qty, me])).await;
                     crate::swap::relock_for(was).await;
                     r.map_err(|e| format!("묶음을 담지 못했어요: {e}"))
@@ -811,8 +851,17 @@ pub async fn auction_lot(passphrase: String, asset: String, amount_units: u64, f
         }
     };
     // 새 자리 번호: 그 거래에서 정확히 Q개가 내 경매 주소로 가는 출력.
+    // 노드 지갑이 만든 거래(`transfer`)는 입력 순번이 0xfffffffe(locktime = 높이)라 경매 정산용 엄격한 `parse` 로는 못 읽는다 —
+    // 노드가 풀어 준 출력 잠금 글자로 찾는다(12-02 regtest 실거래 시험에서 발견: 묶음 담기가 늘 「자리를 찾지 못했어요」).
     let raw = crate::raven::call_rpc("gettransaction", json!([txid])).await.ok().and_then(|v| v["hex"].as_str().map(str::to_string));
-    let vout = raw.and_then(|h| parse(&h).ok()).and_then(|tx| tx.outputs.iter().position(|o| o.script == want)).ok_or("묶음을 담았지만 자리를 찾지 못했어요. 잠시 뒤 다시 확인해 주세요.")?;
+    let decoded = match raw {
+        Some(h) => crate::raven::call_rpc("decoderawtransaction", json!([h])).await.ok(),
+        None => None,
+    };
+    let want_hex = hex::encode(&want);
+    let vout = decoded
+        .and_then(|d| d["vout"].as_array().and_then(|outs| outs.iter().find(|o| o["scriptPubKey"]["hex"].as_str() == Some(want_hex.as_str())).and_then(|o| o["n"].as_u64())))
+        .ok_or("묶음을 담았지만 자리를 찾지 못했어요. 잠시 뒤 다시 확인해 주세요.")?;
     lock_each(true, &[(txid.clone(), vout as u32)]).await;
     Ok(json!({ "txid": txid, "vout": vout }))
 }
@@ -829,6 +878,7 @@ pub async fn auction_fund(passphrase: String, sats: u64, keep: Value) -> Result<
     lock_each(true, &keep).await;
     let r = match crate::swap::unlock_for(Some(passphrase)).await {
         Ok(was) => {
+            let me = node_addr(&me);
             let r = crate::raven::call_rpc("sendtoaddress", json!([me, sats as f64 / 1e8, "RavenVault 경매 입찰 준비", "", false])).await;
             crate::swap::relock_for(was).await;
             r.map_err(|e| format!("모으지 못했어요: {e}"))

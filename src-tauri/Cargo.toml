@@ -130,6 +130,11 @@ name = "market_regtest"
 path = "tests/market_regtest.rs"
 required-features = ["regtest-harness"]
 
+[[test]]
+name = "auction_regtest"
+path = "tests/auction_regtest.rs"
+required-features = ["regtest-harness"]
+
 [dev-dependencies]
 ring = "0.17"
 blake2 = "0.10"

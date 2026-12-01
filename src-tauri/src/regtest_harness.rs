@@ -120,3 +120,47 @@ pub fn wl_verify(tag: &str, s: &Value, key: &str) -> bool {
 pub fn wl_recheck_now(id: &str) -> Result<(), String> {
     crate::wallet_link::harness::recheck_now(id)
 }
+
+// ── 12-02 경매·열린 장터 regtest: 앱 명령 그대로(화면이 core 로 만드는 몸통은 시험이 대신 만든다) ──────────────
+pub async fn auction_open(pass: &str) -> Result<Value, String> {
+    crate::auction_desk::auction_open(pass.to_string()).await
+}
+pub async fn auction_list() -> Result<String, String> {
+    crate::auction_desk::auction_list().await
+}
+pub async fn auction_publish(event: String) -> Result<String, String> {
+    crate::auction_desk::auction_publish(event).await
+}
+pub async fn auction_sign(pass: &str, body: Value, created_at: u64) -> Result<String, String> {
+    crate::auction_desk::auction_sign(pass.to_string(), body, created_at).await
+}
+pub async fn auction_offer(pass: &str, terms: Value) -> Result<String, String> {
+    crate::auction_desk::auction_offer(pass.to_string(), terms).await
+}
+pub async fn auction_pay(pass: &str, offer: String, terms: Value) -> Result<Value, String> {
+    crate::auction_desk::auction_pay(pass.to_string(), offer, terms).await
+}
+pub async fn auction_lot(pass: &str, asset: &str, amount_units: u64, from: Option<Value>, keep: Value) -> Result<Value, String> {
+    crate::auction_desk::auction_lot(pass.to_string(), asset.to_string(), amount_units, from, keep).await
+}
+pub async fn auction_fund(pass: &str, sats: u64, keep: Value) -> Result<Value, String> {
+    crate::auction_desk::auction_fund(pass.to_string(), sats, keep).await
+}
+pub async fn auction_hold(now: Value) -> Result<Value, String> {
+    crate::auction_desk::auction_hold(now).await
+}
+/// 경매 수수료가 가는 잠금 글자(메인넷 PLATFORM_ADDRESS 의 hash160 — regtest 에서도 같은 글자).
+pub fn auction_fee_script() -> Vec<u8> {
+    crate::auction_desk::p2pkh(crate::auction_desk::PLATFORM_ADDRESS).expect("platform script")
+}
+pub async fn market_purchase_prepare(asset: &str, seller: &str, seller_atoms: u64, fee_address: Option<&str>, fee_atoms: u64, memo_script: &str) -> Result<Value, String> {
+    crate::market::market_purchase_prepare(asset.into(), seller.into(), seller_atoms.to_string(), fee_address.map(str::to_string), fee_atoms.to_string(), memo_script.into()).await
+}
+pub async fn market_purchase_send(id: &str, pass: Option<&str>) -> Result<Value, String> {
+    crate::market::market_purchase_send(id.into(), pass.map(str::to_string)).await
+}
+/// 같은 hash160 의 다른 사슬 글자(메인넷 R… ↔ regtest). 시험이 노드에 물을 때만 쓴다.
+pub fn readdress(a: &str, version: u8) -> String {
+    let raw = crate::electrum::base58check(a).expect("주소 글자");
+    crate::words::base58check(version, &raw[1..])
+}
