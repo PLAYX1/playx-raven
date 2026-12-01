@@ -94,9 +94,9 @@ async function checkScreen(page, label) {
 }
 
 const ASSETS = [{ name: 'PLAYX', amount: 2500, ipfs_hash: null, mine: true, root: 'PLAYX', units: 0, reissuable: true }, { name: 'PLAYX!', amount: 1, ipfs_hash: null, mine: true, root: 'PLAYX', units: 0, reissuable: null }];
-const shot = (page, name, width) => page.screenshot({ path: resolve(out, `desk-auction-v2-${name}-${width}.png`) });
+const shot = (page, name, width) => page.screenshot({ path: resolve(out, `desk-auction-v3-${name}-${width}.png`) });
 
-test('경매 화면 v2 — 400·720·1280', async () => {
+test('경매 화면 v3 — 400·720·1280', async () => {
   assert.ok(existsSync(resolve(dist, 'index.html')), '먼저 npx vite build');
   const profile = mkdtempSync(resolve(tmpdir(), 'rv-auction-profile-'));
   const browser = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, userDataDir: profile });
@@ -110,7 +110,10 @@ test('경매 화면 v2 — 400·720·1280', async () => {
       await page.waitForSelector('#au-host .au-card', { timeout: 15000 });
       assert.deepEqual(await page.$$eval('#au-host .au-strip .au-cname', els => els.map(e => e.textContent)), ['PLAYX', 'PLAYX#LIVE001', 'PLAYX/GOLD'], '마감 임박 순');
       assert.deepEqual(await page.$$eval('#au-host .au-strip .au-cprice', els => els.map(e => e.textContent)), ['현재 53 RVN', '시작가 20 RVN', '시작가 1 RVN']);
-      assert.deepEqual(await page.$$eval('#au-host .au-strip .au-one', els => els.length), 1, '한 점 표시는 # 자산에만');
+      assert.deepEqual(await page.$$eval('#au-host .au-strip .au-art', els => els.map(e => e.textContent)), ['P', 'L', 'G'], '그림 글자 = # · / 뒤 첫 글자');
+      assert.equal(await page.$$eval('#au-host .au-strip .au-csub', els => els.filter(e => e.textContent === '한 점').length), 1, '「한 점」은 # 자산 부제에만(배지 없음)');
+      assert.equal(await page.$('#au-host .au-one'), null);
+      assert.equal(await page.$$eval('#au-host .au-band.warn .au-band-text span', els => els.every(e => getComputedStyle(e).color === getComputedStyle(document.querySelector('#au-host')).color)), true, '경고 띠 본문은 본문색');
       let r = await checkScreen(page, `장터 줄 ${width}`);
       assert.match(r.text, /53 RVN을/); assert.match(r.text, /다시 입찰/);
       assert.ok(!r.text.includes('경매 열기') && !r.text.includes('경매 보러 가기'), '줄이 있으면 빈 상태 입구를 따로 두지 않는다');
@@ -119,11 +122,16 @@ test('경매 화면 v2 — 400·720·1280', async () => {
       await page.click('#au-host [data-au-all]'); await page.waitForSelector('#au-host .au-tabs');
       assert.equal(await page.$eval('#page-trade > h2', e => getComputedStyle(e).display), 'none', '경매 화면에서는 위 「장터」 제목을 숨긴다');
       r = await checkScreen(page, `목록 ${width}`); assert.deepEqual(r.filled, ['+ 경매 올리기']);
+      if (width === 400) assert.equal(await page.$eval('#au-host .au-grid', e => getComputedStyle(e).gridTemplateColumns.split(' ').length), 2, '400: 목록 2열');
+      assert.ok(await page.$eval('#au-host [data-au-reload]', e => e.getBoundingClientRect().height >= 44), '새로 읽기 누름 44px');
+      assert.equal(await page.$eval('#au-host .au-icon-label', e => getComputedStyle(e).display !== 'none'), width > 720, '새로 읽기 글자는 720 넘을 때만');
       if (all) await shot(page, 'list', width);
       // 상세
       await page.click('#au-host .au-grid [data-au-open]'); await page.waitForSelector('#au-host .au-page');
       r = await checkScreen(page, `상세 ${width}`); assert.deepEqual(r.filled, ['56 RVN 입찰하기']);
       assert.ok(!r.text.includes('돈과 자산이 한 번에 맞바꿔져요. 한쪽만'), '안심 문구는 한 줄만');
+      assert.match(r.text, /판매자 지갑 · /); assert.match(r.text, /(오늘|내일) (밤|새벽|오전|오후|저녁) \d+시( \d+분)? 마감/);
+      assert.ok(await page.$eval('#au-host .au-acts', e => { const [a, b] = e.querySelectorAll('button'); return !!b && b.dataset.auX === 'bid-open' && Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) < 12; }), '「다른 금액으로」는 주 단추 오른쪽에 나란히');
       await shot(page, 'detail', width);
       if (width === 400) assert.ok(await page.$eval('#au-host .au-main', e => e.getBoundingClientRect().bottom < innerHeight), '좁은 칸: 입찰 단추가 첫 화면에');
       await page.click('#au-host [data-au-x="bid-open"]'); await page.waitForSelector('#au-bid');
@@ -132,21 +140,29 @@ test('경매 화면 v2 — 400·720·1280', async () => {
       assert.equal(await page.$eval('#au-host .au-main', e => e.textContent.trim()), '59 RVN 입찰하기', '단추 금액이 입력을 따라간다');
       await checkScreen(page, `입찰 금액 ${width}`);
       if (width === 1280) await shot(page, 'detail-input', width);
+      await page.$eval('#au-bid', e => { e.value = '50'; e.dispatchEvent(new Event('input')); });
+      assert.equal(await page.$eval('#au-host .au-main', e => e.disabled), true, '최소 입찰가 미만이면 주 단추 잠금');
+      assert.equal(await page.$eval('#au-bid-help', e => e.textContent), '다음 입찰 56 RVN부터예요.');
+      assert.equal(await page.$eval('#au-host [data-au-x="bid-close"]', e => e.textContent.trim()), '처음 금액');
       await page.click('#au-host [data-au-x="bid-close"]');
       assert.equal(await page.$eval('#au-host .au-main', e => e.textContent.trim()), '56 RVN 입찰하기');
       // 따로 담기
       await page.click('#au-host .au-main'); await page.waitForFunction(() => document.querySelector('#au-host')?.innerText.includes('입찰에 쓸 RVN을 따로 담아 둘게요'));
-      r = await checkScreen(page, `담기 ${width}`); assert.deepEqual(r.filled, ['RVN 담기']);
+      r = await checkScreen(page, `담기 ${width}`); assert.equal(r.filled.length, 1); assert.match(r.filled[0], /^약 [\d.]+ RVN 담기$/);
       assert.ok(!r.text.includes('맞바꿔져요'), '담기 화면에는 안심 문구를 두지 않는다');
-      assert.match(r.text, /약 56\.57 RVN/); assert.match(r.text, /여유 0\.2 RVN/); assert.match(r.text, /1~2분/);
+      assert.match(r.text, /약 56\.57 RVN/); assert.match(r.text, /이번에 담을 금액/); assert.match(r.text, /내 지갑 안에서 약 [\d.]+ RVN을 따로 담아요\. 보통 1~2분 걸리고, 끝나면 자동으로 이어져요\./);
+      assert.ok(!r.text.includes('따로 담아 둔 금액'), '담아 둔 금액이 0이면 숨긴다');
+      assert.match(await page.$eval('#au-host .au-more', e => e.textContent), /모자란 금액.*여유0\.2 RVN/, '모자란+여유는 내역 안');
       await shot(page, 'fund', width);
       if (all) {
         // 올리기
         await page.click('#au-host [data-au-back]'); await page.waitForSelector('#au-host [data-au-sell]');
         await page.click('#au-host [data-au-sell]'); await page.waitForSelector('#au-host [data-au-pick]');
+        assert.match(await page.$eval('#au-host .au-step', e => e.textContent), /^1 \/ 3 단계$/);
         assert.deepEqual(await page.$$eval('#au-host [data-au-pick]', els => els.map(e => e.dataset.auPick)), ['PLAYX']);
         await page.click('#au-host [data-au-pick]'); await page.waitForSelector('#au-qty');
-        r = await checkScreen(page, `올리기 ${width}`); assert.deepEqual(r.filled, ['내용 확인하기']); assert.match(r.text, /1 \/ 3 단계/);
+        r = await checkScreen(page, `올리기 ${width}`); assert.deepEqual(r.filled, ['내용 확인하기']); assert.match(r.text, /2 \/ 3 단계/);
+        assert.deepEqual(await page.$$eval('#au-host .au-seg button', els => els.map(e => Math.round(e.getBoundingClientRect().height))), [44, 44, 44], '기간 칩 44px');
         await shot(page, 'sell', width);
       }
       assert.ok(!(await page.evaluate(() => window.__CALLS.some(([c]) => ['auction_sign', 'auction_offer', 'auction_pay', 'auction_lot', 'auction_fund', 'auction_publish'].includes(c)))), '보기만 했는데 서명·보내기를 불렀다');
@@ -159,7 +175,8 @@ test('경매 화면 v2 — 400·720·1280', async () => {
       await goTrade(page);
       await page.waitForFunction(() => { const h = document.querySelector('#au-host'); return h && !h.hidden && h.querySelector('.au-empty'); }, { timeout: 15000 });
       r = await checkScreen(page, `빈 상태 ${width}`);
-      assert.match(r.text, /경매 보러 가기/); assert.match(r.text, /\+ 경매 올리기/); assert.match(r.text, /지금 진행 중인 경매가 없어요/);
+      assert.match(r.text, /내 경매 ›/); assert.deepEqual(r.filled, ['+ 경매 올리기']);
+      assert.equal(await page.$eval('#au-host .au-empty .au-main', e => Math.round(e.getBoundingClientRect().height)), 40, '빈 상태 올리기 단추 40px'); assert.match(r.text, /\+ 경매 올리기/); assert.match(r.text, /지금 진행 중인 경매가 없어요/);
       assert.equal(await page.$('#au-host .au-card'), null);
       await shot(page, 'empty', width);
       await page.close();
