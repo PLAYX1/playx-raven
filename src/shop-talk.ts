@@ -59,6 +59,17 @@ export function shopUnread(threads: readonly Pick<Thread, "unread">[]): number {
   return threads.reduce((n, th) => n + Math.max(0, th.unread || 0), 0);
 }
 
+/** 12-02 「내 가게」를 열 때 탭 배지만 맞춘다(화면을 그리지 않는다 · 이 컴퓨터 저장분만 · 바깥 묻기 없음). */
+export async function shopUnreadNow(invoke: Invoke): Promise<number> {
+  try {
+    const v = await invoke<ThreadsView>("shop_dm_threads", { local: true, read: loadRead() });
+    const n = v?.none ? 0 : shopUnread(v?.threads || []);
+    const b = document.getElementById("st-tab-n");
+    if (b) { b.textContent = n > 99 ? "99+" : String(n); b.hidden = n <= 0; }
+    return n;
+  } catch { return 0; }
+}
+
 /** 상품 링크를 글 끝에 새 줄로 붙인다(이미 있으면 그대로). */
 export function appendLink(text: string, link: string): string {
   const body = text.replace(/\s+$/, "");
@@ -75,19 +86,19 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
   let busy = false;
 
   host.innerHTML = `
+    <div class="card st-card" id="st-inbox">
+      <h3>손님 쪽지 <span class="st-badge" id="st-inbox-n" hidden></span></h3>
+      <p class="meta">손님이 가게 이름(간판 열쇠)으로 보낸 쪽지예요. 내 개인 쪽지와 섞이지 않아요. 먼저 말을 건 손님에게만 가게 이름으로 답할 수 있어요.</p>
+      <p class="st-safe">${esc(t(NEVER_ASKS))}</p>
+      <div class="st-inbox-grid">
+        <ul class="st-threads" id="st-threads" aria-label="손님 쪽지"><li class="meta">읽는 중…</li></ul>
+        <div class="st-chat" id="st-chat"><p class="meta">왼쪽에서 손님을 고르세요.</p></div>
+      </div>
+    </div>
     <div class="card st-card" id="st-room">
       <h3>가게 공지 방</h3>
       <p class="meta">단골이 폰에서 이 방을 찾아 읽어요(끌어오기). 올리는 데 돈이 들지 않고, 한꺼번에 보내는 쪽지는 없어요.</p>
       <div id="st-room-body"><p class="meta">읽는 중…</p></div>
-    </div>
-    <div class="card st-card" id="st-inbox">
-      <h3>가게 쪽지 <span class="st-badge" id="st-inbox-n" hidden></span></h3>
-      <p class="meta">손님이 가게 이름(간판 열쇠)으로 보낸 쪽지예요. 내 개인 쪽지와 섞이지 않아요. 먼저 말을 건 손님에게만 가게 이름으로 답할 수 있어요.</p>
-      <p class="st-safe">${esc(t(NEVER_ASKS))}</p>
-      <div class="st-inbox-grid">
-        <ul class="st-threads" id="st-threads" aria-label="가게 쪽지"><li class="meta">읽는 중…</li></ul>
-        <div class="st-chat" id="st-chat"><p class="meta">왼쪽에서 손님을 고르세요.</p></div>
-      </div>
     </div>`;
   const $ = (id: string) => host.querySelector<HTMLElement>(`#${id}`)!;
 

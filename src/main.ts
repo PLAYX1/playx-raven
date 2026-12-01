@@ -351,6 +351,28 @@ function auctionable(a: { name: string; amount: number }): boolean {
   const n = a.name;
   return a.amount > 0 && !!n && !n.endsWith("!") && !/^[$#~]/.test(n) && (n.includes("#") ? /^[A-Z0-9._]+(\/[A-Z0-9._]+)*#[-A-Za-z0-9@$%&*()[\]{}_.?:]+$/.test(n) : /^[A-Z0-9._]{3,}(\/[A-Z0-9._]+)*$/.test(n));
 }
+/** 12-02 자산 상세 「팔기 · 보내기」 → 되팔기 시트. 각 길은 이미 있는 화면(맞교환 칸·경매 입구·판매 QR·보내기)을 부른다. */
+function wireResell(a: Asset) {
+  const b = document.getElementById("p-resell");
+  if (!b) return;
+  b.onclick = () => void import("./resell-sheet").then(({ openResellSheet }) => openResellSheet({
+    asset: a.name, have: fmtQty(a.amount), auctionable: auctionable(a),
+    pick: (c) => {
+      if (c === "send") { showPage("wallet"); void openSend("asset", a.name); }
+      else if (c === "auction") openAuctionSell(a.name);
+      else if (c === "shop") void openSell(a);
+      else {
+        showPage("assets");
+        ($("sw-asset") as HTMLInputElement).value = a.name;
+        const box = $("swapbox") as HTMLDetailsElement;
+        box.open = true;
+        void swapReady();
+        box.scrollIntoView({ block: "start", behavior: "smooth" });
+        ($("sw-price") as HTMLInputElement).focus();
+      }
+    },
+  }));
+}
 type Asset = {
   name: string;
   amount: number;
@@ -910,17 +932,13 @@ async function renderPanelBase() {
     //    놓고도 **정작 그 자산에서는 안 보였다.** 대표님이 "아까 자산에서
     //    나눠주기는 어디 갔어?" 하고 물으신 것이 이것이다.
     $("p-actions").innerHTML =
-      `<button id="p-send">보내기</button>` +
-      (a.amount > 0 ? `<button class="ghost" id="p-sell">팔기</button>` : "") +
-      (auctionable(a) ? `<button class="ghost" id="p-auction">경매</button>` : "") +
+      // 12-02 되팔기 시트 — 팔기·경매·맞교환·보내기를 한 시트에서(src/resell-sheet.ts). 가진 것이 없으면 보내기만.
+      (a.amount > 0 ? `<button id="p-resell">팔기 · 보내기</button>` : `<button id="p-send">보내기</button>`) +
       (a.mine ? `<button class="ghost" id="p-notice">공지 보내기</button>` : "") +
       (a.mine ? `<button class="ghost" id="p-reward">나눠주기</button>` : "");
     const sb = document.getElementById("p-send");
     if (sb) sb.onclick = () => { showPage("wallet"); void openSend("asset", a.name); };
-    const lb = document.getElementById("p-sell");
-    if (lb) lb.onclick = () => openSell(a);
-    const ab = document.getElementById("p-auction");
-    if (ab) ab.onclick = () => openAuctionSell(a.name);
+    wireResell(a);
     wireOwnerButtons(a);
     return;
   }
@@ -1021,9 +1039,8 @@ async function renderPanelBase() {
 
   const buttons: string[] = [];
   // 동사는 자산을 고른 뒤에만 나온다. 목록에는 보내는 버튼이 없다.
-  buttons.push(`<button id="p-send">보내기</button>`);
-  if (a.amount > 0) buttons.push(`<button class="ghost" id="p-sell">팔기</button>`);
-  if (auctionable(a)) buttons.push(`<button class="ghost" id="p-auction">경매</button>`);
+  // 12-02 되팔기 시트 — 팔기·경매·맞교환·보내기를 한 시트에서(src/resell-sheet.ts). 가진 것이 없으면 보내기만.
+  buttons.push(a.amount > 0 ? `<button id="p-resell">팔기 · 보내기</button>` : `<button id="p-send">보내기</button>`);
   // 공지는 이 자산을 가진 사람에게 간다. 자산의 동사지 가게의 동사가 아니다 —
   // 다만 가게 탭에서도 같은 화면으로 들어갈 수 있게 링크를 남겼다.
   if (a.mine) buttons.push(`<button class="ghost" id="p-notice">공지 보내기</button>`);
@@ -1057,10 +1074,7 @@ async function renderPanelBase() {
     };
   const sendBtn = document.getElementById("p-send");
   if (sendBtn) sendBtn.onclick = () => { showPage("wallet"); void openSend("asset", a.name); };
-  const sellBtn = document.getElementById("p-sell");
-  if (sellBtn) sellBtn.onclick = () => openSell(a);
-  const auctionBtn = document.getElementById("p-auction");
-  if (auctionBtn) auctionBtn.onclick = () => openAuctionSell(a.name);
+  wireResell(a);
   wireOwnerButtons(a);
 
   const pin = document.getElementById("p-pin");
@@ -5031,7 +5045,7 @@ function applySellerMode() {
   });
   const box = document.getElementById("seller-mode") as HTMLInputElement | null;
   if (box) box.checked = on;
-  if (!on && (currentPage === "sales" || currentPage === "creator" || currentPage === "market" || currentPage === "devices" || currentPage === "bulk" || currentPage === "games")) showPage("settings");
+  if (!on && (currentPage === "sales" || currentPage === "creator" || currentPage === "devices" || currentPage === "bulk" || currentPage === "games")) showPage("settings");
 }
 let lastReceivedHomeTx: string | null = null;
 
@@ -5431,8 +5445,10 @@ let majuMarket: { enter(): void; reload(): void; leave(): void } | undefined;
 let auctionUi: { enter(): void; leave(): void; sell(asset: string): void; open(id: string): void } | undefined;
 /** 다음에 장터를 열 때 할 경매 일(자산 상세 「경매」 → 그 자산으로 올리기). */
 let auctionNext: { sell?: string; open?: string } | undefined;
+/** 12-02 공통 결제 확인 시트(src/pay-confirm.ts · 따로 내려받는다) — 장터 사기·경매 결제·오락실 한 판이 보내기 직전에 지난다. */
+const confirmPay = (s: import("./pay-confirm").PaySheet) => import("./pay-confirm").then((m) => m.confirmPayment(s));
 const auctionDeps = () => ({
-  invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), errText,
+  invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), errText, confirmPay,
   askPassword: (why: string) => ask(t("지갑 암호"), why, { password: true }),
   confirm: (title: string, message: string, ok: string) => sure(title, message, ok),
   listAssets: () => invoke<Asset[]>("list_assets").then((l) => l.map((a) => ({ name: a.name, amount: a.amount, units: a.units }))),
@@ -5475,7 +5491,8 @@ function openFeed() {
 
 function showPage(id: string) {
   // 판매자 기능이 꺼져 있으면 판매 화면은 열리지 않는다(메뉴가 숨겨진 것만으로는 부족하다).
-  if ((id === "sales" || id === "creator" || id === "market" || id === "devices" || id === "bulk") && !sellerModeOn()) return;
+  // 12-02 열린 장터(market)는 손님 화면이 됐다 — 장터 안 「열린 장터」에서 누구나 연다(판매자 기능과 상관없음).
+  if ((id === "sales" || id === "creator" || id === "devices" || id === "bulk") && !sellerModeOn()) return;
   if (id !== currentPage) salesAccount?.hide();
   if (id !== "trade") majuMarket?.leave();
   if (id !== "trade") auctionUi?.leave();
@@ -5518,7 +5535,7 @@ function showPage(id: string) {
   }).catch((e) => paintLoadFail($("page-trade"), () => showPage("trade"), "listing-market", e));
   // 11-12 장터 첫 줄 「바로 해 보는 게임」(src/arcade-market.ts) — 맞교환 목록과 따로 내려받는다.
   if (id === "trade") void import("./arcade-market").then(({ mountArcade }) => {
-    arcadeMarket ??= mountArcade($("page-trade"), $("ar-host"), { ...listingDeps(), canSell: sellerModeOn });
+    arcadeMarket ??= mountArcade($("page-trade"), $("ar-host"), { ...listingDeps(), canSell: sellerModeOn, confirmPay });
     if (currentPage === "trade") { if (arcadeUploadNext) arcadeMarket.upload(arcadePhonePreset); else arcadeMarket.enter(); }
     arcadeUploadNext = false; arcadePhonePreset = undefined;
   }).catch((e) => paintLoadFail($("ar-host"), () => showPage("trade"), "arcade-market", e));
@@ -5550,6 +5567,8 @@ function showPage(id: string) {
      이 저장소에서 되풀이해 찾은 병(만들었는데 안 부른다)을 그대로 저질렀다. */
   if (id === "assets") void 웹주문확인();
   if (id === "shop") void paintFlow();
+  // 12-02 손님 쪽지 안 읽음 수 — 탭을 열기 전에도 「손님 쪽지」 탭에 보인다(이 컴퓨터 저장분만 · 지연 묶음).
+  if (id === "shop") void import("./shop-talk").then((m) => m.shopUnreadNow((cmd, args) => invoke(cmd, args))).catch(() => {});
   // 옛 폰 평문 경고는 열 때마다 다시 센다 — 켜 둔 동안 폰이 계속 보냈을 수 있다.
   if (id === "door") void loadSealGuard();
   if (id === "settings") {
@@ -21067,11 +21086,15 @@ window.addEventListener("DOMContentLoaded", async () => {
     mine: () => { try { const a = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"); return Array.isArray(a) ? a : []; } catch { return []; } },
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,
     pickFile: async () => { const f = await pickFile({ title: "열쇠 파일(.pxlock)을 고르세요", multiple: false, directory: false, filters: [{ name: "RavenVault lock key", extensions: ["pxlock"] }] }).catch(() => null); return typeof f === "string" ? f : null; } });
-  const market = wireOpenMarket({ back: () => showPage("games"), lists: mkLists, lockBuyer,
+  const market = wireOpenMarket({ back: () => showPage("trade"), lists: mkLists, lockBuyer, confirmPay,
     source: nodeMarketSource((cmd, args) => invoke(cmd, args)), tip: () => nodeChainTip((cmd, args) => invoke(cmd, args)),
     purchase: nodePurchase((cmd, args) => invoke(cmd, args), () => ask("지갑 비밀번호", "이 결제를 서명한 뒤 지갑을 바로 잠가요.", { password: true })),
     openExternal: (url) => openUrl(url) });
   $("market-open").onclick = () => { showPage("market"); void market.load(); };
+  // 12-02 장터 정식 입구 — 판매자가 직접 올린 상품(열린 장터). 결제는 공통 확인 시트를 지난다.
+  $("om-open").onclick = () => { showPage("market"); void market.load(); };
+  // 12-02 남이 준 서명 확인(verify_message · 열쇠를 쓰지 않는다).
+  $("whose-verify").onclick = () => { void import("./pay-confirm").then((m) => m.openVerifySheet((cmd, args) => invoke(cmd, args), errText)); };
   // 0.9.46: 다른 판매자 게임 함께 보관하기(돕기) — 화면(게임 페이지)과 30분 반복을 붙인다. 사람이 켜기 전엔 설정만 읽고 끝난다.
   void import("./arcade-keep").then(({ startArcadeShare, paintShareCard }) => {
     startArcadeShare((cmd, args) => invoke(cmd, args));

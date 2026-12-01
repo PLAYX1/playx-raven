@@ -183,17 +183,17 @@ for (const width of [1120, 1440]) {
       const frame = await page.$eval('#ar-host iframe.ar-frame', f => ({ sandbox: f.getAttribute('sandbox'), src: f.src, ref: f.getAttribute('referrerpolicy') }));
       assert.equal(frame.sandbox, 'allow-scripts'); assert.equal(frame.ref, 'no-referrer');
       assert.ok(frame.src.startsWith(A.ARCADE_LINK_BASE + cidOf(1) + '/'));
-      // 게임이 「한 판 넣기」를 묻는다 → 작은 확인 칸(아직 보내지 않음)
-      await page.waitForSelector('#ar-host [data-ar-coin]:not([hidden]) [data-ar-go]', { timeout: 8000 });
-      const coin = await page.$eval('#ar-host [data-ar-coin]', e => e.textContent);
-      assert.match(coin, /한 판 1\sRVN 넣기/); assert.match(coin, /0\.99/); assert.match(coin, /0\.01/); assert.ok(coin.includes(seller));
+      // 게임이 「한 판 넣기」를 묻는다 → 12-02 공통 결제 확인 시트(src/pay-confirm.ts · 아직 보내지 않음)
+      await page.waitForSelector('.pc-wrap [data-pc-go]', { timeout: 8000 });
+      const coin = (await page.$eval('.pc-wrap', e => e.innerText)).replace(/\u00a0/g, ' ');
+      assert.match(coin, /한 판 넣기/); assert.match(coin, /1 RVN/); assert.match(coin, /0\.01 RVN · 값 안에 들어 있어요/); assert.ok(coin.includes(seller)); assert.match(coin, /되돌릴 수 없어요/);
       assert.deepEqual(await page.evaluate(() => window.__arcadePays), [], '묻기만 하고 보내지 않았다');
       // 창 자신(게임 iframe 아님)이 보낸 ask 는 무시된다
       await page.evaluate(() => window.postMessage({ type: 'rv-arcade', v: 1, ask: 'credit' }, '*'));
       assert.deepEqual(await noWrapButtons(page), []);
       await page.$eval('#ar-host [data-ar-stage]', e => e.scrollIntoView());
       await shot(page, `arcade-coin-${width}.png`);
-      await page.click('#ar-host [data-ar-coin] [data-ar-go]');
+      await page.click('.pc-wrap [data-pc-go]');
       const gameFrame = await (await page.$('#ar-host iframe.ar-frame')).contentFrame();
       await gameFrame.waitForFunction(() => /^PLAYING /.test(document.getElementById('s').textContent), { timeout: 8000 });
       let pays = await page.evaluate(() => window.__arcadePays);
@@ -203,9 +203,9 @@ for (const width of [1120, 1440]) {
       await shot(page, `arcade-playing-${width}.png`);
       // 한 판 끝 → 「한 판 더」 ask → 다시 사람에게 묻는다(자동 결제 없음). 그만두면 게임에 declined.
       await gameFrame.click('#end');
-      await page.waitForSelector('#ar-host [data-ar-coin]:not([hidden]) [data-ar-stop]', { timeout: 8000 });
+      await page.waitForSelector('.pc-wrap [data-pc-stop]', { timeout: 8000 });
       assert.equal((await page.evaluate(() => window.__arcadePays)).length, 1, '두 번째 판은 아직 안 보냈다');
-      await page.click('#ar-host [data-ar-coin] [data-ar-stop]');
+      await page.click('.pc-wrap [data-pc-stop]');
       await gameFrame.waitForFunction(() => /NO CREDIT declined/.test(document.getElementById('s').textContent), { timeout: 5000 });
       assert.equal((await page.evaluate(() => window.__arcadePays)).length, 1);
       assert.deepEqual(page.__errors ?? [], []);

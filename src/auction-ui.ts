@@ -37,6 +37,8 @@ export interface AuctionDeps {
   confirm: (title: string, message: string, ok: string) => Promise<boolean>;
   /** 자산 목록(list_assets) — 올리기에서 고를 자산. */
   listAssets: () => Promise<{ name: string; amount: number; units: number | null }[]>;
+  /** 12-02 공통 결제 확인 시트(src/pay-confirm.ts) — 있으면 낙찰 결제 서명 전에 지난다. */
+  confirmPay?: (s: import("./pay-confirm").PaySheet) => Promise<boolean>;
 }
 
 type Lot = { kind: "list" | "pass"; txid: string; vout: number; asset: string; amount: number; startSats: number; days: number; description: string; madeAt: number; auction?: string };
@@ -331,6 +333,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     const pp = purchase; if (!pp) return;
     await run(async () => {
       const payer = currentWinner(pp.view)!, b = payer.event.body as Bid, offer = (pp.view.close!.event.body as Close).offer;
+      const lotName = (pp.view.listing.event.body as Listing).asset;
+      if (deps.confirmPay && !(await deps.confirmPay({ receive: pp.amount === 1 ? lotName : `${lotName} × ${pp.amount}`, priceAtoms: pp.price, feeAtoms: serviceFee(pp.price), feeIncluded: false, payTo: pp.view.listing.event.address, networkFeeAtoms: pp.networkFee, ok: "결제하기" }))) return;
       const p = await pass("결제 거래에 서명해요"); if (!p) return;
       const r = await deps.invoke<{ txid: string }>("auction_pay", { passphrase: p, offer, terms: {
         asset: { txid: pp.asset.txid, vout: pp.asset.vout }, seller: pp.view.listing.event.address, price: pp.price, buyer: me,

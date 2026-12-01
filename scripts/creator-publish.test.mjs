@@ -173,10 +173,12 @@ test('creator page is seller-only and route-guarded in source (same pattern as t
   const html = readFileSync('index.html', 'utf8'), main = readFileSync('src/main.ts', 'utf8');
   assert.match(html, /<section class="page" id="page-creator" data-seller-only hidden inert>/);
   assert.match(html, /<button type="button" id="creator-open" data-seller-only hidden inert>/);
-  assert.match(html, /<section class="page" id="page-market" data-seller-only hidden inert>/);
-  assert.match(html, /<button type="button" id="market-open" data-seller-only hidden inert>/);
-  assert.match(main, /if \(\(id === "sales" \|\| id === "creator" \|\| id === "market" \|\| id === "devices" \|\| id === "bulk"\) && !sellerModeOn\(\)\) return;/);
-  assert.match(main, /currentPage === "sales" \|\| currentPage === "creator" \|\| currentPage === "market" \|\| currentPage === "devices" \|\| currentPage === "bulk"\)\) showPage\("settings"\)/);
+  // 12-02 열린 장터(page-market)는 손님 화면 — 장터 안 입구(#om-open)에서 누구나 연다. 판매자 「게임」 화면의 입구(#market-open)만 판매자 전용.
+  assert.match(html, /<section class="page" id="page-market">/);
+  assert.match(html, /<button class="card ar-house" id="om-open" type="button">/);
+  assert.match(html, /<button type="button" id="market-open"[^>]* data-seller-only hidden inert>/);
+  assert.match(main, /if \(\(id === "sales" \|\| id === "creator" \|\| id === "devices" \|\| id === "bulk"\) && !sellerModeOn\(\)\) return;/);
+  assert.match(main, /currentPage === "sales" \|\| currentPage === "creator" \|\| currentPage === "devices" \|\| currentPage === "bulk"/);
   // 판매자 화면 둘(기기 연결 · 상품 대량 등록)도 같은 길로 잠긴다.
   assert.match(html, /<section class="page" id="page-devices" data-seller-only hidden inert>/);
   assert.match(html, /<section class="page" id="page-bulk" data-seller-only hidden inert>/);

@@ -510,13 +510,13 @@ test('잠금 상태(출하 연결): 「내 상품 올리기」 마법사는 쉬�
 
 test('seller switch off: creator and market entries are hidden, inert and route-blocked', { timeout: 120_000 }, async () => {
   const page = await openApp({ seller: false });
-  for (const id of ['#creator-open', '#market-open', '#page-creator', '#page-market']) {
+  // 12-02 열린 장터(page-market)는 손님 화면이 됐다 — 장터 안 입구(#om-open)로 누구나 연다. 판매자 「게임」 화면의 입구만 판매자 전용.
+  for (const id of ['#creator-open', '#market-open', '#page-creator']) {
     assert.deepEqual(await page.$eval(id, e => [e.hidden, e.hasAttribute('inert')]), [true, true], id);
   }
   await page.evaluate(() => { document.querySelector('#creator-open').click(); document.querySelector('#market-open').click(); });
   assert.equal(await page.$eval('#page-creator', e => e.classList.contains('on')), false);
   assert.equal(await page.$eval('#page-market', e => e.classList.contains('on')), false);
-  assert.equal(await page.$eval('#page-games', e => e.classList.contains('on')), true);
   await page.close();
 });
 

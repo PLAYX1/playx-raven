@@ -49,6 +49,7 @@
     "check:ravi-ko:browser": "node scripts/check-ravi-ko-browser.mjs",
     "check:ravi-tts:browser": "node scripts/fetch-ravi-voice.mjs && node scripts/check-ravi-tts-browser.mjs",
     "test:auction": "node --test scripts/auction.test.mjs",
+    "test:bundle1": "node --test scripts/bundle1-browser.test.mjs",
     "test:memory": "node --test scripts/memory-budget-browser.test.mjs",
     "test:talk-rooms": "node --test --test-concurrency=1 scripts/talk-rooms-admin.test.mjs scripts/talk-rooms-admin-browser.test.mjs",
     "test:talk-official": "node --test --test-concurrency=1 scripts/talk-official.test.mjs scripts/talk-official-browser.test.mjs",

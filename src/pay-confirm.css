@@ -1,0 +1,23 @@
+/* 12-02 결제 확인 시트 · 서명 확인 창(src/pay-confirm.ts) — 묻는 창(.askbox) 틀 그대로, 복구 단어 경고(220)보다 한 칸 아래. */
+.pc-wrap { position: fixed; inset: 0; z-index: 215; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: color-mix(in srgb, #000 42%, transparent); }
+.pc-box { width: 480px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.pc-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+.pc-row > span { color: var(--muted); flex: none; }
+.pc-row > b { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.pc-total > b { font-size: 19px; }
+.pc-to { flex-direction: column; align-items: stretch; gap: 4px; }
+.pc-to code { font-size: 13px; overflow-wrap: anywhere; word-break: break-all; background: var(--side); border-radius: 8px; padding: 8px 10px; }
+.pc-note { margin-top: 10px; font-size: 14px; color: var(--muted); line-height: 1.55; }
+.pc-warn { margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--danger); }
+.pc-box .askrow button { white-space: nowrap; flex-shrink: 0; }
+.pc-field { display: grid; gap: 4px; margin-top: 10px; font-size: 14px; color: var(--muted); }
+.pc-field input, .pc-field textarea { width: 100%; margin-top: 0; font-size: 15px; font-family: inherit; padding: 10px 12px; border-radius: 10px; box-sizing: border-box; }
+.pc-result { min-height: 1.4em; margin-top: 10px; font-size: 14px; line-height: 1.55; }
+.pc-result.good { color: var(--ok); font-weight: 600; }
+.pc-result.bad { color: var(--danger); }
+/* 되팔기 시트(src/resell-sheet.ts) — 고르는 줄 넷. 채운 단추 없음. */
+.rs-list { display: grid; gap: 8px; margin-top: 12px; }
+.rs-choice { display: grid; gap: 2px; text-align: left; padding: 12px 14px; min-height: 0; white-space: normal; }
+.rs-choice b { font-size: 15px; white-space: nowrap; }
+.rs-choice span { font-size: 13px; color: var(--muted); font-weight: 400; line-height: 1.45; }

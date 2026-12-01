@@ -29,6 +29,8 @@ export interface ArcadeDeps {
   errText: (e: unknown) => string;
   /** 판매자 기능이 켜졌나 — 켜졌을 때만 「게임 올리기」 단추. */
   canSell?: () => boolean;
+  /** 12-02 공통 결제 확인 시트(src/pay-confirm.ts). 있으면 한 판 넣기 확인을 이 시트가 맡는다(같은 내용을 두 번 그리지 않는다). */
+  confirmPay?: (s: import("./pay-confirm").PaySheet) => Promise<boolean>;
 }
 
 /** 판매자 컴퓨터가 꺼져 있어 지금 못 하는 게임 — 이 문구 하나로 말한다(목록·페이지·결제 전 확인). */
@@ -385,7 +387,11 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
   function askCoin(p: ArcadeProduct, plan: ReturnType<typeof prepareArcadePay>, coin: HTMLElement, done: (paid: boolean) => void, failed: () => void) {
     const row = (label: string, v: string, strong = false) => `<div class="kv"><b>${copyHtml(label)}</b><span>${strong ? `<b>${v}</b>` : v}</span></div>`;
     coin.hidden = false;
-    coin.innerHTML =
+    // 12-02 공통 시트가 있으면 이 칸은 「보내는 중…」 한 줄만 — 받는 곳·이용료·되돌릴 수 없음은 시트가 한 번만 말한다.
+    if (deps.confirmPay) coin.innerHTML =
+      `<div class="ar-confirm"><button type="button" data-ar-go="1" hidden></button><button type="button" class="ghost" data-ar-stop="1" hidden></button>` +
+      `<p class="meta" data-ar-say="1" role="status"></p></div>`;
+    else coin.innerHTML =
       `<div class="ar-confirm" role="alertdialog" aria-label="${esc(t("한 판 넣기"))}">` +
       `<h4>${esc(tf("한 판 {0} 넣기", priceText(p)))}</h4>` +
       // 11-26 페이블·네온 오해 검토(폰·웹과 같은 말): 1% 는 값 「안에」 있다 — 따로 더 내는 것처럼 두 줄로 나누지 않는다.
@@ -405,7 +411,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     const requestId = crypto.randomUUID();
     go.onclick = async () => {
       go.disabled = true; stop.disabled = true;
-      if (!(await deps.ensureUnlocked(t("게임값을 보내려면 지갑을 열어야 합니다.")))) { go.disabled = false; stop.disabled = false; return; }
+      if (!(await deps.ensureUnlocked(t("게임값을 보내려면 지갑을 열어야 합니다.")))) { if (deps.confirmPay) { stop.disabled = false; stop.click(); return; } go.disabled = false; stop.disabled = false; return; }
       setCopyText(say, () => t("보내는 중…"));
       try {
         const r = await deps.invoke<any>("arcade_pay", {
@@ -429,9 +435,12 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
           return;
         }
         go.disabled = false; stop.disabled = false;
+        if (deps.confirmPay) { stop.hidden = false; setCopyText(stop, () => t("닫기")); }
         say.innerHTML = `<span class="danger">${esc(deps.errText(e))}</span>`;
       }
     };
+    if (deps.confirmPay) void deps.confirmPay({ title: "한 판 넣기", receive: t("게임 한 판"), priceAtoms: plan.priceAtoms, feeAtoms: plan.feeAtoms, feeIncluded: true, payTo: plan.payTo, ok: "넣기" })
+      .then((yes) => (yes ? go.click() : stop.click()), () => stop.click());
     go.focus();
   }
 

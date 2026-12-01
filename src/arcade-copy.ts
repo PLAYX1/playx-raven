@@ -307,4 +307,7 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "다 했어요. 고칠 곳이 있으면 고치고 「확인하기」를 눌러 주세요.": ["All done. Change anything you like, then press “Review”.", "できました。直すところがあれば直して「確認する」を押してください。", "完成了。如需修改请修改，然后按「确认」。"],
   "다시 만들기": ["Make again", "作り直す", "重新制作"],
   "라비가 할 수 있는 만큼 했어요. 못 한 칸은 직접 채우거나 「다시 만들기」를 눌러 주세요.": ["Ravi did what it could. Fill in the rest yourself or press “Make again”.", "ラビができるところまでやりました。残りは自分で埋めるか「作り直す」を押してください。", "拉比已尽力完成。剩下的请自己填写，或按「重新制作」。"],
+  // 12-02 공통 결제 확인 시트를 지날 때(src/pay-confirm.ts)
+  "게임 한 판": ["One game play", "ゲーム1回", "游戏一局"],
+  "닫기": ["Close", "閉じる", "关闭"],
 };

@@ -3826,6 +3826,8 @@
         <h2 class="title">장터</h2>
         <!-- 12-01 경매(src/auction-ui.ts) — 진행 중인 경매 줄(마감 임박 순). 0건이면 「경매 열기」 단추 하나만. 폰·웹과 같은 경매 서버·같은 약속. -->
         <div class="au" id="au-host" hidden></div>
+        <!-- 12-02 열린 장터(판매자가 직접 올린 상품) 정식 입구 — 화면은 page-market(src/open-market.ts). -->
+        <button class="card ar-house" id="om-open" type="button"><strong>열린 장터</strong><span>판매자가 직접 올린 상품 · 값은 판매자에게 바로</span></button>
         <!-- 11-12 「바로 해 보는 게임」(오락실) — 폰·웹과 같은 서명 상품 문서. 그리는 곳은 src/arcade-market.ts. 예시 게임 없음. -->
         <!-- 11-14 대표 「라비도 장터 게임에 들어가야」 — 레이븐볼트가 만든 게임은 서명 목록 앞에 늘 둔다. -->
         <button class="card ar-house" id="ravi-story-open" type="button"><strong>라비 스토리</strong><span>레이븐볼트가 만든 게임 · 기본 브라우저에서 열려요</span></button>
@@ -3891,7 +3893,7 @@
           <summary><b>맞교환</b> — 모르는 사람과도 안전하게 사고팔기</summary>
           <p class="meta">
             돈과 자산이 <b>한 거래 안에서 동시에</b> 오갑니다. 누구도 먼저
-            보내지 않습니다. 반쪽짜리 제안은 그냥 글자라, 문자로 보내도 되고
+            보내지 않습니다. 제안은 그냥 글자라, 문자로 보내도 되고
             릴레이로 날려도 됩니다 — <b>우리 서버를 지나지 않습니다.</b>
           </p>
 
@@ -4411,8 +4413,10 @@
       </section>
 
       <!-- 열린 장터(구매자). 판매 스위치가 꺼져 있고 노드 목록 명령이 아직 없어 판매자 기능 뒤에 둔다(시험). -->
-      <section class="page" id="page-market" data-seller-only hidden inert>
-        <h1>열린 장터 <span class="meta">(시험)</span></h1>
+      <!-- 12-02 열린 장터 정식화 — 판매자 「시험」 메뉴에만 있던 사기를 장터 안 입구(#om-open)로. 결제는 공통 확인 시트(src/pay-confirm.ts)를 지난다. -->
+      <section class="page" id="page-market">
+        <button type="button" class="ghost" id="market-back">← 장터</button>
+        <h1>열린 장터</h1>
         <p class="creator-note" role="note" id="mk-note"></p>
         <p class="meta" id="mk-lists-say" role="status"></p>
         <button type="button" class="ghost" id="mk-lists-refresh" hidden>목록 새로 받기</button>
@@ -4478,7 +4482,6 @@
           <p id="lk-b-say" role="status"></p>
           <button type="button" class="ghost" id="lk-b-close">닫기</button>
         </div>
-        <button type="button" class="ghost" id="market-back">게임으로 돌아가기</button>
       </section>
       <section class="page" id="page-ravi">
         <button id="ravi-menu-open" type="button">라비와 대화</button>
@@ -4728,6 +4731,8 @@
             <button id="whose-go" type="button">확인</button>
           </div>
           <div id="whose-out" aria-live="polite"></div>
+          <!-- 12-02 남이 준 서명 확인(src/pay-confirm.ts openVerifySheet · 노드 verifymessage · 지갑 암호 필요 없음). -->
+          <button type="button" class="ghost" id="whose-verify">서명 확인</button>
         </section>
 
         <!-- 내 주인 표(이름 끝이 !). 자산 목록에서는 그대로 숨긴다 — 여기서만 「발행 권한 열쇠」로.
@@ -5086,7 +5091,7 @@
           <button class="tab" data-goto="door">출입 · 회원</button>
           <button class="tab" data-goto="msg">공지</button>
           <!-- 11-28 가게 대화방(src/shop-talk.ts): 가게 간판 열쇠의 공지 방 + 손님 쪽지. 개인 이야기 탭과 섞지 않는다. -->
-          <button class="tab" data-shoptab="talk">가게 대화방<span class="ordbadge" id="st-tab-n" hidden>0</span></button>
+          <button class="tab" data-shoptab="talk">손님 쪽지<span class="ordbadge" id="st-tab-n" hidden aria-label="안 읽은 손님 쪽지">0</span></button>
           <button class="tab" data-shoptab="sales">매출 · 장부</button>
           <button class="tab" data-shoptab="mine">가게 정보</button>
         </div>

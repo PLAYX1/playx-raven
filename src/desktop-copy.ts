@@ -1351,6 +1351,7 @@ export const DESKTOP_COPY: Record<string, [string, string, string]> = {
   "옛 이름으로 되돌리기": ["Go back to the old name", "以前の名前に戻す", "恢复旧名称"],
   "옛 컴퓨터 화면에 뜬 주소와 숫자를 넣으세요.": ["Enter the address and number shown on your old computer.", "古いパソコンの画面に出たアドレスと数字を入力してください。", "请输入旧电脑屏幕上显示的地址和数字。"],
   "오갑니다. 누구도 먼저 보내지 않습니다. 반쪽짜리 제안은 그냥 글자라, 문자로 보내도 되고 릴레이로 날려도 됩니다 —": [". No one has to send first. A half-made offer is just text, so you can send it by text message or post it to a relay —", "やり取りされます。誰も先に送りません。半分だけの提案はただの文字なので、メッセージで送っても、リレーに流しても大丈夫です —", "交换。谁都不用先转出。半份报价只是一段文字，可以用短信发送，也可以发到中继 —"],
+  "오갑니다. 누구도 먼저 보내지 않습니다. 제안은 그냥 글자라, 문자로 보내도 되고 릴레이로 날려도 됩니다 —": [". No one has to send first. An offer is just text, so you can send it by text message or post it to a relay —", "やり取りされます。誰も先に送りません。提案はただの文字なので、メッセージで送っても、リレーに流しても大丈夫です —", "交换。谁都不用先转出。报价只是一段文字，可以用短信发送，也可以发到中继 —"],
   "오늘 사면": ["If bought today:", "今日買うと", "今天购买，有效期至"],
   "오늘은 아직 판매가 없습니다.": ["No sales yet today.", "今日はまだ売上がありません。", "今天还没有销售。"],
   "오래된 장부를 지우는 것은": ["Deleting the old ledger", "古い台帳を消すことは", "删除旧账本"],

@@ -65,6 +65,8 @@ export type MarketDeps = {
   openExternal?: (url: string) => void | Promise<void>;
   /** 구매한 암호화 상품의 열람 요청·허가·열기(lock-ui.ts wireLockBuyer). 없으면 결제 기록에 열람 단추가 없다. */
   lockBuyer?: { open(p: Purchase): void | Promise<void> } | null;
+  /** 12-02 공통 결제 확인 시트(src/pay-confirm.ts). 있으면 보내기 직전에 반드시 지난다 — false 면 보내지 않는다. */
+  confirmPay?: ((s: import('./pay-confirm').PaySheet) => Promise<boolean>) | null;
 };
 export const HIDDEN_KEY = 'rv-market-hidden-v1';
 export const PURCHASES_KEY = 'rv-market-purchases-v1';
@@ -135,7 +137,8 @@ export function wireOpenMarket(deps: MarketDeps) {
     }));
   }
 
-  el('mk-note').textContent = `시험 화면이에요. 「검증됨」은 레이븐볼트가 검토한 판매자, 「보증 · 미검증」은 자동 점검과 보증만 통과한 판매자, 「미검증」은 외부 링크로만 볼 수 있어요. 판매(구매 결제)는 ${salesOn ? '시험용으로 켜져' : '아직 꺼져'} 있어요.`;
+  // 12-02 정식 화면(장터 안 「열린 장터」) — 「시험」 말을 뺐다. 결제는 공통 확인 시트를 지난다.
+  el('mk-note').textContent = `「검증됨」은 레이븐볼트가 검토한 판매자, 「보증 · 미검증」은 자동 점검과 보증만 통과한 판매자, 「미검증」은 외부 링크로만 볼 수 있어요. ${salesOn ? '값은 판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요.' : '결제는 아직 꺼져 있어요.'}`;
   const readPurchases = (): Purchase[] => { try { const a: unknown = JSON.parse(store?.getItem(PURCHASES_KEY) ?? '[]'); return Array.isArray(a) ? a.filter((x): x is Purchase => !!x && typeof x === 'object' && !Array.isArray(x)) : []; } catch { return []; } };
   function paintPurchases() {
     const p = readPurchases();
@@ -386,6 +389,8 @@ export function wireOpenMarket(deps: MarketDeps) {
         if (bad) { deps.purchase.cancel(); list(el('mk-c-blockers'), [`${bad} → 보내지 않았어요. 돈은 나가지 않았어요.`], 'creator-bad'); el('mk-c-say').textContent = ''; return; }
         prepared = p; paintPrepared(p); el('mk-c-note').textContent += ' ' + T.PREPARED_NOTE;
         el('mk-c-say').textContent = ''; payBtn().disabled = false;
+        // 12-02 거래가 준비되면 공통 결제 확인 시트를 바로 띄운다(그만두면 이 화면에 남아 「승인하고 보내기」로 다시 연다).
+        if (deps.confirmPay) queueMicrotask(() => payBtn().click());
       } catch (e) {
         if (seq === confirmSeq) { list(el('mk-c-blockers'), [`거래를 만들지 못했어요(${String((e as Error)?.message ?? e)}) → 돈은 나가지 않았어요.`], 'creator-bad'); el('mk-c-say').textContent = ''; }
       } finally { busy = false; }
@@ -399,6 +404,14 @@ export function wireOpenMarket(deps: MarketDeps) {
     const s = purchaseSummary(l.manifest, rate.bps)!;
     const req = buyRequest(l, s);
     if (deps.purchase && !prepared) return; // 준비·확인 없이는 보내지 않는다
+    if (deps.confirmPay) {
+      busy = true;
+      const p0 = prepared;
+      const yes = await deps.confirmPay({ receive: `${l.manifest.title} (${l.asset})`, priceAtoms: (BigInt(req.sellerAtoms) + BigInt(req.feeAtoms)).toString(),
+        feeAtoms: req.feeAtoms, feeIncluded: true, payTo: req.sellerAddress, networkFeeAtoms: p0?.networkFeeAtoms ?? null }).catch(() => false);
+      busy = false;
+      if (!yes || l !== current || (deps.purchase && prepared !== p0)) return;
+    }
     busy = true; payBtn().disabled = true; el('mk-c-say').textContent = '보내는 중…';
     try {
       const p0 = prepared;
