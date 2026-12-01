@@ -429,6 +429,7 @@ pub fn run() {
             ravi_plus::ravi_plus_state,
             ravi_plus::ravi_plus_quote,
             ravi_plus::ravi_plus_check,
+            ravi_plus::ravi_plus_ready,
             whose::owner_tokens_where,
             whose::owner_pin_ready,
             addrbook::watch_add,

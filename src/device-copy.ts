@@ -81,7 +81,7 @@ export const DEVICE_COPY: Record<string, [string, string, string]> = {
   "폰 연결": ["Connect a phone", "スマホ接続", "连接手机"],
   "같은 와이파이의 폰을 이 컴퓨터에 연결해요. 폰에서 QR 을 읽으면 폰에 확인 번호가 떠요. 이 화면의 번호와 같을 때만 허락해 주세요.": ["Connect a phone on the same Wi-Fi to this computer. When the phone reads the QR, it shows a check number. Allow it only if it matches the number on this screen.", "同じ Wi-Fi のスマホをこのコンピュータにつなぎます。スマホで QR を読むと確認番号が出ます。この画面の番号と同じときだけ許可してください。", "把同一 Wi-Fi 下的手机连接到这台电脑。手机扫描二维码后会显示核对号码。只有与本屏幕上的号码一致时才允许。"],
   "폰 연결을 쓸 수 있어요.": ["Phone linking is ready.", "スマホ接続を使えます。", "可以使用手机连接。"],
-  "같은 와이파이 자동 복사가 꺼져 있어요.": ["Automatic copying over the same Wi-Fi is off.", "同じ Wi-Fi での自動コピーはオフです。", "同一 Wi-Fi 自动复制已关闭。"],
+  "같은 와이파이 폰 연결은 아직 준비 중이에요. 지금은 다른 연결 방법을 써 주세요.": ["Phone connection over the same Wi-Fi is still being prepared. Please use another way to connect for now.", "同じ Wi-Fi でのスマホ接続はまだ準備中です。今は別の接続方法を使ってください。", "同一 Wi-Fi 手机连接仍在准备中。请暂时使用其他连接方式。"],
   "가게 이름": ["Shop name", "お店の名前", "店铺名称"],
   "폰 연결 시작": ["Start phone linking", "スマホ接続を開始", "开始连接手机"],
   "연결 닫기": ["Close linking", "接続を閉じる", "关闭连接"],

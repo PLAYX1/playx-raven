@@ -220,3 +220,7 @@
 #page-settings .ravi-pack-actions { display:flex; flex-wrap:wrap; gap:8px; }
 #page-settings .ravi-pack-bar { width:100%; height:8px; margin-top:6px; }
 #page-settings .ravi-pack-actions button[hidden], #page-settings .ravi-pack-bar[hidden] { display:none; }
+
+/* 12-02 레이아웃 관문: 설명 글이 낱말 가운데서 줄이 바뀌었다(「소개」의」) — 한국어는 띄어쓰기에서만 바꾼다 */
+#page-settings button.sx-easy .sx-easytxt, #page-settings button.sx-linkrow .sx-txt { min-width:0; flex:1 1 auto; }
+#page-settings button.sx-easy .sx-easytxt > *, #page-settings button.sx-linkrow .sx-txt > * { word-break:keep-all; overflow-wrap:break-word; }

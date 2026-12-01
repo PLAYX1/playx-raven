@@ -119,9 +119,13 @@ fn drop_token() {
 /* ── 서버 부르기 ─────────────────────────────────────────────────── */
 
 async fn post(path: &str, token: Option<&str>, body: &Value) -> Result<(u16, Value), String> {
+    post_with(path, token, body, Duration::from_secs(20)).await
+}
+
+async fn post_with(path: &str, token: Option<&str>, body: &Value, timeout: Duration) -> Result<(u16, Value), String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20))
+        .timeout(timeout)
         .build()
         .map_err(|_| "연결을 준비하지 못했어요.".to_string())?;
     let mut req = client.post(format!("{DIRECT}/{path}")).header("content-type", "application/json").body(body.to_string());
@@ -251,6 +255,121 @@ fn check_body(id: &str, txid: Option<&str>) -> Result<Value, String> {
     Ok(body)
 }
 
+/* ── 라비 대화(12-01) ────────────────────────────────────────────────
+   폰·웹과 같은 길: 라비+ 서버의 OpenAI 방식 `/v1/chat/completions`(Bearer rvp_…, model `ravi-plus` = 대화 1칸).
+   서버 한도(index.ts chat()): 메시지 15개까지 · system 12,000자 · 사람 말 한 개 4,000자 · 사람 말 합계 10,000자 ·
+   몸통 40,000바이트. 서버는 이어지는 사람 말을 「\n\n」으로 붙이므로, 긴 입력은 줄 경계에서 나눠 여러 개로 보낸다.
+   🔴 열쇠는 이 파일 밖으로 나가지 않는다. 실패는 `[RAVIPLUS] 코드` 한 줄만 돌려준다(서버 원문·열쇠 없음). */
+
+/// 화면·ai.rs 가 라비+ 길을 고를 때 쓰는 제공자 이름.
+pub const PROVIDER: &str = "raviplus";
+pub const CHAT_MODEL: &str = "ravi-plus";
+const CHAT_SYSTEM_MAX: usize = 12_000;
+const CHAT_PART_MAX: usize = 4_000;
+const CHAT_TALK_MAX: usize = 10_000;
+const CHAT_MESSAGES_MAX: usize = 15;
+const CHAT_BODY_MAX: usize = 39_000; // 서버 MAX_BODY 40,000 바이트보다 조금 아래
+/// 대화 오류 꼬리표 — ravi_agent::ai_failure 가 이것만 보고 고정 문구로 바꾼다.
+pub const FAIL_TAG: &str = "[RAVIPLUS]";
+pub fn chat_error(code: &str) -> String {
+    let code = match code {
+        "auth" | "closed" | "limit" | "plus-only" | "busy" | "too-long" | "secret" | "messages" | "ai" | "empty" | "unavailable" | "offline" => code,
+        _ => "unavailable",
+    };
+    format!("{FAIL_TAG} {code}")
+}
+/// 본인 열쇠로 넘겨도 되는 실패인가. 질문 자체가 문제(비밀·너무 김)면 다른 곳에 보내지 않는다.
+pub fn chat_error_falls_back(e: &str) -> bool {
+    e.starts_with(FAIL_TAG) && !["secret", "too-long", "messages"].iter().any(|c| e.ends_with(c))
+}
+
+/// 이 컴퓨터에 지금 이야기 이름의 라비+ 열쇠가 있나(네트워크 없음 · 열쇠는 돌려주지 않는다).
+pub fn connected() -> bool {
+    talk_key().ok().and_then(|(_, pk)| saved_token(&pk)).is_some()
+}
+
+/// 화면이 「라비+ 로 대화할 수 있나」를 묻는다. 참/거짓만.
+#[tauri::command(async)]
+pub fn ravi_plus_ready() -> bool {
+    connected()
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// 긴 입력을 서버 한도(사람 말 한 개 4,000자, JS 글자 수 = UTF-16) 안 조각으로. 줄 경계를 먼저 찾는다.
+pub fn split_parts(input: &str, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = input;
+    while utf16_len(rest) > max {
+        // max 단위 안에 들어가는 마지막 바이트 위치
+        let mut units = 0;
+        let mut cut = 0;
+        for (i, c) in rest.char_indices() {
+            if units + c.len_utf16() > max { break; }
+            units += c.len_utf16();
+            cut = i + c.len_utf8();
+        }
+        let at = rest[..cut].rfind('\n').filter(|&n| n > 0).map(|n| n + 1).unwrap_or(cut);
+        out.push(rest[..at].to_string());
+        rest = &rest[at..];
+    }
+    if !rest.is_empty() { out.push(rest.to_string()); }
+    out.retain(|p| !p.trim().is_empty());
+    out
+}
+
+/// 서버 계약대로 몸통을 만든다. 한도를 넘으면 보내지 않는다(칸을 쓰지 않게).
+pub fn chat_body(system: &str, input: &str) -> Result<Value, String> {
+    if utf16_len(system) > CHAT_SYSTEM_MAX || utf16_len(input) > CHAT_TALK_MAX || input.trim().is_empty() {
+        return Err(chat_error(if input.trim().is_empty() { "messages" } else { "too-long" }));
+    }
+    let parts = split_parts(input, CHAT_PART_MAX);
+    if parts.is_empty() || parts.len() + 1 > CHAT_MESSAGES_MAX {
+        return Err(chat_error("too-long"));
+    }
+    let mut messages = vec![json!({ "role": "system", "content": system })];
+    messages.extend(parts.iter().map(|p| json!({ "role": "user", "content": p })));
+    let body = json!({ "model": CHAT_MODEL, "messages": messages });
+    if body.to_string().len() > CHAT_BODY_MAX {
+        return Err(chat_error("too-long"));
+    }
+    Ok(body)
+}
+
+/// 서버 답 → 글 또는 꼬리표 오류. 상태 코드와 `error.message` 코드만 본다(원문은 버린다).
+pub fn chat_reply(status: u16, v: &Value) -> Result<String, String> {
+    if status == 200 {
+        let mut text = v.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        // 라비 JSON 한 줄을 ```json … ``` 으로 감싸 오는 일이 있다 — 울타리만 벗긴다(안의 글은 그대로).
+        if let Some(inner) = text.strip_prefix("```").and_then(|t| t.strip_suffix("```")) {
+            text = inner.trim_start_matches("json").trim().to_string();
+        }
+        return if text.is_empty() { Err(chat_error("empty")) } else { Ok(text) };
+    }
+    let code = error_code(v);
+    Err(chat_error(match (status, code.as_str()) {
+        (401, _) => "auth",
+        (403, _) => "closed",
+        (413, _) => "too-long",
+        (429, "busy") => "busy",
+        (429, "plus-only") => "plus-only",
+        (429, _) => "limit",
+        (_, c) => c,
+    }))
+}
+
+/// 라비+ 로 한 번 묻는다. 열쇠가 없거나 죽었으면 다시 받지 않는다(같은 이야기 이름을 쓰는 폰 열쇠를 밀어내지 않게 —
+/// 다시 깨우기는 라비+ 화면에서 사람이 누른다).
+pub async fn chat(system: &str, input: &str, timeout: Duration) -> Result<String, String> {
+    let (_, pk) = talk_key().map_err(|_| chat_error("auth"))?;
+    let token = saved_token(&pk).ok_or_else(|| chat_error("auth"))?;
+    let body = chat_body(system, input)?;
+    let (status, v) = post_with("v1/chat/completions", Some(&token), &body, timeout).await.map_err(|_| chat_error("offline"))?;
+    chat_reply(status, &v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,4 +442,73 @@ mod tests {
             assert!(!body.contains(bad), "ravi_plus 가 {bad} 를 부른다");
         }
     }
+    #[test]
+    fn chat_body_matches_server_limits() {
+        let b = chat_body("sys", "hello").unwrap();
+        assert_eq!(b["model"], CHAT_MODEL);
+        assert_eq!(b["messages"][0]["role"], "system");
+        assert_eq!(b["messages"][1], json!({ "role": "user", "content": "hello" }));
+        // 4,000자가 넘으면 줄 경계에서 나눈다. 한국어도 글자 수(UTF-16)로 센다.
+        let line = format!("{}\n", "가".repeat(999));
+        let long = line.repeat(6); // 6,000자
+        let b = chat_body("sys", &long).unwrap();
+        let parts = b["messages"].as_array().unwrap();
+        assert!(parts.len() >= 3);
+        for m in &parts[1..] {
+            let c = m["content"].as_str().unwrap();
+            assert!(c.encode_utf16().count() <= CHAT_PART_MAX);
+            assert!(c.ends_with('\n') || m == parts.last().unwrap());
+        }
+        let joined: String = parts[1..].iter().map(|m| m["content"].as_str().unwrap()).collect();
+        assert_eq!(joined, long);
+        // 줄바꿈 없는 긴 글은 그냥 자른다.
+        let flat = "a".repeat(9_000);
+        let ps = split_parts(&flat, CHAT_PART_MAX);
+        assert_eq!(ps.len(), 3);
+        assert_eq!(ps.concat(), flat);
+        // 한도 넘으면 보내지 않는다.
+        assert_eq!(chat_body("sys", &"a".repeat(10_001)).unwrap_err(), "[RAVIPLUS] too-long");
+        assert_eq!(chat_body(&"s".repeat(12_001), "q").unwrap_err(), "[RAVIPLUS] too-long");
+        assert_eq!(chat_body("sys", "  ").unwrap_err(), "[RAVIPLUS] messages");
+        // 바이트 한도(한국어 3바이트): 글자 수는 맞아도 몸통이 40,000 바이트에 닿으면 보내지 않는다.
+        assert!(chat_body("sys", &"가".repeat(10_000)).is_ok());
+        assert_eq!(chat_body(&"s".repeat(9_500), &"가".repeat(10_000)).unwrap_err(), "[RAVIPLUS] too-long");
+    }
+
+    #[test]
+    fn chat_reply_maps_server_codes() {
+        let ok = json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": " {\"reply\":\"안녕\"} " } }] });
+        assert_eq!(chat_reply(200, &ok).unwrap(), "{\"reply\":\"안녕\"}");
+        assert_eq!(chat_reply(200, &json!({ "choices": [] })).unwrap_err(), "[RAVIPLUS] empty");
+        let fenced = json!({ "choices": [{ "message": { "content": "```json\n{\"reply\":\"안녕\"}\n```" } }] });
+        assert_eq!(chat_reply(200, &fenced).unwrap(), "{\"reply\":\"안녕\"}");
+        let e = |m: &str| json!({ "error": { "message": m } });
+        assert_eq!(chat_reply(401, &e("auth")).unwrap_err(), "[RAVIPLUS] auth");
+        assert_eq!(chat_reply(403, &e("closed")).unwrap_err(), "[RAVIPLUS] closed");
+        assert_eq!(chat_reply(429, &e("limit")).unwrap_err(), "[RAVIPLUS] limit");
+        assert_eq!(chat_reply(429, &e("busy")).unwrap_err(), "[RAVIPLUS] busy");
+        assert_eq!(chat_reply(429, &e("plus-only")).unwrap_err(), "[RAVIPLUS] plus-only");
+        assert_eq!(chat_reply(413, &e("too-long")).unwrap_err(), "[RAVIPLUS] too-long");
+        assert_eq!(chat_reply(400, &e("secret")).unwrap_err(), "[RAVIPLUS] secret");
+        assert_eq!(chat_reply(502, &e("ai")).unwrap_err(), "[RAVIPLUS] ai");
+        assert_eq!(chat_reply(503, &json!({ "error": "unavailable" })).unwrap_err(), "[RAVIPLUS] unavailable");
+        // 모르는 코드·원문은 그대로 내보내지 않는다.
+        assert_eq!(chat_reply(500, &e("sk-ant-LEAK something")).unwrap_err(), "[RAVIPLUS] unavailable");
+        assert!(chat_error_falls_back("[RAVIPLUS] limit"));
+        assert!(chat_error_falls_back("[RAVIPLUS] closed"));
+        assert!(!chat_error_falls_back("[RAVIPLUS] secret"));
+        assert!(!chat_error_falls_back("[RAVIPLUS] too-long"));
+        assert!(!chat_error_falls_back("제공자 오류: x"));
+    }
+
+    /// 라비+ 열쇠는 대화 길에서도 오류·답으로 나가지 않는다 — chat_error 는 코드만 담는다.
+    #[test]
+    fn chat_errors_never_carry_token() {
+        for code in ["auth", "rvp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "", "limit"] {
+            let e = chat_error(code);
+            assert!(!e.contains("rvp_"));
+            assert!(e.starts_with(FAIL_TAG));
+        }
+    }
+
 }

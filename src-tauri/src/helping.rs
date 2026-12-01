@@ -284,9 +284,7 @@ fn places(cid: &str, hints: &[String]) -> Vec<String> {
         .map(|h| format!("{}/ipfs/{}?format=raw", h.trim_end_matches('/'), cid))
         .collect();
     // 가게가 켜져 있으면 위에서 끝난다. 아래는 그다음이다.
-    v.push(format!("https://rvn.ex.erci.se/ipfs/{cid}?format=raw"));
-    v.push(format!("https://ipfs.io/ipfs/{cid}?format=raw"));
-    v.push(format!("https://dweb.link/ipfs/{cid}?format=raw"));
+    v.extend(crate::ipfs::gateway_urls(cid, false).into_iter().map(|u| format!("{u}?format=raw")));
     v
 }
 

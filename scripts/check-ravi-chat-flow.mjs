@@ -77,7 +77,7 @@ const mainSource = readFileSync('src/main.ts', 'utf8'), ast = ts.createSourceFil
 const fn = name => { const n = ast.statements.find(s => ts.isFunctionDeclaration(s) && s.name?.text === name); assert.ok(n, name); return n.getText(ast); };
 const constText = name => ast.statements.find(s => ts.isVariableStatement(s) && s.declarationList.declarations[0].name.getText(ast) === name).getText(ast);
 const SPEND = /^(send_rvn|send_asset|send_many|wallet_send|sign_and_send|phone_transaction_send|broadcast)$/;
-function harness({ consent = { reviewed: false, balance: false, transactions: false, shop: false }, usable = 1, mode = 'fill', reply = '합성 AI 답', personaLoad = async () => persona } = {}) {
+function harness({ consent = { reviewed: false, balance: false, transactions: false, shop: false }, usable = 1, mode = 'fill', reply = '합성 AI 답', personaLoad = async () => persona, provider = 'synthetic', plus = false } = {}) {
   const messages = [], calls = [], offers = [], events = []; let held = null, declined = false, savedConsent = { ...consent };
   const input = { value: '' };
   const ui = {
@@ -85,16 +85,16 @@ function harness({ consent = { reviewed: false, balance: false, transactions: fa
     offerConsent(saved) { if (declined || savedConsent.reviewed) return false; offers.push(1); held = saved; return true; },
   };
   const ctx = vm.createContext({
-    ...chat, ...guide, ...consentNeed, ...persona, loadRaviPersona: personaLoad, raviState: 'normal', emitRaviEvent: name => events.push(name), lang: 'ko', aiProvider: 'synthetic', chatMode: mode, aiUsableCount: usable, raviRequestPending: false, raviHeldQuestion: '',
+    ...chat, ...guide, ...consentNeed, ...persona, loadRaviPersona: personaLoad, raviState: 'normal', emitRaviEvent: name => events.push(name), lang: 'ko', aiProvider: provider, raviPlusOn: plus, refreshRaviPlus: async () => {}, chatMode: mode, aiUsableCount: usable, raviRequestPending: false, raviHeldQuestion: '',
     DEBATE_ONE_NOTE: 'AI가 하나만 연결돼 있어 바로 답할게요.', TOOL_LABELS: {}, raviAgentUI: ui,
-    raviHome: { sent() {}, thinking() {}, finish() {}, open() {} }, setTimeout,
+    raviHome: { sent() {}, thinking() {}, finish() {}, open() {} }, setTimeout, clearTimeout, window: { setTimeout: () => 0 },
     $: id => id === 'chat-q' ? input : { append() {}, lastElementChild: null },
     document: { createElement: () => ({ setAttribute() {}, remove() {}, textContent: '' }) },
     Channel: class { },
     tzMin: () => 540, copyHtml: s => s, t: s => s, escapeHtml: s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]),
     errText: e => String(e), setAllRaviMood() {}, chatPopThinking() { if (/data-thinking/.test(messages.at(-1)?.html || '')) messages.pop(); }, applyActions: () => [], raviOpenScreen() {}, openRaviPromo: async () => {},
     whoseQuestion: () => null, raviWhose() {}, isPromoRequest: () => false,
-    raviSettingIntent: () => null, raviApplySetting: async () => {}, chatSay: (who, t) => messages.push({ who, text: t }), chatHtml: (who, html) => messages.push({ who, html, text: text(html) }),
+    raviSettingIntent: () => null, raviApplySetting: async () => {}, confirmSeedLeak: async () => true, raviFixedAddressIntent: () => null, raviShopLinkTellIntent: () => false, raviTalkIntent: () => null, raviInstantIntent: () => null, chatSay: (who, t) => messages.push({ who, text: t }), chatHtml: (who, html) => messages.push({ who, html, text: text(html) }),
     invoke: async (command, args) => {
       calls.push({ command, args: Object.fromEntries(Object.entries(args || {}).filter(([k]) => k !== 'progress')), keys: Object.keys(args || {}).sort() });
       if (SPEND.test(command)) throw Error('Forbidden spend ' + command);
@@ -103,7 +103,7 @@ function harness({ consent = { reviewed: false, balance: false, transactions: fa
       throw Error('Unexpected command ' + command);
     },
   });
-  const src = ['chatSend', 'chatSendExisting', 'chatAgent', 'chatAsk', 'resendHeldQuestion', 'chatDebate', 'raviGuide', 'raviPersonaSay'].map(fn).join('\n');
+  const src = ['raviTalkProvider', 'chatSend', 'chatSendExisting', 'chatAgent', 'chatAsk', 'resendHeldQuestion', 'chatDebate', 'raviGuide', 'raviPersonaSay'].map(fn).join('\n');
   vm.runInContext(ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, ctx);
   return {
     ctx, messages, calls, offers, events,
@@ -249,7 +249,7 @@ for (const source of Object.keys(RAVI_CHAT_COPY)) for (const lang of ['en', 'ja'
 ok(`static invariants and translations (${Object.keys(RAVI_CHAT_COPY).length} UI strings × 3 languages)`);
 /* ── 열쇠를 넣은 뒤(대표 확정 10-11) ─────────────────────────────── */
 const rust = readFileSync('src-tauri/src/ravi_agent.rs', 'utf8');
-for (const name of ['AI_KEY_REJECTED', 'AI_BUSY', 'AI_OFFLINE']) {
+for (const name of ['AI_KEY_REJECTED', 'AI_BUSY', 'AI_OFFLINE', 'AI_MODEL_GONE', 'RP_LIMIT', 'RP_AUTH', 'RP_CLOSED', 'RP_TOO_LONG', 'RP_SECRET']) {
   const m = new RegExp(`pub const ${name}: &str = "([^"]+)";`).exec(rust); assert.ok(m, name);
   assert.equal(chat[name], m[1], `${name} 문구가 앞뒤로 같다`);
   assert.ok(RAVI_CHAT_COPY[m[1]], `${name} 번역`);
@@ -268,4 +268,15 @@ assert.match(said[1].html, /data-guide-go="key"/); assert.match(said[1].text, /A
 h = harness(); h.ctx.invoke = async () => { throw '제공자 오류: invalid x-api-key sk-ant-api03-LEAKLEAKLEAKLEAK'; }; said = await h.send('일반 질문');
 assert.ok(!said.some(m => /LEAK/.test(m.text || '')), '열쇠 조각이 섞인 원문은 표시하지 않는다');
 ok('key flow: fixed failure copy matches Rust, next-action buttons, connected prompt, first question not gated');
+/* ── 12-01 라비+ 만 있는 사람(본인 열쇠 없음): 안내가 아니라 AI 로 답한다 ─────────── */
+h = harness({ provider: null, plus: true }); said = await h.send('레이븐코인은 언제 만들어졌어?');
+assert.equal(said.at(-1).text, '합성 AI 답', '라비+ 면 정해 둔 안내 대신 AI 답');
+assert.equal(h.calls.find(c => c.command === 'ravi_agent_chat')?.args.provider, 'raviplus', '라비+ 길 이름만 넘긴다(열쇠는 화면에 없다)');
+h = harness({ provider: null, plus: false }); said = await h.send('레이븐코인은 언제 만들어졌어?');
+assert.ok(!h.calls.some(c => c.command === 'ravi_agent_chat'), '열쇠도 라비+ 도 없으면 AI 로 보내지 않는다');
+h = harness({ provider: 'anthropic', plus: true }); said = await h.send('레이븐코인은 언제 만들어졌어?');
+assert.equal(h.calls.find(c => c.command === 'ravi_agent_chat')?.args.provider, 'anthropic', '본인 열쇠가 있으면 그 이름(백엔드가 라비+ 먼저·실패 시 본인 열쇠)');
+h = harness({ provider: null, plus: true }); h.ctx.invoke = async () => { throw chat.RP_LIMIT; }; said = await h.send('일반 질문');
+assert.match(said.at(-1).text, /라비 힘을 다 썼어요/);
+ok('ravi+ only: chat goes to the ravi+ route, fixed ravi+ failure copy');
 console.log(`PASS ravi chat flow: ${passed} groups`);

@@ -115,6 +115,8 @@ async function openApp({ width = 1440, height = 900, theme = 'light', chain = 'r
   await page.goto(origin + '/', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.querySelector('#page-home.on') && !document.documentElement.hasAttribute('data-ravi-arriving'), { timeout: 20000 });
   await page.evaluate(() => document.querySelector('nav')?.classList.add('more-open'));
+  // 11-14 「게임은 장터 한 곳」: 게임 칸 자체가 판매자 모드에서만 보인다 — 판매자가 아니면 홈에 머문다.
+  if (!seller) return page;
   await page.click('nav a[data-page="games"]');
   await page.waitForFunction(() => document.querySelector('#page-games.on'));
   return page;
@@ -519,6 +521,9 @@ test('seller switch off: creator and market entries are hidden, inert and route-
   await page.evaluate(() => { document.querySelector('#creator-open').click(); document.querySelector('#market-open').click(); });
   assert.equal(await page.$eval('#page-creator', e => e.classList.contains('on')), false);
   assert.equal(await page.$eval('#page-market', e => e.classList.contains('on')), false);
+  // 11-14 부터 게임 칸도 판매자 전용 — 판매자가 아니면 그 문도 숨고 잠긴다.
+  assert.deepEqual(await page.$eval('nav a[data-page="games"]', e => [e.hidden, e.hasAttribute('inert')]), [true, true]);
+  assert.equal(await page.$eval('#page-home', e => e.classList.contains('on')), true);
   await page.close();
 });
 

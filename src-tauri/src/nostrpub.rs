@@ -164,6 +164,15 @@ mod tests {
         assert_eq!(t, vec!["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net"]);
         assert!(!t.iter().any(|u| u.contains("playx") || u.starts_with("ws://127.0.0.1")), "PLAY X 릴레이·이 컴퓨터 릴레이는 발행 대상이 아니다(이 컴퓨터는 absorb 로 따로)");
     }
+    /// 12-02 점검: N100 릴레이가 꺼져도 글이 올라가야 한다 — 바깥 공용 릴레이가 2곳 이상 같이 있고, 한꺼번에 보내며 한 곳만 받아도 성공.
+    #[test]
+    fn n100_is_not_a_single_point() {
+        let t = targets();
+        let public = t.iter().filter(|u| u.starts_with("wss://") && !u.contains("playx.")).count();
+        assert!(public >= 2, "공용 예비 릴레이가 모자란다: {t:?}");
+        let src = include_str!("nostrpub.rs");
+        assert!(src.contains("FuturesUnordered") && src.contains("if outside_ok { break; }"), "한꺼번에 보내고 바깥 한 곳이면 성공");
+    }
     #[test]
     fn private_events_only_through_the_inside_path() {
         let mut sk = [0u8; 32];

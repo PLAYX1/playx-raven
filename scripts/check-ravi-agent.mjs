@@ -37,7 +37,7 @@ function fixture({ keyed = false, consent = defaultConsent(), local = storage(),
   const exports={};
   vm.runInNewContext(compiled,{ exports, document, localStorage:local,sessionStorage:session,
     raviFace:()=>new Element('svg'),containsRaviSecret:secret,t:s=>s,tf:(s,...v)=>s.replace(/\{(\d+)\}/g,(_,i)=>String(v[i])),mountRaviOpening:(bird,land)=>{land();return {finish(){},destroy(){},batterySaver(){}};},
-    window:{setTimeout:(f,delay)=>{timers.set(++serial,{f,delay});return serial;}},clearTimeout:id=>timers.delete(id),
+    window:{setTimeout:(f,delay)=>{timers.set(++serial,{f,delay});return serial;},addEventListener(){},removeEventListener(){}},clearTimeout:id=>timers.delete(id),
   });
   const api={ keyed:()=>keyed?'synthetic-provider':null,key:()=>keys++,dock:()=>docks++,tz:()=>540,
     async invoke(name,args) {
@@ -86,10 +86,11 @@ button(f.body,'AI 열쇠를 넣으면 더 많은 걸 해 드려요').onclick();
 assert.equal(f.keys,1);assert.equal(f.docks,1);assert.ok(f.body.children[0].classes.has('docking'));
 [...f.timers.values()].find(t=>t.delay===360).f();assert.equal(f.docks,1);assert.equal(f.body.children.length,0);
 
-f=fixture({keyed:true,consent:{reviewed:true,balance:false,transactions:false,shop:false}});ui=f.exports.createRaviAgentUI(f.api);ui.start();await flush();
+f=fixture({keyed:true,consent:{reviewed:true,balance:false,transactions:false,shop:false}});f.local.setItem(f.exports.GREETING_OFF,'0');ui=f.exports.createRaviAgentUI(f.api);ui.start();await flush();
 assert.equal(f.calls.filter(c=>c.name==='ravi_greeting').length,1,'waits for persisted consent before greeting');
 assert.match(textOf(f.body),/오늘도 반가워요/);assert.equal(button(f.body,'AI 열쇠를 넣으면 더 많은 걸 해 드려요').hidden,true);
-[...f.timers.values()].find(t=>t.delay===2100)?.f();[...f.timers.values()].find(t=>t.delay===18000).f();[...f.timers.values()].find(t=>t.delay===360).f();assert.equal(f.docks,0,'timeout never opens conversation');
+// 0.9.46: 인사는 저절로 사라지지 않는다(18초 타이머 없음) — 닫기로만 비키고, 닫아도 대화를 열지 않는다.
+[...f.timers.values()].find(t=>t.delay===2100)?.f();assert.ok(![...f.timers.values()].some(t=>t.delay===18000),'no auto-dismiss timer');button(f.body,'닫기').onclick();[...f.timers.values()].find(t=>t.delay===360).f();assert.equal(f.docks,0,'closing never opens conversation');
 
 f=fixture({keyed:true});ui=f.exports.createRaviAgentUI(f.api);await flush();let resolved=0;
 assert.equal((await ui.consentState()).reviewed,false);
@@ -113,11 +114,11 @@ console.log('PASS production UI: offline tools, key card, greeting consent, opt-
 const mainSource=readFileSync('src/main.ts','utf8'),ast=ts.createSourceFile('main.ts',mainSource,ts.ScriptTarget.Latest,true);
 const fn=name=>ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name).getText(ast);
 let dispatched=[],actions=[],messages=[],allowed=true,offered=0;
-const ctx=vm.createContext({raviAgentUI:{consentState:async()=>({reviewed:allowed}),offerConsent:()=>{offered++;return true;}},copyHtml:s=>s,escapeHtml:s=>s,document:{createElement:()=>({setAttribute(){},remove(){}})},$:()=>({append(){}}),Channel:class{},TOOL_LABELS:f.exports.TOOL_LABELS,aiProvider:'synthetic',tzMin:()=>540,
+const ctx=vm.createContext({raviPlusOn:false,window:{setTimeout:()=>0},clearTimeout(){},raviAgentUI:{consentState:async()=>({reviewed:allowed}),offerConsent:()=>{offered++;return true;}},copyHtml:s=>s,escapeHtml:s=>s,document:{createElement:()=>({setAttribute(){},remove(){}})},$:()=>({append(){}}),Channel:class{},TOOL_LABELS:f.exports.TOOL_LABELS,aiProvider:'synthetic',tzMin:()=>540,
   containsRaviSecret:secret,questionNeedsPersonalData:needContext.module.exports.questionNeedsPersonalData,chatSay:(who,text)=>messages.push({who,text}),raviOpenScreen:s=>actions.push(s),openRaviPromo:async()=>actions.push('promo'),
   applyActions:(a,q)=>{actions.push({a,q});return ['준비'];},invoke:async(cmd,args)=>{dispatched.push(cmd);args.progress.onmessage('wallet_balance');return {reply:'확인할 화면을 준비했어요',prepared:[{name:'prepare_send',args:{address:'R111111111111111111111111111111111',amount:1}}]};},
 });
-vm.runInContext(ts.transpileModule(fn('chatAgent'),{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText,ctx);
+vm.runInContext(ts.transpileModule(fn('raviTalkProvider')+'\n'+fn('chatAgent'),{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText,ctx);
 await ctx.chatAgent('직접 요청');assert.deepEqual(dispatched,['ravi_agent_chat']);assert.equal(actions[0].a[0].type,'send_prepare');assert.equal(actions[0].q,'직접 요청');
 assert.equal(offered,0,'no offer once consent is saved');
 allowed=false;dispatched=[];messages.length=0;await ctx.chatAgent('몇살이야?');assert.equal(offered,0,'general question: no card');dispatched=[];await ctx.chatAgent('내 잔액 얼마야?');assert.deepEqual(dispatched,['ravi_agent_chat'],'unsaved consent still answers (general chat)');assert.equal(offered,1);

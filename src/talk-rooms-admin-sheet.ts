@@ -89,7 +89,10 @@ export function createSheet(core: AdminCore): Sheet {
     if (!box || box.hidden) return;
     show(false);
     infoBtn()?.setAttribute("aria-expanded", "false");
-    (lastFocus && document.contains(lastFocus) ? lastFocus : infoBtn())?.focus?.();
+    // 12-02: 0.9.47 부터 「방 설정」은 「⋯」 안에서 연다 — 연 단추(⋯ 안 대신 누르기)는 닫힌 상자 안이라 초점을 못 받는다.
+    //   보이는 것 가운데 첫째로 돌려준다(연 단추 → 머리줄 「방 설정」 → 「⋯」). 안 그러면 Esc 뒤 초점이 사라졌다.
+    const seen = (el: HTMLElement | null | undefined): el is HTMLElement => !!el && el !== document.body && document.contains(el) && el.getClientRects().length > 0;
+    [lastFocus, infoBtn(), document.getElementById("tk-more")].find(seen)?.focus?.();
   }
 
   function build(): HTMLElement {

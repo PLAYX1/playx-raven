@@ -101,6 +101,11 @@ async function openTalk({ lang = 'ko', locked = false, width = 1440, height = 90
   await page.waitForFunction(id => document.querySelector('#page-talk.on') && document.querySelector(`#tk-rooms [data-room="${id}"]`), { timeout: 15000 }, MINE);
   return page;
 }
+// 0.9.47 작은 창 판부터 「방 설정」은 머리줄에서 빠져 「⋯」 맨 위 줄(대신 누르기, talk-compact.ts)에 있다.
+const openSettings = async page => {
+  if (await page.$eval('#tk-morebox', e => e.hidden)) await page.click('#tk-more');
+  await page.click('#tk-morebox [data-proxy="tk-room-settings"]');
+};
 const pick = (page, id) => page.evaluate(id => document.querySelector(`#tk-rooms [data-room="${id}"]`).click(), id);
 const visible = (page, sel) => page.evaluate(sel => { const e = document.querySelector(sel); return !!e && !e.hidden && !!e.offsetParent || (!!e && getComputedStyle(e).position === 'fixed' && !e.hidden); }, sel);
 const text = (page, sel) => page.$eval(sel, el => el.textContent.trim());
@@ -131,10 +136,11 @@ test('방 설정 시트 — 화면 검사 · 지갑 잠김이면 「지갑 열�
   await pick(page, MINE);
   await page.waitForFunction(() => document.getElementById('tk-room-settings').hidden === false);
   // 1024 폭 머리줄: 「초대하기」·「방 설정」·「더 보기」가 한 줄, 같은 높이.
-  const heights = await page.$$eval('#page-talk .chathead :is(#tk-inv, #tk-room-settings, #tk-more)', bs => bs.map(b => [Math.round(b.getBoundingClientRect().height), Math.round(b.getBoundingClientRect().top)]));
+  const heights = await page.$$eval('#page-talk .chathead :is(#tk-inv, #tk-room-settings, #tk-more)', bs => bs.filter(b => b.getClientRects().length).map(b => [Math.round(b.getBoundingClientRect().height), Math.round(b.getBoundingClientRect().top)]));
+  assert.ok(heights.length >= 2, '머리줄에 초대하기·⋯ 가 보인다');
   assert.equal(new Set(heights.map(h => h.join())).size, 1, `머리줄 단추가 어긋난다: ${JSON.stringify(heights)}`);
   await shot(page, 'head-1024');
-  await page.click('#tk-room-settings');
+  await openSettings(page);
   await page.waitForFunction(() => document.querySelector('#info') && !document.querySelector('#info').hidden);
   // 시트는 레인 A 가 비워 둔 자리 #tk-room-sheet 안에 붙고, 자리 상자도 같이 보인다.
   assert.equal(await page.$eval('#info', e => e.parentElement?.id), 'tk-room-sheet');
@@ -201,9 +207,9 @@ test('방 설정 시트 — 화면 검사 · 지갑 잠김이면 「지갑 열�
   await page.focus('#closeinfo');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.getElementById('info').hidden);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'tk-room-settings');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'tk-more', '닫으면 초점이 「⋯」(방 설정을 연 곳)으로');
   // 바뀐 것이 없으면 보내지 않는다.
-  await page.click('#tk-room-settings');
+  await openSettings(page);
   await page.click('#info-edit-about');
   await page.click('#info-save');
   assert.match(await text(page, '#info-say'), /바뀐 것이 없어요/);
@@ -257,7 +263,7 @@ test('방 지우기 — 한 번 묻고, 취소하면 그대로, 지우면 목록
   const page = await openTalk();
   await pick(page, MINE);
   await page.waitForFunction(() => document.getElementById('tk-room-settings').hidden === false);
-  await page.click('#tk-room-settings');
+  await openSettings(page);
   await page.waitForFunction(() => document.querySelector('#info') && !document.querySelector('#info').hidden);
   await page.click('#info-delete');
   await page.waitForFunction(() => document.getElementById('askwrap').classList.contains('on'));
@@ -283,7 +289,7 @@ test('영어·일본어·중국어 — 방 설정 문구가 옮겨지고 한국�
     await pick(page, MINE);
     await page.waitForFunction(() => document.getElementById('tk-room-settings')?.hidden === false);
     assert.equal(await text(page, '#tk-room-settings'), label);
-    await page.click('#tk-room-settings');
+    await openSettings(page);
     await page.waitForFunction(() => document.querySelector('#info') && !document.querySelector('#info').hidden);
     await page.click('#info-edit-name');
     const korean = await page.$eval('#info', el => {

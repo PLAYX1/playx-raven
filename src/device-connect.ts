@@ -132,7 +132,7 @@ export function pairingQr(invoke: Invoke): DeviceQrPort {
 /* ── 폰 연결(같은 와이파이 짝 맺기 · 레인 Y 화면) ─────────────── */
 /**
  * Rust `lan_sync_status` · `lan_pair_offer` · `lan_pair_pending` · `lan_pair_approve`(lan_mount.rs)를 그대로 부른다.
- * 🔴 같은 와이파이 자동 복사(lanSync)는 기본 꺼짐 — 켜는 것은 대표 승인 사항이라 이 화면은 켜지 않는다. 꺼져 있으면 「꺼져 있어요」만 말한다.
+ * 🔴 같은 와이파이 자동 복사(lanSync)는 기본 꺼짐 — 켜는 것은 대표 승인 사항이라 이 화면은 켜지 않는다. 꺼져 있으면 「준비 중」이라고만 말한다(12-02 — 처리기 미구현).
  * 🔴 새 기기 허락의 사장 확인은 Rust 가 1번만 묻는다(증서 + 열쇠 봉투 묶음 서명). 열쇠·12단어는 웹뷰를 지나지 않는다. 화면에는 QR 글(비밀 없음)·이름·확인 번호·지문만 온다.
  */
 export type LanSyncStatus = { on: boolean; state: string; say: string };
@@ -496,7 +496,7 @@ export function mountDeviceScreen(root: HTMLElement, deps: DeviceScreenDeps = {}
     el(root, "lp-qrbox").hidden = true; el(root, "lp-stop").hidden = true; lpExpires = 0;
   };
   function lpPaint() {
-    setCopyText(el(root, "lp-state"), () => lpOn ? t("폰 연결을 쓸 수 있어요.") : lpStateSay ? lpStateSay : t("같은 와이파이 자동 복사가 꺼져 있어요."));
+    setCopyText(el(root, "lp-state"), () => lpOn ? t("폰 연결을 쓸 수 있어요.") : lpStateSay ? lpStateSay : t("같은 와이파이 폰 연결은 아직 준비 중이에요. 지금은 다른 연결 방법을 써 주세요."));
     el(root, "lp-body").hidden = !lpOn;
     const list = el(root, "lp-list");
     list.innerHTML = lpPending.map(p => `<li data-pk="${esc(p.devicePubKey)}"><span class="dv-pname" translate="no">${esc(p.name)}</span>

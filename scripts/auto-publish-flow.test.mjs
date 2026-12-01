@@ -7,7 +7,10 @@ import path from 'node:path';
 import { readPublished, nextSequence, runFlow, tauriSign, redactedTail, STATEMENT_DAYS } from './auto-publish-flow.mjs';
 import { SIGNED_PACKAGES } from './signed-release-metadata.mjs';
 
-const NOW = new Date('2026-10-23T00:00:00Z');
+// 12-02: 날짜를 박아 두면 30일 유효기간이 지난 뒤 서명 확인(실제 시계)이 시험을 깬다 — 오늘 0시(UTC)를 쓴다.
+const NOW = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z');
+const DAY = Number(NOW.toISOString().slice(0, 10).replaceAll('-', ''));
+const SEQ = n => DAY * 100 + n;
 function keys(seed = 4) {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519'); // ephemeral
   const id = Buffer.alloc(8, seed), raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
@@ -42,21 +45,21 @@ const exists = p => access(p).then(() => true, () => false);
 test('first publication: date-based sequence, 30-day expiry, all five targets signed and written', () => env(async ({ dir, pub, args }) => {
   const source = await candidate(dir, '0.9.6');
   const r = await runFlow({ source, ...args('0.9.6') });
-  assert.equal(r.sequence, 2026102301);
+  assert.equal(r.sequence, SEQ(1));
   const latest = JSON.parse(await readFile(path.join(pub, 'latest.json'), 'utf8'));
   assert.deepEqual(Object.keys(latest.signed_releases).sort(), ['darwin-aarch64', 'darwin-x86_64', 'linux-aarch64', 'linux-x86_64', 'windows-x86_64']);
   for (const item of Object.values(latest.signed_releases)) {
     const s = JSON.parse(item.statement);
-    assert.equal(s.sequence, 2026102301); assert.equal(s.version, '0.9.6'); assert.equal(s.expires, Math.floor(NOW / 1000) + STATEMENT_DAYS * 86400);
+    assert.equal(s.sequence, SEQ(1)); assert.equal(s.version, '0.9.6'); assert.equal(s.expires, Math.floor(NOW / 1000) + STATEMENT_DAYS * 86400);
   }
   assert.ok(await exists(path.join(pub, 'v0.9.6', 'manifest.json')));
 }));
 test('next release: sequence is the published maximum + 1 for every target', () => env(async ({ dir, pub, args }) => {
   await runFlow({ source: await candidate(dir, '0.9.6'), ...args('0.9.6') });
-  assert.equal((await readPublished(pub)).maxSequence, 2026102301);
+  assert.equal((await readPublished(pub)).maxSequence, SEQ(1));
   await rm(path.join(dir, 'rel'), { recursive: true });
   const r = await runFlow({ source: await candidate(dir, '0.9.7'), ...args('0.9.7') });
-  assert.equal(r.sequence, 2026102302);
+  assert.equal(r.sequence, SEQ(2));
   assert.equal(nextSequence({ version: '1.0.0', maxSequence: 41 }), 42);
 }));
 test('same or lower version than the published one is refused and nothing is written', () => env(async ({ dir, pub, args }) => {

@@ -45,11 +45,7 @@ async fn chain_profile(asset: &str) -> Result<(Value, String, f64, bool), String
     // 우리 파일창고에서 먼저 본다. 없으면 공개 문을 쓴다 — 우리 것이 아직
     // 안 따라잡았을 수 있고, 그때 못 읽는다고 멈추면 아무것도 못 한다.
     let mut last = String::new();
-    for url in [
-        format!("http://127.0.0.1:8080/ipfs/{cid}"),
-        format!("https://rvn.ex.erci.se/ipfs/{cid}"),
-        format!("https://ipfs.io/ipfs/{cid}"),
-    ] {
+    for url in crate::ipfs::gateway_urls(&cid, true) {
         match reqwest::Client::new()
             .get(&url)
             .timeout(std::time::Duration::from_secs(12))

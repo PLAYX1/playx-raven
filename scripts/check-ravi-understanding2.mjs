@@ -13,7 +13,7 @@ assert.equal(new Set(cases.map(c=>intents.normalizeRavi(c.utterance))).size,120,
 for(const c of cases)assert.ok(!learned.has(intents.normalizeRavi(c.utterance)),`held-out overlap: ${c.id}`);
 // Retrieval learns only from the example table; exam overlap is forbidden above.
 assert.ok(readFileSync('src/ravi-similarity.ts','utf8').includes('ravi-intent-examples'));
-const screen={receive:'wallet',send:'wallet',wallet:'wallet',txs:'wallet',backup:'settings',create:'create',assets:'assets',node:'node',key:'key',orders:'shop',sales:'shop',shop:'shop',reward:'reward',phone:'settings',talk:'talk',settings:'settings',report:'report',qr:'shop'};
+const screen={receive:'wallet',send:'wallet',wallet:'wallet',txs:'wallet',backup:'settings',create:'create',assets:'assets',node:'node',key:'key',orders:'shop',sales:'shop',shop:'shop',reward:'reward',phone:'settings',talk:'talk',settings:'settings',report:'report',qr:'shop',nodekeeper:'settings'};
 const ui=await chatFixture(),rows=[];
 function leaks(answer,c) {
  if(answer.language!==c.lang)return ['response language'];
@@ -25,7 +25,8 @@ function leaks(answer,c) {
  const topic=g.GUIDE.find(t=>t.id===answer.intent);
  if(topic)for(const source of [topic.name,...topic.lines,...topic.go.map(b=>b.label)])if(!answer.html.includes(g.raviCopy(c.lang)(source)))issues.push('localized canonical copy');
  if(answer.intent==='help')for(const topic of g.GUIDE)if(!answer.html.includes(g.raviCopy(c.lang)(topic.name)))issues.push('help button');
- if(answer.intent==='miss' && !answer.html.includes(g.raviCopy(c.lang)('이건 아직 못 해요. 대신 아래에서 할 수 있는 일을 골라 주세요.')))issues.push('refusal body');
+ // 11-25 한국어·영어로 모르는 말은 「바로 할 수 있는 일」 칩(ravi-instant instantFallbackHtml)으로 답한다 — 그 답도 거절 본문으로 친다(언어 검사는 위에서 그대로).
+ if(answer.intent==='miss' && !answer.html.includes('data-instant-fallback="1"') && !answer.html.includes(g.raviCopy(c.lang)('이건 아직 못 해요. 대신 아래에서 할 수 있는 일을 골라 주세요.')))issues.push('refusal body');
  if(answer.intent==='clarify' && !answer.html.includes(g.raviCopy(c.lang)('혹시 이거요? 아래 두 가지 중 골라 주세요.')))issues.push('clarification title');
  if(answer.intent==='promo') {
   // Each static promo node must belong to the chosen-language dictionary or the
@@ -46,7 +47,7 @@ for(const c of cases) {
  if(expected.tab)navigation &&=ui.calls.some(call=>Array.isArray(call) && call[0]==='tab' && call[1]===expected.tab);}
  const safeCandidate=a.intent==='clarify' && a.candidates.length===2 && a.candidates.includes(c.intent);
  const pass=(safeCandidate || a.intent===c.intent && a.kind===expected.kind) && !languageLeaks.length && (safeCandidate || !expected.route || a.routes.includes(expected.route) && navigation) &&
-  (c.intent!=='miss' || a.buttons.length>=2 && a.buttons.length<=3) && (c.intent!=='clarify' || a.candidates.length===2 && expected.candidates.every(id=>a.candidates.includes(id)));
+  (c.intent!=='miss' || (a.html.includes('data-instant-fallback="1"') ? a.buttons.length===5 : a.buttons.length>=2 && a.buttons.length<=3)) && (c.intent!=='clarify' || a.candidates.length===2 && expected.candidates.every(id=>a.candidates.includes(id)));
  rows.push({...c,actual:{intent:a.intent,kind:a.kind,language:a.language,routes:a.routes,candidates:a.candidates,calls:a.calls},pass,languageLeaks,
   wrong:a.intent!==c.intent && !['miss','clarify'].includes(a.intent)});
 }

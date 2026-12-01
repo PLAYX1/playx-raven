@@ -167,11 +167,11 @@ test('이야기: 내 글에도 내 이름 · 「나」 · 라비 아이콘(이�
   const { page } = await open({ profiles: { [ME]: { name: '김무송' }, 'pk-kim': { name: '김민수' } } });
   try {
     await go(page, 'talk');
-    await page.waitForFunction(() => document.querySelector('#tk-list .who.me'));
-    const heads = await page.$$eval('#tk-list .who.me', (w) => w.map((x) => ({ text: x.textContent.replace(/\s+/g, ' ').trim(), face: !!x.querySelector('.rv-myface img') })));
-    assert.equal(heads.length, 1, '이어 쓴 두 번째 글에는 머리가 없다');
-    assert.match(heads[0].text, /김무송\s*·\s*나/);
-    assert.equal(heads[0].face, true);
+    // 11월 이야기 화면이 X 처럼 글 카드(.fcard)로 바뀌었다 — 카드마다 머리(이름·얼굴)가 있다(이어 쓴 글 머리 생략은 옛 말풍선 화면 규칙).
+    await page.waitForFunction(() => document.querySelector('#tk-list .fcard.me .fname'));
+    const heads = await page.$$eval('#tk-list .fcard.me', (w) => w.map((x) => ({ name: x.querySelector('.fname')?.textContent.replace(/\s+/g, ' ').trim(), face: !!x.querySelector('.fav[data-my-profile]') })));
+    assert.equal(heads.length, 2, '내 글 두 개');
+    for (const h of heads) { assert.equal(h.name, '김무송', '내 글에도 내 이름'); assert.equal(h.face, true, '내 얼굴(누르면 내 프로필)'); }
     assert.equal(await page.$eval('#tk-namecard', (c) => c.hidden), true);
     assert.equal(await page.$eval('#sx-talkname-v', (v) => v.textContent), '김무송');
   } finally { await page.close(); }
@@ -189,7 +189,7 @@ test('이야기 첫 진입: 이름 카드 → 저장 성공은 확인된 뒤에�
     await page.waitForFunction(() => document.getElementById('tk-nc-msg').classList.contains('ok'));
     assert.match(await page.$eval('#tk-nc-msg', (m) => m.textContent), /이름을 저장했어요.*동네 꽃집/);
     assert.deepEqual(await page.evaluate(() => window.__saves), ['동네 꽃집']);
-    await page.waitForFunction(() => /동네 꽃집/.test(document.querySelector('#tk-list .who.me')?.textContent || ''));
+    await page.waitForFunction(() => /동네 꽃집/.test(document.querySelector('#tk-list .fcard.me .fname')?.textContent || ''));
   } finally { await page.close(); }
 });
 
@@ -211,7 +211,7 @@ test('이야기 첫 진입: 저장 실패(릴레이 거절)와 결과 확인 불
       assert.match(msg.text, save === 'throw' ? /이름을 저장하지 못했어요.*모두 받지 않았습니다/ : /이름을 저장하지 못했어요.*확인하지 못했어요/);
       assert.equal(await page.$eval('#tk-namecard', (c) => c.hidden), false);
       assert.equal(await page.$eval('#tk-nc-save', (b) => b.hidden), false);
-      assert.equal(await page.$('#tk-list .who.me span[translate="no"]'), null, '저장 안 된 이름을 내 글에 달지 않는다');
+      assert.ok((await page.$$eval('#tk-list .fcard.me .fname', (n) => n.map((x) => x.textContent.trim()))).every((t) => t === '나'), '저장 안 된 이름을 내 글에 달지 않는다');
     } finally { await page.close(); }
   }
 });
