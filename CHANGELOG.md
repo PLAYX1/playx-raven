@@ -1,5 +1,12 @@
 # 변경 기록
 
+## 0.9.66
+
+- 지갑 「내 돈이 있는 곳」: 판매 계정에 쌓인 RVN을 「내 지갑으로 옮기기」 단추 하나로 이 지갑으로 옮깁니다. 받는 곳은 이 지갑 주소로 고정이고, 옮길 돈·수수료를 먼저 보여 준 뒤 지갑 암호로 확인합니다. 자산(토큰)은 그대로 둡니다.
+- 경매: 수량 경매(같은 자산 여러 개를 한 묶음) 규칙을 폰·웹과 같게 맞췄습니다.
+- Wallet “Where my money is”: a new “Move to my wallet” button sweeps RVN from the sales account into this wallet. The destination is fixed to this wallet; amount and fee are shown first and confirmed with the wallet password. Assets stay where they are.
+- Auctions: quantity-auction rules now match the phone and web apps.
+
 ## 0.9.65
 
 - 지갑 「내 돈이 있는 곳」: 이 컴퓨터 노드에 주소 색인이 꺼져 있어도 판매 계정 금액을 공개 조회처(blockbook.ravencoin.org)에서 읽어 보여 줍니다. 출처를 함께 적습니다.
