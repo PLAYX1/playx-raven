@@ -73,7 +73,7 @@ function setAllRaviMood(mood: RaviMood): void {
 }
 // 라비 감정 엔진(ravi-emotion*.ts) — 상황 이벤트 → 표정·한마디. 기본 얼굴은 위 setAllRaviMood 를 그대로 거친다.
 import { mountRaviEmotionApp, emitRaviEvent } from "./ravi-emotion-app";
-queueMicrotask(() => mountRaviEmotionApp({ setMood: setAllRaviMood, rest: () => (aiProvider ? "normal" : "sleep") }));
+queueMicrotask(() => mountRaviEmotionApp({ setMood: setAllRaviMood, rest: () => (raviTalkProvider() ? "normal" : "sleep") }));
 function applyRaviCharacter(): void {
   const selected = RAVI_CHARACTERS.find(character => character.id === localStorage.getItem("rv-ravi-character")) || RAVI_CHARACTERS[0];
   document.querySelectorAll<HTMLElement>(".ravi-face").forEach(face => {
@@ -2892,7 +2892,7 @@ function paintRavi() {
   const sub = $("ravi-sub");
   if (hi && sub) {
     hi.textContent = t("밤의 물결, 곁에 있는 라비.");
-    sub.textContent = aiProvider ? t("AI 도우미 · 물어본 것만 봐요") : t("AI 키를 넣으면 라비가 깨어나요");
+    sub.textContent = raviTalkProvider() ? t("AI 도우미 · 물어본 것만 봐요") : t("AI 키를 넣으면 라비가 깨어나요");
   }
   /* 🔴 아직 안 된 것이 있으면 **타일에 적어 둔다.** 눌러 보고 알게 하면
      그 사람은 이미 한 번 헛걸음한 것이다. 대표님 지적이 정확했다 —
@@ -2926,7 +2926,7 @@ function paintRavi() {
   box.innerHTML = tiles
     .map((t, i) => {
       const needs = t.say !== undefined;
-      const cls = ["tile", needs ? "needsai" : "", needs && !aiProvider ? "asleep" : "",
+      const cls = ["tile", needs ? "needsai" : "", needs && !raviTalkProvider() ? "asleep" : "",
                    t.mine ? "mytile" : "", t.lead ? "leadtile" : ""].join(" ");
       // 내가 만든 단추만 지울 수 있다. 붙박이에는 ×가 없다 —
       // 지워지는 것과 안 지워지는 것이 같아 보이면 손이 멈춘다.
@@ -10803,6 +10803,11 @@ let shopMenuCid: string | null = null;
 // thing on this screen — the burn — still needs the name retyped by hand.
 
 let aiProvider: string | null = null;
+/** 12-01 — 라비+ 열쇠가 이 컴퓨터에 있나(ravi_plus_ready · 열쇠 자체는 화면에 오지 않는다). */
+let raviPlusOn = false;
+/** 라비 대화·인사에 쓰는 길: 본인 열쇠가 있으면 그 회사(백엔드가 라비+ 를 먼저 쓴다), 없고 라비+ 면 "raviplus".
+ *  🔴 라비 대화 전용이다 — 그림·채우기·홍보(ai_image·ai_fill·ai_promo)는 여전히 본인 열쇠(aiProvider)만 쓴다. */
+function raviTalkProvider(): string | null { return aiProvider || (raviPlusOn ? "raviplus" : null); }
 // A saved key wakes Ravi immediately; checks are advisory except explicit rejection.
 const keyChecks = new SavedKeyChecks(localStorage);
 
@@ -11076,12 +11081,7 @@ async function refreshKeys(preferred = "", keepKeyCard = false, refreshRows = tr
     sel.value = usable.includes(previous) ? previous : usable[0] || have[0] || "";
     aiProvider = usable.includes(sel.value) ? sel.value : null;
     try { localStorage.setItem("rv-voice-provider", aiProvider || ""); } catch { /* Optional provider metadata only. */ }
-    paintRaviBadge();
-    const raviSub = document.getElementById("ravi-sub");
-    if (raviSub) raviSub.textContent = aiProvider ? t("AI 도우미 · 물어본 것만 봐요") : t("눌러서 깨우기");
-    // 0.4.8-B — 라비 화면의 「AI 열쇠 넣기」는 열쇠가 없을 때만 보인다.
-    const keyOpen = document.getElementById("ravi-keyopen");
-    if (keyOpen) { keyOpen.hidden = !!aiProvider; setCopyText(keyOpen, () => t("눌러서 깨우기")); }
+    paintRaviWake();
     const keyHost = document.getElementById("ravi-key");
     if (!keepKeyCard && keyHost && aiProvider && !keyHost.hidden) closeKeyCard();
     const last4 = document.getElementById("ravi-key-last4");
@@ -11101,10 +11101,7 @@ async function refreshKeys(preferred = "", keepKeyCard = false, refreshRows = tr
     //    떠 있고, 오른쪽 아래 내용을 가린다(그록 감사 2026-08-27).
     //    지금 어느 화면인지 보고 정한다.
     void refreshOverview();
-    const keyed = !!aiProvider;
-    if (lastKeyState === null) setAllRaviMood(keyed ? "normal" : "sleep");
-    else if (keyed !== lastKeyState) void animateRavi(keyed);
-    lastKeyState = keyed;
+    paintRaviMood();
     // Without a key the AI boxes are dead weight; say why rather than failing
     // on click.
     // 🔴 글자로 판단하지 않는다 — 화면이 영어·일본어로 번역되면 「설정에서」로
@@ -11122,6 +11119,31 @@ async function refreshKeys(preferred = "", keepKeyCard = false, refreshRows = tr
     // One background GET per stored provider at startup, also after a new save.
     for (const provider of have) void checkSavedKey(provider);
   } catch {}
+}
+
+/** 라비가 깨어 있나(본인 열쇠 또는 라비+)를 라비 화면 머리글·「눌러서 깨우기」 단추에 칠한다. */
+function paintRaviWake(): void {
+  const on = !!raviTalkProvider();
+  paintRaviBadge();
+  const raviSub = document.getElementById("ravi-sub");
+  if (raviSub) raviSub.textContent = on ? t("AI 도우미 · 물어본 것만 봐요") : t("눌러서 깨우기");
+  // 0.4.8-B — 라비 화면의 「AI 열쇠 넣기」는 열쇠가 없을 때만 보인다. 12-01 라비+ 로 깨어 있어도 숨긴다.
+  const keyOpen = document.getElementById("ravi-keyopen");
+  if (keyOpen) { keyOpen.hidden = on; setCopyText(keyOpen, () => t("눌러서 깨우기")); }
+}
+function paintRaviMood(): void {
+  const keyed = !!raviTalkProvider();
+  if (lastKeyState === null) setAllRaviMood(keyed ? "normal" : "sleep");
+  else if (keyed !== lastKeyState) void animateRavi(keyed);
+  lastKeyState = keyed;
+}
+/** 라비+ 열쇠가 생기거나(결제·깨우기) 사라졌는지 다시 본다 — 로컬 파일만 읽는다(네트워크 없음). */
+async function refreshRaviPlus(): Promise<void> {
+  const on = await invoke<boolean>("ravi_plus_ready").then(v => v === true).catch(() => false);
+  if (on === raviPlusOn) return;
+  raviPlusOn = on;
+  paintRaviWake();
+  paintRaviMood();
 }
 
 function keyStatusMessage(): string {
@@ -11877,7 +11899,7 @@ function paintRaviFace() {
 /** 라비가 AI 로 답하는지(키를 넣었는지)를 머리글 아이콘의 점·풀이와 홈 카드 글에 보인다. */
 function paintRaviBadge(): void {
   try {
-    const on = !!aiProvider;
+    const on = !!raviTalkProvider();
     raviHome?.connected(on);
     const wake = document.getElementById("rv-home-ravi-open");
     if (wake) setCopyText(wake, () => t(on ? "보내기" : "눌러서 깨우기"));
@@ -12235,7 +12257,7 @@ function setChatMode(m: "fill" | "ask" | "debate") {
     log.prepend(intro);
   }
   intro.innerHTML =
-    `<span class="msgravi"></span><div class="msgtxt">${!aiProvider || m === "fill" ? copyHtml(RAVI_GREETING) : MODE_SAY[m]}</div>`;
+    `<span class="msgravi"></span><div class="msgtxt">${!raviTalkProvider() || m === "fill" ? copyHtml(RAVI_GREETING) : MODE_SAY[m]}</div>`;
   intro.querySelector(".msgravi")?.replaceWith(raviFace(raviState, 32, { round: true }));
 }
 
@@ -12272,7 +12294,7 @@ async function chatAgent(q: string, note = "") {
     status.append(stop);
   }, 30_000);
   try {
-    const r = await invoke<any>("ravi_agent_chat", { provider: aiProvider, message: q, tz: tzMin(), progress });
+    const r = await invoke<any>("ravi_agent_chat", { provider: raviTalkProvider(), message: q, tz: tzMin(), progress });
     if (dropped) return;
     if (containsRaviSecret(String(r.reply || ""))) { say("답에 민감한 정보가 있어 표시하지 않았어요."); return; }
     say(r.reply || "답 데이터 없음");
@@ -12351,7 +12373,7 @@ function raviConfirmSetting(key: string, value: number) {
 async function resendHeldQuestion(lead = "저장했어요. 방금 질문을 고른 정보까지 보고 다시 답할게요.") {
   const q = raviHeldQuestion;
   raviHeldQuestion = "";
-  if (!q || !aiProvider) return;
+  if (!q || !raviTalkProvider()) return;
   chatSay("ai", lead);
   while (raviRequestPending) await new Promise(r => setTimeout(r, 100));
   raviRequestPending = true;
@@ -12385,7 +12407,7 @@ async function chatDebate(q: string) {
 
 // "생각하는 중…" 을 지운다. 남겨 두면 대화가 기다림으로 채워진다.
 function chatPopThinking() {
-  setAllRaviMood(aiProvider ? "normal" : "sleep");
+  setAllRaviMood(raviTalkProvider() ? "normal" : "sleep");
   const log = $("chat-log");
   const last = log.lastElementChild;
   // 🔴 글자(「중…」)로 찾으면 영어·일본어 화면에서 못 찾아 기다림 말풍선이 남는다.
@@ -12526,7 +12548,7 @@ async function saveKeyCard(checkOnly = false) {
 
 function wakeRavi(): void {
   showPage("ravi");
-  if (!aiProvider) {
+  if (!raviTalkProvider()) {
     const selected = ($("ai-pick") as HTMLSelectElement).value;
     if (PROVIDERS[selected]) keyPick = selected;
     openKeyCard();
@@ -12940,7 +12962,7 @@ async function chatSendExisting() {
   // 🔴 2026-10-11 — AI 에게 맡기면 안 되는 세 가지는 열쇠가 있어도 정해 둔 답으로 바로 답한다(ravi-chat.ts).
   //    「돈 보내줘」: 라비는 대신 보내지 않는다 — 보내기 화면 단추 + 안전 요령.
   //    (주소와 「숫자 RVN」을 둘 다 적은 직접 지시만 기존 「확인 화면 준비」로 간다. 확정은 사람이 누른다.)
-  if (aiProvider && isRaviSendRequest(q) && !isExplicitSendOrder(q)) {
+  if (raviTalkProvider() && isRaviSendRequest(q) && !isExplicitSendOrder(q)) {
     ($("chat-q") as HTMLInputElement).value = "";
     chatSay("me", q);
     chatHtml("ai", raviSendAnswerHtml(q, (["ko", "en", "ja", "zh"].includes(lang) ? lang : "en") as CoreLang));
@@ -12959,15 +12981,15 @@ async function chatSendExisting() {
   if (rich) {
     ($("chat-q") as HTMLInputElement).value = "";
     chatSay("me", q);
-    chatHtml("ai", raviRichAnswerHtml(q, rich, (["ko", "en", "ja", "zh"].includes(lang) ? lang : "en") as CoreLang, !!aiProvider));
+    chatHtml("ai", raviRichAnswerHtml(q, rich, (["ko", "en", "ja", "zh"].includes(lang) ? lang : "en") as CoreLang, !!raviTalkProvider()));
     return;
   }
   // 인물 설정(몇 살·생일·누구)·인사·기분·감정·체인 정보 「읽는 도구 없음」 — ravi-persona.ts.
   // 전체 문장 인식이라 지갑 요청을 가로채지 않는다. 열쇠가 있어도 정본·체인 답은 로컬이 먼저(숫자 지어내기 방지·비용 0),
   // 감정 표현만 열쇠가 없을 때 로컬(열쇠가 있으면 AI 가 맥락을 살려 답한다).
-  const talk = persona?.raviPersonaReply(q, { uiLang: lang, mood: raviState, hasKey: !!aiProvider }) ?? null;
+  const talk = persona?.raviPersonaReply(q, { uiLang: lang, mood: raviState, hasKey: !!raviTalkProvider() }) ?? null;
   if (talk) { raviPersonaSay(q, talk); return; }
-  if (!aiProvider) {
+  if (!raviTalkProvider()) {
     chatSay("me", q);
     ($("chat-q") as HTMLInputElement).value = "";
     return raviGuide(q);
@@ -20143,10 +20165,14 @@ window.addEventListener("DOMContentLoaded", async () => {
   };
   raviHome = createRaviHome({ invoke: rawInvoke, voiceProvider: () => aiProvider || "", micReason: () => { const p = aiProvider || ""; return ["openai", "google", "groq"].includes(p) ? "" : voiceCopy(p ? "unsupported_provider" : "key"); }, afterLanding: afterRaviLanding, wake: wakeRavi, wallet: () => showPage("wallet"), report: () => openReport(), send: () => { void chatSend(); }, tools: () => showPage("ravi"), companion: mode => { void invoke("companion_signal", { kind: mode === "listening" || mode === "speaking" ? "idle" : mode }).catch(() => {}); } });
   // 11-30 라비+ 바로 결제 — 보내기는 기존 send_rvn 그대로(암호·같은 주문 두 번 안 나감). 보낸 뒤 잔액·거래를 바로 다시 읽는다.
-  mountRaviPlusPay({ invoke, errText, sent: () => { void quietly(refreshOverview); void quietly(paintHomeTxs); } });
+  mountRaviPlusPay({ invoke, errText, sent: () => { void quietly(refreshOverview); void quietly(paintHomeTxs); void refreshRaviPlus(); } });
+  // 12-01 라비+ 열쇠(결제·깨우기로 생김)가 있으면 본인 열쇠 없이도 라비가 대화한다. 로컬 파일만 보니 자주 봐도 싸다.
+  void refreshRaviPlus();
+  window.addEventListener("focus", () => void refreshRaviPlus());
+  window.setInterval(() => void refreshRaviPlus(), 30_000);
   // 라비 인물·위기 대답 묶음은 입력칸에 처음 들어갈 때 미리 읽는다(첫 질문이 기다리지 않게) — ravi-persona-lazy.ts.
   $("chat-q").addEventListener("focus", () => { void loadRaviPersona(); }, { once: true });
-  raviAgentUI = createRaviAgentUI({ invoke, keyed: () => aiProvider, key: wakeRavi, dock: () => raviHome?.open(false), landed: finishRaviLanding, afterLanding: afterRaviLanding, tz: tzMin });
+  raviAgentUI = createRaviAgentUI({ invoke, keyed: () => raviTalkProvider(), key: wakeRavi, dock: () => raviHome?.open(false), landed: finishRaviLanding, afterLanding: afterRaviLanding, tz: tzMin });
   afterRaviLanding(() => {
     const lifecycle = mountRaviLifecycle({ invoke: rawInvoke, pending: () => sendingNow });
     const requested = () => { void rawInvoke<boolean>("ravi_take_close_request").then(on => { if (on) void lifecycle.requestClose(); }).catch(() => {}); };

@@ -813,7 +813,8 @@ fn openai_compat(provider: &str) -> Option<(&'static str, &'static str)> {
 // point and the owner overrides any of them in Settings without waiting for us
 // to ship a new version. That override box is the actual fix; this line is just
 // what a fresh install starts with.
-const DEFAULT_ANTHROPIC: &str = "claude-sonnet-5";
+// 12-01 공식 문서 확인: 현행 claude-sonnet-5-5 (claude-sonnet-5 는 이전 세대 — 키로 목록을 못 받을 때만 쓰는 이름이라 최신으로).
+const DEFAULT_ANTHROPIC: &str = "claude-sonnet-5-5";
 const DEFAULT_OPENAI: &str = "gpt-4o";
 const DEFAULT_GOOGLE: &str = "gemini-3.8-flash";
 const DEFAULT_GROQ: &str = "openai/gpt-oss-120b";
@@ -2933,18 +2934,14 @@ async fn openai_compatible_content_limited(
         .send()
         .await
         .map_err(|e| redact_external_error(&format!("연결하지 못했습니다: {e}"), &key))?;
+    let http = response.status().as_u16();
     let parsed: Value = response
         .json()
         .await
-        .map_err(|e| redact_external_error(&format!("응답을 읽지 못했습니다: {e}"), &key))?;
+        .map_err(|e| redact_external_error(&format!("응답을 읽지 못했습니다(HTTP {http}): {e}"), &key))?;
 
     if let Some(err) = parsed.get("error") {
-        return Err(redact_external_error(&format!(
-            "제공자 오류: {}",
-            err.get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("알 수 없음")
-        ), &key));
+        return Err(redact_external_error(&provider_error(err, http), &key));
     }
     let content = parsed
         .get("choices")
@@ -3483,8 +3480,33 @@ pub async fn ai_raw(provider: String, system: String, input: String) -> Result<S
 }
 
 /// Agent calls retain provider transport and key handling; no native function calling.
+///
+/// 12-01 — 라비+ 열쇠가 있으면 **라비+ 먼저**(폰·웹과 같은 서버 길, `ravi_plus::chat`). 라비+ 가 한도·닫힘·서버 사정으로
+/// 못 답하고 본인 열쇠가 있으면 본인 열쇠로 한 번 더 묻는다. 질문 자체가 문제(비밀·너무 김)면 다른 곳에 보내지 않는다.
+/// 화면이 `raviplus` 를 넘기면(본인 열쇠 없음) 라비+ 길만 쓴다.
 pub(crate) async fn ravi_agent_raw(provider: String, system: String, input: String) -> Result<String, String> {
+    let own = provider != crate::ravi_plus::PROVIDER && provider_available(&provider);
+    if crate::ravi_plus::connected() {
+        match crate::ravi_plus::chat(&system, &input, std::time::Duration::from_secs(55)).await {
+            Ok(text) => return Ok(text),
+            Err(e) if own && crate::ravi_plus::chat_error_falls_back(&e) => crate::ravi_agent::note_ai_failure(crate::ravi_plus::PROVIDER, &e),
+            Err(e) => return Err(e),
+        }
+    } else if provider == crate::ravi_plus::PROVIDER {
+        return Err(crate::ravi_plus::chat_error("auth"));
+    }
     ai_raw_limited(provider, system, input, true).await
+}
+
+/// 제공자 오류 한 줄. 원문 뒤에 **종류 꼬리표**(`[not_found_error,404]` 같은 type·code·status·HTTP 상태)를 붙여
+/// 「모델 이름이 바뀜」 같은 원인을 나눌 수 있게 한다. 원문은 화면에 나가지 않는다(라비는 ai_failure 로 분류만).
+pub(crate) fn provider_error(err: &Value, http: u16) -> String {
+    let msg = err.get("message").and_then(Value::as_str).or_else(|| err.as_str()).unwrap_or("알 수 없음");
+    let mut tags: Vec<String> = ["type", "code", "status"].iter()
+        .filter_map(|k| err.get(*k).and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string()))))
+        .collect();
+    if http >= 400 && !tags.iter().any(|t| t == &http.to_string()) { tags.push(http.to_string()); }
+    if tags.is_empty() { format!("제공자 오류: {msg}") } else { format!("제공자 오류: {msg} [{}]", tags.join(",")) }
 }
 async fn ai_raw_limited(provider: String, system: String, input: String, bounded: bool) -> Result<String, String> {
     let key = if provider == "custom" {
@@ -3505,7 +3527,7 @@ async fn ai_raw_limited(provider: String, system: String, input: String, bounded
                 "system": system,
                 "messages": [{ "role": "user", "content": input }],
             });
-            let parsed: Value = client
+            let response = client
                 .post("https://api.anthropic.com/v1/messages")
                 .header("x-api-key", key.clone())
                 .header("anthropic-version", "2023-06-01")
@@ -3513,17 +3535,14 @@ async fn ai_raw_limited(provider: String, system: String, input: String, bounded
                 .timeout(std::time::Duration::from_secs(90))
                 .send()
                 .await
-                .map_err(|e| redact_external_error(&format!("연결하지 못했습니다: {e}"), &key))?
+                .map_err(|e| redact_external_error(&format!("연결하지 못했습니다: {e}"), &key))?;
+            let http = response.status().as_u16();
+            let parsed: Value = response
                 .json()
                 .await
-                .map_err(|e| redact_external_error(&format!("응답을 읽지 못했습니다: {e}"), &key))?;
+                .map_err(|e| redact_external_error(&format!("응답을 읽지 못했습니다(HTTP {http}): {e}"), &key))?;
             if let Some(err) = parsed.get("error") {
-                return Err(redact_external_error(&format!(
-                    "제공자 오류: {}",
-                    err.get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("알 수 없음")
-                ), &key));
+                return Err(redact_external_error(&provider_error(err, http), &key));
             }
             Ok(parsed
                 .get("content")
@@ -3545,7 +3564,7 @@ async fn ai_raw_limited(provider: String, system: String, input: String, bounded
                 "contents": [{ "role": "user", "parts": [{ "text": input }] }],
             });
             if bounded { body["generationConfig"] = json!({"maxOutputTokens":600}); }
-            let parsed: Value = client
+            let response = client
                 .post(format!(
                     "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
                     model_for("google")
@@ -3555,17 +3574,14 @@ async fn ai_raw_limited(provider: String, system: String, input: String, bounded
                 .timeout(std::time::Duration::from_secs(90))
                 .send()
                 .await
-                .map_err(|e| redact_external_error(&format!("연결하지 못했습니다: {e}"), &key))?
+                .map_err(|e| redact_external_error(&format!("연결하지 못했습니다: {e}"), &key))?;
+            let http = response.status().as_u16();
+            let parsed: Value = response
                 .json()
                 .await
-                .map_err(|e| redact_external_error(&format!("응답을 읽지 못했습니다: {e}"), &key))?;
+                .map_err(|e| redact_external_error(&format!("응답을 읽지 못했습니다(HTTP {http}): {e}"), &key))?;
             if let Some(err) = parsed.get("error") {
-                return Err(redact_external_error(&format!(
-                    "제공자 오류: {}",
-                    err.get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("알 수 없음")
-                ), &key));
+                return Err(redact_external_error(&provider_error(err, http), &key));
             }
             Ok(parsed
                 .get("candidates")

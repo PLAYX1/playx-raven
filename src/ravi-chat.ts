@@ -188,6 +188,13 @@ export type { Copy as RaviChatCopy };
 export const AI_KEY_REJECTED = "AI 열쇠가 맞지 않아요. 열쇠를 다시 넣어 주세요. 실행한 송금은 없어요.";
 export const AI_BUSY = "AI 사용 한도에 걸렸거나 AI가 바빠요. 잠시 뒤 다시 물어봐 주세요. 실행한 송금은 없어요.";
 export const AI_OFFLINE = "AI에 연결하지 못했어요. 인터넷을 확인하고 잠시 뒤 다시 물어봐 주세요. 실행한 송금은 없어요.";
+/** 12-01 — 모델 이름이 낡음(404·model not found) · 라비+ 길의 고정 문구. 역시 ravi_agent.rs 와 글자까지 같다. */
+export const AI_MODEL_GONE = "AI 모델 이름이 바뀌었어요. 설정에서 모델을 다시 골라 주세요. 실행한 송금은 없어요.";
+export const RP_LIMIT = "이번 라비 힘을 다 썼어요. 라비+ 에서 남은 힘을 확인해 주세요. 실행한 송금은 없어요.";
+export const RP_AUTH = "라비+ 연결이 풀렸어요. 라비+ 를 다시 깨워 주세요. 실행한 송금은 없어요.";
+export const RP_CLOSED = "라비+는 아직 시험 중이에요. 실행한 송금은 없어요.";
+export const RP_TOO_LONG = "질문이나 읽은 정보가 너무 길어요. 질문을 나눠 주세요. 실행한 송금은 없어요.";
+export const RP_SECRET = "질문에 키나 복구 단어로 보이는 값이 있어 보내지 않았어요. 실행한 송금은 없어요.";
 /** 저장 직후 「한 번 물어볼까요?」 — 내 정보가 하나도 없는 질문. */
 export const RAVI_TEST_QUESTION = "레이븐코인은 어떤 코인이야?";
 
