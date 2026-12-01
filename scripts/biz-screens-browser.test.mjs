@@ -171,6 +171,8 @@ const fakeKeyPc = signed => async page => {
     const inv = async (cmd, args) => {
       if (cmd === 'store_key_info') return { store_key: await window.__fakeStoreKey(), fingerprint: '' };
       if (cmd === 'store_sign_doc') return { store_key: await window.__fakeStoreKey(), ...(await window.__fakeStoreSign(args.kind, args.body)) };
+      // 레인 Y(11월): 끊기는 Rust lan_device_disconnect 를 먼저 부른다. 기기끼리 나눈 데이터 열쇠가 없는 가게 = noDataKey → 화면이 목록만 새로 서명한다.
+      if (cmd === 'lan_device_disconnect') return { noDataKey: true };
       return orig(cmd, args);
     };
     window.__TAURI_INTERNALS__.invoke = inv; window.__TAURI__.core.invoke = inv;

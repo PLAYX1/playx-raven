@@ -12907,6 +12907,8 @@ function raviPersonaSay(q: string, talk: { text: string; event?: "user_thanks" |
 async function chatSendExisting() {
   const q = ($("chat-q") as HTMLInputElement).value.trim();
   if (!q) return;
+  // 라비+ 를 방금 깨웠거나 결제했으면 그 열쇠로 답한다(로컬 파일만 본다).
+  await refreshRaviPlus();
   // 🔴 2026-10-11 (0.8.8) — 위기 표현은 무엇보다 먼저(비밀 검사보다도), AI 열쇠·지연 묶음과 상관없이 정해 둔 안내로 답한다(ravi-crisis.ts, main 묶음).
   //    비밀처럼 보이는 글이 섞였으면 입력을 말풍선에 다시 보이지 않고 안내만 한다(아무 데도 보내지 않는다).
   const crisis = raviCrisisReply(q, lang);
@@ -20173,8 +20175,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   mountRaviPlusPay({ invoke, errText, sent: () => { void quietly(refreshOverview); void quietly(paintHomeTxs); void refreshRaviPlus(); } });
   // 12-01 라비+ 열쇠(결제·깨우기로 생김)가 있으면 본인 열쇠 없이도 라비가 대화한다. 로컬 파일만 보니 자주 봐도 싸다.
   void refreshRaviPlus();
+  // 주기 타이머는 두지 않는다(숨은 창에서도 IPC 가 돈다 — memory-budget hidden). 창이 다시 보일 때·라비에게 물을 때 본다.
   window.addEventListener("focus", () => void refreshRaviPlus());
-  window.setInterval(() => void refreshRaviPlus(), 30_000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshRaviPlus(); });
   // 라비 인물·위기 대답 묶음은 입력칸에 처음 들어갈 때 미리 읽는다(첫 질문이 기다리지 않게) — ravi-persona-lazy.ts.
   $("chat-q").addEventListener("focus", () => { void loadRaviPersona(); }, { once: true });
   raviAgentUI = createRaviAgentUI({ invoke, keyed: () => raviTalkProvider(), key: wakeRavi, dock: () => raviHome?.open(false), landed: finishRaviLanding, afterLanding: afterRaviLanding, tz: tzMin });

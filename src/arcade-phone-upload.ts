@@ -84,11 +84,21 @@ export async function processPhoneJob(deps: PhoneDeps, job: PhoneJob): Promise<"
   }
 }
 
+/** 안 보이는 창에서 일감을 보는 간격. */
+export const HIDDEN_EVERY_MS = 20_000;
+
 /** 몇 초마다 일감을 본다. 한 번에 하나씩(앞 일이 끝나야 다음). 멈추려면 stop(). */
 export function startPhoneUploads(deps: PhoneDeps, everyMs = 4000): { stop(): void; tick(): Promise<void> } {
-  let busy = false, stopped = false;
+  let busy = false, stopped = false, lastHidden = 0;
   const tick = async () => {
     if (busy || stopped) return;
+    // 12-02 창이 안 보일 때는 20초에 한 번만 본다(보일 때 4초). 트레이에 내려 둬도 폰에서 보낸 게임은 올라가지만,
+    //   안 보이는 창이 1분에 15번씩 묻지 않게(메모리·전력 예산 scripts/memory-budget.json hidden).
+    if (typeof document !== "undefined" && document.hidden) {
+      const now = Date.now();
+      if (now - lastHidden < HIDDEN_EVERY_MS) return;
+      lastHidden = now;
+    }
     busy = true;
     try {
       const jobs = await deps.invoke<PhoneJob[]>("arcade_phone_jobs").catch(() => [] as PhoneJob[]);

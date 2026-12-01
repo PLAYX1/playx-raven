@@ -900,7 +900,9 @@ pub fn pick_latest(provider: &str, ids: &[String]) -> Option<String> {
     let (prefix, tails): (&str, &[&str]) = match provider {
         "google" => ("gemini-", &["-flash"]),
         "anthropic" => ("claude-sonnet-", &[""]),
-        "openai" => ("gpt-", &[""]),
+        // 12-02: OpenAI 6세대부터 이름에 꼬리가 붙는다(gpt-6.2-astra 최상위 · -sol 균형 · -terra 빠름 · -luna 가벼움).
+        //   꼬리 없는 것만 보던 탓에 gpt-6.2-sol 을 건너뛰고 옛 gpt-5.x 를 골랐다 — 균형형 「-sol」도 받는다.
+        "openai" => ("gpt-", &["", "-sol"]),
         "xai" => ("grok-", &[""]),
         _ => return None,
     };
@@ -1226,6 +1228,10 @@ mod auto_model_tests {
     fn openai_and_xai_skip_variants() {
         let ids = v(&["gpt-5", "gpt-5-mini", "gpt-5.1", "gpt-5.1-codex", "gpt-4o", "gpt-4o-2024-08-06"]);
         assert_eq!(pick_latest("openai", &ids).as_deref(), Some("gpt-5.1"));
+        // 12-02 6세대 이름: 균형형(-sol)의 가장 새 판을 고르고, astra·terra·luna·codex 는 고르지 않는다.
+        let six = v(&["gpt-5.1", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.2-sol-codex"]);
+        assert_eq!(pick_latest("openai", &six).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(pick_latest("openai", &v(&["gpt-5.1", "gpt-6-luna", "gpt-6.2-astra"])).as_deref(), Some("gpt-5.1"), "균형형이 없으면 예전처럼 꼬리 없는 것");
         let x = v(&["grok-4", "grok-4-fast", "grok-4.1", "grok-code-fast-1"]);
         assert_eq!(pick_latest("xai", &x).as_deref(), Some("grok-4.1"));
     }

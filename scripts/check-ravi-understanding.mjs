@@ -89,7 +89,7 @@ const nodes=new Map(),messages=[],calls=[];
 const el=id=>{if(!nodes.has(id))nodes.set(id,{value:'',checked:false,hidden:false});return nodes.get(id);};
 const ctx=vm.createContext({ ...g,$:el,document:{getElementById:()=>null,querySelector:()=>null},aiProvider:null,
   // 12-02 그 뒤 생긴 앞단(위기·복구 단어·설정·고정 주소·이야기·즉답·인물)은 이 시험의 대상이 아니다 — 지나가게 둔다.
-  raviPlusOn:false,confirmSeedLeak:async()=>true,raviFixedAddressIntent:()=>null,raviShopLinkTellIntent:()=>false,raviTalkIntent:()=>null,raviInstantIntent:()=>null,raviCrisisReply:()=>null,loadRaviPersona:async()=>null,
+  refreshRaviPlus:async()=>{},raviPlusOn:false,confirmSeedLeak:async()=>true,raviFixedAddressIntent:()=>null,raviShopLinkTellIntent:()=>false,raviTalkIntent:()=>null,raviInstantIntent:()=>null,raviCrisisReply:()=>null,loadRaviPersona:async()=>null,
   isPromoRequest:pc.module.exports.isPromoRequest,whoseQuestion:()=>null,lang:'ko',
   raviSettingIntent:()=>null,raviApplySetting:async()=>{},chatSay:(who,text)=>messages.push({who,text}),chatHtml:(who,html)=>messages.push({who,html}),copyHtml:s=>s,t:s=>s,
   invoke:async()=>{throw Error('Unexpected AI/RPC');},openRaviPromo:()=>{throw Error('Unexpected promo path');},

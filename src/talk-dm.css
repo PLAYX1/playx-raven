@@ -284,3 +284,6 @@ main:has(> #page-talk.on) { padding:0 !important; }
 #tk-rooms .room .tk-official { margin-left:0; }
 #page-talk #tk-list .tstamp .tk-sent { margin-left:4px; color:var(--ok); font-weight:700; }
 .tk-ctx .tk-ctx-when { padding:6px 12px 8px; margin:0 0 4px; border-bottom:1px solid var(--line); color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+
+/* 12-02 레이아웃 관문: 옆 칸 탭 이름이 긴 말(독일어)이면 말줄임 없이 잘렸다 */
+#page-talk .tk-seg .tk-seg-t { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

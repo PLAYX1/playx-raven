@@ -85,7 +85,7 @@ function harness({ consent = { reviewed: false, balance: false, transactions: fa
     offerConsent(saved) { if (declined || savedConsent.reviewed) return false; offers.push(1); held = saved; return true; },
   };
   const ctx = vm.createContext({
-    ...chat, ...guide, ...consentNeed, ...persona, loadRaviPersona: personaLoad, raviState: 'normal', emitRaviEvent: name => events.push(name), lang: 'ko', aiProvider: provider, raviPlusOn: plus, chatMode: mode, aiUsableCount: usable, raviRequestPending: false, raviHeldQuestion: '',
+    ...chat, ...guide, ...consentNeed, ...persona, loadRaviPersona: personaLoad, raviState: 'normal', emitRaviEvent: name => events.push(name), lang: 'ko', aiProvider: provider, raviPlusOn: plus, refreshRaviPlus: async () => {}, chatMode: mode, aiUsableCount: usable, raviRequestPending: false, raviHeldQuestion: '',
     DEBATE_ONE_NOTE: 'AI가 하나만 연결돼 있어 바로 답할게요.', TOOL_LABELS: {}, raviAgentUI: ui,
     raviHome: { sent() {}, thinking() {}, finish() {}, open() {} }, setTimeout, clearTimeout, window: { setTimeout: () => 0 },
     $: id => id === 'chat-q' ? input : { append() {}, lastElementChild: null },

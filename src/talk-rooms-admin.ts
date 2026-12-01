@@ -208,7 +208,9 @@ export function wireTalkRoomsAdmin(deps: AdminDeps): AdminApi {
     if (info) info.hidden = !mine;
 
     // ② 「더 보기」 안 「이 방 숨기기」 — 누가 만든 방이든. 「레이븐 이야기」는 방이 아니라 없다.
-    const hide = button("tk-hideroom", document.querySelector("#tk-morebox .tkmorerow"), null, () => t("이 방 숨기기"));
+    // 🔴 12-02 실제 고장: 0.9.47 작은 창 판이 「⋯」 맨 위에 대신 누르기 줄(.tk-moreproxy)을 먼저 끼운다 — 첫 줄에 넣으면
+    //    「⋯」를 열 때마다 그 줄을 다시 그리며(replaceChildren) 「이 방 숨기기」가 지워졌다. 원래 줄에만 넣는다.
+    const hide = button("tk-hideroom", document.querySelector("#tk-morebox .tkmorerow:not(.tk-moreproxy)"), null, () => t("이 방 숨기기"));
     if (hide && !hide.dataset.wired) {
       hide.dataset.wired = "1";
       hide.addEventListener("click", () => void load().then((s) => s?.hideCurrent()));
