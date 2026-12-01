@@ -5,7 +5,7 @@
  *
  * ## 판별 규칙(폰·웹 ~/wt-rv-060-site 와 같다)
  *   1. 소문자로 바꾸고(NFKC) 번호·쉼표·마침표·괄호·줄바꿈 같은 것은 띄어쓰기로 바꾼다.
- *   2. 띄어쓰기로 자른 낱말이 **BIP39 영어 단어장**에 있으면 이어 센다. 없는 낱말(한글·다른 영어)이 끼면 0부터.
+ *   2. 띄어쓰기로 자른 낱말이 **BIP39 영어·한국어 단어장**에 있으면 이어 센다. 없는 낱말(한글·다른 영어)이 끼면 0부터.
  *   3. **연속 12개 이상**이면 「복구 단어처럼 보인다」.
  *
  * 🔴 지갑의 실제 단어는 보지 않는다(노드에 묻지도 않는다). 단어장 2048개와만 대조한다 —
@@ -14,6 +14,10 @@
  *    라비(AI)로 가는 글은 더 세게: 한 줄 더 말하고 「그래도 보내기」는 3초 뒤에야 눌린다.
  */
 import WORDLIST_TXT from "./bip39-english.txt?raw";
+// 12-02 한국어 BIP39 단어장(공개 목록 2048개 · @scure/bip39 2.4.0 wordlists/korean 을 NFC 로 · sha256 4e9e6759…72ddf).
+//   한국어 복구 단어(「가격 가끔 가난 …」)도 같은 규칙으로 잡는다. 단어장마다 따로 센다(복구 단어는 한 언어로만 나온다 —
+//   섞어 세면 「오늘」 같은 한국어 낱말이 영어 줄을 잇는다).
+import WORDLIST_KO_TXT from "./bip39-korean.txt?raw";
 import "./seed-leak.css";
 import { t, tf } from "./i18n";
 import { NEVER_ASKS, SEED_RUN_MIN, seedRunLength, seedTokens } from "./seed-leak-rule";
@@ -22,13 +26,18 @@ import { NEVER_ASKS, SEED_RUN_MIN, seedRunLength, seedTokens } from "./seed-leak
 export const RAVI_SEND_DELAY_MS = 3000;
 export { SEED_RUN_MIN, NEVER_ASKS, seedTokens };
 
-let words: Set<string> | null = null;
+let words: Set<string> | null = null, wordsKo: Set<string> | null = null;
 function wordSet(): Set<string> {
   return (words ??= new Set(String(WORDLIST_TXT).trim().split(/\s+/)));
 }
+function wordSetKo(): Set<string> {
+  return (wordsKo ??= new Set(String(WORDLIST_KO_TXT).normalize("NFKC").trim().split(/\s+/)));
+}
 
-export function looksLikeSeedWords(text: string, list: ReadonlySet<string> = wordSet()): boolean {
-  return seedRunLength(text, list) >= SEED_RUN_MIN;
+/** 단어장을 주면 그 단어장만, 안 주면 영어·한국어를 따로 세어 하나라도 12개 이상이면 true. */
+export function looksLikeSeedWords(text: string, list?: ReadonlySet<string>): boolean {
+  if (list) return seedRunLength(text, list) >= SEED_RUN_MIN;
+  return seedRunLength(text, wordSet()) >= SEED_RUN_MIN || seedRunLength(text, wordSetKo()) >= SEED_RUN_MIN;
 }
 
 export type LeakKind = "message" | "ravi";

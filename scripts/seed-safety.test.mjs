@@ -56,6 +56,18 @@ test('복구 단어 모양은 잡는다', () => {
   assert.equal(rule.seedRunLength(S24, LIST), 24);
 });
 
+test('12-02 한국어 단어장 — 한국어 복구 단어도 잡는다(공개 목록 2048개 · NFC)', () => {
+  const KO = read('src/bip39-korean.txt').trim().split('\n');
+  assert.equal(KO.length, 2048);
+  assert.equal(new Set(KO).size, 2048);
+  assert.ok(KO.every((w) => w === w.normalize('NFC')), 'NFC 로 저장');
+  assert.ok(yes(KO.slice(0, 12).join(' ')), '한국어 12개');
+  assert.ok(yes(KO.slice(0, 12).map((w) => w.normalize('NFKD')).join(' ')), '자모로 풀린 글(NFKD)도');
+  assert.ok(yes(KO.slice(40, 52).map((w, i) => `${i + 1}. ${w}`).join('\n')), '번호 + 줄바꿈');
+  assert.ok(!yes(KO.slice(0, 11).join(' ')), '11개는 묻지 않는다');
+  assert.ok(!yes('오늘 가격 가끔 가난 가능 이야기를 했어요. 가방 가상 가슴 가운데 가을 가이드 가입 가장 가정'), '단어장에 없는 낱말이 끼면 끊긴다');
+});
+
 test('오탐 — 평범한 글은 묻지 않는다', () => {
   const eleven = S12.split(' ').slice(0, 11).join(' ');
   assert.ok(!yes(eleven), '11개는 아니다');
