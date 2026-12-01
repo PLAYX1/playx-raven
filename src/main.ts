@@ -18881,6 +18881,9 @@ function renderMenu() {
 
 /// Shows the owner what the customer sees.
 ///
+/// 12-02: the frame loads `/preview/` (same page, loopback only). The app CSP
+/// frame-src allows only that path, so the wallet page (`/wallet`, where the 12
+/// words are typed) can never be pulled into the app window.
 /// The customer page is served by this computer on port 8790 and designed for a
 /// phone held in one hand. Showing it full-width on a desktop would be a
 /// different screen than the one that exists, so it renders at phone width.
@@ -18898,7 +18901,7 @@ async function previewCustomer() {
   $("mn-prevbox").innerHTML =
     `<div class="card" style="margin-top:11px">
        <h3>손님이 보는 화면</h3>
-       <iframe src="http://127.0.0.1:8790/" title="손님 화면"
+       <iframe src="http://127.0.0.1:8790/preview/" title="손님 화면"
                style="width:390px;max-width:100%;height:min(620px,60vh);border:1px solid var(--line);
                       border-radius:16px;background:#fff;display:block;margin-top:10px"></iframe>
        <p class="meta" style="margin-top:8px">폰 크기 그대로입니다.

@@ -728,6 +728,15 @@ async fn customer_page(State(st): State<ServerState>, headers: HeaderMap, uri: a
     Html(og::customer(include_str!("../../web/customer.html"), &shop, og_base(&headers).as_deref(), pq))
 }
 
+/// 12-02 미리보기 전용(`/preview/`) — 손님 화면과 같은 글자. 이 컴퓨터(127.0.0.1)에서만 내준다(손님·터널 길에 열지 않는다).
+async fn preview_page(State(st): State<ServerState>, req: axum::extract::Request) -> axum::response::Response {
+    if !trusted_loopback_request(&req, false) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let shop = st.shop.lock().map(|s| s.clone()).unwrap_or(json!({}));
+    Html(og::customer(include_str!("../../web/customer.html"), &shop, None, "/")).into_response()
+}
+
 async fn buy_page(
     State(st): State<ServerState>,
     headers: HeaderMap,
@@ -1530,7 +1539,15 @@ async fn wallet_page(req: axum::extract::Request) -> axum::response::Response {
     if !trusted_loopback_request(&req, false) {
         return (StatusCode::FORBIDDEN, Html("<h1>안전한 지갑 연결이 필요합니다</h1><p>가게 와이파이의 HTTP 주소에는 복구 단어를 넣지 마세요. 폰의 RavenVault 앱이나 <a href=\"https://ravenvault.ex.erci.se/wallet/\" rel=\"noreferrer\">HTTPS RavenVault 지갑</a>을 열고 이 컴퓨터를 연결하세요. 이 컴퓨터에서는 http://127.0.0.1:8790/wallet 을 사용할 수 있습니다.</p>" )).into_response();
     }
-    Html(include_str!("../../web/wallet.html")).into_response()
+    // 12-02 복구 단어를 넣는 화면은 어떤 창 안에도 들어가지 않는다(앱 창의 iframe 포함) — 늘 맨 위 창으로만.
+    if req.headers().get("sec-fetch-dest").and_then(|v| v.to_str().ok()).is_some_and(|d| d.eq_ignore_ascii_case("iframe") || d.eq_ignore_ascii_case("frame")) {
+        return (StatusCode::FORBIDDEN, Html("<h1>지갑은 창 안에서 열 수 없어요</h1>")).into_response();
+    }
+    (
+        [(header::X_FRAME_OPTIONS, "DENY"), (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'")],
+        Html(include_str!("../../web/wallet.html")),
+    )
+        .into_response()
 }
 
 /// The wallet's code, served as JavaScript.
@@ -3727,6 +3744,9 @@ fn build_phone_router(st: ServerState) -> axum::Router {
     let customer = Router::new()
         .merge(chain)
         .route("/", get(customer_page))
+        // 12-02 사장 앱 안 「손님이 보는 화면」 미리보기 전용 길. 앱 창(CSP frame-src)은 이 길만 품는다 —
+        // 「/」를 품으면 같은 출처의 /wallet(복구 단어를 넣는 웹 지갑)까지 앱 창 안으로 끌려올 수 있었다.
+        .route("/preview/", get(preview_page))
         // 사진을 우리가 대신 내준다.
         //
         // IPFS 게이트웨이는 기본이 127.0.0.1 에만 묶여 있어서, 손님 폰이
@@ -6660,6 +6680,33 @@ mod desktop_security_tests {
         let st = ServerState::default();
         let (status, _) = request(&st, "/wallet", None, "").await;
         assert_eq!(status, StatusCode::FORBIDDEN, "LAN HTTP must not supply mnemonic-capable wallet code");
+    }
+    /// 12-02 앱 창 미리보기는 `/preview/` 만 품는다(CSP frame-src). 지갑은 어떤 창 안에도 안 들어간다.
+    #[tokio::test]
+    async fn preview_path_is_loopback_only_and_wallet_refuses_frames() {
+        let _home = super::order_persistence_tests::TestHome::new();
+        let st = ServerState::default();
+        async fn get(st: &ServerState, path: &str, peer: &str, dest: Option<&str>) -> (StatusCode, axum::http::HeaderMap, String) {
+            let mut b = axum::http::Request::builder().uri(path).header("host", format!("127.0.0.1:{PORT}"));
+            if let Some(d) = dest { b = b.header("sec-fetch-dest", d); }
+            let mut req = b.body(axum::body::Body::empty()).unwrap();
+            req.extensions_mut().insert(axum::extract::ConnectInfo(peer.parse::<std::net::SocketAddr>().unwrap()));
+            let r = build_phone_router(st.clone()).oneshot(req).await.unwrap();
+            let (status, headers) = (r.status(), r.headers().clone());
+            let bytes = axum::body::to_bytes(r.into_body(), 4_000_000).await.unwrap();
+            (status, headers, String::from_utf8_lossy(&bytes).into_owned())
+        }
+        let (status, _, body) = get(&st, "/preview/", "127.0.0.1:50000", Some("iframe")).await;
+        assert_eq!(status, StatusCode::OK, "사장 앱 미리보기는 열린다");
+        assert!(body.contains("<html") || body.contains("<!doctype") || body.contains("<!DOCTYPE"));
+        let (status, _, _) = get(&st, "/preview/", "192.168.1.30:50000", None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "가게 와이파이·터널에는 미리보기 길이 없다");
+        let (status, _, _) = get(&st, "/wallet", "127.0.0.1:50000", Some("iframe")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "지갑은 iframe 으로 내주지 않는다");
+        let (status, headers, _) = get(&st, "/wallet", "127.0.0.1:50000", Some("document")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
+        assert_eq!(headers.get("content-security-policy").unwrap(), "frame-ancestors 'none'");
     }
 }
 
