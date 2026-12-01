@@ -172,16 +172,16 @@ test('cid_alive probe adapter uses the existing command with a bounded timeout',
 test('creator page is seller-only and route-guarded in source (same pattern as the sales page)', () => {
   const html = readFileSync('index.html', 'utf8'), main = readFileSync('src/main.ts', 'utf8');
   assert.match(html, /<section class="page" id="page-creator" data-seller-only hidden inert>/);
-  assert.match(html, /<button type="button" id="creator-open" data-seller-only hidden inert>/);
+  assert.match(html, /<button type="button" id="creator-open"[^>]* data-seller-only hidden inert>/); // title 등 다른 속성이 붙어도 된다(12-02)
   assert.match(html, /<section class="page" id="page-market" data-seller-only hidden inert>/);
-  assert.match(html, /<button type="button" id="market-open" data-seller-only hidden inert>/);
+  assert.match(html, /<button type="button" id="market-open"[^>]* data-seller-only hidden inert>/); // title 등 다른 속성이 붙어도 된다(12-02)
   assert.match(main, /if \(\(id === "sales" \|\| id === "creator" \|\| id === "market" \|\| id === "devices" \|\| id === "bulk"\) && !sellerModeOn\(\)\) return;/);
-  assert.match(main, /currentPage === "sales" \|\| currentPage === "creator" \|\| currentPage === "market" \|\| currentPage === "devices" \|\| currentPage === "bulk"\)\) showPage\("settings"\)/);
+  assert.match(main, /currentPage === "sales" \|\| currentPage === "creator" \|\| currentPage === "market" \|\| currentPage === "devices" \|\| currentPage === "bulk"(?: \|\| currentPage === "games")?\)\) showPage\("settings"\)/); // 12-02 오락실(games)도 판매자 끄면 나간다
   // 판매자 화면 둘(기기 연결 · 상품 대량 등록)도 같은 길로 잠긴다.
   assert.match(html, /<section class="page" id="page-devices" data-seller-only hidden inert>/);
   assert.match(html, /<section class="page" id="page-bulk" data-seller-only hidden inert>/);
-  assert.match(html, /<button type="button" id="devices-open" data-seller-only hidden inert>/);
-  assert.match(html, /<button type="button" id="bulk-open" data-seller-only hidden inert>/);
+  assert.match(html, /<button type="button" id="devices-open"[^>]* data-seller-only hidden inert>/); // title 등 다른 속성이 붙어도 된다(12-02)
+  assert.match(html, /<button type="button" id="bulk-open"[^>]* data-seller-only hidden inert>/); // title 등 다른 속성이 붙어도 된다(12-02)
   // The UI modules never log and never read the seed; signing goes through the node only.
   for (const f of ['src/creator-publish.ts', 'src/open-market.ts']) {
     const src = readFileSync(f, 'utf8');

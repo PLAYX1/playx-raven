@@ -815,10 +815,12 @@ fn openai_compat(provider: &str) -> Option<(&'static str, &'static str)> {
 // what a fresh install starts with.
 // 12-01 공식 문서 확인: 현행 claude-sonnet-5-5 (claude-sonnet-5 는 이전 세대 — 키로 목록을 못 받을 때만 쓰는 이름이라 최신으로).
 const DEFAULT_ANTHROPIC: &str = "claude-sonnet-5-5";
-const DEFAULT_OPENAI: &str = "gpt-4o";
+// 12-02 공식 문서 확인: gpt-4o 는 폐기 예고(2027-01-14 종료) · 대체로 안내된 gpt-6-luna. Gemini 3.8 Flash·Muse Spark 1.3 은 현행.
+//   xAI 목록에 grok-4 가 더는 없다 → grok-4.7. (Groq gpt-oss-120b 는 확인하지 못해 그대로.)
+const DEFAULT_OPENAI: &str = "gpt-6-luna";
 const DEFAULT_GOOGLE: &str = "gemini-3.8-flash";
 const DEFAULT_GROQ: &str = "openai/gpt-oss-120b";
-const DEFAULT_XAI: &str = "grok-4";
+const DEFAULT_XAI: &str = "grok-4.7";
 const DEFAULT_META: &str = "muse-spark-1.3";
 
 pub fn default_model(provider: &str) -> &'static str {

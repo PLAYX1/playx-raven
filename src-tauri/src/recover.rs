@@ -1410,7 +1410,19 @@ mod tests {
 
     #[test]
     fn the_recovery_card_has_no_secrets() {
-        let card = recovery_card().to_string();
+        // 12-02: 카드에는 백업 **경로**가 들어간다. 시험 폴더가 /private/tmp/… 이면 경로의 "private" 가 걸렸다(macOS 임시 폴더).
+        //   경로 값은 「<경로>」로 바꾼 뒤 본다 — 낱말 검사는 그대로(경로가 아닌 글에 "private" 가 있으면 여전히 실패).
+        fn mask_paths(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::String(s) if s.starts_with('/') || s.get(1..3) == Some(":\\") => *s = "<경로>".into(),
+                serde_json::Value::Array(a) => a.iter_mut().for_each(mask_paths),
+                serde_json::Value::Object(o) => o.values_mut().for_each(mask_paths),
+                _ => {}
+            }
+        }
+        let mut card = recovery_card();
+        mask_paths(&mut card);
+        let card = card.to_string();
         for bad in ["passphrase", "seed", "mnemonic", "private", "암호는"] {
             assert!(
                 !card.contains(bad),

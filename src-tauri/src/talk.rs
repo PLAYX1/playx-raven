@@ -1077,7 +1077,7 @@ pub async fn talk_photo_post(
     // 본문에 넣는 주소는 **공개 게이트웨이**다. 우리 집 주소(127.0.0.1)를
     // 적으면 남의 화면에서는 자기 컴퓨터를 가리키게 되어 아무것도 안 뜬다.
     // 우리 화면은 아래 `ipfs` 태그를 보고 집 주소로 바꿔 그린다.
-    let gateway = format!("https://ipfs.io/ipfs/{cid}");
+    let gateway = crate::ipfs::public_url(&cid);
     let content = if text.is_empty() {
         gateway.clone()
     } else {

@@ -9,7 +9,9 @@ const chatBundle = await build({entryPoints:['src/ravi-chat.ts'],bundle:true,pla
 const chatContext = {module:{exports:{}},exports:{},navigator:{language:'ko'},localStorage:{getItem:()=>null,setItem(){}}}; vm.runInNewContext(chatBundle.outputFiles[0].text,chatContext);
 const personaBundle = await build({entryPoints:['src/ravi-persona.ts'],bundle:true,platform:'node',format:'cjs',write:false});
 const personaContext = {module:{exports:{}},exports:{}}; vm.runInNewContext(personaBundle.outputFiles[0].text,personaContext);
-const g = {...chatContext.module.exports, ...context.module.exports, ...personaContext.module.exports, loadRaviPersona:async()=>personaContext.module.exports, raviState:'normal', emitRaviEvent(){}};
+const instantBundle = await build({entryPoints:['src/ravi-instant.ts'],bundle:true,platform:'node',format:'cjs',write:false});
+const instantContext = {module:{exports:{}},exports:{},navigator:{language:'ko'},localStorage:{getItem:()=>null,setItem(){}}}; vm.runInNewContext(instantBundle.outputFiles[0].text,instantContext);
+const g = {instantFallbackHtml:instantContext.module.exports.instantFallbackHtml, homeHasShop:false, ...chatContext.module.exports, ...context.module.exports, ...personaContext.module.exports, loadRaviPersona:async()=>personaContext.module.exports, raviState:'normal', emitRaviEvent(){}};
 const cases=JSON.parse(readFileSync('scripts/fixtures/ravi-understanding-60.json','utf8'));
 const caps=JSON.parse(readFileSync('src/ravi-capabilities.json','utf8'));
 assert.equal(cases.length,60);
@@ -85,15 +87,18 @@ const promoBundle=await build({entryPoints:['src/ravi-promo.ts'],bundle:true,pla
 const pc={module:{exports:{}},exports:{},URL};vm.runInNewContext(promoBundle.outputFiles[0].text,pc);
 const nodes=new Map(),messages=[],calls=[];
 const el=id=>{if(!nodes.has(id))nodes.set(id,{value:'',checked:false,hidden:false});return nodes.get(id);};
-const ctx=vm.createContext({ ...g,$:el,document:{getElementById:()=>null},aiProvider:null,
+const ctx=vm.createContext({ ...g,$:el,document:{getElementById:()=>null,querySelector:()=>null},aiProvider:null,
+  // 12-02 그 뒤 생긴 앞단(위기·복구 단어·설정·고정 주소·이야기·즉답·인물)은 이 시험의 대상이 아니다 — 지나가게 둔다.
+  raviPlusOn:false,confirmSeedLeak:async()=>true,raviFixedAddressIntent:()=>null,raviShopLinkTellIntent:()=>false,raviTalkIntent:()=>null,raviInstantIntent:()=>null,raviCrisisReply:()=>null,loadRaviPersona:async()=>null,
   isPromoRequest:pc.module.exports.isPromoRequest,whoseQuestion:()=>null,lang:'ko',
   raviSettingIntent:()=>null,raviApplySetting:async()=>{},chatSay:(who,text)=>messages.push({who,text}),chatHtml:(who,html)=>messages.push({who,html}),copyHtml:s=>s,t:s=>s,
   invoke:async()=>{throw Error('Unexpected AI/RPC');},openRaviPromo:()=>{throw Error('Unexpected promo path');},
   showPage:page=>calls.push(['page',page]),jumpToEl:id=>calls.push(['jump',id]),
   openQrSheet:()=>calls.push(['qr']),openReceive:()=>calls.push(['receive']),openSend:()=>calls.push(['send']),openKeyCard:()=>calls.push(['key']),
   toggleDot:id=>calls.push(['dot',id]),openReport:()=>calls.push(['report']),shopTab:tab=>calls.push(['tab',tab]),
+  openNodeKeeper:show=>{show('settings');calls.push(['nodekeeper']);},
 });
-vm.runInContext(compile(fn('raviGuide')+'\n'+fn('raviPersonaSay')+'\n'+fn('raviOpenScreen')+'\n'+fn('raviGo')+'\n'+fn('chatSendExisting')),ctx);
+vm.runInContext(compile(fn('raviTalkProvider')+'\n'+fn('raviGuide')+'\n'+fn('raviPersonaSay')+'\n'+fn('raviOpenScreen')+'\n'+fn('raviGo')+'\n'+fn('chatSendExisting')),ctx);
 for(const c of cases){messages.length=0;el('chat-q').value=c.utterance;await ctx.chatSendExisting();
  assert.ok((messages.at(-1).html?.includes(`data-guide="${c.expected.intent}"`) || messages.at(-1).html?.includes('data-guide="clarify"') && (messages.at(-1).html?.includes(`data-ravi-input="${c.expected.intent}"`) || c.expected.intent==='miss' && (messages.at(-1).html?.match(/data-ravi-input=/g)||[]).length===2)),`production chat path: ${c.id}`);
 }

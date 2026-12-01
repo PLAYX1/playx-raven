@@ -62,7 +62,8 @@ impl MountState {
     /// 사장에게 보이는 쉬운 말.
     pub fn say(self) -> &'static str {
         match self {
-            Self::Off => "같은 와이파이 자동 복사가 꺼져 있어요.",
+            // 12-02 /lan/push·/lan/pull 처리기가 아직 없다(lan_proof.rs) — 고장처럼 「꺼져 있어요」 대신 준비 중이라고 정직하게.
+            Self::Off => "같은 와이파이 폰 연결은 아직 준비 중이에요. 지금은 다른 연결 방법을 써 주세요.",
             Self::NoStore => "가게 번호를 먼저 만들어 주세요.",
             Self::BadStore => "가게 번호 기록이 망가져 있어요. 가게 번호를 다시 저장해 주세요.",
             Self::NoDataKey => "기기끼리 나눌 데이터 열쇠가 아직 없어요.",

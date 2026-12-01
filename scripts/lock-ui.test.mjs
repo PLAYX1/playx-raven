@@ -151,6 +151,9 @@ test('상품 문서 새 선택 칸: 데스크탑에는 상품 문서 파서가 �
     const t = readFileSync(f, 'utf8');
     // 「상품 대량 등록」 화면은 core 의 대량 등록 파서를 부르며 임시 판매자 정보에 product-doc 의 세 함수(feeTrackHash·sellerAddressOf·zeroFeeTrack)만 쓴다 —
     // 상품 문서를 읽거나 검증하는 함수(validate/verify)와 §38 칸은 직접 다루지 않는다.
+    // 12-02: storesign.rs(11-11)는 서명 도메인 이름 「RAVENVAULT-PRODUCT-V1」만 쓴다(본문 해시에 서명 · 확인 창에 이름·가격만 보임).
+    //   §38 칸(lock·cipher·downloadDays·media 검증)은 다루지 않는다 — 그것만 계속 막는다.
+    if (f === 'src-tauri/src/storesign.rs') { assert.ok(!/productLockProblem|mediaHashItemProblem|downloadDays|"cipher"|"lock"/.test(t), '가게 서명이 상품 문서 §38 칸을 직접 읽는다'); continue; }
     if (f === 'src/bulk-products-ui.ts') { assert.ok(!/validateProductDoc|verifyProductDoc|productLockProblem|mediaHashItemProblem|downloadDays\b(?!\s*:)/.test(t.replace(/draft\.downloadDays|d\.downloadDays/g, '')), '대량 등록 화면이 상품 문서를 직접 읽는다'); continue; }
     assert.ok(!/RAVENVAULT-PRODUCT-V1|product-doc['"]|productLockProblem|mediaHashItemProblem|downloadDays/.test(t), `상품 문서 파서가 생겼다(${f}) — 지갑 원본을 복사하고 §38 선택 칸 시험을 붙여라`);
   }

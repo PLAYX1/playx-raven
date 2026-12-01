@@ -73,6 +73,7 @@ function setAllRaviMood(mood: RaviMood): void {
 }
 // 라비 감정 엔진(ravi-emotion*.ts) — 상황 이벤트 → 표정·한마디. 기본 얼굴은 위 setAllRaviMood 를 그대로 거친다.
 import { mountRaviEmotionApp, emitRaviEvent } from "./ravi-emotion-app";
+installIpfsFallback();
 queueMicrotask(() => mountRaviEmotionApp({ setMood: setAllRaviMood, rest: () => (raviTalkProvider() ? "normal" : "sleep") }));
 function applyRaviCharacter(): void {
   const selected = RAVI_CHARACTERS.find(character => character.id === localStorage.getItem("rv-ravi-character")) || RAVI_CHARACTERS[0];
@@ -123,6 +124,7 @@ import "./responsive.css"; // 0.9.47 창을 줄여도 세련되게 — 맨 뒤�
 import { wireTalkCompact } from "./talk-compact";
 import { wireDeskKeys } from "./desk-keys";
 import { mountRaviPlusPay } from "./ravi-plus-pay-ui"; // 11-30 라비+ 바로 결제(대화창 머리 아래 한 줄 + 확인 창)
+import { installIpfsFallback, ipfsPublicUrl } from "./ipfs-gateway"; // 12-02 IPFS 게이트웨이 한 곳 · ipfs.io 429 면 다음 곳으로
 import { Channel, invoke as rawInvoke } from "@tauri-apps/api/core";
 
 /**
@@ -7096,7 +7098,7 @@ function tkPicOf(e: any): { cid: string; gateway: string; size: number } | null 
     const 그림 = 아는곳 && /^image\//.test(뽑기("m")) && /^https:\/\/[^\s"'<>]{4,500}$/.test(url);
     return 그림 ? { cid: "", gateway: url, size } : null;
   }
-  return { cid: 진짜, gateway: url || `https://ipfs.io/ipfs/${진짜}`, size };
+  return { cid: 진짜, gateway: url || ipfsPublicUrl(진짜), size };
 }
 
 /**
@@ -10017,7 +10019,7 @@ async function doIssue() {
             maker: 만든이,
             /* 표지는 이미 올라간 CID 를 게이트웨이 주소로 가리킨다.
                폴더 안에 그림을 또 넣으면 같은 파일이 두 벌이 된다. */
-            cover: cid ? `https://ipfs.io/ipfs/${cid}` : "",
+            cover: cid ? ipfsPublicUrl(cid) : "",
             body: 가사,
             listen: 들을곳,
             asset: issueCheck.name,
@@ -11707,7 +11709,7 @@ async function artistPick(file: File) {
       browserPhotoApi(file => invoke("ipfs_add_file", { file })),
       message => setCopyText($("ar-picnote"), () => t(message)),
       data => { arPickedPreview = data; arPaintPreview(); });
-    arPicture = `https://ipfs.io/ipfs/${result.cid}`;
+    arPicture = ipfsPublicUrl(result.cid);
     $("ar-picnote").innerHTML =
       `<span class="ok">${copyHtml("사진 준비됐습니다")} · ${Math.round(result.size / 1024)}KB</span><br />` +
       (result.original ? `<span class="meta">${copyHtml("사진을 줄이지 못해 원본 JPG/PNG를 올립니다.")}</span><br />` : "") +
@@ -14630,6 +14632,9 @@ async function openEncrypt() {
   encMode = st?.encrypted ? "change" : "new";
   $("enc-title").textContent = encMode === "new" ? "지갑에 암호 걸기" : "암호 바꾸기";
   $("enc-old-row").style.display = encMode === "change" ? "" : "none";
+  // 12-02 경고도 상황에 맞게 하나만 — 바꾸기 경고(enc-warn-change)는 여태 한 번도 안 켜졌고, 처음 거는 경고(노드가 꺼진다)가 바꾸기에도 떴다.
+  $("enc-warn-new").style.display = encMode === "new" ? "" : "none";
+  $("enc-warn-change").style.display = encMode === "change" ? "" : "none";
   // 바꾸는 것은 되돌릴 수 있다 — 실패해도 옛 암호가 남는다. 처음 거는 것만 무섭다.
   $("enc-phrase").textContent =
     encMode === "new" ? "암호를 잊으면 되돌릴 수 없다" : "암호를 바꾼다";
@@ -15215,7 +15220,7 @@ h2{font-size:15px;color:${dim};margin:26px 0 8px;letter-spacing:.04em}
 .go{margin-top:26px;padding-top:18px;border-top:1px solid ${dim}44}
 .go a{color:${accent};font-size:16px}
 .go small{color:${dim};opacity:.8;font-size:13px;display:block;margin-top:8px}</style></head><body><main>
-${cid ? `<img class="cv" src="https://ipfs.io/ipfs/${e(cid)}" alt="">` : ""}
+${cid && ipfsPublicUrl(cid) ? `<img class="cv" src="${e(ipfsPublicUrl(cid))}" alt="">` : ""}
 <h1>${e(제목)}</h1>${만든이 ? `<p class="ar">${e(만든이)}</p>` : ""}
 ${자산 ? `<p class="as">${e(자산)}</p>` : ""}
 ${한줄 ? `<p class="nt">${e(한줄)}</p>` : ""}

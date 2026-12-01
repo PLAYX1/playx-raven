@@ -17,6 +17,7 @@ export const intents=exportsOf(await bundle('src/ravi-intents.ts'));
 const whose=exportsOf(await bundle("src/whose.ts"));
 const raviChat=exportsOf(await bundle('src/ravi-chat.ts'));
 export const dict=exportsOf(await bundle('src/dict.ts')).DICT;
+const instant=exportsOf(await bundle('src/ravi-instant.ts'),{localStorage:{getItem:()=>null,setItem(){}}});
 class Element {
  constructor(tag){this.tagName=tag;this.children=[];this.attributes={};this.hidden=false;this.disabled=false;this.value='';this._text='';}
  append(...nodes){this.children.push(...nodes);}
@@ -34,12 +35,12 @@ export async function chatFixture(before=false) {
  const promo=before ? exportsOf((await build({stdin:{contents:execFileSync('git',['show','efcc880:src/ravi-promo.ts'],{encoding:'utf8'}),resolveDir:process.cwd()+'/src',loader:'ts'},bundle:true,platform:'node',format:'cjs',write:false})).outputFiles[0].text) : exportsOf(await bundle('src/ravi-promo.ts'));
  const nodes=new Map(),messages=[],calls=[],cards=[];
  const el=id=>{if(!nodes.has(id))nodes.set(id,new Element('div'));return nodes.get(id);};
- const document={createElement:tag=>new Element(tag),getElementById:()=>null};
+ const document={createElement:tag=>new Element(tag),getElementById:()=>null,querySelector:()=>null};
  const i18n={name:'isolated-i18n',setup(b){b.onResolve({filter:/\.\/i18n$/},()=>({path:'i18n',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`export const lang="${before?'ko':'en'}";export const LANG_NAMES={ko:"한국어",en:"English",ja:"日本語",zh:"简体中文"};export const t=s=>s;`,loader:'js'}));}};
  const historicPromo={name:'historic-promo',setup(b){b.onLoad({filter:/ravi-promo\.ts$/},()=>({contents:execFileSync('git',['show','efcc880:src/ravi-promo.ts'],{encoding:'utf8'}),loader:'ts'}));}};
  const cardCode=before ? (await build({stdin:{contents:execFileSync('git',['show','efcc880:src/ravi-promo-card.ts'],{encoding:'utf8'}),resolveDir:process.cwd()+'/src',loader:'ts'},bundle:true,platform:'node',format:'cjs',write:false,loader:{'.svg':'text'},plugins:[i18n,historicPromo]})).outputFiles[0].text : await bundle('src/ravi-promo-card.ts',{loader:{'.svg':'text'},plugins:[i18n]});
  const card=exportsOf(cardCode,{document,crypto:{randomUUID:()=>String(cards.length)},navigator:{clipboard:{writeText(){throw Error('No automatic clipboard write');}}}});
- const ctx=vm.createContext({...raviChat,...modules, ...promo,lang:'ko',aiProvider:null,raviRequestPending:false,promoOpening:false,serverIp:null,
+ const ctx=vm.createContext({...raviChat,...modules, ...promo,lang:'ko',aiProvider:null,instantFallbackHtml:instant.instantFallbackHtml,homeHasShop:false,openNodeKeeper:show=>show('settings'),raviSettingIntent:()=>null,raviApplySetting:async()=>{},raviPlusOn:false,confirmSeedLeak:async()=>true,raviFixedAddressIntent:()=>null,raviShopLinkTellIntent:()=>false,raviTalkIntent:()=>null,raviInstantIntent:()=>null,raviCrisisReply:()=>null,loadRaviPersona:async()=>null,raviRequestPending:false,promoOpening:false,serverIp:null,
   $:el,document,copyHtml:s=>s,t:s=>s,raviHome:{sent(){},thinking(){},finish(){},open(){}},
   whoseQuestion:whose.whoseQuestion,
   chatSay:(who,text)=>messages.push({who,text}),
@@ -52,7 +53,7 @@ export async function chatFixture(before=false) {
   openQrSheet:()=>calls.push(['qr']),openReceive:()=>calls.push(['receive']),openSend:()=>calls.push(['send-form']),
   toggleDot:i=>calls.push(['dot',i]),openKeyCard:()=>calls.push(['key']),openReport:()=>calls.push(['report']),
  });
- const source=['chatSend','chatSendExisting','raviGuide','openRaviPromo','raviOpenScreen','raviGo'].map(fn).join('\n');
+ const source=['raviTalkProvider','chatSend','chatSendExisting','raviGuide','openRaviPromo','raviOpenScreen','raviGo'].map(fn).join('\n');
  vm.runInContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
  return {
   ctx,calls,cards,messages,

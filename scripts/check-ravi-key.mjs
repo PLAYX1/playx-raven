@@ -342,7 +342,8 @@ console.log('PASS recovery flow in 4 languages / 3 platforms: exact launcher, re
   const c=vm.createContext({...helpers,t:s=>s,keyStoragePlatform:'macos',
     invoke:async()=>{throw 'key-store:{"stage":"delete","kind":"keychain-locked"}';},
     keyChecks:{forget(){forgotten=true;}},document:{getElementById(){return null;}},
-    refreshKeys:async()=>{refreshed=true;},$:()=>note,setCopyText:(el,draw)=>el.textContent=draw()});
+    refreshKeys:async()=>{refreshed=true;},$:()=>note,setCopyText:(el,draw)=>el.textContent=draw(),
+    sure:async()=>true}); // 0.9.46 지우기 확인 창 — 시험에서는 「지우기」를 누른 것으로
   vm.runInContext(compile(fn('deleteSavedKey')),c);
   await c.deleteSavedKey('google');
   assert.ok(refreshed&&forgotten,'partial native delete still refreshes tombstone state');

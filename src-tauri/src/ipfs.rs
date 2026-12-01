@@ -11,6 +11,26 @@ use serde_json::{json, Value};
 
 const API: &str = "http://127.0.0.1:5001/api/v0";
 
+/* ── 게이트웨이 한 곳(12-02) ─────────────────────────────────────────
+   여태 곳곳이 `https://ipfs.io/ipfs/…` 를 직접 적었고 ipfs.io 는 자주 429 를 낸다. 화면 쪽은 src/ipfs-gateway.ts.
+   - 읽을 때(`gateway_urls`): 이 컴퓨터 파일창고 → 우리 게이트웨이(rvn.ex.erci.se) → dweb.link → ipfs.io 순서로 하나씩.
+   - 남에게 보이는 주소(`public_url`): 다른 지갑·Nostr 앱이 읽는 표준이라 ipfs.io 그대로.
+   - cloudflare-ipfs.com 은 2024년에 문을 닫아 넣지 않는다. */
+pub const LOCAL_GATEWAY: &str = "http://127.0.0.1:8080";
+pub const PUBLIC_GATEWAYS: [&str; 3] = ["https://rvn.ex.erci.se", "https://dweb.link", "https://ipfs.io"];
+pub const PUBLIC_LINK: &str = "https://ipfs.io";
+
+/// 읽을 때 시도할 주소들(앞에서부터). `local` 이면 이 컴퓨터 파일창고를 맨 앞에.
+pub fn gateway_urls(cid: &str, local: bool) -> Vec<String> {
+    let head = local.then_some(LOCAL_GATEWAY);
+    head.into_iter().chain(PUBLIC_GATEWAYS).map(|g| format!("{g}/ipfs/{cid}")).collect()
+}
+
+/// 쪽지 본문·프로필처럼 남이 여는 주소.
+pub fn public_url(cid: &str) -> String {
+    format!("{PUBLIC_LINK}/ipfs/{cid}")
+}
+
 async fn post(path: &str) -> Result<reqwest::Response, String> {
     reqwest::Client::new()
         .post(format!("{API}/{path}"))
@@ -411,4 +431,19 @@ pub async fn ipfs_set_storage_max(gb: f64) -> Result<Value, String> {
         return Err(format!("IPFS 파일창고가 거절했습니다({}).", r.status()));
     }
     Ok(json!({ "storage_max": want, "needs_restart": true }))
+}
+
+#[cfg(test)]
+mod gateway_tests {
+    use super::*;
+    #[test]
+    fn gateways_try_ours_before_ipfs_io() {
+        let v = gateway_urls("Qm1", true);
+        assert_eq!(v[0], "http://127.0.0.1:8080/ipfs/Qm1");
+        assert_eq!(v[1], "https://rvn.ex.erci.se/ipfs/Qm1");
+        assert_eq!(v.last().unwrap(), "https://ipfs.io/ipfs/Qm1", "429 가 잦은 ipfs.io 는 마지막");
+        assert!(!gateway_urls("Qm1", false).iter().any(|u| u.contains("127.0.0.1")));
+        assert!(!v.iter().any(|u| u.contains("cloudflare")));
+        assert_eq!(public_url("Qm1"), "https://ipfs.io/ipfs/Qm1");
+    }
 }

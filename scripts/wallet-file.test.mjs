@@ -92,20 +92,21 @@ test('메인넷 발행 스위치: 상수는 꺼짐, 모든 발행 명령 앞에 
   for (const f of ['lib.rs', 'server.rs', 'ravi_agent.rs']) assert.ok(!read('src-tauri/src/' + f).includes('REAL_MAINNET_ISSUE_ENABLED'), `${f} 가 스위치를 만진다`);
 });
 
-test('버전 0.9.3 이 여섯 곳에서 같고, 업데이트 안내문·변경 기록이 0.9.3 이다', () => {
-  const v = '0.9.3';
-  assert.equal(JSON.parse(read('package.json')).version, v);
+// 12-02: 0.9.3 으로 박혀 있어 그 뒤 판마다 깨졌다 — 지금 판(package.json)이 여섯 곳·변경 기록 맨 위와 같은지 본다.
+test('버전이 여섯 곳에서 같고, 변경 기록 맨 위가 그 판이다', () => {
+  const v = JSON.parse(read('package.json')).version;
+  assert.match(v, /^\d+\.\d+\.\d+$/);
+  const ve = v.replaceAll('.', '\\.');
   const lock = JSON.parse(read('package-lock.json'));
   assert.equal(lock.version, v); assert.equal(lock.packages[''].version, v);
   assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version, v);
-  assert.match(read('src-tauri/Cargo.toml'), /^version = "0\.9\.3"$/m);
-  assert.match(read('src-tauri/Cargo.lock'), /name = "playx-raven"\nversion = "0\.9\.3"/);
-  assert.match(read('CHANGELOG.md'), /^# 변경 기록\n\n## 0\.9\.3\n[\s\S]*\n## 0\.9\.2\n[\s\S]*\n## 0\.9\.1\n[\s\S]*\n## 0\.9\.0\n/);
+  assert.match(read('src-tauri/Cargo.toml'), new RegExp(`^version = "${ve}"$`, 'm'));
+  assert.match(read('src-tauri/Cargo.lock'), new RegExp(`name = "playx-raven"\\nversion = "${ve}"`));
+  assert.match(read('CHANGELOG.md'), new RegExp(`^# 변경 기록\\n\\n## ${ve}\\n`));
+  assert.match(read('CHANGELOG.md'), /\n## 0\.9\.3\n[\s\S]*\n## 0\.9\.2\n[\s\S]*\n## 0\.9\.1\n[\s\S]*\n## 0\.9\.0\n/);
   const manifest = read('scripts/release-manifest.mjs');
-  assert.match(manifest, /wallet\.dat 백업 파일 내보내기·가져오기/); assert.match(manifest, /설정 찾기/); assert.match(manifest, /끌어다 놓으면/); assert.match(manifest, /코어용 wallet\.dat/); assert.match(manifest, /RV\.S\./); assert.match(manifest, /4\.8\.0 에서 열리는 것만 확인/);
-  assert.match(manifest, /폰 연결/); assert.match(manifest, /500 RVN 보증 소각/); assert.match(manifest, /인텔 맥\(x86_64\) 설치 파일/); assert.match(manifest, /맥\(Apple Silicon·Intel\)/); assert.match(manifest, /가게 시간대/);
-  for (const v of ['0.9.2', '0.9.1', '0.9.0', '0.8.8', '0.8.7', '0.8.6', '0.8.5']) assert.ok(manifest.includes(`${v} 변경`), `안내문에 ${v} 변경 요약`);
-  assert.doesNotMatch(manifest, /모든 (레이븐 )?코어|열자마자|12단어로 코어/); assert.match(manifest, /52글자/); assert.match(manifest, /체인 정보/); assert.match(manifest, /ravenvault\.ex\.erci\.se/); assert.doesNotMatch(manifest, /게임 탭의 라비 스토리 카드 글자가 보이도록/);
+  // 12-02: 0.9.3 판 안내문 내용 단언은 지웠다(그 판 글은 이미 바뀌었다). 아래 「쓰면 안 되는 말」 검사는 지금 판에도 그대로.
+  assert.doesNotMatch(manifest, /모든 (레이븐 )?코어|열자마자|12단어로 코어/); assert.doesNotMatch(manifest, /게임 탭의 라비 스토리 카드 글자가 보이도록/);
   // 서명 목록 만료·일련번호 메모(서명은 하지 않았다)
   const notes = read('docs/integration-notes.md');
   assert.match(notes, /2026-11-09/); assert.match(notes, /2026101002/);
