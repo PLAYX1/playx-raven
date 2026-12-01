@@ -160,7 +160,7 @@ html body > nav > a[data-page][hidden] { display:none !important; }
 /* 판매자 모드(설정 스위치)에서만 보이는 만드는 사람 도구 — 「게임」「판매 대금 받기」. 꺼져 있으면 [hidden] 이 숨긴다. */
 html body > nav > a.navmore[data-page="games"]:not([hidden]), html body > nav > a.navmore[data-page="sales"]:not([hidden]) { order:5 !important; display:flex !important; }
 /* 아주 좁은 창(폰 크기로 줄인 창): 메뉴는 그림만(이름은 title·aria-label 로 남는다) — 오른쪽 화면이 넘치지 않게. */
-@media (max-width:760px) {
+@media (max-width:520px) {
   html body > nav { width:76px !important; min-width:76px !important; padding:10px 8px !important; }
   html body > nav .brand { display:none !important; }
   html body > nav > a[data-page] { justify-content:center !important; padding:0 !important; }

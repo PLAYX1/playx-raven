@@ -8,7 +8,7 @@
 #rv-home-chain[data-state="very_stale"] span { opacity:.55; }
 /* 한 화면 약속: 키가 낮은 창에서는 요약 줄을 숨기고 「더 보기」의 바로가기만 쓴다. */
 @media(min-height:860px) { #rv-home-chain { display:flex; } }
-@media(max-width:760px) { #rv-home-chain { display:flex; } }
+@media(max-width:720px) { #rv-home-chain { display:flex; } }
 /* 요약 줄이 보이는 창에서는 「더 보기」의 같은 바로가기를 숨긴다 — 입구가 둘이면 고정 높이 칸이 넘쳐 요약 줄과 겹쳤다(레이아웃 관문). */
-@media(min-height:860px), (max-width:760px) { #rv-home-chain-open { display:none; } }
+@media(min-height:860px), (max-width:720px) { #rv-home-chain-open { display:none; } }
 

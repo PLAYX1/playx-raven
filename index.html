@@ -1240,7 +1240,7 @@
       .cfrow .ex .w { color: var(--warn); display: block; margin-top: 4px; }
 
       /* 좁은 창에서는 세 칸을 못 버틴다. 겹치느니 아래로 내린다. */
-      @media (max-width: 760px) {
+      @media (max-width: 720px) {
         .cfrow { grid-template-columns: 1fr; gap: 4px; }
       }
       .tpl { border: 1px solid var(--line); border-radius: 9px; padding: 12px 12px; cursor: pointer;
@@ -1258,7 +1258,7 @@
       .keyrow input { font: inherit; font-size: 14px; padding: 8px 8px; border-radius: 8px;
                       border: 1px solid var(--line); background: var(--panel); color: var(--text);
                       width: 100%; min-width: 0; }
-      @media (max-width: 620px) {
+      @media (max-width: 520px) {
         .keyrow { grid-template-columns: 1fr auto; }
         .keyrow .who { grid-column: 1 / -1; }
       }
@@ -1900,7 +1900,7 @@
       .own-at code { font-size: 15px; }
       .own-at button { min-height: 44px; padding: 0 12px; font-size: 14px; }
       .own-say { font-size: 14px; }
-      @media (max-width: 620px) {
+      @media (max-width: 520px) {
         .whose-head { font-size: 18px; }
         .whose-kind, .whose-addr, .whose-have, .whose-res > .meta, .whose-res .whose-rule { margin-left: 0; }
       }
@@ -1930,7 +1930,7 @@
 
       /* 영업 중 / 지금 닫기. 라비 화면의 큰 아이콘과 같은 문법이다. */
       .openpick { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 12px; }
-      @media (max-width: 560px) { .openpick { grid-template-columns: 1fr; } }
+      @media (max-width: 520px) { .openpick { grid-template-columns: 1fr; } }
       /* 🔴 88px. 매일 누르는 것이고, 잘못 누르면 장사가 멈춘다.
          작은 체크박스로 둘 자리가 아니다. */
       .opencard { min-height: 88px; display: flex; flex-direction: column; align-items: center;
@@ -3065,7 +3065,9 @@
       <!-- 🔴 첫 자리는 라비다. 여태 첫 화면이 지갑이었는데, 켜자마자
            주소·잔액·보내기 같은 것부터 보였다. 사장이 아침에 하는 일은
            그게 아니다. 물어보고 시키는 것이 먼저다. -->
-      <a data-page="home" class="on" aria-label="지갑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 11l8-6.5 8 6.5V20H4z"/></svg><span>지갑</span></a>
+      <!-- 12-02 레일 5칸(대화 · 장터 · 내 지갑 · 내 가게 · 라비) — 순서는 CSS order(responsive.css 맨 끝). 노드·설정·게임·판매 대금은 「더 보기」 안.
+           「지갑」이 두 번 보이던 것(home · wallet)은 「내 지갑」 하나로 — 잔액·자산·영수증은 내 지갑 화면 위 탭(.rv-wtabs). -->
+      <a data-page="home" class="on" aria-label="내 지갑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 11l8-6.5 8 6.5V20H4z"/></svg><span>내 지갑</span></a>
       <a data-page="ravi" aria-label="라비">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -3083,7 +3085,7 @@
       <!-- 🔴 「이야기」를 「출입·회원」 위에 둔다. 매일 여는 것이 위다.
            그리고 이건 **RVN 없이도 되는 유일한 칸**이라, 레이븐을 아직 안
            쓰는 사람이 이 프로그램을 켜 둘 이유가 여기서 생긴다. -->
-      <a data-page="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-2.6-.4L3 21l1.6-4.6A8.2 8.2 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg><span>이야기</span><!--
+      <a data-page="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-2.6-.4L3 21l1.6-4.6A8.2 8.2 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg><span>대화</span><!--
         🔴 소리만으로는 못 잡는다. 자리를 비운 사이에 온 글은 소리가 이미
            지나갔고, 그러면 「왔었는지」를 알 길이 없다. 숫자는 **지나간 소리를
            대신 들고 있는 자리**다. 이야기 화면을 열면 내려간다.
@@ -3107,7 +3109,7 @@
       <a data-page="assets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg><span>자산</span></a>
       <!-- 0.9.17 「장터」 — 남이 올린 맞교환 제안을 둘러보고 사는 곳 + 내 판매 글. 매일 여는 곳이 아니라 「더 보기」 안에 둔다.
            (판매자 기능의 「열린 장터(시험)」 page-market 과는 다른 화면이다 — 이건 맞교환 제안 목록.) -->
-      <a data-page="trade" class="navmore" href="#" role="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 8.5h13l-1.1 11h-10.8z"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5"/></svg><span>장터</span></a>
+      <a data-page="trade" href="#" role="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 8.5h13l-1.1 11h-10.8z"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5"/></svg><span>장터</span></a>
       <!-- 🔴 아티스트 이름표는 **1차 메뉴**다.
 
            「나눠주기」를 자산 단추로 내렸다가 대표님이 두 번 못 찾으셨다.
@@ -3134,15 +3136,15 @@
               화면은 그대로 살아 있다 — 입구만 옳은 자리로 옮겼다.
 
            <a data-page="reward"> 는 여기 있었다. -->
-      <a data-page="shop" class="navmore"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9l1.6-4.2h12.8L20 9"/><path d="M4.5 9h15v10.5h-15z"/><path d="M9.5 19.5v-6h5v6"/></svg><span>내 가게</span><span class="rail-lbl" aria-hidden="true">내 가게</span><!--
+      <a data-page="shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9l1.6-4.2h12.8L20 9"/><path d="M4.5 9h15v10.5h-15z"/><path d="M9.5 19.5v-6h5v6"/></svg><span>내 가게</span><span class="rail-lbl" aria-hidden="true">내 가게</span><!--
         🔴 주문은 「내 가게 → 들어온 주문」 안쪽에 있다. 지갑 화면에 있는
            사장에게 두 칸 안쪽 소식을 전할 자리가 여기밖에 없다. -->
         <span class="ordbadge" id="nav-orderbadge" hidden aria-label="안 본 새 주문">0</span></a>
       <!-- 11-17 단순화 2판(대표 승인): 아래 두 칸 — 「노드 지킴이 · 채굴」(부품 화면, 채굴 탭이 바로 옆) · 「설정 · 문제 알리기」. -->
-      <a data-page="parts" id="v2-nav-node" class="v2-navlow" href="#" role="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/></svg><span>노드 지킴이 · 채굴</span><span class="rail-lbl" aria-hidden="true">노드</span></a>
+      <a data-page="parts" id="v2-nav-node" class="v2-navlow navmore" href="#" role="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/></svg><span>노드 지킴이 · 채굴</span><span class="rail-lbl" aria-hidden="true">노드</span></a>
       <!-- 11-27 새 판이 있을 때만 보이는 「업데이트」 줄 — 다른 메뉴와 같은 그림+글자 규격, 주황으로 채움. 맨 위에 두면 나타날 때마다 메뉴가 밀려서 설정 바로 위. -->
       <button type="button" id="upnag" class="rv-rail-upd" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="upnag-t">업데이트</span></button>
-      <a data-page="settings" class="v2-navlow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8 20.5h8M12 16.5v4"/></svg><span>설정 · 문제 알리기</span><span class="rail-lbl" aria-hidden="true">설정</span></a>
+      <a data-page="settings" class="v2-navlow navmore"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8 20.5h8M12 16.5v4"/></svg><span>설정 · 문제 알리기</span><span class="rail-lbl" aria-hidden="true">설정</span></a>
       <!-- 0.6.0 — 「더 보기」: 소식(새 주문·새 글)이 접힌 안에 있어도 놓치지 않게 여기에도 점을 띄운다. -->
       <button type="button" id="navmore-btn" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg><span id="navmore-t">더 보기</span><span class="ordbadge" id="navmore-badge" hidden aria-label="안 본 소식">•</span><svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
       <div class="navfoot folded" id="navfoot">
@@ -3848,6 +3850,8 @@
 
       <section class="page" id="page-assets">
         <h2 class="title">자산</h2>
+        <!-- 12-02 「내 지갑」 탭 — 잔액(첫 화면 내 돈) · 자산 · 영수증(최근 거래). 같은 화면을 다른 이름으로 또 두지 않는다. -->
+        <div class="tabs rv-wtabs" role="group" aria-label="내 지갑 보기"><button type="button" class="tab" data-goto="home">잔액</button><button type="button" class="tab on" data-goto="assets" aria-current="page">자산</button><button type="button" class="tab" data-goto="wallet">영수증</button></div>
         <p class="lede">자산에 붙은 그림·음악은 공개 장부가 아니라 <b>IPFS</b>에 있습니다. 아무도 갖고 있지 않으면 찾을 수 없게 됩니다 — 이 컴퓨터가 켜져 있으면 이 컴퓨터가 갖고 있습니다.</p>
         <!-- 큰 아이콘 줄. 라비 화면과 같은 문법 — 위는 「지금 할 일」. -->
         <div class="tiles pagetiles" id="pt-assets"></div>
@@ -4093,10 +4097,12 @@
              팝업 없음. 라비 얼굴은 이 화면에 하나(라비 한 줄) — 떠 있는 라비·머리띠 라비는 이 화면에서 숨긴다(desk-v2.css).
              옛 칸(알림·최근 거래·라비 대화·가게 매출·바로 가기)은 지우지 않고 아래 접힌 묶음(.v2-old)에 둔다 — 다른 코드가 같은 id 를 그린다. -->
         <div class="v2-head">
-          <h1>지갑</h1>
+          <h1>내 지갑</h1>
           <!-- 11-17 알림 종: 안 본 이야기 글 + 백업·잠금 문제 수. 누르면 아래 「알림 · 할 일 · 최근 거래」 묶음을 펼친다(받은 쪽지·백업 경고 입구가 첫 화면에서 사라지지 않게). -->
           <button id="v2-bell" class="v2-bell" type="button" aria-expanded="false" aria-controls="v2-old" aria-label="알림" title="알림"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><span id="v2-bell-n" class="v2-bell-n" hidden>0</span></button>
         </div>
+        <!-- 12-02 「내 지갑」 탭 — 잔액(첫 화면 내 돈) · 자산 · 영수증(최근 거래). 같은 화면을 다른 이름으로 또 두지 않는다. -->
+        <div class="tabs rv-wtabs" role="group" aria-label="내 지갑 보기"><button type="button" class="tab on" data-goto="home" aria-current="page">잔액</button><button type="button" class="tab" data-goto="assets">자산</button><button type="button" class="tab" data-goto="wallet">영수증</button></div>
         <!-- 0.9.48 대표 「쉽고 세련되고 · 같은 내용 두 번 금지」: 첫 화면 한 가지 일 = 내 돈. 제목 바로 아래 돈 카드(받기·보내기) → 라비 한 줄 → 오늘 카드.
              노드 알약은 뺐다(기술 말 — 문제 있을 때만 왼쪽 메뉴 아래 점 하나가 말한다) · 폰 연결은 아래 「더 가기」 줄로. 넓은 창은 [내 돈 | 새 자산 만들기] 아래 라비 한 줄·오늘 카드(읽는 순서는 내 돈 → 라비 → 오늘 카드 → 새 자산 만들기). -->
         <div class="v2-top">
@@ -4577,6 +4583,8 @@
 
       <section class="page" id="page-wallet">
         <h2 class="title">지갑</h2>
+        <!-- 12-02 「내 지갑」 탭 — 잔액(첫 화면 내 돈) · 자산 · 영수증(최근 거래). 같은 화면을 다른 이름으로 또 두지 않는다. -->
+        <div class="tabs rv-wtabs" role="group" aria-label="내 지갑 보기"><button type="button" class="tab" data-goto="home">잔액</button><button type="button" class="tab" data-goto="assets">자산</button><button type="button" class="tab on" data-goto="wallet" aria-current="page">영수증</button></div>
         <p class="lede">이 앱과 레이븐 코어는 같은 지갑을 씁니다. 동시에 열 수 없습니다.</p>
         <!-- 🔴 0.4.8-B **잔액 · 받기 · 보내기가 먼저.** 여태 큰 타일 다섯(받기·보내기·자산 보내기·
              최근 거래·주소 확인)이 맨 위에 있고 잔액은 그 아래였다. 처음 쓰는 사람은 「내 돈이 얼마」를
@@ -5056,6 +5064,11 @@
 
       <section class="page" id="page-shop">
         <h2 class="title">가게</h2>
+        <!-- 12-02 판매자 전용 줄 — 왼쪽 레일에서 내려온 「판매 대금 받기」(첫 칸 고정) · 「게임 · 상품」. 판매자 기능을 켠 사람만. -->
+        <div class="rv-shop-seller" data-seller-only hidden inert>
+          <button type="button" class="ghost" data-goto="sales">판매 대금 받기</button>
+          <button type="button" class="ghost" data-goto="games">게임 · 상품 올리기</button>
+        </div>
         <button id="sh-promo" type="button" class="ghost">홍보 만들기</button>
         <!-- 🔴 한 가지 일이 세 화면(자산·가게·출입)에 흩어져 있는데, 셋이
              이어져 있다는 것을 아무 데도 안 알려 줬다. 순서를 여기서 말하고

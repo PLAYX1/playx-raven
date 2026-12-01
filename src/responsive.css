@@ -4,8 +4,10 @@
  *
  * 창 폭 구간(미디어 쿼리는 변수를 못 받으므로 여기 한 곳에 적는다 — 바꿀 때 아래 @media 를 함께):
  *   ≥1200    이름 메뉴(--rv-menu-w) | 목록(--rv-list-w) | 방
- *   760~1199 그림 줄(--rv-rail-w, 이름 12px 늘 보임) | 목록(--rv-list-w-md) | 방
- *   400~759  그림 줄 | 목록 또는 방 한 칸(「←」 · Esc) — 클래스 하나(tk-listview)만 바뀐다(src/talk-desk.ts showList)
+ *   720~1199 그림 줄(--rv-rail-w, 이름 12px 늘 보임) | 목록(--rv-list-w-md) | 방   (12-02: 760 → 720 — 「720 두 칸」)
+ *   521~719  그림 줄 | 목록 또는 방 한 칸(「←」 · Esc) — 클래스 하나(tk-listview)만 바뀐다(src/talk-desk.ts showList)
+ *   400~520  그림만(이름 숨김 · desk-v2.css) | 목록 또는 방 한 칸
+ *   ≥1280    방 오른쪽 정보 칸이 겹치지 않고 옆에 선다(talk-dm.css) · 흩어진 분기 560·620·760 은 520·720 으로 모았다(12-02).
  * 방 안 규칙은 창 폭이 아니라 **방 칸 폭**: .chat[data-w] = s(<480) · m(<640) · l (src/talk-compact.ts, ResizeObserver).
  * 원칙: 단추·탭·알약 글자는 두 줄이 되지 않는다(nowrap). 13px 미만 글자 없음(레일 이름 12px·시각 12px 만 — 설계 2·3). 눈에서만 감추는 글자는 글자 크기 0. */
 :root {
@@ -74,7 +76,7 @@ html body > nav > a[data-page="home"].rv-needs-backup { position:relative; }
 #page-talk .talkwrap { grid-template-columns:var(--rv-list-w) minmax(0,1fr) auto !important; }
 @media (max-width:1199px) { #page-talk .talkwrap { grid-template-columns:var(--rv-list-w-md) minmax(0,1fr) auto !important; } }
 #page-talk .chathead #tk-back { display:none; }
-@media (max-width:759px) {
+@media (max-width:719px) {
   #page-talk .talkwrap { grid-template-columns:minmax(0,1fr) !important; height:100% !important; }
   #page-talk .talkwrap > .rooms { display:none !important; }
   #page-talk.tk-listview .talkwrap > .rooms, #page-talk.idle .talkwrap > .rooms { display:flex !important; flex-direction:column !important; flex-wrap:nowrap !important; height:100% !important; min-height:0; overflow-y:auto !important; border-right:0 !important; }
@@ -175,7 +177,7 @@ main .rv-backup-banner button { flex:none; min-height:36px !important; height:36
 #page-settings .rv-view-card .rv-textsize button { white-space:nowrap; }
 
 /* ── 한 칸 화면(400~759): 여백 16 · 격자는 한 줄 · 돈 단추 반반 48(설계 9) ─────── */
-@media (max-width:759px) {
+@media (max-width:719px) {
   main { padding-left:var(--rv-gutter) !important; padding-right:var(--rv-gutter) !important; }
   main:has(> #page-talk.on) { padding:0 !important; }
   #page-home .v2-head > h1 { font-size:28px !important; }
@@ -191,7 +193,7 @@ main .rv-backup-banner button { flex:none; min-height:36px !important; height:36
 
 /* ── 설정(설계 9): 넓으면 목록 | 주제 · 760 미만은 목록 → 주제 한 칸(「← 설정」, src/settings-nav.ts) · 줄 52 ── */
 #page-settings .sx-back { display:none; }
-@media (max-width:759px) {
+@media (max-width:719px) {
   #page-settings .sx-b .sx-topics { display:flex !important; flex-direction:column; gap:2px; }
   #page-settings .sx-b button.sx-it { width:100% !important; min-height:52px !important; justify-content:flex-start; }
   #page-settings.sx-detail .sx-b .sx-list { display:none; }
@@ -214,7 +216,7 @@ main :is(#lk-s-toggle, #market-open) { max-width:100%; white-space:nowrap !impor
 #page-home .v2-head > .v2-node { flex:0 1 auto; min-width:0; overflow:hidden; }
 #page-home .v2-head > .v2-node > #v2-node-t { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #page-home .v2-head > .v2-bell { flex:none; }
-@media (max-width:759px) {
+@media (max-width:719px) {
   #page-home .v2-head { gap:10px; }
   #page-home .v2-head > h1 { font-size:26px !important; }
   #page-home .v2-head > .v2-node { padding:0 12px !important; font-size:14px !important; }
@@ -241,7 +243,7 @@ main :is(#lk-s-toggle, #market-open) { max-width:100%; white-space:nowrap !impor
 }
 /* 라비 한 줄: 좁으면 짧은 말(긴 예시는 말줄임으로 잘리기만 했다) — 같은 단추, 글자만 다르다 */
 #page-home .v2-ravi-say .v2-ravi-short { display:none; }
-@media (max-width:759px) {
+@media (max-width:719px) {
   #page-home .v2-ravi { gap:10px; }
   #page-home .v2-ravi-face { width:44px; height:44px; }
   #page-home .v2-ravi-face > * { width:44px !important; height:44px !important; }
@@ -260,7 +262,7 @@ main :is(#lk-s-toggle, #market-open) { max-width:100%; white-space:nowrap !impor
 
 /* 새 주문 띠(늘 위 가운데): 좁은 창에서 「새 주문 2/건」 「소리/끄기」로 꺾였다 → 한 줄 · 오른쪽 단추 둘은 가로로 */
 #neworder #no-title, #neworder .no-sub, #neworder .no-side button { white-space:nowrap; }
-@media (max-width:759px) {
+@media (max-width:719px) {
   #neworder { left:calc(var(--rv-rail-w) + var(--rv-gutter)); right:var(--rv-gutter); transform:none; max-width:none; }
   #neworder #no-go { flex:1 1 auto; min-width:0; padding:10px 12px; gap:8px; font-size:16px; }
   #neworder #no-go > span { min-width:0; }
@@ -275,7 +277,7 @@ main :is(#lk-s-toggle, #market-open) { max-width:100%; white-space:nowrap !impor
   #page-settings .sx-b[data-sx-cur="general"] .sx-easy[data-sx-go="general"],
   #page-settings .sx-b[data-sx-cur="identity"] .sx-easy[data-sx-go="identity"] { display:none !important; }
 }
-@media (max-width:759px) {
+@media (max-width:719px) {
   #page-home .v2-ravi-say[data-say="long"] #v2-ravi-t { display:block; }
   #page-home .v2-ravi-say[data-say="long"] .v2-ravi-short { display:none; }
 }
@@ -294,7 +296,7 @@ main :is(#lk-s-toggle, #market-open) { max-width:100%; white-space:nowrap !impor
 /* 라비 화면: 라비 대화창이 떠 있으면 그 창 제목 「라비와 대화」·그 안 「+ 홍보 만들기」가 같은 일을 한다 — 화면 위 같은 이름 단추 둘은 감춘다(0.9.48). */
 body:has(#ravi-panel:not([hidden])) #page-ravi :is(#ravi-menu-open, #ravi-menu-promo) { display:none !important; }
 /* 보관함: 좁은 칸(<560)은 한 줄에 하나 — 두 칸이면 자산 이름(HOMEFIT/COFFEE)이 말줄임으로 잘렸다 */
-@media (max-width:559px) { #page-home .v2-mine-list { grid-template-columns:minmax(0,1fr) !important; } #page-home .v2-mine-list .v2-thing { min-height:0 !important; } }
+@media (max-width:519px) { #page-home .v2-mine-list { grid-template-columns:minmax(0,1fr) !important; } #page-home .v2-mine-list .v2-thing { min-height:0 !important; } }
 
 /* ── 11-27 「업데이트」 줄(새 판이 있을 때만) — 설정 바로 위, 다른 메뉴와 같은 규격에 주황으로 채움(페이블·네온 토론) ── */
 html body > nav > button#upnag.rv-rail-upd { order:8 !important; display:flex !important; flex-direction:row; align-items:center; justify-content:flex-start; gap:12px; width:auto !important; align-self:stretch !important; min-height:44px !important; height:auto; margin:0 0 4px !important; padding:0 14px !important; border:0 !important; border-radius:14px !important; background:var(--rv-badge, #e7731f) !important; color:#fff !important; font-size:15px !important; font-weight:700 !important; line-height:1.2; white-space:nowrap !important; cursor:pointer; box-shadow:none; }
@@ -312,3 +314,43 @@ html body > nav > button#upnag.rv-rail-upd:disabled { opacity:.6; cursor:default
 @keyframes rv-upd-in { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
 @media (prefers-reduced-motion: reduce) { .rv-update-toast { animation:none; } }
 @media (max-width:1199px) { .rv-update-toast { left:calc(var(--rv-rail-w) + 12px); max-width:min(420px, calc(100vw - var(--rv-rail-w) - 24px)); } }
+
+/* ── 12-02 레일 5칸: 대화 · 장터 · 내 지갑 · 내 가게 · 라비 + 「더 보기」(노드 · 설정 · 판매자 도구) ──
+ * 옛 자리 규칙(desk-v2.css · 위 order)을 지우지 않고 여기서 덮는다. 화면은 하나도 지우지 않았다 — 입구만 옮겼다. */
+html body > nav > a[data-page][data-page="talk"] { order:1 !important; }
+html body > nav > a.navmore[data-page="trade"], html body > nav > a[data-page][data-page="trade"] { order:2 !important; }
+html body > nav > a[data-page][data-page="home"] { order:3 !important; }
+html body > nav > a.navmore[data-page="shop"], html body > nav > a[data-page][data-page="shop"] { order:4 !important; }
+html body > nav > #rv-header-ravi.rv-rail-ravi { order:5 !important; margin-top:0 !important; }
+html body > nav > button#navmore-btn { order:8 !important; margin-top:auto !important; display:flex !important; flex-direction:row; align-items:center; justify-content:flex-start; gap:12px; width:auto; align-self:stretch; min-height:44px; padding:0 14px; border:0; border-radius:14px; background:transparent; color:var(--v2-soft, var(--muted)); font-size:15px; font-weight:500; white-space:nowrap; box-shadow:none; }
+html body > nav > button#navmore-btn:hover, html body > nav > button#navmore-btn[aria-expanded="true"] { background:var(--v2-lilac-2, var(--side)); }
+html body > nav > button#navmore-btn > svg:not(.chev) { width:20px !important; height:20px !important; }
+html body > nav > button#navmore-btn .chev { display:block; margin-left:auto; transition:transform .15s ease; }
+html body > nav.more-open > button#navmore-btn .chev { transform:rotate(180deg); }
+html body > nav > button#navmore-btn .ordbadge { position:static !important; }
+html body > nav > button#upnag.rv-rail-upd { order:7 !important; }
+html body > nav > a.v2-navlow[data-page] { order:9 !important; margin-top:0 !important; }
+html body > nav .navfoot { order:10 !important; }
+/* 접혀 있으면 노드 · 설정 · 게임 · 판매 대금은 안 보인다(「더 보기」를 누르면 그 아래 펼쳐진다). */
+html body > nav:not(.more-open) > a.v2-navlow[data-page],
+html body > nav:not(.more-open) > a.navmore[data-page="games"],
+html body > nav:not(.more-open) > a.navmore[data-page="sales"] { display:none !important; }
+html body > nav.more-open > a.navmore[data-page="games"]:not([hidden]), html body > nav.more-open > a.navmore[data-page="sales"]:not([hidden]) { order:9 !important; }
+/* 내 지갑 화면들(첫 화면 · 자산 · 지갑)에 있으면 레일의 「내 지갑」이 켜진다. */
+body:has(#page-wallet.on, #page-assets.on) > nav > a[data-page="home"] { background:var(--v2-lilac, var(--side)) !important; }
+/* 내 지갑 탭 · 가게 판매자 줄 — 단추 글자는 한 줄 */
+.rv-wtabs { margin:0 0 14px !important; overflow-x:auto; scrollbar-width:none; }
+.rv-wtabs::-webkit-scrollbar { display:none; }
+.rv-wtabs > .tab { white-space:nowrap; flex:0 0 auto; }
+.rv-shop-seller { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
+.rv-shop-seller[hidden] { display:none; }
+.rv-shop-seller > button { white-space:nowrap; flex-shrink:0; }
+@media (max-width:1199px) {
+  html body > nav > button#navmore-btn { flex-direction:column !important; justify-content:center !important; gap:3px; min-height:var(--rv-rail-row) !important; padding:0 2px !important; border-radius:12px; font-size:var(--rv-rail-lbl) !important; font-weight:600; }
+  html body > nav > button#navmore-btn .chev { display:none; }
+  html body > nav > button#navmore-btn #navmore-t { font-size:var(--rv-rail-lbl); line-height:15px; }
+  html body > nav > button#navmore-btn .ordbadge { position:absolute !important; top:3px !important; left:calc(50% + 4px) !important; }
+}
+@media (max-width:520px) {
+  html body > nav > button#navmore-btn #navmore-t, html body > nav > #rv-header-ravi.rv-rail-ravi .rv-header-ravi-name { font-size:0 !important; }
+}
