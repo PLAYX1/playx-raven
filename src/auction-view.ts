@@ -93,7 +93,7 @@ export function liveRow(rows: Parameters<typeof auctionViews>[0], serverNow: num
   }
   return out.sort((a, b) => a.closesAt - b.closesAt || (a.id < b.id ? -1 : 1)).slice(0, max);
 }
-/** 카드 값 줄: 입찰 있으면 「120 RVN」, 없으면 「시작 50 RVN」. */
+/** 값 줄(카드·상세 같은 규칙): 입찰 있으면 「현재 120 RVN」, 없으면 「시작가 50 RVN」. */
 export function priceLine(s: Pick<AuctionSummary, 'priceSats' | 'hasBid'>): string {
-  return s.hasBid ? rvnText(s.priceSats) : tr('시작 {0}', rvnText(s.priceSats));
+  return s.hasBid ? tr('현재 {0}', rvnText(s.priceSats)) : tr('시작가 {0}', rvnText(s.priceSats));
 }
