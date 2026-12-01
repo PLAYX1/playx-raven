@@ -80,6 +80,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
   let fundNeed: FundNeed | null = null, fundWait: { auction: string; amount: string } | null = null, fundTimer: number | null = null;
   let closeReview = false, purchase: { view: AuctionView; asset: PublicCoin; funding: PublicCoin[]; price: number; networkFee: number; total: number; amount: number } | null = null;
   let holdings: Holding[] | null = null, chosen: Holding | null = null, qty = "", price = "", days: 1 | 3 | 7 = 3, description = "";
+  /** 올릴 자산이 하나뿐이거나 자산 화면에서 바로 왔으면 고르기 단계를 건너뛴다(그때는 2단계). */
+  let skippedPick = false;
   let bundle: { asset: string; amount: number; startSats: number; days: number; description: string } | null = null;
   let listingReview: { asset: string; amount: number; at: { txid: string; vout: number }; startSats: number; days: number; description: string; lot?: Lot } | null = null;
   let ready: Record<string, boolean> = {};
@@ -375,7 +377,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       const list = (await deps.listAssets()).filter((a) => a.amount > 0 && auctionableAsset(a.name)).map((a) => ({ name: a.name, total: a.amount, units: a.units }))
         .sort((a, b) => a.name.localeCompare(b.name));
       holdings = list;
-      const pick = prefer ? list.find((h) => h.name === prefer) : undefined;
+      const pick = prefer ? list.find((h) => h.name === prefer) : list.length === 1 ? list[0] : undefined;
+      skippedPick = !!pick;
       if (pick) choose(pick);
       else if (prefer) notice = t("이 지갑에서 경매에 올릴 수 있는 수량을 찾지 못했어요. 이미 올린 자산이거나 발행 권한일 수 있어요.");
     });
@@ -469,24 +472,24 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
   /** 그림 글자: # 또는 / 뒤 첫 글자(PLAYX#LIVE001 → L, PLAYX/GOLD → G), 없으면 이름 첫 글자. 「한 점」은 부제에만 적는다. */
   const artLetter = (asset: string) => { const tail = asset.split(/[#/]/).pop() || asset; return (tail.match(/[\p{L}\p{N}]/u)?.[0] ?? asset.match(/[\p{L}\p{N}]/u)?.[0] ?? "#").toUpperCase(); };
   const art = (asset: string, cls = "") => `<span class="au-art${cls}" data-h="${hue(asset)}" aria-hidden="true">${esc(artLetter(asset))}</span>`;
-  /** 「오늘 오후 3시 40분 마감」·「오늘 밤 0시 49분 마감」·「내일 새벽 4시 마감」.
-   *  오전 12시 오독을 막으려고 한국어는 0~2시를 전날의 「밤」, 3~5시를 그날의 「새벽」으로 적는다(24시간 숫자). 다른 말은 24시간제. */
+  /** 「오늘 오후 3시 40분 마감」·「내일 새벽 0시 49분 마감」.
+   *  「오전 12시」 오독을 막으려고 한국어는 0~5시를 「새벽 N시」로 적는다. 다른 말은 24시간제. */
   function closeAtText(ms: number) {
     const n = new Date(serverNow()), dayKey = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
     const real = new Date(ms), h = real.getHours(), m = real.getMinutes();
-    const night = lang === "ko" && h < 3, tomorrow = new Date(n.getTime() + 86_400_000);
-    // 오늘 저녁에 보는 「내일 0시 49분」은 사람 말로 「오늘 밤 0시 49분」이다.
-    const day = dayKey(real) === dayKey(n) || (night && dayKey(real) === dayKey(tomorrow)) ? t("오늘") : dayKey(real) === dayKey(tomorrow) ? t("내일") : real.toLocaleDateString(loc(), { month: "short", day: "numeric" });
+    const tomorrow = new Date(n.getTime() + 86_400_000);
+    // 날짜는 실제 마감 날짜 그대로(자정 지난 시각을 「오늘 밤」으로 당기지 않는다 → 「내일 새벽 0시 49분」).
+    const day = dayKey(real) === dayKey(n) ? t("오늘") : dayKey(real) === dayKey(tomorrow) ? t("내일") : real.toLocaleDateString(loc(), { month: "short", day: "numeric" });
     if (lang !== "ko") return tf("{0} {1} 마감", day, real.toLocaleTimeString(loc(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }));
-    const part = night ? "밤" : h < 6 ? "새벽" : h < 12 ? "오전" : h < 18 ? "오후" : "저녁";
-    const hh = night || h < 6 ? h : h <= 12 ? h : h - 12;
+    const part = h < 6 ? "새벽" : h < 12 ? "오전" : h < 18 ? "오후" : "저녁";
+    const hh = h <= 12 ? h : h - 12;
     return `${day} ${part} ${hh}시${m ? ` ${m}분` : ""} 마감`;
   }
   function card(s: AuctionSummary, now: number) {
     const left = timeLeft(s.closesAt - now);
     return `<li><button type="button" class="au-card" data-au-open="${esc(s.id)}" aria-label="${esc([s.asset, lotShort(s.asset, s.amount), priceLine(s), left.text].join(" · "))}">` +
       art(s.asset) +
-      `<span class="au-cbody"><span class="au-cname" translate="no">${esc(s.asset).replace(/([#/])/g, "$1<wbr>")}</span><span class="au-csub">${esc(lotShort(s.asset, s.amount))}</span>` +
+      `<span class="au-cbody"><span class="au-cname" translate="no" title="${esc(s.asset)}">${esc(s.asset)}</span><span class="au-csub">${esc(lotShort(s.asset, s.amount))}</span>` +
       `<span class="au-cprice">${esc(s.state === "live" ? priceLine(s) : rvnText(s.priceSats))}</span><span class="au-cleft${left.urgent && s.state === "live" ? " urgent" : ""}">${esc(s.state === "live" ? left.text : stateText(s.state))}</span></span></button></li>`;
   }
   const stateText = (s: AuctionSummary["state"]) => t(s === "cancelled" ? "내림" : s === "settled" ? "거래 끝" : s === "closed" ? "결제 기다리는 중" : "마감");
@@ -505,8 +508,9 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       ? `<div class="au-sec-head"><h3>${copyHtml("진행 중인 경매")}</h3>${todoBadge}<button type="button" class="au-textlink" data-au-all="1">${copyHtml("모두 보기")} ›</button></div>` +
         `<ul class="au-strip">${live.map((s) => card(s, now)).join("")}</ul>`
       : `<div class="au-empty"><div class="au-empty-text"><h3>${copyHtml("경매")}</h3><p class="meta">${copyHtml(loadError ? "경매 목록을 읽지 못했어요. 잠시 뒤 다시 열어 주세요." : "지금 진행 중인 경매가 없어요.")}</p></div>` +
-        `<div class="au-empty-acts">${todoBadge}<button type="button" class="au-main au-mid" data-au-sell="1">${copyHtml("+ 경매 올리기")}</button>` +
-        (pastAny() ? `<button type="button" class="au-textlink" data-au-all="browse">${copyHtml("지난 경매 보기")} ›</button>` : `<button type="button" class="au-textlink" data-au-all="mine">${copyHtml("내 경매")} ›</button>`) + `</div></div>`);
+        `<div class="au-empty-acts">${todoBadge}` + (loadError ? `<button type="button" class="au-main au-mid" data-au-reload="1" ${busy ? "disabled" : ""}>${copyHtml("다시 읽기")}</button></div></div>` :
+        `<button type="button" class="au-main au-mid" data-au-sell="1">${copyHtml("+ 경매 올리기")}</button>` +
+        (pastAny() ? `<button type="button" class="au-textlink" data-au-all="browse">${copyHtml("지난 경매 보기")} ›</button>` : `<button type="button" class="au-textlink" data-au-all="mine">${copyHtml("내 경매")} ›</button>`) + `</div></div>`));
     if (alerts.length) seeAlerts(allFresh());
   }
 
@@ -548,6 +552,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     if (canBid && !bidAmount) bidAmount = satsToInput(s.nextSats ?? s.priceSats);
     const typed = rvnToSats(bidAmount), least = Math.max(100_000_000, s.nextSats ?? s.priceSats);
     const tooLow = canBid && (typed === null || typed < least);
+    /** 입력한 금액의 개당 가격 · 낙찰 시 이용료 1% 포함 금액(실시간). */
+    const bidCalc = (n: number | null) => n === null ? "" : [perUnitText(n, s.amount), tf("낙찰 시 이용료 1% 포함 {0}", rvn2(n + serviceFee(n)))].filter(Boolean).join(" · ");
     let band: { text: string; warn: boolean } | null = null;
     if (v.cancel || v.settlement) band = null;
     else if (ended && iPay) { const p = payDueLine(due! - now); band = { text: v.closes.length > 1 ? tf("내 차례가 왔어요 · {0}", p.text) : p.text, warn: p.urgent }; }
@@ -578,12 +584,12 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     const fundBox = fundNeed ? (() => {
       const f = fundNeed, move = fundMove(f), short = Math.max(0, f.need - f.have), lacks = f.wallet !== null && f.wallet * 1e8 < move;
       return `<div class="au-box"><h4>${copyHtml("입찰에 쓸 RVN을 따로 담아 둘게요")}</h4>` +
-        row(t("입찰가"), rvnText(f.amountSats)) + row(t("필요한 금액"), rvn2(f.need)) + (f.have > 0 ? row(t("따로 담아 둔 금액"), rvn2(f.have)) : "") +
-        (f.wallet !== null ? row(t("내 지갑 잔액"), rvn2(Math.round(f.wallet * 1e8))) : "") +
-        row(t("이번에 담을 금액"), rvn2(move), true) +
-        `<div class="au-morewrap"><details class="au-more"><summary>${copyHtml("금액 내역")}</summary>${row(t("입찰가"), rvnText(f.amountSats))}${row(t("이용료 1%"), rvnText(f.fee))}${row(t("예상 네트워크 수수료"), rvnText(f.netFee))}` +
-        `${row(t("모자란 금액"), rvn2(short))}${row(t("여유"), "0.2 RVN")}</details></div>` +
-        `<p class="au-plan">${esc(tf("내 지갑 안에서 {0}을 따로 담아요. 보통 1~2분 걸리고, 끝나면 자동으로 이어져요.", rvn2(move)))}</p>` +
+        row(t("입찰가"), rvnText(f.amountSats)) +
+        `<div class="au-kv strong"><span>${esc(t("이번에 담을 금액"))}</span><b>${esc(rvn2(move))}</b></div><p class="au-kvnote">${copyHtml("이용료 1% · 수수료 여유 0.2 RVN 포함")}</p>` +
+        (f.wallet !== null ? `<div class="au-kv au-sub2"><span>${esc(t("내 지갑 잔액"))}</span><b>${esc(rvn2(Math.round(f.wallet * 1e8)))}</b></div>` : "") +
+        `<div class="au-morewrap"><details class="au-more"><summary>${copyHtml("금액 내역")}</summary>${row(t("필요한 금액"), rvn2(f.need))}${row(t("입찰가"), rvnText(f.amountSats))}${row(t("이용료 1%"), rvnText(f.fee))}${row(t("예상 네트워크 수수료"), rvnText(f.netFee))}` +
+        `${f.have > 0 ? row(t("따로 담아 둔 금액"), rvn2(f.have)) : ""}${row(t("모자란 금액"), rvn2(short))}${row(t("여유"), "0.2 RVN")}</details></div>` +
+        `<p class="au-plan">${copyHtml("내 지갑 안에서만 옮겨요. 보통 1~2분 걸리고, 끝나면 자동으로 이어져요.")}</p>` +
         (lacks ? `<p class="danger">${copyHtml("지갑 잔액이 모자라요. RVN을 먼저 받아 주세요.")}</p>` : "") +
         `<div class="au-row"><button type="button" class="au-main" data-au-x="fund" ${busy || lacks ? "disabled" : ""}>${esc(busy ? t("처리 중…") : tf("{0} 담기", rvn2(move)))}</button><button type="button" class="ghost" data-au-x="fund-cancel">${copyHtml("그만두기")}</button></div></div>`;
     })() : "";
@@ -597,10 +603,12 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       `<div class="au-priceline"><span class="au-big">${esc(bigPrice)}</span>${!ended ? `<span class="au-left${left.urgent ? " urgent" : ""}">${esc(left.text)}</span>` : ""}</div>` +
       `<p class="meta">${esc([!ended ? closeAtText(s.closesAt) : "", per ?? ""].filter(Boolean).join(" · "))}</p>` +
       (canBid && !bidReview && !fundNeed && !fundWait && bidOpen
-        ? `<div class="au-labelrow"><label for="au-bid">${copyHtml("입찰 금액")}</label><button type="button" class="au-textlink" data-au-x="bid-close">${copyHtml("처음 금액")}</button></div>` +
+        ? `<label class="au-field" for="au-bid"><span>${copyHtml("입찰 금액")}</span></label>` +
           `<div class="au-inwrap"><input id="au-bid" inputmode="decimal" autocomplete="off" value="${esc(bidAmount)}" aria-describedby="au-bid-help" aria-invalid="${tooLow}" /><span class="au-suffix">RVN</span></div>` +
-          `<div class="au-chips"><button type="button" class="ghost au-chip" data-au-add="3">+3</button><button type="button" class="ghost au-chip" data-au-add="10">+10</button></div>` +
-          `<p class="meta au-help${tooLow ? " bad" : ""}" id="au-bid-help">${esc(tf(tooLow ? "다음 입찰 {0}부터예요." : "다음 입찰 {0}부터", rvnText(least)))}</p>` : "") +
+          `<div class="au-chips"><button type="button" class="ghost au-chip" data-au-add="3">+3</button><button type="button" class="ghost au-chip" data-au-add="10">+10</button><button type="button" class="ghost au-chip" data-au-x="bid-reset">${copyHtml("추천가로")}</button></div>` +
+          `<p class="meta au-help${tooLow ? " bad" : ""}" id="au-bid-help">${esc(tf(tooLow ? "다음 입찰 {0}부터예요." : "다음 입찰 {0}부터", rvnText(least)))}</p>` +
+          `<p class="meta" id="au-bid-calc">${esc(bidCalc(typed))}</p>` : "") +
+      (canBid && !bidReview && !fundNeed && !fundWait && !bidOpen ? `<p class="meta">${copyHtml("낙찰되면 이용료 1%가 더해져요.")}</p>` : "") +
       fundBox +
       (fundWait ? `<div class="au-box au-progress" role="status"><span class="au-spin" aria-hidden="true"></span><b>${copyHtml("담는 중 · 보통 1~2분")}</b><span class="meta">${copyHtml("끝나면 바로 입찰 확인으로 넘어가요.")}</span></div>` : "") +
       (bidReview ? `<div class="au-box"><h4>${copyHtml("입찰 비용 확인")}</h4>${row(t("입찰가"), rvnText(bidReview.amountSats))}${row(t("이용료 1%"), rvnText(serviceFee(bidReview.amountSats)))}${row(t("예상 네트워크 수수료"), rvnText(bidReview.networkFeeSats))}${row(t("낙찰되면 모두"), rvnText(bidReview.amountSats + serviceFee(bidReview.amountSats) + bidReview.networkFeeSats), true)}<p class="meta">${copyHtml("입찰에 쓸 RVN은 다른 송금에 쓰이지 않게 잡아 둬요. 더 높은 입찰이 들어오거나 경매가 끝나면 풀려요.")}</p><button type="button" class="ghost" data-au-x="bid-cancel">${copyHtml("그만두기")}</button></div>` : "") +
@@ -609,7 +617,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       (passDraft && !ready[op(passDraft)] ? `<p class="meta au-wait">${copyHtml("묶음 준비 중")}</p>` : "") +
       noticeHtml() +
       (main ? `<div class="au-acts"><button type="button" class="au-main" data-au-x="${main.act}" ${busy || (main.act === "bid-check" && tooLow) ? "disabled" : ""}>${esc(busy ? t("처리 중…") : main.label)}</button>` +
-        (main.act === "bid-check" && !bidOpen ? `<button type="button" class="ghost au-chip au-other" data-au-x="bid-open">${copyHtml("다른 금액으로")}</button>` : "") + `</div>` : "") +
+        (main.act === "bid-check" && !bidOpen ? `<button type="button" class="ghost au-other" data-au-x="bid-open">${copyHtml("다른 금액으로")}</button>` : "") + `</div>` : "") +
       (calm ? `<p class="meta au-calm">${esc(calm)}</p>` : "") +
       (validBids.length ? `<details class="au-bids"><summary>${esc(tf("입찰 {0}번", validBids.length))}</summary><ul>${validBids.map((r) => `<li>${esc(rvnText((r.event.body as Bid).amountSats))} · ${esc(new Date(r.receivedAt).toLocaleString(loc(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}${me && r.event.address === me ? ` · ${esc(t("내 입찰"))}` : ""}</li>`).join("")}</ul></details>` : "") +
       `<div class="au-tools">` +
@@ -627,6 +635,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       const help = host.querySelector<HTMLElement>("#au-bid-help");
       if (help) { help.textContent = tf(low ? "다음 입찰 {0}부터예요." : "다음 입찰 {0}부터", rvnText(least)); help.classList.toggle("bad", low); }
       input?.setAttribute("aria-invalid", String(low));
+      const calc = host.querySelector<HTMLElement>("#au-bid-calc"); if (calc) calc.textContent = bidCalc(n);
     };
     if (input) input.oninput = () => { bidAmount = input.value; relabel(); };
     host.querySelectorAll<HTMLElement>("[data-au-add]").forEach((b) => { b.onclick = () => { const n = rvnToSats(bidAmount) ?? (s.nextSats ?? s.priceSats); bidAmount = satsToInput(n + Number(b.dataset.auAdd) * 1e8); if (input) input.value = bidAmount; relabel(); }; });
@@ -635,7 +644,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       b.onclick = () => {
         switch (b.dataset.auX) {
           case "bid-open": bidOpen = true; paint(); host.querySelector<HTMLInputElement>("#au-bid")?.focus(); break;
-          case "bid-close": bidOpen = false; bidAmount = satsToInput(s.nextSats ?? s.priceSats); paint(); break;
+          case "bid-reset": bidAmount = satsToInput(s.nextSats ?? s.priceSats); if (input) input.value = bidAmount; relabel(); break;
           case "bid-check": void prepareBid(v); break;
           case "bid-cancel": bidReview = null; paint(); break;
           case "bid-submit": void submitBid(); break;
@@ -657,11 +666,14 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     });
   }
 
+  const atMax = () => !!chosen && readQty(qty) !== null && amountToAssetUnits(readQty(qty)!) >= amountToAssetUnits(chosen.total);
+  const priceProblem = () => { const v = rvnToSats(price); return v === null || v < 100_000_000; };
+  const priceHelp = () => !price.trim() ? t("시작가를 정하면 다음으로 넘어갈 수 있어요.") : priceProblem() ? t("시작가는 1 RVN 이상으로 정해 주세요.") : t("낙찰자가 이용료 1%를 더 내요.");
   function paintSell(step: "pick" | "terms") {
     focus(true);
     // 실제 흐름: 1 자산 고르기 → 2 조건 → 3 확인(수량을 따로 묶어야 하면 확인 앞에서 묶기 — 필요 없으면 건너뛴다).
-    const n = listingReview || bundle ? 3 : step === "terms" && chosen ? 2 : 1;
-    const head = `<div class="au-top">${backLink("경매 목록", { at: "list", tab: "mine" })}<h3>${copyHtml("경매 올리기")}</h3><span class="au-step">${esc(tf("{0} / 3 단계", n))}</span></div>`;
+    const total = skippedPick ? 2 : 3, n = (listingReview || bundle ? 3 : step === "terms" && chosen ? 2 : 1) - (skippedPick ? 1 : 0);
+    const head = `<div class="au-top">${backLink("경매 목록", { at: "list", tab: "mine" })}<h3>${copyHtml("경매 올리기")}</h3><span class="au-step">${esc(tf("{0} / {1} 단계", n, total))}</span></div>`;
     if (listingReview) {
       const r = listingReview;
       host.innerHTML = head + `<div class="au-box"><h4>${copyHtml("올리기 전 확인")}</h4><p translate="no"><b>${esc(r.asset)}</b></p><p class="meta">${esc(lotLong(r.asset, r.amount))}</p>` +
@@ -676,16 +688,22 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
         `<div class="au-acts"><button type="button" class="au-main" data-au-s="bundle" ${busy ? "disabled" : ""}>${copyHtml(busy ? "처리 중…" : "묶고 계속하기")}</button><button type="button" class="ghost" data-au-s="bundle-cancel">${copyHtml("그만두기")}</button></div>`;
     } else if (step === "terms" && chosen) {
       const h = chosen, unique = isUnique(h.name);
-      host.innerHTML = head + `<div class="au-sellhead">${art(h.name, " small")}<div class="au-sellname"><p translate="no"><b>${esc(h.name)}</b></p><p class="meta">${esc(unique ? t("한 점") : tf("가진 수량 {0}", amountText(h.total)))}</p></div><button type="button" class="ghost au-small" data-au-s="pick">${copyHtml("바꾸기")}</button></div>` +
-        (unique ? "" : `<label class="au-field" for="au-qty"><span>${copyHtml("올릴 수량 · 한 사람이 전부 낙찰해요")}</span></label><div class="au-inrow"><div class="au-inwrap"><input id="au-qty" inputmode="decimal" autocomplete="off" value="${esc(qty)}" /></div><button type="button" class="ghost au-chip" data-au-s="all">${copyHtml("전부")}</button></div>`) +
+      host.innerHTML = head + `<div class="au-sellhead">${art(h.name, " small")}<div class="au-sellname"><p translate="no"><b>${esc(h.name)}</b></p><p class="meta">${esc(unique ? t("한 점") : tf("가진 수량 {0}", amountText(h.total)))}</p></div>${(holdings?.length ?? 0) > 1 ? `<button type="button" class="ghost au-small" data-au-s="pick">${copyHtml("‹ 자산 바꾸기")}</button>` : ""}</div>` +
+        (unique ? "" : `<label class="au-field" for="au-qty"><span>${copyHtml("올릴 수량 · 한 사람이 전부 낙찰해요")}</span></label><div class="au-inrow"><div class="au-inwrap"><input id="au-qty" inputmode="decimal" autocomplete="off" value="${esc(qty)}" /></div><button type="button" class="ghost au-chip" data-au-s="all" ${atMax() ? "disabled" : ""}>${copyHtml("전부")}</button></div>`) +
         `<label class="au-field" for="au-price"><span>${copyHtml("시작가 · 1 RVN 이상")}</span></label><div class="au-inwrap"><input id="au-price" inputmode="decimal" autocomplete="off" placeholder="${esc(t("예: 50"))}" value="${esc(price)}" /><span class="au-suffix">RVN</span></div>` +
-        `<p class="meta">${copyHtml("낙찰자가 이용료 1%를 더 내요.")}</p>` +
+        `<p class="meta au-help${priceProblem() && price.trim() ? " bad" : ""}" id="au-price-help">${esc(priceHelp())}</p>` +
         `<div class="au-field"><span>${copyHtml("기간")}</span><div class="au-seg" role="radiogroup">${([1, 3, 7] as const).map((d) => `<button type="button" role="radio" aria-checked="${d === days}" class="${d === days ? "on" : ""}" data-au-days="${d}">${d === days ? ICON.check : ""}${esc(tf("{0}일", d))}</button>`).join("")}</div></div>` +
         `<label class="au-field" for="au-desc"><span>${copyHtml("설명 (선택)")}</span></label><textarea id="au-desc" class="au-text" rows="3" maxlength="600" placeholder="${esc(t("예: 첫 공연 기념으로 만든 한정 묶음이에요."))}">${esc(description)}</textarea><p class="meta au-countline" id="au-desc-count">${description.length}/600</p>` + noticeHtml() +
-        `<div class="au-acts"><button type="button" class="au-main au-wide" data-au-s="next" ${busy ? "disabled" : ""}>${copyHtml(busy ? "처리 중…" : "내용 확인하기")}</button></div>`;
+        `<div class="au-acts"><button type="button" class="au-main au-wide" data-au-s="next" ${busy || priceProblem() ? "disabled" : ""}>${copyHtml(busy ? "처리 중…" : "내용 확인하기")}</button></div>`;
       const q = host.querySelector<HTMLInputElement>("#au-qty"), pr = host.querySelector<HTMLInputElement>("#au-price"), ds = host.querySelector<HTMLTextAreaElement>("#au-desc");
-      if (q) q.oninput = () => { qty = q.value; };
-      if (pr) pr.oninput = () => { price = pr.value; };
+      // 입력할 때마다: 최대 수량이면 「전부」 잠금, 시작가가 비었거나 잘못이면 「내용 확인하기」 잠금 + 안내.
+      const recheck = () => {
+        const all = host.querySelector<HTMLButtonElement>('[data-au-s="all"]'); if (all) all.disabled = atMax();
+        const nx = host.querySelector<HTMLButtonElement>('[data-au-s="next"]'); if (nx) nx.disabled = busy || priceProblem();
+        const hp = host.querySelector<HTMLElement>("#au-price-help"); if (hp) { hp.textContent = priceHelp(); hp.classList.toggle("bad", priceProblem() && !!price.trim()); }
+      };
+      if (q) q.oninput = () => { qty = q.value; recheck(); };
+      if (pr) pr.oninput = () => { price = pr.value; recheck(); };
       if (ds) ds.oninput = () => { description = ds.value; const c = host.querySelector("#au-desc-count"); if (c) c.textContent = `${ds.value.length}/600`; };
       host.querySelectorAll<HTMLElement>("[data-au-days]").forEach((b) => { b.onclick = () => { days = Number(b.dataset.auDays) as 1 | 3 | 7; paint(); }; });
     } else {
@@ -699,7 +717,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       b.onclick = () => {
         switch (b.dataset.auS) {
           case "next": void next(); break;
-          case "pick": chosen = null; view = { at: "sell", step: "pick" }; paint(); break;
+          case "pick": chosen = null; skippedPick = false; view = { at: "sell", step: "pick" }; paint(); break;
           case "all": if (chosen) { qty = String(chosen.total); paint(); } break;
           case "bundle": void makeBundle(); break;
           case "bundle-cancel": bundle = null; paint(); break;
@@ -733,7 +751,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     host.querySelectorAll<HTMLElement>("[data-au-open]").forEach((b) => { b.onclick = () => { const id = b.dataset.auOpen!; if (!(view.at === "detail" && view.id === id)) { bidOpen = false; bidAmount = ""; bidReview = null; fundNeed = null; fundWait = null; stopFundWatch(); purchase = null; closeReview = false; } go({ at: "detail", id }); }; });
     host.querySelectorAll<HTMLElement>("[data-au-tab]").forEach((b) => { b.onclick = () => go({ at: "list", tab: b.dataset.auTab as "browse" | "mine" }); });
     host.querySelectorAll<HTMLElement>("[data-au-sell]").forEach((b) => { b.onclick = () => { void loadHoldings().then(paint); }; });
-    host.querySelector<HTMLElement>("[data-au-reload]")?.addEventListener("click", () => { void run(async () => { await refresh(); }); });
+    host.querySelector<HTMLElement>("[data-au-reload]")?.addEventListener("click", () => { void run(async () => { try { await refresh(); } catch (e) { loadError = deps.errText(e); throw e; } }); });
     host.querySelector<HTMLElement>("[data-au-resend]")?.addEventListener("click", () => { void resend(); });
   }
 

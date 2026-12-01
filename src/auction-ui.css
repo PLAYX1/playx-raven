@@ -43,26 +43,26 @@
 .au-art.small { width: 56px; aspect-ratio: 1; border-radius: var(--radius); font-size: 24px; flex: none; }
 
 /* 가로 카드 줄(장터) · 격자(목록) */
-.au-strip { list-style: none; margin: 0; padding: 2px 2px var(--sp-2); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 46%); gap: var(--sp-3); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
+.au-strip { list-style: none; margin: 0; padding: 2px 2px var(--sp-2); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(128px, min(42%, 240px)); gap: var(--sp-3); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
 .au-strip li { scroll-snap-align: start; min-width: 0; }
 .au-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .au-grid li { min-width: 0; }
-@container au (max-width: 480px) { .au-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); } }
+@container au (max-width: 480px) { .au-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); } .au-grid .au-cbody, .au-strip .au-cbody { padding: 8px 10px 10px; } .au-grid .au-cprice, .au-strip .au-cprice { font-size: 16px; } }
 .au-card { display: flex; flex-direction: column; width: 100%; height: 100%; margin: 0; padding: 0; text-align: left; overflow: hidden; cursor: pointer;
   border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--panel); color: var(--text); white-space: normal !important; min-height: 0 !important; }
 .au-card:hover { border-color: var(--brand); }
 .au-card:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
-.au-cbody { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 12px; min-width: 0; }
-.au-cname { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.au-cbody { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 12px; min-width: 0; flex: 1; }
+.au-cname { font-size: 17px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .au-csub { font-size: 14px; color: var(--muted); }
-.au-cprice { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.au-cprice { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: auto; padding-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .au-cleft { font-size: 14px; color: var(--muted); }
 .au-cleft.urgent, .au-left.urgent { color: var(--warn); font-weight: 700; }
 
 /* 띠(알림·상태) — 좁으면 단추가 아래로 내려간다 */
 .au-band { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: 8px 12px; margin: 0 0 var(--sp-2); border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); font-size: 15px; }
 .au-band-text { flex: 1 1 240px; min-width: 0; }
-.au-band svg { width: 20px; height: 20px; flex: none; color: var(--ok); align-self: flex-start; margin-top: 2px; }
+.au-band svg { width: 20px; height: 20px; flex: none; color: var(--ok); align-self: center; }
 .au-band > button { margin-left: auto; }
 .au-band.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); color: var(--text); }
 .au-band.warn .au-band-text { color: var(--text); }
@@ -94,8 +94,8 @@
 .au-state.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
 .au-seller { margin: 0; font-size: 15px; color: var(--muted); }
 .au-desc { margin: var(--sp-2) 0; padding-top: var(--sp-2); border-top: 1px solid var(--line); }
-.au-desc h4 { margin: 0 0 2px; font-size: 13px; color: var(--muted); font-weight: 700; }
-.au-desc p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.au-desc h4 { margin: 0 0 2px; font-size: 14px; color: var(--muted); font-weight: 700; }
+.au-desc p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
 .au-priceline { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-2); }
 .au-big { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: var(--tr-display); font-variant-numeric: tabular-nums; }
 .au-left { font-size: 16px; color: var(--muted); white-space: nowrap; }
@@ -110,7 +110,7 @@
 .au-more summary, .au-bids summary { min-height: 36px !important; display: list-item; line-height: 32px; }
 .au-more summary { cursor: pointer; font-size: 14px; color: var(--muted); padding: 2px 0; }
 .au-more .au-kv { font-size: 14px; color: var(--muted); }
-.au-plan { box-sizing: border-box; width: 100%; margin: 0; font-size: 15px; padding: 8px 10px; border-radius: var(--radius); background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.au-plan { box-sizing: border-box; width: 100%; max-width: none; margin: 0; font-size: 15px; padding: 8px 10px; border-radius: var(--radius); background: color-mix(in srgb, var(--brand) 7%, transparent); }
 .au-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
 .au-row button, .au-acts button.ghost { min-height: 48px !important; padding: 0 20px !important; }
 @container au (max-width: 480px) { .au-row button { padding: 0 14px !important; } }
@@ -143,12 +143,15 @@
 .au-labelrow { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); max-width: 420px; margin: var(--sp-3) 0 4px; font-size: 15px; }
 .au-help.bad { color: var(--danger); font-weight: 700; }
 .au-acts { align-items: center; }
-.au-acts button.ghost.au-other { min-height: 40px !important; padding: 0 16px !important; border-radius: 999px !important; }
+.au-acts button.ghost.au-other { min-height: 48px !important; padding: 0 20px !important; border-radius: var(--radius) !important; }
+.au-kvnote { margin: -2px 0 0; font-size: 13px; color: var(--muted); text-align: right; }
+.au-kv.au-sub2 { font-size: 14px; color: var(--muted); }
+.au-kv.au-sub2 b { font-weight: 600; }
 .au-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-2); }
 .au-chip { min-height: 36px !important; padding: 0 14px !important; border-radius: 999px !important; font-size: 15px !important; }
 .au-countline { text-align: right; max-width: 420px; font-size: 13px !important; }
 .au-seg { display: flex; gap: var(--sp-2); }
-.au-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 44px !important; min-height: 44px !important; min-width: 84px; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 0 14px !important; border-radius: var(--radius); }
+.au-seg button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 44px !important; min-height: 44px !important; min-width: 84px; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 0 14px !important; border-radius: var(--radius); }
 .au-seg button.on { border: 2px solid var(--brand); color: var(--brand); font-weight: 700; background: color-mix(in srgb, var(--brand) 8%, var(--panel)); }
 .au-seg button svg { width: 16px; height: 16px; }
 .au-sellhead { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
