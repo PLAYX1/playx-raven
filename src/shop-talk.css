@@ -59,3 +59,7 @@ html body #shoptab-talk .st-th.on .st-who { color: var(--brand); }
 html body #shoptab-talk #st-send:disabled { opacity: .45; cursor: not-allowed; }
 html body #shoptab-talk .st-msg.mine { align-items: flex-end; display: flex; flex-direction: column; }
 .ordbadge[hidden], #st-inbox-n[hidden] { display: none !important; }
+/* 12-02 v4 — 목록 상자는 내용 높이만(옆 대화가 길어도 빈 상자로 늘지 않게) · 강조선은 안쪽 그림자(둥근 모서리에서 꺾이지 않게) */
+html body #shoptab-talk .st-threads { align-self: start; }
+html body #shoptab-talk .st-th { border-left: 0; }
+html body #shoptab-talk .st-th.on { box-shadow: inset 3px 0 0 var(--brand); }

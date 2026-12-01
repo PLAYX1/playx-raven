@@ -17555,7 +17555,7 @@ function paintChainMark() {
   const btn = document.getElementById("sh-refresh");
   if (btn) btn.style.display = asset ? "" : "none";
   el.className = asset ? "chainmark on" : "chainmark";
-  setCopyText(el, () => asset ? tf("공개 장부에 등록됨 · {0}", asset) : t("이 컴퓨터에만 있습니다"));
+  setCopyText(el, () => asset ? tf("공개 장부에 등록됨 · {0}", asset) : t("이 컴퓨터에만 있어요"));
   el.title = asset
     ? ""
     : t("손님은 QR 로 옵니다. 장터에서 찾게 하려면 아래에서 등록하세요.");

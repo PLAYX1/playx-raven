@@ -79,21 +79,22 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     //   경매·맞교환(값에 1% 더함) → 이용료 줄을 따로 두고 「낙찰자가 1%를 더 내요」.
     const name = String(s.payToName || "").trim();
     const qty = s.qty === null || /×/.test(s.receive) ? "" : tf("{0}개", String(s.qty ?? 1));
-    const priceNote = fee > 0n && s.feeIncluded ? tf("이 중 1%({0})는 이용료, 판매자는 {1}을 받아요", rvnText(fee), rvnText(sellerShare(s))) : "";
+    const priceNote = fee > 0n && s.feeIncluded ? tf("이용료 1%({0}) 포함 · 판매자 {1}", rvnText(fee), rvnText(sellerShare(s))) : "";
     const approx = net === null ? rvnText(total) : tf("약 {0}", fmtSats(total + net, { maxFraction: 3 }));
-    const grand = net === null ? tf("모두 보낼 금액 · {0} + 송금 수수료", rvnText(total)) : tf("모두 보낼 금액 · {0}", approx);
+    const grand = net === null ? tf("{0} + 송금 수수료", rvnText(total)) : approx;
     const verb = s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : "{0} 보내기";
     wrap.innerHTML =
       `<div class="askbox pc-box" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
       `<h3 id="pc-title">${esc(t(s.title || "결제 확인"))}</h3>` +
-      row("받을 것", esc(s.receive) + (qty ? ` <span class="pc-qty">· ${esc(qty)}</span>` : "")) +
+      // v4: 「CAFE#TICKET01 · 1개」 한 줄 — 「· 1개」가 홀로 다음 줄로 떨어지지 않게 붙임 빈칸(NBSP)으로 묶는다.
+      row("받을 것", `<span class="pc-recv">${esc(s.receive)}${qty ? `<span class="pc-qty">\u00a0·\u00a0${esc(qty).replace(/ /g, "\u00a0")}</span>` : ""}</span>`) +
       row("값", esc(rvnText(price)), priceNote) +
       (fee > 0n && !s.feeIncluded ? row("1% 이용료", esc(rvnText(fee)), t("낙찰자가 1%를 더 내요")) : "") +
       row("송금 수수료", net === null ? esc(t("노드가 정해요(아주 조금)")) : esc(rvnText(net))) +
       `<div class="pc-row pc-to"><span>${esc(t("받는 곳"))}</span><div>` +
       (name || s.payToVerified ? `<b class="pc-shop" translate="no">${esc(name || t("인증 가게"))}${name && s.payToVerified ? ` <em class="pc-badge">${esc(t("인증 가게"))}</em>` : ""}</b>` : "") +
       `<code translate="no">${esc(String(s.payTo).trim())}</code></div></div>` +
-      `<div class="pc-grand">${esc(grand)}</div>` +
+      `<div class="pc-row pc-grand"><span>${esc(t("모두 보낼 금액"))}</span><b>${esc(grand)}</b></div>` +
       `<p class="pc-note">${esc(t("판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}</p>` +
       `<p class="pc-warn">${esc(t("보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
       `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +
@@ -139,7 +140,7 @@ export function openVerifySheet(invoke: Invoke, errText: (e: unknown) => string 
     // 12-02 v3: 「붙여넣기」는 라벨 줄 오른쪽(칸은 전폭) — 400 에서 주소가 잘리지 않는다. 서명 칸에도 붙여넣기.
     `<div class="pc-labrow"><label for="pv-addr">${esc(t("주소"))}</label><button type="button" class="ghost pc-paste" data-pv-paste="pv-addr">${esc(t("붙여넣기"))}</button></div>` +
     `<input id="pv-addr" class="pc-input pc-mono" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="R…" />` +
-    `<div class="pc-labrow"><label for="pv-msg">${esc(t("원래 글"))}</label></div>` +
+    `<div class="pc-labrow"><label for="pv-msg">${esc(t("원래 글"))}</label><button type="button" class="ghost pc-paste" data-pv-paste="pv-msg">${esc(t("붙여넣기"))}</button></div>` +
     `<textarea id="pv-msg" class="pc-input" rows="3" spellcheck="false"></textarea>` +
     `<div class="pc-labrow"><label for="pv-sig">${esc(t("서명"))}</label><button type="button" class="ghost pc-paste" data-pv-paste="pv-sig">${esc(t("붙여넣기"))}</button></div>` +
     `<textarea id="pv-sig" class="pc-input pc-mono" rows="2" autocomplete="off" spellcheck="false"></textarea>` +
@@ -170,7 +171,8 @@ export function openVerifySheet(invoke: Invoke, errText: (e: unknown) => string 
   wrap.querySelectorAll<HTMLButtonElement>("[data-pv-paste]").forEach((b) => {
     const field = wrap.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#${b.dataset.pvPaste}`)!;
     b.onclick = async () => {
-      try { const v = (await navigator.clipboard.readText()).trim(); if (v) { field.value = v; say("", ""); reset(); } } catch { field.focus(); }
+      // 원래 글은 빈칸·줄바꿈까지 서명 대상이라 다듬지 않는다(주소·서명만 앞뒤 빈칸을 뗀다).
+      try { const raw = await navigator.clipboard.readText(); const v = b.dataset.pvPaste === "pv-msg" ? raw : raw.trim(); if (v) { field.value = v; say("", ""); reset(); } } catch { field.focus(); }
     };
   });
   wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) close(); });

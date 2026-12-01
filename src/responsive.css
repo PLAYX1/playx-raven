@@ -354,7 +354,6 @@ body:has(#page-wallet.on, #page-assets.on) > nav > a[data-page="home"] { backgro
 #page-trade .tr-cards { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin:8px 0 16px; }
 @media (min-width:720px) { #page-trade .tr-cards { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 html body #page-trade .tr-cards .ar-house { position:relative; max-width:none; width:100%; margin:0; padding-right:44px; }
-html body #page-trade .tr-cards .ar-house::after { content:"›"; position:absolute; right:16px; top:50%; transform:translateY(-50%); font-size:24px; line-height:1; color:var(--muted); }
 #page-trade .lm-chips button, #page-trade .lm-tabs button, #page-trade .ar-chips button, #page-trade .ar-more, #page-trade #lm-refresh { min-height:44px !important; white-space:nowrap; }
 #page-trade .lm-chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
 #page-trade .lm-chips::-webkit-scrollbar { display:none; }
@@ -435,9 +434,6 @@ html body main #page-assets table { border:1px solid var(--line) !important; }
 }
 /* 장터 첫 화면 */
 @media (min-width:1200px) { html body main #page-trade { max-width:1040px; } html body main #page-market { max-width:1040px; } }
-html body #page-trade .tr-cards .ar-house.tr-ext::after { content:""; width:18px; height:18px; background:currentColor; color:var(--muted);
-  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6'/%3E%3Cpath d='M20 4l-9 9'/%3E%3Cpath d='M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E") center/contain no-repeat;
-  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6'/%3E%3Cpath d='M20 4l-9 9'/%3E%3Cpath d='M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E") center/contain no-repeat; }
 #page-trade .lm-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:18px 0 0; }
 #page-trade.ar-focus > .lm-head { display:none; }
 #page-trade .lm-head h3 { margin:0; }
@@ -451,3 +447,27 @@ html body main #shoptab-orders label.check input { width:18px; height:18px; marg
 html body main #pos-pay-card .pp-chip { border-width:1px !important; }
 html body main #pos-pay-card .pp-amount { font-size:24px !important; }
 html body main #pos-pay-card .pp-save:disabled { opacity:1 !important; color:var(--muted) !important; background:var(--bg) !important; border:1px solid var(--line) !important; }
+
+/* ── 12-02 v4(페이블 9.6·네온 9.2) ─────────────────────────────────── */
+/* 장터 두 입구: 오른쪽 가운데 화살표는 진짜 글자(가상 요소가 그려지지 않던 것) — 되팔기 시트와 같은 모양 · 바깥 열림은 ↗ */
+html body #page-trade .tr-cards .ar-house .tr-go { position:absolute; right:16px; top:50%; transform:translateY(-50%); display:flex; align-items:center; justify-content:center; font-style:normal; font-size:22px; line-height:1; color:var(--muted); pointer-events:none; }
+/* 열린 장터에 들어가 있어도 레일은 「장터」가 켜져 있다 */
+body:has(#page-market.on) > nav > a[data-page="trade"] { background:var(--v2-lilac) !important; }
+body:has(#page-market.on) > nav > a[data-page="trade"] > span { color:var(--v2-purple) !important; font-weight:750 !important; }
+/* 좁은 레일: 「더 보기」 화살표는 숨긴다(작은 글자에서 점처럼 보였다) — 1280 은 선형 셰브론 그대로 */
+html body > nav > button#navmore-btn #navmore-t::after { content:none !important; }
+/* 내 지갑 탭 밑줄 끝이 둥근 모서리에 말리던 것 */
+html body main .rv-wtabs > .tab, html body main #page-shop .tabs > .tab { border-radius:0 !important; }
+/* 내 가게 결제 기록: 수단 칩·「기록」 44px */
+html body main #pos-pay-card .pp-chip { min-height:44px !important; height:44px; padding:0 16px !important; font-size:16px !important; }
+html body main #pos-pay-card .pp-save { min-height:44px !important; height:44px; font-size:16px !important; }
+/* 가게 이름 옆 「이 컴퓨터에만 있어요」 */
+#page-shop .sh-titlerow { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+#page-shop .sh-titlerow > h2 { margin-bottom:0; }
+#page-shop .sh-titlerow .chainmark { margin:0; white-space:nowrap; }
+#page-shop .sh-titlerow + .rv-shop-top { margin-top:0; }
+/* 게임·맞교환 빈 상태도 카드 한 장 */
+html body main #page-trade .tr-empty { margin:8px 0 0; padding:16px 20px; border:1px solid var(--line); border-radius:16px; background:var(--panel); color:var(--text); font-size:16px; }
+html body main #page-shop .sh-titlerow { margin:16px 0 18px; }
+html body main #page-shop .sh-titlerow > h2.title { font-size:30px; line-height:1.15; letter-spacing:-0.02em; font-weight:800; margin:0; }
+html body #page-trade .tr-cards .ar-house .tr-go svg { width:20px; height:20px; }

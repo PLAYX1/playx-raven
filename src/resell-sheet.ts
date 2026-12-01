@@ -37,7 +37,7 @@ export function openResellSheet(o: ResellOptions): void {
     `<h3 id="rs-title"><span translate="no">${esc(o.asset)}</span> · ${esc(t("어떻게 팔까요?"))}</h3>` +
     `<p class="msg">${esc(tf("보유 {0}", o.have))}</p>` +
     `<div class="rs-list">` +
-    rows.map(([k, title, say, fee]) => `<button type="button" class="ghost rs-choice" data-rs="${k}"><b>${esc(t(title))}</b><span>${esc(t(say))}</span><em${k === "send" ? ' class="rs-free"' : ""}>${esc(t(fee))}</em><i class="rs-go" aria-hidden="true">›</i></button>`).join("") +
+    rows.map(([k, title, say, fee]) => `<button type="button" class="ghost rs-choice" data-rs="${k}"><b>${esc(t(title))}</b><span>${esc(t(say))}</span><em>${esc(t(fee))}</em><i class="rs-go" aria-hidden="true">›</i></button>`).join("") +
     `</div>` +
     `<div class="askrow"><button type="button" class="ghost" data-rs-close>${esc(t("닫기"))}</button></div></div>`;
   const close = () => { window.removeEventListener("keydown", onKey, true); wrap.remove(); };

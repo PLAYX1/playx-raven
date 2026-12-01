@@ -140,7 +140,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       `</div>`;
   };
   // 12-02 v2: 빈 칸은 상자 없이 한 줄(장터 첫 화면에 「없어요」 상자가 여럿 쌓이지 않게).
-  const emptyHtml = () => `<p class="meta ar-empty-line" role="status">${copyHtml("아직 올라온 게임이 없어요.")}</p>`;
+  const emptyHtml = () => `<p class="meta ar-empty-line tr-empty" role="status">${copyHtml("아직 올라온 게임이 없어요.")}</p>`;
   const failHtml = () =>
     `<div class="ar-empty" role="status"><p class="ar-empty-title">${copyHtml("게임 목록을 읽지 못했어요")}</p>` +
     `<p class="meta">${esc(failed)}</p><div class="row"><button type="button" class="ghost" data-ar-reload="1">${copyHtml("다시 읽기")}</button></div></div>`;

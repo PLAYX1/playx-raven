@@ -317,6 +317,8 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
     const lede = page.querySelector<HTMLElement>("#lm-lede");
     const bare = !items.length && tab === "browse" && !cat;
     chips.hidden = bare; if (lede) lede.hidden = bare;
+    // 12-02 v4: 빈 상태는 카드 한 장(게임·열린 장터와 같은 모양).
+    say.classList.toggle("tr-empty", !items.length);
     if (!items.length) {
       setCopyText(say, () => t(tab === "mine" ? "아직 올린 판매 글이 없어요." : cat ? "이 종류에는 아직 없어요." : "아직 올라온 맞교환 제안이 없어요."));
       return;

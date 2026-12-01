@@ -16,3 +16,11 @@
 .seedleak-box .seedleak-loss { color: var(--danger, #B32B22); font-weight: 700; }
 .seedleak-box button { word-break: keep-all; white-space: nowrap; }
 .seedleak-box .msg { display: block !important; }
+/* 12-02 v4 — 테두리는 은은한 빨강 · 「잃을 수 있어요」는 홀로 한 줄 · 400 에서는 「보내지 않기」 위, 「그래도 보내기」 아래 세로 풀폭 */
+html body .seedleak-box { border: 1px solid color-mix(in srgb, var(--danger, #B32B22) 22%, var(--line)) !important; }
+.seedleak-box .seedleak-loss { display: block; margin: 6px 0; }
+@media (max-width: 520px) {
+  .seedleak-box .askrow { flex-direction: column-reverse; align-items: stretch; gap: 8px; }
+  .seedleak-box .askrow button, .seedleak-box .askrow button.seedleak-keep { width: 100%; flex: none; margin: 0; }
+}
+.seedleak-box .seedleak-gap { display: none; }

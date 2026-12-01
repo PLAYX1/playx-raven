@@ -107,4 +107,10 @@ export const BUNDLE1_COPY: Record<string, [string, string, string]> = {
   "레이븐볼트는 복구 단어나 비밀번호를 절대 묻지 않아요.": ["RavenVault will never ask for your recovery words or password.", "RavenVaultが復元ワードやパスワードを尋ねることは絶対にありません。", "RavenVault 绝不会索要你的恢复词或密码。"],
   "새로 읽기": ["Refresh", "再読み込み", "刷新"],
   "기본 브라우저에서 열려요": ["Opens in your browser", "既定のブラウザで開きます", "在默认浏览器中打开"],
+  // 12-02 v4
+  "이 컴퓨터에만 있어요": ["Only on this computer", "このパソコンにだけあります", "仅在这台电脑上"],
+  "주문마다 주소가 따로 생겨요. 그 주소로 들어온 돈만 그 주문의 결제예요.": ["Each order gets its own address. Only money sent to that address counts as that order's payment.", "注文ごとに別のアドレスができます。そのアドレスに入ったお金だけがその注文の支払いです。", "每个订单都有自己的地址。只有转入该地址的钱才算该订单的付款。"],
+  "이용료 1%({0}) 포함 · 판매자 {1}": ["Includes 1% fee ({0}) · seller gets {1}", "利用料1%({0})込み · 販売者 {1}", "含 1% 服务费（{0}）· 卖家 {1}"],
+  "모두 보낼 금액": ["Total to send", "送る合計", "共需发送"],
+  "{0} + 송금 수수료": ["{0} + transfer fee", "{0} + 送金手数料", "{0} + 转账手续费"],
 };

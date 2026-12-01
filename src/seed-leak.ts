@@ -74,7 +74,9 @@ export function confirmSeedLeak(text: string, kind: LeakKind = "message"): Promi
     const loss = document.createElement("strong");
     loss.className = "seedleak-loss";
     loss.textContent = t("보내면 돈을 모두 잃을 수 있어요.");
-    msg.append(document.createTextNode(t("레이븐볼트는 누구에게도 복구 단어를 묻지 않아요.") + " "), loss, document.createTextNode(" " + t("그래도 보낼까요?")));
+    // v4: 「잃을 수 있어요」는 단독 줄 — 사이 빈칸은 숨긴 칸에 두어 다음 줄 맨 앞이 들여 써지지 않게(글 전체는 그대로 한 문장).
+    const gap = () => { const g = document.createElement("span"); g.className = "seedleak-gap"; g.textContent = " "; return g; };
+    msg.append(document.createTextNode(t("레이븐볼트는 누구에게도 복구 단어를 묻지 않아요.")), gap(), loss, gap(), document.createTextNode(t("그래도 보낼까요?")));
     box.append(h, msg);
     if (kind === "ravi") {
       const more = document.createElement("p");

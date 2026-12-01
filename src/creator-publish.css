@@ -100,3 +100,11 @@ html body #page-market .mk-note { margin: 4px 0 16px; }
 html body #page-market .mk-status.mk-emptycard { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-top: 16px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
 html body #page-market .mk-status.mk-emptycard #mk-list-say { margin: 0; font-size: 16px; }
 html body #page-market .mk-status #mk-upload { flex: none; }
+/* 12-02 v4 — 「← 장터」 단추가 어르신 64px 규칙으로 커져 제목과 70px 떨어지던 것 → 글자 높이만 · 칩 hover 는 옅은 바탕(채운 단추처럼 보이지 않게) · 선택 칩은 굵은 테두리 */
+html body main #page-market .mk-backlink { min-height: 32px !important; height: 32px; padding: 0 !important; margin: 0 0 24px !important; }
+html body main #page-market .mk-tabs button { background: var(--panel) !important; color: var(--text) !important; border: 1px solid var(--line) !important; }
+html body main #page-market .mk-tabs button:hover:not(:disabled) { background: var(--ravi-tint, var(--bg)) !important; color: var(--text) !important; border-color: var(--muted) !important; }
+html body main #page-market .mk-tabs button[aria-pressed="true"] { border: 2px solid var(--text) !important; font-weight: 700; }
+@media (max-width: 719px) {
+  html body #page-market .mk-tabs::after { padding-left: 44px !important; background: linear-gradient(90deg, transparent, var(--bg) 40%) !important; }
+}

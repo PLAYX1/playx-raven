@@ -47,7 +47,8 @@ function saveRead(v: Record<string, number>) {
   try { localStorage.setItem(READ_KEY, JSON.stringify(v)); } catch { /* 못 적어도 이번 판은 된다 */ }
 }
 const when = (at: number) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const snip = (s: string, n = 48) => { const a = Array.from(String(s || "").replace(/\s+/g, " ").trim()); return a.slice(0, n).join("") + (a.length > n ? "…" : ""); };
+/** 목록 미리보기 — 글자 수로 자르지 않는다(12-02 v4). 줄바꿈만 빈칸으로 펴고, 넘치는 것은 CSS 말줄임. */
+const oneLine = (s: string) => String(s || "").replace(/\s+/g, " ").trim();
 
 /** 오늘(24시간) 공지 몇 개 더 올릴 수 있나 — 화면 안내용(러스트가 진짜로 막는다). */
 export function noticesLeft(recent: number, perDay: number): number {
@@ -250,7 +251,7 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     ul.innerHTML = threads.map((th) => `
       <li><button type="button" class="st-th${th.key === openKey ? " on" : ""}" data-key="${esc(th.key)}">
         <span class="st-who" translate="no">${esc(customerName(th.with_fp || th.with))}</span>
-        <span class="st-last" translate="no">${esc((th.last.from !== th.with ? t("가게") + ": " : "") + (th.last.photo ? t("사진") : snip(th.last.text)))}</span>
+        <span class="st-last" translate="no">${esc((th.last.from !== th.with ? t("가게") + ": " : "") + (th.last.photo ? t("사진") : oneLine(th.last.text)))}</span>
         <span class="st-time">${esc(when(th.last.at))}</span>
         ${th.unread > 0 ? `<span class="st-badge">${th.unread > 99 ? "99+" : th.unread}</span>` : ""}
       </button></li>`).join("");
@@ -278,7 +279,12 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
       const last = v.messages[v.messages.length - 1];
       if (last) { read[key] = Math.max(read[key] ?? 0, last.at); saveRead(read); }
       const th = threads.find((x) => x.key === key);
-      if (th) th.unread = 0;
+      if (th) {
+        th.unread = 0;
+        // 12-02 v4: 목록(이 컴퓨터 요약)이 대화보다 늦으면 — 막 보낸 답장·새로 받은 쪽지 — 목록 줄도 대화의 마지막 글로 맞춘다.
+        if (last && last.at >= (th.last?.at ?? 0)) { th.last = last; th.count = Math.max(th.count, v.messages.length); }
+      }
+      threads.sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0));
       badge();
       paintThreads();
       const bubbles = v.messages.map((m) => `

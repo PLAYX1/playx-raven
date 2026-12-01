@@ -59,3 +59,11 @@
   .pc-box .askrow button { width: 100%; margin: 0; }
 }
 .pc-qty { white-space: nowrap; }
+/* 12-02 v4 — 합계도 다른 줄처럼 왼쪽 이름·오른쪽 금액 · 받을 것 한 줄 묶음 · 값 설명 한 줄 · 되팔기 이용료 줄은 모두 같은 회색 굵은 글씨 */
+.pc-row.pc-grand { margin-top: 4px; border-bottom: 0; align-items: center; text-align: initial; font-size: 16px; }
+.pc-row.pc-grand > span { color: var(--text); font-weight: 700; }
+.pc-row.pc-grand > b { font-size: 19px; font-weight: 750; white-space: nowrap; }
+.pc-recv { overflow-wrap: anywhere; }
+.pc-row > b small { white-space: nowrap; }
+.rs-choice em, .rs-choice em.rs-free { color: var(--muted) !important; font-weight: 700; }
+.pc-box .msg, .pc-box p, .seedleak-box .msg { text-wrap: pretty; }
