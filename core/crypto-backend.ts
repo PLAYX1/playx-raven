@@ -9,6 +9,15 @@ export const secp256k1 = {
   ecdh(privateKey: Uint8Array, peerPublicKey: Uint8Array): Uint8Array {
     return curve.getSharedSecret(privateKey, peerPublicKey, true).subarray(1, 33);
   },
+  /** 12-01 경매(core/market/auction.ts): ECDSA — 폰 백엔드(@bitcoinerlab/secp256k1)와 같은 모양.
+   *  sign = 64바이트(r‖s, RFC6979, low-S). 데스크탑 화면은 열쇠를 갖지 않는다 — 서명은 러스트(auction_desk.rs)가 하고, 이건 시험용. */
+  sign(hash: Uint8Array, key: Uint8Array): Uint8Array {
+    return curve.sign(hash, key, { lowS: true }).toCompactRawBytes();
+  },
+  /** 검증 — 폰 백엔드처럼 high-S 도 받는다(엄격 모드 아님). */
+  verify(hash: Uint8Array, pub: Uint8Array, sig: Uint8Array): boolean {
+    try { return curve.verify(sig, hash, pub, { lowS: false }); } catch { return false; }
+  },
 };
 export const schnorr = {
   sign: (hash: Uint8Array, key: Uint8Array): Uint8Array => bip340.sign(hash, key),

@@ -66,6 +66,7 @@ mod tests {
             ("wallet.rs", include_str!("wallet.rs")),
             // 경매는 낙찰금을 우리가 안 만진다. 그 약속을 여기서 지킨다.
             ("auction.rs", include_str!("auction.rs")),
+            ("auction_desk.rs", include_str!("auction_desk.rs")),
         ]
     }
 

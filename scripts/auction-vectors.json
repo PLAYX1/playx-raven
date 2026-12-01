@@ -1,0 +1,242 @@
+{
+ "note": "scripts/auction.test.mjs 가 만든다 — 손으로 고치지 말 것",
+ "events": [
+  {
+   "version": 1,
+   "address": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+   "publicKey": "02140dc0237f4edc7821d01a5022bd1fb910eee43d5328e3a7651b2719c8606441",
+   "createdAt": 1796083200000,
+   "nonce": "03030303030303030303030303030303",
+   "body": {
+    "type": "listing",
+    "asset": "PLAYX",
+    "description": "첫 묶음 \"따옴표\"\n줄바꿈",
+    "startSats": 100000000,
+    "closesAt": 1796100000000,
+    "txid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "vout": 2,
+    "feeBps": 100,
+    "feeAddress": "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB",
+    "assetAmount": 0.5
+   },
+   "id": "121c5fb1532371bb3e0d30a27683b42c7dc673cc1c6ee0186aa06f55d525c9b2",
+   "signature": "51cd1c155da06aff4d31f3924a77948f5ab6cc53cc13ebc44ee84791a83a4ba336e75b04f2b635dd6fc737e8602adbc4310e4340da011c2e7d6dd8361430965c",
+   "_key": 1
+  },
+  {
+   "version": 1,
+   "address": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+   "publicKey": "02140dc0237f4edc7821d01a5022bd1fb910eee43d5328e3a7651b2719c8606441",
+   "createdAt": 1796083200001,
+   "nonce": "04040404040404040404040404040404",
+   "body": {
+    "type": "listing",
+    "asset": "PLAYX#A1",
+    "description": "",
+    "startSats": 250000000,
+    "closesAt": 1796100000000,
+    "txid": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+    "vout": 0,
+    "feeBps": 100,
+    "feeAddress": "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB"
+   },
+   "id": "3249c5cb951a52f53ed5a5f10db661eeca37ded74a720528bcc37fd1a5bf75ba",
+   "signature": "f99ac0145a4a316c3baa3b9ea7c4154036c43e00e535136db4d4d3a20d8f0c9628f30f1eec6db5232ee0ee338d319439e1202ee9ca02b2cdb772c49e07a80724",
+   "_key": 1
+  },
+  {
+   "version": 1,
+   "address": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+   "publicKey": "02140dc0237f4edc7821d01a5022bd1fb910eee43d5328e3a7651b2719c8606441",
+   "createdAt": 1796083200002,
+   "nonce": "05050505050505050505050505050505",
+   "body": {
+    "type": "listing",
+    "asset": "PLAYX/GOLD",
+    "description": "x",
+    "startSats": 100000000,
+    "closesAt": 1796100000000,
+    "txid": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+    "vout": 1,
+    "feeBps": 100,
+    "feeAddress": "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB",
+    "assetAmount": 0.0000015
+   },
+   "id": "b998fcbb4bbacbf70fd101c91cf62a8f6ba2392c357fabdaad770dad97f83888",
+   "signature": "92110775e1e47f801b53eb7f70ce782ebc3fd7922c35b41830572e2936f16a9147cb0fa255521d53da8ae35f2a570b117f5d8dd8f3c2518ede19a676ed2ed7d8",
+   "_key": 1
+  },
+  {
+   "version": 1,
+   "address": "RJcrSY6ojcfMwdJdMU4q4xL2wc2npp1VBY",
+   "publicKey": "034aaf0b38b79a6c3ce6bdffd191c8548fbffcfe8e01eb7bc2d786998911d1a0c9",
+   "createdAt": 1796083300000,
+   "nonce": "06060606060606060606060606060606",
+   "body": {
+    "type": "bid",
+    "auction": "121c5fb1532371bb3e0d30a27683b42c7dc673cc1c6ee0186aa06f55d525c9b2",
+    "amountSats": 500000000,
+    "funding": [
+     {
+      "txid": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "vout": 1
+     }
+    ],
+    "networkFeeSats": 400000
+   },
+   "id": "288cbb38d1ca70a867eea5c8ac3a92161b4e8bed350778ba2807292dd3f6cd31",
+   "signature": "49ea4b0be5bb573e242c26a4976cabef754c8382cfee26d3c99be857553885881db1e140d8d285331528e88693f44ebd5abc05eb2cafd08e3a37f023b2e0255d",
+   "_key": 2
+  },
+  {
+   "version": 1,
+   "address": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+   "publicKey": "02140dc0237f4edc7821d01a5022bd1fb910eee43d5328e3a7651b2719c8606441",
+   "createdAt": 1796200000000,
+   "nonce": "07070707070707070707070707070707",
+   "body": {
+    "type": "close",
+    "auction": "121c5fb1532371bb3e0d30a27683b42c7dc673cc1c6ee0186aa06f55d525c9b2",
+    "winningBid": "288cbb38d1ca70a867eea5c8ac3a92161b4e8bed350778ba2807292dd3f6cd31",
+    "offer": "0200000001c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c10000000000ffffffff0100e1f505000000000000000000",
+    "lot": {
+     "txid": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+     "vout": 0
+    }
+   },
+   "id": "5fef8eb438fbf17d46dda6ec329a02024bd30d9e7d61548f14663eee051d46bf",
+   "signature": "21cf9604da3fdd8db8719be537eeda3e3c1f42ee1ea8835e3defd688e0b6196e2c73b424dca434b016d3088604f5fae4e22834c13807b1cfa0475a51d9a83253",
+   "_key": 1
+  },
+  {
+   "version": 1,
+   "address": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+   "publicKey": "02140dc0237f4edc7821d01a5022bd1fb910eee43d5328e3a7651b2719c8606441",
+   "createdAt": 1796200000001,
+   "nonce": "08080808080808080808080808080808",
+   "body": {
+    "type": "cancel",
+    "auction": "121c5fb1532371bb3e0d30a27683b42c7dc673cc1c6ee0186aa06f55d525c9b2"
+   },
+   "id": "3f0e857fe76e90ed359eb7e2473026c701ef20bfb4f43dcc4c8d21efe80d94b3",
+   "signature": "5454db18b54d7156d97fc910bb24ca765b472301a79658149ee9151565d73f5e6429c22629019199d8732870ad28285e557703bff87d9c05aa2bd95c90a758e5",
+   "_key": 1
+  },
+  {
+   "version": 1,
+   "address": "RJcrSY6ojcfMwdJdMU4q4xL2wc2npp1VBY",
+   "publicKey": "034aaf0b38b79a6c3ce6bdffd191c8548fbffcfe8e01eb7bc2d786998911d1a0c9",
+   "createdAt": 1796200000002,
+   "nonce": "09090909090909090909090909090909",
+   "body": {
+    "type": "settlement",
+    "auction": "121c5fb1532371bb3e0d30a27683b42c7dc673cc1c6ee0186aa06f55d525c9b2",
+    "txid": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+   },
+   "id": "bfc36f5503501d80235ee686acb6f499f9261a3145cb4bf685c6e62e7d93886e",
+   "signature": "e0ace9bfded5a7559d8475a612bf4ed7bf23f469b3ba45bc2954bb7881f72f3a435e8717dd3452b9f9afd6fbc987ddd39eed0a434b32efcabba05588109a10a3",
+   "_key": 2
+  }
+ ],
+ "templates": [
+  {
+   "asset": {
+    "txid": "08818f5fe05ab7bd1b76db00a33309530df3b64cd163ac36efd8e5dab7a722a4",
+    "vout": 0,
+    "address": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+    "satoshis": 0,
+    "scriptPubKey": "76a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88acc01272766e7405504c41595800e876481700000075",
+    "confirmations": 3,
+    "rawTransaction": "0200000001eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0000000000ffffffff0100000000000000002e76a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88acc01272766e7405504c41595800e87648170000007500000000",
+    "assetName": "PLAYX",
+    "assetAmount": 1000
+   },
+   "seller": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+   "buyer": "RJcrSY6ojcfMwdJdMU4q4xL2wc2npp1VBY",
+   "price": 5000000000,
+   "funding": [
+    {
+     "txid": "908b9fc5fde91e2f466736b78e03b2c93c8bfa5ac6b2fd5802659ec43638a3e2",
+     "vout": 1,
+     "address": "RJcrSY6ojcfMwdJdMU4q4xL2wc2npp1VBY",
+     "satoshis": 6000000000,
+     "scriptPubKey": "76a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac",
+     "confirmations": 3,
+     "rawTransaction": "0200000001eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0000000000ffffffff0207000000000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac00bca065010000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac00000000"
+    }
+   ],
+   "networkFee": 400000,
+   "amountUnits": 100000000000,
+   "offer": "0200000001a422a7b7dae5d8ef36ac63d14cb6f30d530933a300db761bbdb75ae05f8f8108000000006b483045022100e3e0176c2203c68fb327c7b5f11561b447c73b390558a4df37f6cab24630fcff02204c0e89421eb834f69739751d24372a61f683557cb30e40ee77dbeb7128e77e28812102140dc0237f4edc7821d01a5022bd1fb910eee43d5328e3a7651b2719c8606441ffffffff0400f2052a010000001976a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88ac00000000000000002e76a91466710f052443f5b63bb032eba8cecaab8cca7c2988acc01272766e7405504c41595800e87648170000007580f0fa02000000001976a91478655e61a828e361829485c0282867d32a6246ff88ac00bf9938000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac00000000",
+   "unsigned": "0200000001a422a7b7dae5d8ef36ac63d14cb6f30d530933a300db761bbdb75ae05f8f81080000000000ffffffff0400f2052a010000001976a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88ac00000000000000002e76a91466710f052443f5b63bb032eba8cecaab8cca7c2988acc01272766e7405504c41595800e87648170000007580f0fa02000000001976a91478655e61a828e361829485c0282867d32a6246ff88ac00bf9938000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac00000000",
+   "feeSats": 50000000,
+   "changeSats": 949600000
+  },
+  {
+   "asset": {
+    "txid": "1c7647b1db2ca008bd45923a74ff4db3762b1e64e98be06e13fb6267a33198c4",
+    "vout": 0,
+    "address": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+    "satoshis": 0,
+    "scriptPubKey": "76a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88acc01572766e7408504c41595823413100e1f5050000000075",
+    "confirmations": 3,
+    "rawTransaction": "0200000001eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0000000000ffffffff0100000000000000003176a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88acc01572766e7408504c41595823413100e1f505000000007500000000",
+    "assetName": "PLAYX#A1",
+    "assetAmount": 1
+   },
+   "seller": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+   "buyer": "RJcrSY6ojcfMwdJdMU4q4xL2wc2npp1VBY",
+   "price": 100000000,
+   "funding": [
+    {
+     "txid": "d497e694b2809750f99d38235be704956db0b9117dea0ac71a35b04a46f5ce85",
+     "vout": 1,
+     "address": "RJcrSY6ojcfMwdJdMU4q4xL2wc2npp1VBY",
+     "satoshis": 101400500,
+     "scriptPubKey": "76a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac",
+     "confirmations": 3,
+     "rawTransaction": "0200000001eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0000000000ffffffff0207000000000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988acb43f0b06000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac00000000"
+    }
+   ],
+   "networkFee": 400000,
+   "amountUnits": 100000000,
+   "offer": "0200000001c49831a36762fb136ee08be9641e2b76b34dff743a9245bd08a02cdbb147761c000000006a473044022049bdd4eed7be40a57bc4dd6abae434337afe6b90bf10013745af784234ab2e6c022078b14f07b395439be99b2c3651a57b7a65188a21a9a4eb35ea5559232cd971c8812102140dc0237f4edc7821d01a5022bd1fb910eee43d5328e3a7651b2719c8606441ffffffff0300e1f505000000001976a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88ac00000000000000003176a91466710f052443f5b63bb032eba8cecaab8cca7c2988acc01572766e7408504c41595823413100e1f505000000007540420f00000000001976a91478655e61a828e361829485c0282867d32a6246ff88ac00000000",
+   "unsigned": "0200000001c49831a36762fb136ee08be9641e2b76b34dff743a9245bd08a02cdbb147761c0000000000ffffffff0300e1f505000000001976a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88ac00000000000000003176a91466710f052443f5b63bb032eba8cecaab8cca7c2988acc01572766e7408504c41595823413100e1f505000000007540420f00000000001976a91478655e61a828e361829485c0282867d32a6246ff88ac00000000",
+   "feeSats": 1000000,
+   "changeSats": 0
+  },
+  {
+   "asset": {
+    "txid": "d2dad7e48e3b72682d702ed694b4fee84a252e864b64c274b34c4767f4445fe1",
+    "vout": 0,
+    "address": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+    "satoshis": 0,
+    "scriptPubKey": "76a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88acc01772766e740a504c4159582f474f4c4480f0fa020000000075",
+    "confirmations": 3,
+    "rawTransaction": "0200000001eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0000000000ffffffff0100000000000000003376a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88acc01772766e740a504c4159582f474f4c4480f0fa02000000007500000000",
+    "assetName": "PLAYX/GOLD",
+    "assetAmount": 0.5
+   },
+   "seller": "RRhevBGEfYh3s3fDsNEtsqKgmVaukBbxw5",
+   "buyer": "RJcrSY6ojcfMwdJdMU4q4xL2wc2npp1VBY",
+   "price": 123456789,
+   "funding": [
+    {
+     "txid": "c4635b650d7de30489e8b6e2d69ea7dcdb3cec87e52270bb14a1931f69bfca4d",
+     "vout": 1,
+     "address": "RJcrSY6ojcfMwdJdMU4q4xL2wc2npp1VBY",
+     "satoshis": 130000000,
+     "scriptPubKey": "76a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac",
+     "confirmations": 3,
+     "rawTransaction": "0200000001eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0000000000ffffffff0207000000000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac80a4bf07000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac00000000"
+    }
+   ],
+   "networkFee": 1000,
+   "amountUnits": 50000000,
+   "offer": "0200000001e15f44f467474cb374c2644b862e254ae8feb494d62e702d68723b8ee4d7dad2000000006a473044022055550608acfed63a2fa9f4d2fcdbb86684e10ecc84c86f57d16c8f6f5ccd91090220635438fcaf866c6213b0bcb491405ac0a03c96fd95e2e1b5082a852a746d2399812102140dc0237f4edc7821d01a5022bd1fb910eee43d5328e3a7651b2719c8606441ffffffff0415cd5b07000000001976a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88ac00000000000000003376a91466710f052443f5b63bb032eba8cecaab8cca7c2988acc01772766e740a504c4159582f474f4c4480f0fa02000000007588d61200000000001976a91478655e61a828e361829485c0282867d32a6246ff88acfbfc5000000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac00000000",
+   "unsigned": "0200000001e15f44f467474cb374c2644b862e254ae8feb494d62e702d68723b8ee4d7dad20000000000ffffffff0415cd5b07000000001976a914b4226651f353d79ce7c8bbcbd93dea11cc30340d88ac00000000000000003376a91466710f052443f5b63bb032eba8cecaab8cca7c2988acc01772766e740a504c4159582f474f4c4480f0fa02000000007588d61200000000001976a91478655e61a828e361829485c0282867d32a6246ff88acfbfc5000000000001976a91466710f052443f5b63bb032eba8cecaab8cca7c2988ac00000000",
+   "feeSats": 1234568,
+   "changeSats": 5307643
+  }
+ ]
+}

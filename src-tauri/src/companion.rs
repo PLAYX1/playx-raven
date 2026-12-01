@@ -509,6 +509,18 @@ async fn capabilities() -> Json<Value> {
     )
 }
 
+/// 경매(auction_desk.rs)가 이 컴퓨터 노드로 묻는 길 — 폰 연결 서버와 같은 답 모양(PublicCoin).
+pub(crate) async fn local_coins(addr: &str) -> Result<Value, String> {
+    public_coins(&Local, addr).await.map_err(str::to_string)
+}
+pub(crate) async fn local_coin(hash: &str, vout: u32) -> Result<Value, String> {
+    synced(&Local).await.map_err(str::to_string)?;
+    coin(&Local, hash, vout).await.map_err(str::to_string)
+}
+pub(crate) async fn local_asset(name: &str) -> Result<Value, String> {
+    asset(&Local, name).await.map_err(str::to_string)
+}
+
 pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     router_with_rpc(std::sync::Arc::new(Local))
 }

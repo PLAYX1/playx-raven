@@ -47,6 +47,7 @@ import { TALK_DESK_COPY } from "./talk-desk-copy";
 import { SHOP_TALK_COPY } from "./shop-talk-copy";
 import { ARCADE_COPY } from "./arcade-copy";
 import { MAJU_COPY } from "./maju-copy";
+import { AUCTION_COPY } from "./auction-copy";
 import { SEED_SAFETY_COPY } from "./seed-safety-copy";
 
 const ARTIST_PHOTO_COPY: Record<string, [string, string, string]> = {
@@ -5893,5 +5894,9 @@ const SALES_SWEEP_COPY: Record<string, [string, string, string]> = {
   "금액을 확인하지 못했어요. 메인넷 동기화와 주소 색인을 확인해 주세요. 확인 실패는 잔액 0이 아니에요.": ["Could not check the amount. Check mainnet sync and the address index. A failed check does not mean the balance is 0.", "金額を確認できませんでした。メインネットの同期とアドレスインデックスを確認してください。確認失敗は残高0ではありません。", "无法确认金额。请检查主网同步和地址索引。确认失败不代表余额为 0。"],
 };
 for (const [source, values] of Object.entries(SALES_SWEEP_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-01 경매(src/auction-copy.ts) — 이미 있는 낱말은 그대로 두고 빠진 것만 채운다.
+for (const [source, values] of Object.entries(AUCTION_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }

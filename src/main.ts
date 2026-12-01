@@ -346,6 +346,11 @@ import { askTextSizeOnce } from "./text-size-ask";
 // 11-10 글자 크기 — 화면을 그리기 전에 한 번(늦으면 첫 화면이 작게 깜빡인다).
 void applyTextSize();
 
+/** 12-01 자산 상세 「경매」 단추를 보일 자산 — core auctionableAsset 과 같은 이름 규칙(발행 권한 !·제한 $·자격 #·채널 ~ 제외). 최종 판정은 경매 화면이 core 로 다시 한다. */
+function auctionable(a: { name: string; amount: number }): boolean {
+  const n = a.name;
+  return a.amount > 0 && !!n && !n.endsWith("!") && !/^[$#~]/.test(n) && (n.includes("#") ? /^[A-Z0-9._]+(\/[A-Z0-9._]+)*#[-A-Za-z0-9@$%&*()[\]{}_.?:]+$/.test(n) : /^[A-Z0-9._]{3,}(\/[A-Z0-9._]+)*$/.test(n));
+}
 type Asset = {
   name: string;
   amount: number;
@@ -907,12 +912,15 @@ async function renderPanelBase() {
     $("p-actions").innerHTML =
       `<button id="p-send">보내기</button>` +
       (a.amount > 0 ? `<button class="ghost" id="p-sell">팔기</button>` : "") +
+      (auctionable(a) ? `<button class="ghost" id="p-auction">경매</button>` : "") +
       (a.mine ? `<button class="ghost" id="p-notice">공지 보내기</button>` : "") +
       (a.mine ? `<button class="ghost" id="p-reward">나눠주기</button>` : "");
     const sb = document.getElementById("p-send");
     if (sb) sb.onclick = () => { showPage("wallet"); void openSend("asset", a.name); };
     const lb = document.getElementById("p-sell");
     if (lb) lb.onclick = () => openSell(a);
+    const ab = document.getElementById("p-auction");
+    if (ab) ab.onclick = () => openAuctionSell(a.name);
     wireOwnerButtons(a);
     return;
   }
@@ -1015,6 +1023,7 @@ async function renderPanelBase() {
   // 동사는 자산을 고른 뒤에만 나온다. 목록에는 보내는 버튼이 없다.
   buttons.push(`<button id="p-send">보내기</button>`);
   if (a.amount > 0) buttons.push(`<button class="ghost" id="p-sell">팔기</button>`);
+  if (auctionable(a)) buttons.push(`<button class="ghost" id="p-auction">경매</button>`);
   // 공지는 이 자산을 가진 사람에게 간다. 자산의 동사지 가게의 동사가 아니다 —
   // 다만 가게 탭에서도 같은 화면으로 들어갈 수 있게 링크를 남겼다.
   if (a.mine) buttons.push(`<button class="ghost" id="p-notice">공지 보내기</button>`);
@@ -1050,6 +1059,8 @@ async function renderPanelBase() {
   if (sendBtn) sendBtn.onclick = () => { showPage("wallet"); void openSend("asset", a.name); };
   const sellBtn = document.getElementById("p-sell");
   if (sellBtn) sellBtn.onclick = () => openSell(a);
+  const auctionBtn = document.getElementById("p-auction");
+  if (auctionBtn) auctionBtn.onclick = () => openAuctionSell(a.name);
   wireOwnerButtons(a);
 
   const pin = document.getElementById("p-pin");
@@ -5416,6 +5427,18 @@ let arcadeMarket: { enter(): void; refresh(): void; upload(p?: import("./arcade-
 /** 다음에 장터를 열 때 「게임 올리기」부터(「바로 팔기」 안내에서). */
 let arcadeUploadNext = false;
 let majuMarket: { enter(): void; reload(): void; leave(): void } | undefined;
+/** 12-01 경매(src/auction-ui.ts) — 장터 맨 위 「진행 중인 경매」 줄 · 상세 · 입찰 · 결제 · 올리기. */
+let auctionUi: { enter(): void; leave(): void; sell(asset: string): void; open(id: string): void } | undefined;
+/** 다음에 장터를 열 때 할 경매 일(자산 상세 「경매」 → 그 자산으로 올리기). */
+let auctionNext: { sell?: string; open?: string } | undefined;
+const auctionDeps = () => ({
+  invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), errText,
+  askPassword: (why: string) => ask(t("지갑 암호"), why, { password: true }),
+  confirm: (title: string, message: string, ok: string) => sure(title, message, ok),
+  listAssets: () => invoke<Asset[]>("list_assets").then((l) => l.map((a) => ({ name: a.name, amount: a.amount, units: a.units }))),
+});
+/** 자산 상세 「경매」. */
+function openAuctionSell(asset: string) { auctionNext = { sell: asset }; showPage("trade"); }
 let arcadePhonePreset: import("./arcade-upload").PhonePreset | undefined;
 let tradeOpen: "browse" | "mine" | undefined;
 function openTrade(open?: "browse" | "mine") {
@@ -5455,6 +5478,7 @@ function showPage(id: string) {
   if ((id === "sales" || id === "creator" || id === "market" || id === "devices" || id === "bulk") && !sellerModeOn()) return;
   if (id !== currentPage) salesAccount?.hide();
   if (id !== "trade") majuMarket?.leave();
+  if (id !== "trade") auctionUi?.leave();
   // 🔴 화면을 떠나면 그 화면 때문에 도는 타이머를 끈다.
   //
   //    「부품」 화면을 한 번 열었다가 지갑으로 나가면, **앱을 끌 때까지**
@@ -5498,6 +5522,13 @@ function showPage(id: string) {
     if (currentPage === "trade") { if (arcadeUploadNext) arcadeMarket.upload(arcadePhonePreset); else arcadeMarket.enter(); }
     arcadeUploadNext = false; arcadePhonePreset = undefined;
   }).catch((e) => paintLoadFail($("ar-host"), () => showPage("trade"), "arcade-market", e));
+  // 12-01 경매 줄·화면(src/auction-ui.ts) — 따로 내려받는다. 못 내려받아도 장터는 돈다.
+  if (id === "trade") void import("./auction-ui").then(({ mountAuction }) => {
+    auctionUi ??= mountAuction($("page-trade"), $("au-host"), auctionDeps());
+    if (currentPage !== "trade") return;
+    const next = auctionNext; auctionNext = undefined;
+    if (next?.sell) auctionUi.sell(next.sell); else if (next?.open) auctionUi.open(next.open); else auctionUi.enter();
+  }).catch(() => { /* 경매 칸은 없어도 장터는 돈다 */ });
   // 11-16 장터 「이번 주 공동구매 · 마주가 고른 상품」(src/maju-market.ts) — 판매 중 상품이 있을 때만 칸이 보인다.
   if (id === "trade") void import("./maju-market").then(({ mountMaju }) => {
     majuMarket ??= mountMaju($("page-trade"), $("mj-host"), { ...listingDeps(), openUrl: (url) => openUrl(url) });

@@ -2,6 +2,7 @@ use tauri::Manager;
 mod artist;
 mod rt;
 mod auction;
+mod auction_desk;
 mod ai;
 mod ravi_voice;
 mod ravi_tts;
@@ -584,6 +585,17 @@ pub fn run() {
             money_places::payout_set,
             sales_sweep::sales_sweep_preview,
             sales_sweep::sales_sweep_send,
+            auction_desk::auction_me,
+            auction_desk::auction_open,
+            auction_desk::auction_list,
+            auction_desk::auction_publish,
+            auction_desk::auction_chain,
+            auction_desk::auction_sign,
+            auction_desk::auction_offer,
+            auction_desk::auction_pay,
+            auction_desk::auction_lot,
+            auction_desk::auction_fund,
+            auction_desk::auction_hold,
             wallet_link::wallet_link_offer,
             wallet_link::wallet_link_offer_again,
             wallet_link::wallet_link_cancel,
