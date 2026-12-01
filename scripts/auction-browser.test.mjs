@@ -94,9 +94,9 @@ async function checkScreen(page, label) {
 }
 
 const ASSETS = [{ name: 'PLAYX', amount: 2500, ipfs_hash: null, mine: true, root: 'PLAYX', units: 0, reissuable: true }, { name: 'PLAYX!', amount: 1, ipfs_hash: null, mine: true, root: 'PLAYX', units: 0, reissuable: null }];
-const shot = (page, name, width) => page.screenshot({ path: resolve(out, `desk-auction-v5-${name}-${width}.png`) });
+const shot = (page, name, width) => page.screenshot({ path: resolve(out, `desk-auction-v6-${name}-${width}.png`) });
 
-test('경매 화면 v5 — 400·720·1280', async () => {
+test('경매 화면 v6 — 400·720·1280', async () => {
   assert.ok(existsSync(resolve(dist, 'index.html')), '먼저 npx vite build');
   const profile = mkdtempSync(resolve(tmpdir(), 'rv-auction-profile-'));
   const browser = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, userDataDir: profile });
@@ -169,7 +169,7 @@ test('경매 화면 v5 — 400·720·1280', async () => {
       await page.click('#au-host .au-main'); await page.waitForFunction(() => document.querySelector('#au-host')?.innerText.includes('입찰에 쓸 RVN을 따로 담아 둘게요'));
       r = await checkScreen(page, `담기 ${width}`); assert.equal(r.filled.length, 1); assert.match(r.filled[0], /^약 [\d.]+ RVN 담기$/);
       assert.ok(!r.text.includes('맞바꿔져요'), '담기 화면에는 안심 문구를 두지 않는다');
-      assert.match(r.text, /이번에 담을 금액/); assert.match(r.text, /이용료 1% · 네트워크 수수료 · 여유 0\.2 RVN 포함/); assert.equal(await page.$eval("#au-host .au-sub2", e => getComputedStyle(e).fontSize), "15px"); assert.match(r.text, /내 지갑 잔액/);
+      assert.match(r.text, /이번에 담을 금액/); assert.deepEqual(await page.$$eval('#au-host .au-kvnote .au-nb', els => els.map(e => e.textContent)), ['이용료 1%', '네트워크 수수료', '여유 0.2 RVN 포함']); assert.ok(!(await page.$eval('#au-host .au-kvnote', e => e.textContent)).includes('·'), '각주에 가운뎃점 없음'); assert.equal(await page.$eval("#au-host .au-sub2", e => getComputedStyle(e).fontSize), "15px"); assert.match(r.text, /내 지갑 잔액/);
       assert.match(r.text, /내 지갑 안에서만 옮겨요\. 보통 1~2분 걸리고, 끝나면 자동으로 이어져요\./);
       assert.ok(!r.text.includes('필요한 금액') && !r.text.includes('따로 담아 둔 금액'), '바깥은 세 줄만');
       assert.match(await page.$eval('#au-host .au-more', e => e.textContent), /필요한 금액약 56\.57 RVN.*모자란 금액.*여유0\.2 RVN/, '필요·모자란·여유는 내역 안');
@@ -226,6 +226,9 @@ test('경매 화면 v5 — 400·720·1280', async () => {
       await page.waitForFunction(() => { const h = document.querySelector('#au-host'); return h && !h.hidden && h.querySelector('.au-empty'); }, { timeout: 15000 });
       r = await checkScreen(page, `읽기 실패 ${width}`); assert.deepEqual(r.filled, ['다시 읽기']); assert.match(r.text, /경매 목록을 읽지 못했어요\. 「다시 읽기」를 눌러 주세요\./);
       assert.equal(await page.$eval('#au-host .au-empty', e => `${e.classList.contains('warn')}/${e.getAttribute('role')}/${!!e.querySelector(':scope > svg')}`), 'true/alert/true');
+      assert.ok(await page.$eval('#au-host .au-empty > svg', e => e.innerHTML.includes('M12 3.5L21.5 20h-19z')), '오류 카드는 경고(!) 아이콘');
+      assert.equal(await page.$eval('#au-host .au-empty .au-nb', e => [e.textContent, e.getClientRects().length].join()), '「다시 읽기」,1', '「다시 읽기」는 한 줄로');
+      assert.ok(!r.text.includes('<') && !r.text.includes('class='), '태그가 글자로 새지 않는다');
       await shot(page, 'empty-error', width);
       await page.close();
     }

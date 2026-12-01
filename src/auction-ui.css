@@ -154,7 +154,8 @@
 .au-help.bad { color: var(--danger); font-weight: 700; }
 .au-acts { align-items: center; }
 .au-acts button.ghost.au-other { min-height: 48px !important; padding: 0 20px !important; }
-.au-kvnote { margin: -2px 0 0; font-size: 13px; color: var(--muted); text-align: right; }
+/* 각주는 항목마다 한 덩어리(점 없이 간격으로 구분) — 줄 끝에 가운뎃점이 홀로 남지 않는다 */
+.au-kvnote { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 12px; row-gap: 0; margin: -2px 0 0; font-size: 13px; color: var(--muted); }
 @container au (max-width: 480px) { .au-kvnote { margin-bottom: 6px; } }
 .au-nb { white-space: nowrap; }
 .au-kv.au-sub2 { font-size: 15px; color: var(--muted); }

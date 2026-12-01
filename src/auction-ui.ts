@@ -66,6 +66,7 @@ const ICON = {
   lot: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="7" height="7" rx="1.5"/><rect x="13" y="11" width="7" height="7" rx="1.5"/><rect x="8.5" y="4" width="7" height="7" rx="1.5"/></svg>`,
   reload: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>`,
   check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  alert: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5L21.5 20h-19z"/><path d="M12 10v4.5"/><path d="M12 17.5v.01"/></svg>`,
   bell: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>`,
 };
 
@@ -502,7 +503,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     host.innerHTML = alertsHtml(alerts) + (live.length
       ? `<div class="au-sec-head"><h3>${copyHtml("진행 중인 경매")}</h3>${todoBadge}<button type="button" class="au-textlink" data-au-all="1">${copyHtml("모두 보기")} ›</button></div>` +
         `<ul class="au-strip">${live.map((s) => card(s, now)).join("")}</ul>`
-      : `<div class="au-empty${loadError ? " warn" : ""}"${loadError ? ' role="alert"' : ""}>${loadError ? ICON.bell : ""}<div class="au-empty-text"><h3>${copyHtml("경매")}</h3><p class="meta">${copyHtml(loadError ? "경매 목록을 읽지 못했어요. 「다시 읽기」를 눌러 주세요." : "지금 진행 중인 경매가 없어요.")}</p></div>` +
+      : `<div class="au-empty${loadError ? " warn" : ""}"${loadError ? ' role="alert"' : ""}>${loadError ? ICON.alert : ""}<div class="au-empty-text"><h3>${copyHtml("경매")}</h3><p class="meta">${(loadError ? esc(t("경매 목록을 읽지 못했어요. 「다시 읽기」를 눌러 주세요.")).replace(/「[^」]*」/g, (m) => `<span class="au-nb">${m}</span>`) : copyHtml("지금 진행 중인 경매가 없어요."))}</p></div>` +
         `<div class="au-empty-acts">${todoBadge}` + (loadError ? `<button type="button" class="au-main au-mid" data-au-reload="1" ${busy ? "disabled" : ""}>${copyHtml("다시 읽기")}</button></div></div>` :
         `<button type="button" class="au-main au-mid" data-au-sell="1">${copyHtml("+ 경매 올리기")}</button>` +
         (pastAny() ? `<button type="button" class="au-textlink" data-au-all="browse">${copyHtml("지난 경매 보기")} ›</button>` : `<button type="button" class="au-textlink" data-au-all="mine">${copyHtml("내 경매")} ›</button>`) + `</div></div>`));
@@ -586,7 +587,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       const f = fundNeed, move = fundMove(f), short = Math.max(0, f.need - f.have), lacks = f.wallet !== null && f.wallet * 1e8 < move;
       return `<div class="au-box"><h4>${copyHtml("입찰에 쓸 RVN을 따로 담아 둘게요")}</h4>` +
         row(t("입찰가"), rvnText(f.amountSats)) +
-        `<div class="au-kv strong"><span>${esc(t("이번에 담을 금액"))}</span><b>${esc(rvn2(move))}</b></div><p class="au-kvnote">${t("이용료 1% · 네트워크 수수료 · 여유 0.2 RVN 포함").split(" · ").map((x) => `<span class="au-nb">${esc(x)}</span>`).join(" · ")}</p>` +
+        `<div class="au-kv strong"><span>${esc(t("이번에 담을 금액"))}</span><b>${esc(rvn2(move))}</b></div><p class="au-kvnote">${t("이용료 1% · 네트워크 수수료 · 여유 0.2 RVN 포함").split(" · ").map((x) => `<span class="au-nb">${esc(x)}</span>`).join("")}</p>` +
         (f.wallet !== null ? `<div class="au-kv au-sub2"><span>${esc(t("내 지갑 잔액"))}</span><b>${esc(rvn2(Math.round(f.wallet * 1e8)))}</b></div>` : "") +
         `<div class="au-morewrap"><details class="au-more"><summary>${copyHtml("금액 내역")}</summary>${row(t("필요한 금액"), rvn2(f.need))}${row(t("입찰가"), rvnText(f.amountSats))}${row(t("이용료 1%"), rvnText(f.fee))}${row(t("예상 네트워크 수수료"), rvnText(f.netFee))}` +
         `${f.have > 0 ? row(t("따로 담아 둔 금액"), rvn2(f.have)) : ""}${row(t("모자란 금액"), rvn2(short))}${row(t("여유"), "0.2 RVN")}</details></div>` +
