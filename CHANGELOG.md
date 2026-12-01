@@ -1,5 +1,20 @@
 # 변경 기록
 
+## 0.9.67
+
+- 경매: 데스크탑에서도 경매 목록·상세·입찰·추월 알림·결제·올리기·내리기·회수를 합니다. 묶음 담기가 늘 「자리를 찾지 못했어요」로 멈추던 것을 고쳤습니다.
+- 장터·거래: 결제 확인을 시트 하나로 모으고, 서명 확인·되팔기 시트·손님 쪽지를 더했습니다.
+- 왼쪽 레일을 5칸(대화 · 장터 · 내 지갑 · 내 가게 · 라비 + 더 보기)으로 정리했습니다.
+- 라비: 데스크탑 라비 대화가 라비+ 서버로도 답합니다.
+- 안전: 한국어 복구 단어도 보내기 전에 막고 묻습니다. 지갑 화면은 어떤 창 안에도 들어가지 않습니다.
+- 우체국: 폰·웹에서 보낸 공감이 버려지던 것을 고쳤습니다.
+- Auctions on desktop: list, detail, bidding, outbid alerts, payment, listing, delisting and reclaiming. Fixed bundle placement that always failed with “no slot found”.
+- Market: a single payment confirmation sheet, signature check, resale sheet and buyer notes.
+- Left rail reduced to five items (Chat, Market, Wallet, My shop, Ravi) plus More.
+- Ravi chat on desktop can now answer via the Ravi+ server.
+- Safety: Korean recovery words are now caught before sending; the wallet page can no longer be framed.
+- Relay: reactions sent from phone and web are no longer dropped.
+
 ## 0.9.66
 
 - 지갑 「내 돈이 있는 곳」: 판매 계정에 쌓인 RVN을 「내 지갑으로 옮기기」 단추 하나로 이 지갑으로 옮깁니다. 받는 곳은 이 지갑 주소로 고정이고, 옮길 돈·수수료를 먼저 보여 준 뒤 지갑 암호로 확인합니다. 자산(토큰)은 그대로 둡니다.
