@@ -97,3 +97,14 @@ export function liveRow(rows: Parameters<typeof auctionViews>[0], serverNow: num
 export function priceLine(s: Pick<AuctionSummary, 'priceSats' | 'hasBid'>): string {
   return s.hasBid ? tr('현재 {0}', rvnText(s.priceSats)) : tr('시작가 {0}', rvnText(s.priceSats));
 }
+
+/** 한국어 마감 시각(기기 현지 시간). 날짜는 실제 마감 날짜 그대로 — 자정 전에 보는 0~5시 마감은 「내일 새벽」,
+ *  자정 지나 보면 「오늘 새벽」. 「오전 12시」 오독을 막으려고 0~5시는 「새벽 N시」로 적는다. */
+export function closeAtKo(closeMs: number, nowMs: number): string {
+  const n = new Date(nowMs), real = new Date(closeMs), h = real.getHours(), m = real.getMinutes();
+  const key = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`, tomorrow = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1);
+  const day = key(real) === key(n) ? '오늘' : key(real) === key(tomorrow) ? '내일' : `${real.getMonth() + 1}월 ${real.getDate()}일`;
+  const part = h < 6 ? '새벽' : h < 12 ? '오전' : h < 18 ? '오후' : '저녁';
+  const hh = h <= 12 ? h : h - 12;
+  return `${day} ${part} ${hh}시${m ? ` ${m}분` : ''} 마감`;
+}

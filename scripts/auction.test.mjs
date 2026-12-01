@@ -99,6 +99,16 @@ if (process.argv.includes('--write-vectors')) {
     assert.equal(au.winner(views[0]).event.id, bid.id);
     assert.equal(au.nextBidSats(500_000_000), 600_000_000);
   });
+  test('마감 시각(한국어): 자정 경계 — 0~5시는 「새벽」, 날짜는 실제 날짜', () => {
+    const at = (d, h, m) => new Date(2026, 11, d, h, m).getTime();
+    assert.equal(view.closeAtKo(at(3, 1, 13), at(2, 23, 50)), '내일 새벽 1시 13분 마감', '자정 전에 보는 01:13');
+    assert.equal(view.closeAtKo(at(3, 1, 13), at(3, 0, 30)), '오늘 새벽 1시 13분 마감', '자정 지나 보는 01:13');
+    assert.equal(view.closeAtKo(at(3, 0, 0), at(2, 21, 0)), '내일 새벽 0시 마감');
+    assert.equal(view.closeAtKo(at(2, 15, 40), at(2, 9, 0)), '오늘 오후 3시 40분 마감');
+    assert.equal(view.closeAtKo(at(2, 12, 5), at(2, 9, 0)), '오늘 오후 12시 5분 마감');
+    assert.equal(view.closeAtKo(at(2, 20, 0), at(2, 9, 0)), '오늘 저녁 8시 마감');
+    assert.equal(view.closeAtKo(at(5, 9, 30), at(2, 9, 0)), '12월 5일 오전 9시 30분 마감');
+  });
   test('화면 글자(auction-view): 남은 시간·묶음·마감 임박 순', () => {
     assert.equal(view.timeLeft(30_000).text, '곧 마감');
     assert.equal(view.timeLeft(5 * 60_000).urgent, true);
