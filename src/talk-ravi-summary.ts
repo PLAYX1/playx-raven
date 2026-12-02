@@ -19,6 +19,8 @@ export const SUMMARY_MAX_POSTS = 40;
 export const SUMMARY_MAX_CHARS = 6000;
 /** 글 하나가 묶음을 다 차지하지 않게 — 긴 글은 앞부분만. */
 export const SUMMARY_POST_MAX = 600;
+/** 라비+ 서버가 사람 글 한 덩이를 4,000자까지만 받는다(ravi-plus/index.ts 「too-long」) — 폰 talkRaviSummary.ts 와 같다. */
+export const SUMMARY_INPUT_MAX = 4000;
 export const TODO_MAX = 8;
 export const NEWS_MAX = 5;
 export const LINE_MAX = 200;
@@ -114,7 +116,8 @@ export function summarySystem(ui: DiscussLanguage): string {
  */
 export function summaryRequest(posts: readonly SummaryPost[], me: string, ui: string): SummaryRequest {
   const picked: { e: SummaryPost; body: string }[] = [];
-  let total = 0;
+  let total = 0, size = 0;
+  const head = (n: number) => `Summarize the ${n} new public posts below for the user, in ${NAMES[asDiscussLanguage(ui)]}. Output only the JSON.\n<posts>\n`;
   const newestFirst = [...posts].filter((e) => !isSecretPost(e) && String(e.pubkey ?? "") !== me).sort((a, b) => atOf(b) - atOf(a));
   for (const e of newestFirst) {
     if (picked.length >= SUMMARY_MAX_POSTS) break;
@@ -124,7 +127,10 @@ export function summaryRequest(posts: readonly SummaryPost[], me: string, ui: st
     const body = fencePost(cut.length > SUMMARY_POST_MAX ? cut.slice(0, SUMMARY_POST_MAX).join("") + "…" : clean);
     const len = [...body].length;
     if (total + len > SUMMARY_MAX_CHARS) break;
-    total += len;
+    // 머리줄·<post> 꼬리표까지 넉넉히 잡아 4,000자 안인지 본다(넘치면 라비+ 가 통째로 거절한다).
+    const block = `<post n="00" who="P00">\n${body}\n</post>\n`.length;
+    if (head(picked.length + 1).length + size + block + "</posts>".length > SUMMARY_INPUT_MAX) break;
+    total += len; size += block;
     picked.push({ e, body });
   }
   if (!picked.length) throw new Error("라비에게 보낼 공개 글이 없어요.");

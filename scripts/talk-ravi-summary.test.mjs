@@ -139,3 +139,10 @@ test('칸 표시: 라비+ 서버 상태(plan·limit·used·per·costs) → 「1�
   assert.equal(S.quotaText(true, null, tf), '1칸');
   assert.equal(S.quotaText(false, free, tf), '', '내 열쇠 길이면 아무것도 안 붙임');
 });
+
+test('12-02 라비+ 4,000자 한도 — 긴 글이 많아도 묶음은 4,000자 안', async () => {
+  const posts = Array.from({ length: 40 }, (_, i) => post(i + 1, i % 2 ? KIM : LEE, '가'.repeat(590)));
+  const r = S.summaryRequest(posts, ME, 'ko');
+  assert.ok(r.input.length <= S.SUMMARY_INPUT_MAX, `길이 ${r.input.length}`);
+  assert.ok(r.refs.length >= 5);
+});
