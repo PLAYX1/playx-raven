@@ -534,6 +534,30 @@ pub async fn ravi_greeting(provider: String, tz: i64) -> Result<String, String> 
     tokio::time::timeout(Duration::from_secs(15), work).await.map_err(|_| "정해진 인사를 사용해요.".to_string())?
 }
 
+/* ── 12-02 이야기 「라비와 답 정하기」 ──────────────────────────────────────
+   남이 쓴 글 **하나**에 답할 초안 3개를 받는다(화면 src/talk-ravi-discuss.ts 가 안내·사람 쪽 글을 만든다 — 폰 talkRaviReply 와 같은 규칙).
+   · 길은 라비 대화와 같다(`ravi_agent_raw`: 라비+ 먼저, 안 되면 본인 열쇠). 새 서비스·새 열쇠 없음. 하루 한도(Owner 칸)도 같이 쓴다.
+   · 돌려주는 것은 라비 답 글자뿐 — 초안 거르기(돈·주소·복구 단어·링크)는 화면이 한 번 더 한다. 실패는 고정 문구만.
+   · 보내기는 없다: 이 명령은 아무것도 올리지 않는다(초안은 입력칸에 들어가기만 한다). 잠금·미니 창·라비 창에서는 기본 거부. */
+const DISCUSS_SYSTEM_MAX: usize = 6_000;
+const DISCUSS_INPUT_MAX: usize = 9_000;
+pub fn discuss_input_ok(system: &str, input: &str) -> Result<(), &'static str> {
+    if system.trim().is_empty() || input.trim().is_empty() { return Err("답할 글이 없어요."); }
+    if system.chars().count() > DISCUSS_SYSTEM_MAX || input.chars().count() > DISCUSS_INPUT_MAX { return Err("글이 너무 길어 라비가 답을 정하지 못해요."); }
+    if !system.starts_with("You help a RavenVault user") { return Err("라비 답 정하기 요청 모양이 아니에요."); }
+    Ok(())
+}
+#[tauri::command]
+pub async fn talk_ravi_reply(provider: String, system: String, input: String) -> Result<String, String> {
+    discuss_input_ok(&system, &input).map_err(str::to_string)?;
+    let permit = crate::ai_budget::shared().begin(crate::ai_budget::Lane::Owner)?;
+    permit.charge()?;
+    let route = provider.clone();
+    tokio::time::timeout(Duration::from_secs(DEADLINE), crate::ai::ravi_agent_raw(provider, system, input)).await
+        .map_err(|_| "60초 응답 상한에 도달해 멈췄어요.".to_string())?
+        .map_err(|e| { note_ai_failure(&route, &e); ai_failure(&e).to_string() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -875,6 +899,15 @@ mod tests {
         }
         assert!(crate::chain_info::NO_READER_SAY.contains("그 정보를 읽는 도구가 아직 없어요"));
         assert!(SYSTEM.len() < 8000, "system prompt stays small");
+    }
+    #[test]
+    fn talk_ravi_reply_only_takes_reply_shaped_bounded_requests() {
+        let sys = "You help a RavenVault user reply to one chat message that someone else sent them.";
+        assert!(discuss_input_ok(sys, "<message>\n안녕하세요\n</message>").is_ok());
+        assert!(discuss_input_ok(sys, "  ").is_err());
+        assert!(discuss_input_ok("You are a general assistant.", "hi").is_err(), "다른 용도로 쓰지 못한다");
+        assert!(discuss_input_ok(sys, &"가".repeat(DISCUSS_INPUT_MAX + 1)).is_err());
+        assert!(discuss_input_ok(&format!("{sys}{}", "a".repeat(DISCUSS_SYSTEM_MAX)), "hi").is_err());
     }
     #[test]
     fn ai_failures_become_fixed_easy_messages_without_raw_text() {

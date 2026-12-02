@@ -32,7 +32,7 @@
  * 🔴 열쇠는 **공백을 고르게 편 한 줄**이어야 한다. 원본 HTML 에서 줄바꿈으로
  *    쪼개진 문장도 찾을 때 한 줄로 펴서 비교하기 때문이다.
  */
-import { DESKTOP_COPY, PROMO_COPY, SETTINGS_TALK_090_COPY } from "./desktop-copy";
+import { DESKTOP_COPY, PROMO_COPY, SETTINGS_TALK_090_COPY, TALK_RAVI_DISCUSS_COPY } from "./desktop-copy";
 import { CREATE_COPY } from "./create-copy";
 import { CERT_COPY } from "./cert-copy";
 import { PAIRING_COPY } from "./pairing-copy";
@@ -5735,6 +5735,10 @@ for (const [source, values] of Object.entries(HOME_GAP_COPY)) {
 }
 // 0.9.0 레인A — 설정 주제 목록·이야기 이름 카드(desktop-copy.ts SETTINGS_TALK_090_COPY). 이미 있는 번역은 덮지 않는다.
 for (const [source, values] of Object.entries(SETTINGS_TALK_090_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-02 이야기 「라비와 답 정하기」. 이미 있는 번역은 덮지 않는다.
+for (const [source, values] of Object.entries(TALK_RAVI_DISCUSS_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 // 폰과 지갑 연결(src/wallet-link-ui.ts). 이미 있는 번역은 덮지 않는다.

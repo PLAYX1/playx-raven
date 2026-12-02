@@ -119,6 +119,8 @@ import { confirmSeedLeak } from "./seed-leak";
 import { walletOriginLine } from "./wallet-origin";
 import { wireMapCard } from "./map-card";
 import { wirePostHelp } from "./ravi-post-help";
+import { createRaviDiscuss } from "./talk-ravi-discuss-ui";
+import "./talk-ravi-discuss.css";
 import "./ravi-post-help.css";
 import "./responsive.css"; // 0.9.47 창을 줄여도 세련되게 — 맨 뒤에 둔다
 import { wireTalkCompact } from "./talk-compact";
@@ -7400,6 +7402,32 @@ function tkCacheSet(key: string, list: any[]) {
  * 🔴 답글 수는 안 적는다 — 받은 60개 안에서만 세면 늘 적게 나온다. 틀린 숫자는 없는 숫자보다 나쁘다(페이블).
  * 🔴 공유 창에 「카카오톡으로 보내기」라고 적지 않는다 — PC 카톡엔 공유 길이 없다. 복사한다고 정직하게 적는다. */
 const TK_ICON_REPLY = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-2.6-.4L3 21l1.6-4.6A8.2 8.2 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>`;
+// 12-02 「라비와 답 정하기」 단추·펼칠 자리(남의 글에만 붙인다).
+const TK_RVD_BTN = (id: string) => `<button data-rvd-open="${escapeHtml(id)}">${copyHtml("라비와 답 정하기")}</button>`;
+const TK_RVD_BOX = (id: string) => `<div class="rvd" data-rvd="${escapeHtml(id)}" hidden></div>`;
+const tkDiscuss = createRaviDiscuss({
+  invoke: (cmd, args) => invoke(cmd, args),
+  provider: () => raviTalkProvider(),
+  lang: () => lang,
+  t,
+  errText,
+  // 답글 대상을 정하는 길은 기존 「답글/답장」 단추 하나다(같은 일에 두 길 없음) — 그 단추를 대신 누른다.
+  replyTo: (id) => {
+    const b = document.querySelector<HTMLElement>(`#tk-list [data-reply="${CSS.escape(id)}"]`);
+    if (!b) return false;
+    b.click();
+    return tkReply?.id === id;
+  },
+  input: () => (document.getElementById("tk-text") as HTMLTextAreaElement | null)?.value ?? "",
+  putInput: (v) => {
+    const ta = document.getElementById("tk-text") as HTMLTextAreaElement | null;
+    if (!ta) return;
+    ta.value = v;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ta.focus();
+  },
+  copy: (v) => navigator.clipboard.writeText(v),
+});
 const TK_ICON_BM = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>`;
 const TK_ICON_SHARE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>`;
 
@@ -7680,12 +7708,14 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
         조심 +
         // 11-23 「나만」·「친구만」: 답글·저장·공유·「내 말로」·간직 없음(고른 사람 밖으로 새는 길을 안 만든다) · 내 글이면 지우기.
         (priv ? `<div class="facts"><button type="button" data-more="${escapeHtml(id)}" aria-label="${escapeHtml(t("더 보기"))}" title="${escapeHtml(t("더 보기"))}">⋯</button></div>` +
-          `<div class="bubacts" data-acts="${escapeHtml(id)}">${mine ? `<button data-pdel="${escapeHtml(id)}">${copyHtml("지우기 요청")}</button>` : ""}<span class="meta" data-note="${escapeHtml(id)}"></span></div></div></article>` : "") +
+          `<div class="bubacts" data-acts="${escapeHtml(id)}">${mine ? `<button data-pdel="${escapeHtml(id)}">${copyHtml("지우기 요청")}</button>` : TK_RVD_BTN(id)}<span class="meta" data-note="${escapeHtml(id)}"></span></div>` +
+          (mine ? "" : TK_RVD_BOX(id)) + `</div></article>` : "") +
         (priv ? "" : `<div class="facts"><button type="button" data-reply="${escapeHtml(id)}">${TK_ICON_REPLY}${copyHtml("답글")}<span class="fr-n" data-rcount="${escapeHtml(id)}">${tkReplyCountText(id)}</span></button>` +
         (hex ? `<button type="button" data-bm="${id}">${TK_ICON_BM}<span class="bmtxt">${copyHtml(tkBm?.has(id) ? "저장됨" : "저장")}</span></button>` : "") +
         (hex ? `<button type="button" class="fshare" data-sharepop="${id}">${TK_ICON_SHARE}${copyHtml("공유")}</button>` : "") +
         `<button type="button" data-more="${escapeHtml(id)}" aria-label="${escapeHtml(t("더 보기"))}" title="${escapeHtml(t("더 보기"))}">⋯</button></div>` +
         `<div class="bubacts" data-acts="${escapeHtml(id)}"><button data-tr="${escapeHtml(id)}">${copyHtml("번역")}</button>` +
+        (mine ? "" : TK_RVD_BTN(id)) +
         (!mine && /^[0-9a-f]{64}$/.test(who) ? `<button data-follow="${escapeHtml(who)}">${copyHtml(tkFollows?.has(who) ? "팔로우 중" : "팔로우")}</button>` : "") +
         (mine ? "" : `<button data-mute="${escapeHtml(who)}">${copyHtml("안 보기")}</button>`) +
         (!mine && /^R[1-9A-HJ-NP-Za-km-z]{33}$/.test(String(tkNames.get(who)?.rvn_address || ""))
@@ -7694,6 +7724,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
         // 11-23 「간직」은 공개 파일창고(IPFS)에 올리는 일이라 맨 끝에, 하는 일 그대로의 이름으로(페이블 안).
         `<button data-keep="${escapeHtml(id)}">${copyHtml("공개 주소로 굳히기")}</button>` +
         `<span class="meta" data-note="${escapeHtml(id)}"></span></div>` +
+        (mine ? "" : TK_RVD_BOX(id)) +
         // 11-23 대표 「답글 쓰면 그 글 눌러도 답글이 안 보임」 — 글 바로 아래에 답글을 펼친다(화면 이동 없음).
         `<div class="fthread" data-thread="${escapeHtml(id)}" hidden></div></div></article>`);
     };
@@ -7747,6 +7778,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
            <div class="bubacts${mine ? " r" : ""}" data-acts="${id}">
              <button data-reply="${id}">${copyHtml("답장")}</button>
              <button data-tr="${id}">${copyHtml("번역")}</button>` +
+          (mine ? "" : TK_RVD_BTN(id)) +
           // 11-06: 모두에게 글만 — 북마크(폰·웹과 같은 목록)·공유 링크(ravenvault.ex.erci.se/n/…, 서명 확인 페이지).
           (!읽은방 && /^[0-9a-f]{64}$/.test(id)
             ? `<button data-bm="${id}">${copyHtml(tkBm?.has(id) ? "저장됨" : "저장")}</button><button data-share="${id}">${copyHtml("링크 복사")}</button>`
@@ -7768,10 +7800,13 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
             (mine ? `<button data-del="${id}">${copyHtml("지우기 요청")}</button>` : "") +
           `<button data-keep="${id}">${copyHtml("공개 주소로 굳히기")}</button>` +
           `<span class="meta" data-note="${id}"></span>
-           </div>`
+           </div>` +
+          (mine ? "" : TK_RVD_BOX(id))
         );
       })
       .join("");
+    // 12-02 펼쳐 둔 「라비와 답 정하기」 판을 **읽던 자리 되잡기 전에** 다시 채운다 — 빈 채로 두면 글 높이가 줄어 자리가 맨 위로 튄다.
+    tkDiscuss.paint(box);
     // 새 글이 아래에 있으므로 맨 아래로 내린다. 안 하면 옛날 글만 보인다.
     box.dataset.loaded = "1";
     // 11-08 기여 표시 — 아는 것은 바로 붙이고, 모르는 사람은 뒤에서 물어 온 뒤 다시 붙인다(글 그리기를 안 기다리게).
@@ -7927,6 +7962,17 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
     });
     box.querySelectorAll("[data-tr]").forEach((b) => {
       (b as HTMLElement).onclick = () => void talkTranslate(String((b as HTMLElement).dataset.tr), list);
+    });
+    // 12-02 「라비와 답 정하기」 — 남의 글에만. 누른 그 글 하나만 라비에게(talk-ravi-discuss.ts). 펼친 판은 다시 그려도 남는다.
+    box.querySelectorAll<HTMLElement>("[data-rvd-open]").forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const gid = String(b.dataset.rvdOpen || "");
+        const target = list.find((x) => String(x.id || "") === gid);
+        if (!target || String(target.pubkey || "") === tkMine) return;
+        box.querySelectorAll(".bubacts.on").forEach((x) => x.classList.remove("on"));
+        tkDiscuss.open(box, gid, String(target.content || ""), isPrivate(target));
+      };
     });
     box.querySelectorAll("[data-keep]").forEach((b) => {
       (b as HTMLElement).onclick = () => void talkKeep(String((b as HTMLElement).dataset.keep), list);

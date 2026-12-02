@@ -1148,6 +1148,7 @@ mod tests {
         for command in [
             "send_rvn",
             "ravi_agent_chat",
+            "talk_ravi_reply",
             "save_api_key",
             "wallet_balance",
             "companion_signal",
