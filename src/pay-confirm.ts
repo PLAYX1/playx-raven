@@ -14,6 +14,7 @@
 import "./pay-confirm.css";
 import { t, tf } from "./i18n";
 import { fmtSats } from "./amount-ui";
+import { checkBtcAddress } from "../core/btc/rules";
 
 export type PaySheet = {
   /** 창 제목. 기본 「결제 확인」. */
@@ -38,6 +39,10 @@ export type PaySheet = {
   payToVerified?: boolean;
   /** 받을 것 수량. 기본 1(「1개」로 붙는다). null 이면 붙이지 않는다(게임 한 판처럼 개수가 아닌 것). 이름에 「×」가 있으면 이미 적힌 것. */
   qty?: number | null;
+  /** 12-03 어느 돈인가. 기본 RVN. BTC 면 받는 곳은 비트코인 주소(메인넷 bc1·1·3, 체크섬)여야 하고 금액은 BTC 로 정확히 보인다. */
+  coin?: "RVN" | "BTC";
+  /** 아래 안내 한 줄(기본 「판매자에게 바로 가요…」). */
+  note?: string;
 };
 
 const atoms = (v: string | number | bigint | null | undefined): bigint | null => {
@@ -68,8 +73,12 @@ export function sellerShare(s: Pick<PaySheet, "priceAtoms" | "feeAtoms" | "feeIn
 export function confirmPayment(s: PaySheet): Promise<boolean> {
   if (opened) return opened;
   const price = atoms(s.priceAtoms), fee = atoms(s.feeAtoms) ?? 0n, net = atoms(s.networkFeeAtoms);
-  if (price === null || price <= 0n || !RVN_ADDRESS.test(String(s.payTo || "").trim()) || typeof document === "undefined") return Promise.resolve(false);
+  const btc = s.coin === "BTC";
+  const addrOk = btc ? checkBtcAddress(String(s.payTo || "")).ok : RVN_ADDRESS.test(String(s.payTo || "").trim());
+  if (price === null || price <= 0n || !addrOk || typeof document === "undefined") return Promise.resolve(false);
   const total = payTotal(s);
+  // BTC 는 수수료까지 정확히 알고 보낸다 — 어림(약)·반올림 없이 8자리 그대로.
+  const rvnText = (a: bigint) => btc ? fmtSats(a, { code: "BTC" }) : fmtSats(a);
   opened = new Promise<boolean>((resolve) => {
     const wrap = document.createElement("div");
     wrap.className = "pc-wrap";
@@ -80,23 +89,23 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     const name = String(s.payToName || "").trim();
     const qty = s.qty === null || /×/.test(s.receive) ? "" : tf("{0}개", String(s.qty ?? 1));
     const priceNote = fee > 0n && s.feeIncluded ? tf("이용료 1%({0}) 포함 · 판매자 {1}", rvnText(fee), rvnText(sellerShare(s))) : "";
-    const approx = net === null ? rvnText(total) : tf("약 {0}", fmtSats(total + net, { maxFraction: 3 }));
+    const approx = net === null ? rvnText(total) : btc ? rvnText(total + net) : tf("약 {0}", fmtSats(total + net, { maxFraction: 3 }));
     const grand = net === null ? tf("{0} + 송금 수수료", rvnText(total)) : approx;
     const verb = s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : "{0} 보내기";
     wrap.innerHTML =
       `<div class="askbox pc-box" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
       `<h3 id="pc-title">${esc(t(s.title || "결제 확인"))}</h3>` +
       // v4: 「CAFE#TICKET01 · 1개」 한 줄 — 「· 1개」가 홀로 다음 줄로 떨어지지 않게 붙임 빈칸(NBSP)으로 묶는다.
-      row("받을 것", `<span class="pc-recv">${esc(s.receive)}${qty ? `<span class="pc-qty">\u00a0·\u00a0${esc(qty).replace(/ /g, "\u00a0")}</span>` : ""}</span>`) +
-      row("값", esc(rvnText(price)), priceNote) +
+      (btc ? "" : row("받을 것", `<span class="pc-recv">${esc(s.receive)}${qty ? `<span class="pc-qty">\u00a0·\u00a0${esc(qty).replace(/ /g, "\u00a0")}</span>` : ""}</span>`)) +
+      row(btc ? "보낼 금액" : "값", esc(rvnText(price)), priceNote) +
       (fee > 0n && !s.feeIncluded ? row("1% 이용료", esc(rvnText(fee)), t("낙찰자가 1%를 더 내요")) : "") +
       row("송금 수수료", net === null ? esc(t("노드가 정해요(아주 조금)")) : esc(rvnText(net))) +
       `<div class="pc-row pc-to"><span>${esc(t("받는 곳"))}</span><div>` +
       (name || s.payToVerified ? `<b class="pc-shop" translate="no">${esc(name || t("인증 가게"))}${name && s.payToVerified ? ` <em class="pc-badge">${esc(t("인증 가게"))}</em>` : ""}</b>` : "") +
       `<code translate="no">${esc(String(s.payTo).trim())}</code></div></div>` +
       `<div class="pc-row pc-grand"><span>${esc(t("모두 보낼 금액"))}</span><b>${esc(grand)}</b></div>` +
-      `<p class="pc-note">${esc(t("판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}</p>` +
-      `<p class="pc-warn">${esc(t("보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
+      `<p class="pc-note">${esc(t(s.note || "판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}</p>` +
+      `<p class="pc-warn">${esc(t(btc ? "보낸 BTC는 누구도 되돌릴 수 없어요." : "보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
       `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +
       `<button type="button" data-pc-go>${esc(tf(verb, approx))}</button></div></div>`;
     const go = wrap.querySelector<HTMLButtonElement>("[data-pc-go]")!, stop = wrap.querySelector<HTMLButtonElement>("[data-pc-stop]")!;

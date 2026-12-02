@@ -5297,6 +5297,7 @@ async function paintHomeSafety(): Promise<void> {
 }
 
 async function paintHome(): Promise<void> {
+  paintHomeBtc();
   void refreshOverview();
   void paintHomeSafety();
   chainInfo?.paintHome();
@@ -5382,6 +5383,16 @@ function setupNavMore() {
 /** 가게 번호 — 「기기 연결」 화면의 「가게 문서 만들기」로 이 기기에 저장한 가게 문서(rev 0)의 번호. 문서가 없거나 지금 가게 키와 다르면 null → 기기 발급 닫힘. */
 const storeDocId = async (): Promise<string | null> => { try { return await (await import("./store-doc-ui")).savedStoreId((cmd, args) => invoke(cmd, args)); } catch { return null; } };
 let salesAccount: ReturnType<typeof wireSalesAccount> | undefined;
+/** 12-03 비트코인 지갑 화면(src/btc-wallet.ts) — 처음 열 때 내려받는다. */
+let btcUi: ReturnType<typeof import("./btc-wallet").mountBtc> | undefined;
+/** 홈 「비트코인」 줄 — 마지막으로 확인한 잔액(네트워크 없이). 열어 본 적 없으면 안내 한 줄. */
+function paintHomeBtc() {
+  const el = document.getElementById("v2-btc-d");
+  if (!el) return;
+  let raw: string | null = null;
+  try { raw = localStorage.getItem("rv-btc-last"); } catch { /* 없어도 된다 */ }
+  el.textContent = raw && /^\d+$/.test(raw) ? fmtSats(BigInt(raw), { code: "BTC" }) : t("같은 12단어로 쓰는 BTC 지갑");
+}
 let walletLink: ReturnType<typeof wireWalletLink> | undefined;
 let moneyPlaces: ReturnType<typeof wireMoneyPlaces> | undefined;
 /**
@@ -5499,6 +5510,7 @@ function showPage(id: string) {
   // 12-02 열린 장터(market)는 손님 화면이 됐다 — 장터 안 「열린 장터」에서 누구나 연다(판매자 기능과 상관없음).
   if ((id === "sales" || id === "creator" || id === "devices" || id === "bulk") && !sellerModeOn()) return;
   if (id !== currentPage) salesAccount?.hide();
+  if (id !== "btc") btcUi?.leave();
   if (id !== "trade") majuMarket?.leave();
   if (id !== "trade") auctionUi?.leave();
   // 🔴 화면을 떠나면 그 화면 때문에 도는 타이머를 끈다.
@@ -5557,6 +5569,13 @@ function showPage(id: string) {
     if (currentPage === "trade") majuMarket.enter();
   }).catch(() => { /* 마주 칸은 없어도 장터는 돈다 */ });
   if (id === "chain") chainInfo?.enter();
+  if (id === "btc") void import("./btc-wallet").then(({ mountBtc }) => {
+    btcUi ??= mountBtc($("btc-host"), {
+      invoke: (cmd, args) => invoke(cmd, args), errText, openUrl: (url) => openUrl(url), active: () => currentPage === "btc",
+      ask: (title, message) => ask(title, message, { password: true }),
+    });
+    if (currentPage === "btc") void btcUi.enter();
+  }).catch((e) => paintLoadFail($("btc-host"), () => showPage("btc"), "btc-wallet", e));
   paintPageTiles(id);
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("on", p.id === `page-${id}`));
   document.querySelectorAll("nav a").forEach((a) =>

@@ -200,6 +200,10 @@ body.v2-on-home #ravi-launcher { display:none !important; }
 #page-home .v2-phonerow-go { flex-shrink:0; }
 #page-home .v2-phonerow[data-waiting="1"] { border-color:#e8913a; color:#b85f12; font-weight:600; }
 #page-home .v2-phonerow:hover { background:rgba(127,127,127,.08); }
+/* 12-03 비트코인 한 줄(src/btc-wallet.ts) — 폰 연결 줄과 같은 결. */
+#page-home .v2-btcrow { margin-top:8px; }
+#page-home .v2-btcrow svg { color:#e8891a; }
+#page-home .v2-btcrow .v2-phonerow-txt > small { color:var(--muted); }
 
 /* 12-02 레이아웃 관문(독일어·러시아어 긴 낱말): 카드 단추 안 제목·값이 단추 밖으로 잘려 나갔다 — 한 줄 말줄임으로 */
 main button.v2-kind b, main button.v2-kind em { max-width:100%; overflow:hidden; text-overflow:ellipsis; line-height:1.4; }

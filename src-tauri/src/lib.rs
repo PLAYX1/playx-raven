@@ -136,6 +136,7 @@ mod remote_sales;
 mod sales_account;
 mod money_places;
 mod sales_sweep;
+mod btc;
 mod wallet_link;
 mod update_policy;
 mod pe_version;
@@ -586,6 +587,10 @@ pub fn run() {
             money_places::payout_set,
             sales_sweep::sales_sweep_preview,
             sales_sweep::sales_sweep_send,
+            btc::btc_status,
+            btc::btc_account_reveal,
+            btc::btc_http,
+            btc::btc_send,
             auction_desk::auction_me,
             auction_desk::auction_open,
             auction_desk::auction_list,

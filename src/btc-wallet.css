@@ -1,0 +1,79 @@
+/* 12-03 비트코인 지갑(src/btc-wallet.ts) — 어르신 우선: 단추 44px 이상 · 글자 한 줄 · 400px 창에서도 가로 넘침 없음. */
+#page-btc { max-width: 760px; }
+#page-btc .btc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+#page-btc .btc-head h1 { margin: 0; font-size: 24px; }
+#page-btc .btc-back { min-height: 44px; white-space: nowrap; }
+#btc-host { display: grid; gap: 14px; min-width: 0; }
+#btc-host button { min-height: 44px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; }
+#btc-host button svg { width: 18px; height: 18px; flex-shrink: 0; }
+#btc-host .btc-card { border: 1px solid var(--line); border-radius: 16px; padding: 18px; background: var(--panel); min-width: 0; }
+#btc-host .btc-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+#btc-host .btc-coin { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; white-space: nowrap; }
+#btc-host .btc-coin svg { width: 24px; height: 24px; color: #e8891a; flex-shrink: 0; }
+#btc-host .btc-coin-lg { font-size: 20px; }
+#btc-host .btc-coin-lg svg { width: 30px; height: 30px; }
+#btc-host .btc-test { font-style: normal; font-size: 12px; font-weight: 700; color: var(--danger); border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
+#btc-host .btc-amount { display: block; margin-top: 10px; font-size: 30px; font-weight: 750; letter-spacing: -.01em; overflow-wrap: anywhere; }
+#btc-host .btc-pending { margin: 6px 0 0; font-size: 14px; color: #b85f12; }
+#btc-host .btc-meta { margin: 8px 0 0; font-size: 14px; color: var(--muted); line-height: 1.55; word-break: keep-all; }
+#btc-host .btc-open p { font-size: 15px; line-height: 1.6; word-break: keep-all; }
+#btc-host .btc-primary { width: 100%; margin-top: 14px; min-height: 48px; font-size: 16px; font-weight: 700; }
+#btc-host .btc-problem, #btc-host .btc-warnline { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 0; font-size: 14px; line-height: 1.5; word-break: keep-all; }
+#btc-host .btc-problem { color: var(--danger); font-weight: 600; }
+#btc-host .btc-warnline { color: #b85f12; }
+#btc-host .btc-problem svg, #btc-host .btc-warnline svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+#btc-host .btc-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 4px; border-radius: 14px; background: var(--side); }
+#btc-host .btc-segb { background: transparent; border: 0; color: var(--text); font-size: 15px; font-weight: 600; border-radius: 10px; min-width: 0; }
+#btc-host .btc-segb.on { background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+#btc-host .btc-recv { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+#btc-host .btc-qr { width: 196px; height: 196px; border-radius: 12px; background: #fff; padding: 8px; box-sizing: border-box; flex: none; }
+#btc-host .btc-recv-body { flex: 1 1 240px; min-width: 0; display: grid; gap: 10px; }
+#btc-host .btc-label { margin: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+#btc-host .btc-addr { display: block; font-size: 16px; line-height: 1.5; word-break: break-all; background: var(--side); border-radius: 10px; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+#btc-host .btc-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
+#btc-host .btc-row .btc-input { flex: 1 1 160px; }
+#btc-host .btc-send { display: grid; gap: 8px; }
+#btc-host .btc-input { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-family: inherit; }
+#btc-host #btc-to { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
+#btc-host .btc-field-note { margin: 0; min-height: 1.2em; font-size: 13.5px; color: var(--muted); line-height: 1.5; word-break: keep-all; }
+#btc-host .btc-field-note.bad { color: var(--danger); font-weight: 600; }
+#btc-host .btc-amount-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+#btc-host .btc-unit { display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--side); }
+#btc-host .btc-unit button { min-width: 56px; padding: 0 12px; background: transparent; border: 0; color: var(--text); font-weight: 600; }
+#btc-host .btc-unit button.on, #btc-host button.ghost.on { background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+#btc-host .btc-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#btc-host .btc-tier { display: grid; gap: 2px; justify-items: start; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; min-width: 0; }
+#btc-host .btc-tier input { position: absolute; opacity: 0; pointer-events: none; }
+#btc-host .btc-tier.on { border-color: var(--accent, #3b6fe0); box-shadow: inset 0 0 0 1px var(--accent, #3b6fe0); }
+#btc-host .btc-tier:focus-within { outline: 2px solid var(--accent, #3b6fe0); outline-offset: 2px; }
+#btc-host .btc-tier b { font-size: 16px; white-space: nowrap; }
+#btc-host .btc-tier span, #btc-host .btc-tier small { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#btc-host .btc-sum { display: grid; gap: 2px; margin-top: 6px; }
+#btc-host .btc-sumrow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+#btc-host .btc-sumrow > span { color: var(--muted); white-space: nowrap; }
+#btc-host .btc-sumrow > b { display: grid; gap: 2px; text-align: right; overflow-wrap: anywhere; }
+#btc-host .btc-sumrow small { font-size: 13px; font-weight: 500; color: var(--muted); }
+#btc-host .btc-total { font-size: 18px; border-bottom: 0; }
+#btc-host .btc-notice { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 15px; font-weight: 600; line-height: 1.5; word-break: keep-all; }
+#btc-host .btc-notice svg { width: 18px; height: 18px; flex: none; }
+#btc-host .btc-notice.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+#btc-host .btc-notice.bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+#btc-host .linkish { background: none; border: 0; padding: 0 4px; color: inherit; text-decoration: underline; font-weight: 600; }
+#btc-host .btc-hist { list-style: none; margin: 0; padding: 0; display: grid; }
+#btc-host .btc-hist li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+#btc-host .btc-hist li:last-child { border-bottom: 0; }
+#btc-host .btc-hist-ico { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--side); }
+#btc-host .btc-hist-ico svg { width: 18px; height: 18px; }
+#btc-host .btc-hist-ico.in { color: var(--ok); }
+#btc-host .btc-hist-ico.out { color: var(--muted); }
+#btc-host .btc-hist-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+#btc-host .btc-hist-main b { font-size: 16px; overflow-wrap: anywhere; }
+#btc-host .btc-hist-main small { font-size: 13px; color: var(--muted); }
+@media (max-width: 520px) {
+  #btc-host .btc-card { padding: 14px; }
+  #btc-host .btc-amount { font-size: 26px; }
+  #btc-host .btc-qr { width: 168px; height: 168px; margin: 0 auto; }
+  #btc-host .btc-recv { justify-content: center; }
+  #btc-host .btc-tiers { grid-template-columns: 1fr; }
+  #btc-host .btc-tier { grid-template-columns: auto 1fr auto; align-items: center; column-gap: 10px; min-height: 48px; }
+}
