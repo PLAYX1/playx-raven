@@ -83,6 +83,7 @@ export function noteBodyHtml(text: string): string {
     if (s.kind === "text") return textWithStickers(s.text);
     if (s.kind === "person") return `<button type="button" class="tk-at" data-tk-person="${s.pubkey}">@${esc(host?.nameOf(s.pubkey) || s.pubkey.slice(0, 8))}</button>`;
     if (s.kind === "tag") return `<button type="button" class="tk-hash" data-tk-tag="${esc(s.tag)}">${esc(s.raw)}</button>`;
+    if (s.kind === "other") return `<span class="tk-quoted" title="${esc(s.raw)}">[${copyHtml("다른 앱의 글")}]</span>`;
     if (!notes.includes(s.id)) notes.push(s.id);
     return `<span class="tk-quoted">[${copyHtml("인용한 글")}]</span>`;
   }).join("");
@@ -91,7 +92,7 @@ export function noteBodyHtml(text: string): string {
 }
 /** 화면에 한 줄로(알림·찾기 미리보기): 사람 링크 → @이름, 글 링크 → [인용한 글]. */
 export function readableLine(text: string, n = 80): string {
-  return snip(noteSegments(text).map((s) => s.kind === "text" ? stickerParts(s.text).map((p) => p.kind === "text" ? p.text : `[${t(stickerName(p.code))}]`).join("") : s.kind === "person" ? "@" + (host?.nameOf(s.pubkey) || s.pubkey.slice(0, 8)) : s.kind === "note" ? `[${t("인용한 글")}]` : s.raw).join(""), n);
+  return snip(noteSegments(text).map((s) => s.kind === "text" ? stickerParts(s.text).map((p) => p.kind === "text" ? p.text : `[${t(stickerName(p.code))}]`).join("") : s.kind === "person" ? "@" + (host?.nameOf(s.pubkey) || s.pubkey.slice(0, 8)) : s.kind === "note" ? `[${t("인용한 글")}]` : s.kind === "other" ? `[${t("다른 앱의 글")}]` : s.raw).join(""), n);
 }
 /** 그린 뒤: 아직 모르는 「@이름」의 이름표를 가져와 고쳐 쓰고, NIP-05 표시를 채운다. */
 export async function fillNoteLinks(root: ParentNode): Promise<void> {

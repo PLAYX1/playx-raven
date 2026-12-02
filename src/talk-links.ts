@@ -78,11 +78,15 @@ export type NoteSegment =
   | { kind: "text"; text: string }
   | { kind: "person"; pubkey: string; raw: string }
   | { kind: "note"; id: string; raw: string }
-  | { kind: "tag"; tag: string; raw: string };
+  | { kind: "tag"; tag: string; raw: string }
+  | { kind: "other"; raw: string };
 
 const LINK = /(?:nostr:)?\b(?:npub1|nprofile1|note1|nevent1)[02-9ac-hj-np-z]{20,600}\b/gi;
 /** 해시태그: 맨 앞이나 띄어쓰기·괄호 뒤의 #, 글자·숫자·_ 1~50자(한글 포함). 숫자만은 해시태그로 보지 않는다. */
 const TAG = /(^|[\s(（\[{,.!?·])#([\p{L}\p{N}_]{1,50})/gu;
+/** 12-02 대표 「화면이 왜 이렇게 나오지?」 — 다른 Nostr 앱이 쓰는 긴 주소(naddr: 게시판·상품·긴 글 등)가 글자 그대로 두 줄을 채웠다.
+ *  우리 앱에선 열 수 없으니 「[다른 앱의 글]」 한 조각으로 접는다. nsec(열쇠)·nrelay 등은 건드리지 않는다. */
+const OTHER = /(?:nostr:)?\bnaddr1[02-9ac-hj-np-z]{20,1200}\b/gi;
 
 /** 글 → 조각. 모양이 틀린 링크는 글자 그대로 둔다(폰 noteSegments 와 같다). */
 export function noteSegments(text: string): NoteSegment[] {
@@ -93,6 +97,7 @@ export function noteSegments(text: string): NoteSegment[] {
     const seg: NoteSegment = d.type === "person" ? { kind: "person", pubkey: d.pubkey, raw: m[0] } : { kind: "note", id: d.id, raw: m[0] };
     marks.push({ at: m.index!, end: m.index! + m[0].length, seg });
   }
+  for (const m of text.matchAll(OTHER)) marks.push({ at: m.index!, end: m.index! + m[0].length, seg: { kind: "other", raw: m[0] } });
   for (const m of text.matchAll(TAG)) {
     const word = m[2];
     if (/^\p{N}+$/u.test(word)) continue;

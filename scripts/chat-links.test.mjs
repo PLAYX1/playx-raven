@@ -111,3 +111,12 @@ test('폰 파일과 같은 내용(머리말 한 줄만 다르다)', () => {
   const strip = (s) => s.split('\n').filter((l) => !l.includes('순수 로직이다')).join('\n');
   assert.equal(strip(b), strip(a));
 });
+
+test('12-02 다른 앱의 긴 주소(naddr)는 한 조각으로 접는다', async () => {
+  const { noteSegments } = await moduleAt('src/talk-links.ts');
+  const raw = 'nostr:naddr1qqsrjefkxsenqc3nx5mkxe3jx9snswfkvsmryc34x93ryvnyvg6xxvszyr0j2x7tff82usuw3672fw4wetsjxeh03cwka25tyxgtgn2825m2jqcyqqq8dssvwj6mt';
+  const segs = noteSegments('Free JackdawCash\n' + raw);
+  assert.deepEqual(segs.map(s => s.kind), ['text', 'other']);
+  assert.equal(segs[1].raw, raw);
+  assert.deepEqual(noteSegments('그냥 naddr 이라는 말').map(s => s.kind), ['text']);
+});

@@ -1565,6 +1565,7 @@ export const DESKTOP_COPY: Record<string, [string, string, string]> = {
   "노드 문제로 보여서 노드 기록을 같이 보내도록 켰어요. 보낼 내용은 아래에서 볼 수 있고, 원치 않으면 끄세요.": ["It looks like a node problem, so the node log is switched on to be sent with your report. You can see exactly what will be sent below, and turn it off if you prefer.", "ノードの問題のようなので、ノードの記録を一緒に送る設定にしました。送る内容は下で確認でき、不要ならオフにできます。", "这看起来是节点问题，所以已开启随报告发送节点记录。下方可以看到将发送的内容，不需要可以关闭。"],
   "답장": ["Reply", "返信", "回复"],
   "{0}에게 답장 · {1}": ["Replying to {0} · {1}", "{0}さんへの返信 · {1}", "回复 {0} · {1}"],
+  "다른 앱의 글": ["Post from another app", "別のアプリの投稿", "其他应用的帖子"],
   "이전 글에 대한 답장": ["Reply to an earlier post", "以前の投稿への返信", "对之前帖子的回复"],
   "「답장」을 누르면 그 글에 답으로 붙고, 상대에게 알림이 갑니다.": ["Press “Reply” to attach your message to that post. The author gets a notification.", "「返信」を押すとその投稿への返信になり、相手に通知が届きます。", "点击“回复”会作为对该帖子的回复，并通知对方。"],
   "받는 중": ["Receiving", "受け付け中", "接收中"],
