@@ -30,3 +30,5 @@
 .rvd-ask input { flex: 1 1 180px; min-width: 0; min-height: 48px; padding: 0 12px; font-size: 15px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--bg); color: var(--text); box-sizing: border-box; }
 .rvd button:disabled, .rvd input:disabled { opacity: .55; cursor: default; }
+/* 12-02 다시 받기 단추들 앞 「1칸 · 오늘 M칸 남음」(라비+ 일 때만). */
+.rvd-cost { font-size: 14px; color: var(--muted); }

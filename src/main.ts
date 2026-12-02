@@ -120,6 +120,9 @@ import { walletOriginLine } from "./wallet-origin";
 import { wireMapCard } from "./map-card";
 import { wirePostHelp } from "./ravi-post-help";
 import { createRaviDiscuss } from "./talk-ravi-discuss-ui";
+import { createRaviSummary } from "./talk-ravi-summary-ui";
+import { createRaviQuota } from "./ravi-quota";
+import "./talk-ravi-summary.css";
 import "./talk-ravi-discuss.css";
 import "./ravi-post-help.css";
 import "./responsive.css"; // 0.9.47 창을 줄여도 세련되게 — 맨 뒤에 둔다
@@ -7427,7 +7430,43 @@ const tkDiscuss = createRaviDiscuss({
     ta.focus();
   },
   copy: (v) => navigator.clipboard.writeText(v),
+  cost: () => raviQuota.text(),
+  spent: () => raviQuota.spent(),
 });
+// 12-02 라비 칸 표시(라비+ /status 를 ravi_plus_state 로 읽는다 · 내 열쇠 길이면 아무것도 안 붙인다).
+const raviQuota = createRaviQuota({ invoke: (cmd, args) => invoke(cmd, args), plus: () => raviPlusOn, tf });
+// 12-02 「라비 요약」 — 글 목록 위 카드(#tk-rvs). 마지막으로 본 뒤 남의 공개 글 5개 이상일 때만, 누를 때만 라비.
+const tkSummary = createRaviSummary({
+  invoke: (cmd, args) => invoke(cmd, args),
+  provider: () => raviTalkProvider(),
+  lang: () => lang,
+  t,
+  tf,
+  errText,
+  me: () => tkMine,
+  locked: () => document.documentElement.hasAttribute("data-app-locked"),
+  name: (pk) => tkNameText(pk),
+  cost: () => raviQuota.text(),
+  spent: () => raviQuota.spent(),
+  showPost: (id) => {
+    const box = document.getElementById("tk-list");
+    const el = box?.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"], [data-say="${CSS.escape(id)}"]`);
+    if (!el) return false;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("rvs-hl"); void el.offsetWidth; el.classList.add("rvs-hl");
+    setTimeout(() => el.classList.remove("rvs-hl"), 2400);
+    return true;
+  },
+  discuss: (id, text) => {
+    const box = document.getElementById("tk-list");
+    if (!box || !box.querySelector(`[data-rvd="${CSS.escape(id)}"]`)) return false;
+    box.querySelectorAll(".bubacts.on").forEach((x) => x.classList.remove("on"));
+    void raviQuota.refresh();
+    tkDiscuss.open(box, id, text, false); // 요약에는 공개 글만 들어간다
+    return true;
+  },
+});
+raviQuota.onChange(() => { tkDiscuss.paint(); tkSummary.paint(); });
 const TK_ICON_BM = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>`;
 const TK_ICON_SHARE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>`;
 
@@ -7544,7 +7583,7 @@ function tkLiveAdd(room: string, ev: any) {
 
 async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
   // 11-12 쪽지를 열어 두었으면 그 대화만 그린다(talk-dm.ts) — 방·광장 목록으로 덮지 않는다.
-  if (tkDmUi?.active()) { showAudience(false); tkDmUi.paint(); return; }
+  if (tkDmUi?.active()) { showAudience(false); tkSummary.leave(); tkDmUi.paint(); return; }
   tkFeedLayout();
   showAudience(!tkRoom); // 11-23 「누구에게」는 소식 글쓰기에만
   const box = $("tk-list");
@@ -7601,6 +7640,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
       list = [...list, ...tkOlder.notes.filter((e) => !have.has(String(e.id || "")))];
     }
     if (!list.length) {
+      tkSummary.update(읽은방 || "feed", []);
       box.innerHTML =
         `<div class="meta" style="margin:auto;text-align:center;line-height:1.9">` +
         `${copyHtml("아직 글이 없습니다.")}<br />${copyHtml("첫 글을 올려 보세요 — 세계 릴레이로 함께 나갑니다.")}</div>`;
@@ -7807,6 +7847,9 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
       .join("");
     // 12-02 펼쳐 둔 「라비와 답 정하기」 판을 **읽던 자리 되잡기 전에** 다시 채운다 — 빈 채로 두면 글 높이가 줄어 자리가 맨 위로 튄다.
     tkDiscuss.paint(box);
+    // 12-02 「라비 요약」 카드 — 마지막으로 본 뒤 새 공개 글을 센다(라비는 누를 때만). 칸 숫자는 라비+ 일 때만 읽는다.
+    tkSummary.update(읽은방 || "feed", asc);
+    void raviQuota.refresh();
     // 새 글이 아래에 있으므로 맨 아래로 내린다. 안 하면 옛날 글만 보인다.
     box.dataset.loaded = "1";
     // 11-08 기여 표시 — 아는 것은 바로 붙이고, 모르는 사람은 뒤에서 물어 온 뒤 다시 붙인다(글 그리기를 안 기다리게).
@@ -7971,6 +8014,7 @@ async function talkPaint(opts: { cached?: boolean; list?: any[] } = {}) {
         const target = list.find((x) => String(x.id || "") === gid);
         if (!target || String(target.pubkey || "") === tkMine) return;
         box.querySelectorAll(".bubacts.on").forEach((x) => x.classList.remove("on"));
+        void raviQuota.refresh();
         tkDiscuss.open(box, gid, String(target.content || ""), isPrivate(target));
       };
     });

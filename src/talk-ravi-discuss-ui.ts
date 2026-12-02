@@ -22,6 +22,10 @@ export type DiscussDeps = {
   input: () => string;
   putInput: (s: string) => void;
   copy: (s: string) => Promise<void>;
+  /** 12-02 누르기 전 「1칸 · 오늘 M칸 남음」(라비+ 가 아니면 빈 글 — 아무것도 안 붙인다). */
+  cost?: () => string;
+  /** 라비를 한 번 부른 뒤(칸 표시를 줄인다). */
+  spent?: () => void;
 };
 
 /** 라비 표시(말풍선 안 반짝임) — 이모지 대신. */
@@ -52,6 +56,7 @@ export function createRaviDiscuss(d: DiscussDeps) {
     try {
       // 보내는 것: 그 글 하나(+ 라비가 낸 초안·내가 적은 말) + 안내. 이름·방·앞뒤 글·지갑 값은 없다(talk-ravi-discuss.ts).
       raw = String((await d.invoke<string>("talk_ravi_reply", { provider, system: req.system, input: req.input })) ?? "");
+      d.spent?.();
     } catch (e) {
       failed = d.errText(e);
     }
@@ -96,6 +101,9 @@ export function createRaviDiscuss(d: DiscussDeps) {
 
   function html(s: UiState): string {
     const drafts = latestDrafts(s);
+    const c = d.cost?.() ?? "";
+    // 12-02 다시 받기 단추들(빠른 부탁·다시 받기·다시 해 보기·라비에게 보내기)을 누르기 전에 칸 한 줄.
+    const cost = c ? `<p class="rvd-cost">${esc(c)}</p>` : "";
     const last = s.turns[s.turns.length - 1];
     const head = `<div class="rvd-head">${ICON}<strong>${tx("라비와 답 정하기")}</strong>` +
       `<button type="button" class="rvd-x" data-rvd-close aria-label="${tx("닫기")}" title="${tx("닫기")}">${CLOSE}</button></div>` +
@@ -103,12 +111,12 @@ export function createRaviDiscuss(d: DiscussDeps) {
     let main = "";
     if (s.phase === "confirm") {
       main = `<p class="rvd-note">${tx("친구만 보는 글이에요. 누를 때만 라비에게 가요.")}</p>` +
-        `<div class="rvd-row"><button type="button" class="primary" data-rvd-go>${tx("라비에게 보내기")}</button></div>`;
+        `<div class="rvd-row"><button type="button" class="primary" data-rvd-go>${tx("라비에게 보내기")}</button></div>` + cost;
     } else if (s.phase === "loading" && !drafts.length) {
       main = `<p class="rvd-wait" role="status">${tx("라비가 답을 생각하는 중…")}</p>`;
     } else if (s.phase === "error" && !drafts.length) {
       main = `<p class="rvd-err" role="alert">${esc(d.t(s.error || "라비 답을 읽지 못했어요. 잠시 뒤 다시 해 주세요."))}</p>` +
-        `<div class="rvd-row"><button type="button" data-rvd-go>${tx("다시 해 보기")}</button></div>`;
+        `<div class="rvd-row"><button type="button" data-rvd-go>${tx("다시 해 보기")}</button></div>` + cost;
     } else {
       const said = last?.ask ? `<p class="rvd-said">${tx("내 말")} · <span translate="no">${esc(last.ask)}</span></p>` : "";
       const list = drafts.map((x, i) => {
@@ -123,6 +131,7 @@ export function createRaviDiscuss(d: DiscussDeps) {
         (s.undo !== undefined ? `<div class="rvd-row"><button type="button" class="ghost" data-rvd-undo>${tx("되돌리기")}</button></div>` : "") +
         (s.error ? `<p class="rvd-err" role="alert">${esc(d.t(s.error))}</p>` : "") +
         (busy ? `<p class="rvd-wait" role="status">${tx("라비가 다시 쓰는 중…")}</p>` : "") +
+        cost +
         `<div class="rvd-quick">${QUICK_ASKS.map((q) => `<button type="button" class="ghost" data-rvd-quick="${esc(q)}"${busy ? " disabled" : ""}>${tx(q)}</button>`).join("")}</div>` +
         `<form class="rvd-ask" data-rvd-form><input type="text" maxlength="${ASK_MAX}" data-rvd-input aria-label="${tx("라비에게 바랄 점")}" placeholder="${tx("예: 영어로 정중하게")}" value="${esc(s.typing ?? "")}"${busy ? " disabled" : ""}>` +
         `<button type="submit"${busy ? " disabled" : ""}>${tx("다시 받기")}</button></form>`;
