@@ -385,7 +385,7 @@ pub(crate) async fn begin_with(app_dir: &Path, node: &impl Node) -> Result<Value
     }
     if let Some(st) = read_state(app_dir) {
         let finished = matches!(st.stage.as_str(), "switched" | "purged" | "closed");
-        if !finished && (!matches!(st.stage.as_str(), "words" | "ready") || went_out(&st)) {
+        if !finished && (!matches!(st.stage.as_str(), "words" | "ready") || went_out(&app_dir.join("payouts"), &st)) {
             return Err("이사가 이미 진행 중이에요. 「이어 하기」로 끝까지 가 주세요.".into());
         }
         // 같은 실행 안에서 다시 열었다 — 같은 단어를 다시 보인다(새로 만들지 않는다).
@@ -1164,9 +1164,25 @@ async fn rebroadcast_sent_btc(dir: &Path, st: &MoveState, l: &impl Ledger) {
     }
 }
 
+/// 이번 보내기가 멈춘 까닭: 못 보낸 칸의 이유, 아니면 BTC 를 못 옮긴 이유.
+fn stop_reason(st: &MoveState) -> Option<String> {
+    st.items
+        .iter()
+        .find(|i| i.state == "failed")
+        .map(|i| i.why.clone().unwrap_or_else(|| "보내지 못한 것이 있어요. 보내지 않았어요.".into()))
+        .or_else(|| st.btc_why.clone())
+}
 /// 노드·장부로 나간(또는 나갔을 수 있는) 칸이 있나.
-fn went_out(st: &MoveState) -> bool {
-    st.items.iter().any(|i| matches!(i.state.as_str(), "sent" | "unsure" | "sending"))
+/// 🔴 칸 상태 글자만 보지 않는다 — 보내기 기록(대기 기록·영수증)이 사실이다. 올리는 순간 앱이 죽어 칸이 todo 로
+/// 남았어도 기록이 있으면 「나갔을 수 있음」이다(페이블 5차 검토 12-03).
+fn went_out(dir: &Path, st: &MoveState) -> bool {
+    st.items.iter().any(|i| {
+        let lane = lane(st, i);
+        matches!(i.state.as_str(), "sent" | "unsure" | "sending")
+            || guard::pending(dir, &lane).is_some()
+            || dir.join(format!("{lane}.pending")).exists()
+            || dir.join(format!("{lane}-{}.done", st.id)).exists()
+    })
 }
 /// 다 끝났나: 모든 칸이 끝 상태이고, BTC 를 못 옮긴 이유가 남아 있지 않다.
 fn settled(st: &MoveState) -> bool {
@@ -1208,11 +1224,15 @@ pub(crate) async fn run_with(app_dir: &Path, node: &impl Node, l: &impl Ledger, 
     check_destination(&st, typed)?;
     let dir = app_dir.join("payouts");
     // 0. 결과를 모르는 노드 보내기를 먼저 사실로 닫는다(읽기만 — 암호를 열기 전에).
-    let mut items = std::mem::take(&mut st.items);
-    for it in items.iter_mut().filter(|i| i.kind != "btc" && matches!(i.state.as_str(), "unsure" | "sending")) {
-        resolve_node_item(&dir, &st, it, node).await?;
+    // 칸 목록을 비우지 않고 하나씩 — 다른 칸이 가진 거래 번호(used)를 보고 가린다(네온 5차 검토 12-03).
+    for k in 0..st.items.len() {
+        if st.items[k].kind == "btc" || !matches!(st.items[k].state.as_str(), "unsure" | "sending") {
+            continue;
+        }
+        let mut it = st.items[k].clone();
+        resolve_node_item(&dir, &st, &mut it, node).await?;
+        st.items[k] = it;
     }
-    st.items = items;
     // 앞서 「안 보냄」이 확실한 칸은 다시 한다. BTC 는 서명본을 버렸으니 그 칸은 접고(void) 새로 훑는다.
     for it in st.items.iter_mut().filter(|i| i.state == "failed") {
         it.state = if it.kind == "btc" { "void".into() } else { "todo".into() };
@@ -1237,14 +1257,20 @@ pub(crate) async fn run_with(app_dir: &Path, node: &impl Node, l: &impl Ledger, 
         let _ = node.call("walletlock", json!([])).await;
         return Err(PASS_SAY.into());
     }
-    let result = run_unlocked(app_dir, &dir, &mut st, node, l, btc_ok).await;
+    let mut result = run_unlocked(app_dir, &dir, &mut st, node, l, btc_ok).await;
     let _ = node.call("walletlock", json!([])).await;
+    // 못 보낸 칸(RVN 동전 과다·BTC 거절 등)이나 BTC 를 못 옮긴 이유가 있으면 「멈춤」이다 — 그 이유를 그대로 돌려준다.
+    if result.is_ok() {
+        if let Some(why) = stop_reason(&st) {
+            result = Err(why);
+        }
+    }
     st.why = result.as_ref().err().cloned();
     // 🔴 도중에 멈췄으면(아직 계획도 못 한 칸이 있을 수 있다) 「옮김」으로 넘기지 않는다(네온 검토 12-03).
     // 아무것도 안 나간 채 멈췄으면 요약(ready)으로 되돌린다 — 그만두기·다시 하기가 열려 있게(페이블 4차 검토 12-03).
     st.stage = if result.is_ok() && settled(&st) {
         "moved".into()
-    } else if result.is_err() && !went_out(&st) {
+    } else if result.is_err() && !went_out(&dir, &st) {
         "ready".into()
     } else {
         "moving".into()
@@ -1349,7 +1375,10 @@ async fn run_unlocked(app_dir: &Path, dir: &Path, st: &mut MoveState, node: &imp
         if st.items[k].kind != "btc" || !matches!(st.items[k].state.as_str(), "todo" | "unsure" | "sending") {
             continue;
         }
+        // 올리기 전에 「보내는 중」을 적는다 — 올리는 순간 앱이 죽어도 「안 나감」으로 읽히지 않게.
         let mut it = st.items[k].clone();
+        st.items[k].state = "sending".into();
+        write_state(app_dir, st)?;
         send_btc_item(dir, st, &mut it, l).await?;
         st.items[k] = it;
         write_state(app_dir, st)?;
@@ -1381,6 +1410,10 @@ pub(crate) async fn btc_go_with(app_dir: &Path, l: &impl Ledger) -> Result<Value
     write_state(app_dir, &mut st)?;
     if st.items.iter().any(|i| i.state == "unsure") {
         return Err(UNSURE_SAY.into());
+    }
+    // 두 장부가 거절했으면 그 이유를 보인다(확인 단계로 넘기지 않는다).
+    if let Some(why) = st.items.iter().find(|i| i.kind == "btc" && i.state == "failed").map(|i| i.why.clone().unwrap_or_default()) {
+        return Err(why);
     }
     Ok(status_value(&st))
 }
@@ -1761,8 +1794,13 @@ pub(crate) fn cancel_in(app_dir: &Path) -> Result<Value, String> {
         return Ok(json!({ "closed": true }));
     }
     // 나간(또는 나갔을 수 있는) 칸이 하나도 없으면 그만둘 수 있다(멈춘 moving 포함).
-    if went_out(&st) || !matches!(st.stage.as_str(), "words" | "ready" | "moving" | "closed") {
+    let dir = app_dir.join("payouts");
+    if went_out(&dir, &st) || !matches!(st.stage.as_str(), "words" | "ready" | "moving" | "closed") {
         return Err("이미 새 지갑 주소로 옮긴 것이 있어 그만둘 수 없어요. 「이어 하기」로 끝까지 가 주세요. 옮긴 돈은 새 12단어로 찾을 수 있어요.".into());
+    }
+    // 버리는 새 주소로 가는 서명본을 남기지 않는다.
+    for it in &st.items {
+        let _ = std::fs::remove_file(signed_path(&dir, &st, it));
     }
     let _ = std::fs::remove_file(state_path(app_dir));
     forget_words();

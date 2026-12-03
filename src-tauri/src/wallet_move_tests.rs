@@ -399,8 +399,10 @@ async fn ledgers_that_disagree_stop_everything_before_sending() {
     l.0.lock().unwrap().differ = Some(abandon_btc(0, 0));
     started(&dir, &node).await;
     // BTC 장부가 어긋나도 RVN·자산은 옮긴다 — BTC 만 「아직」(급한 보안 이사가 바깥 장부에 묶이지 않게).
-    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
-    assert_eq!(v["btcWhy"], BTC_DIFFER);
+    // RVN·자산은 나갔고 BTC 만 멈춤 — 그 이유를 돌려준다(멈춤으로 읽히게).
+    let e = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err();
+    assert_eq!(e, BTC_DIFFER);
+    assert_eq!(read_state(&dir).unwrap().stage, "moving");
     assert_eq!(node.count("transfer"), 1);
     assert!(l.0.lock().unwrap().casts.is_empty(), "BTC 는 보내지 않았다");
     assert!(!node.0.lock().unwrap().unlocked, "늘 다시 잠근다");
@@ -412,8 +414,8 @@ async fn ledgers_that_disagree_stop_everything_before_sending() {
     // 대기열에 움직임이 있어도 BTC 는 보내지 않는다.
     l.0.lock().unwrap().differ = None;
     l.0.lock().unwrap().mempool.push(abandon_btc(0, 0));
-    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
-    assert!(v["btcWhy"].as_str().unwrap().contains("확정된 뒤"));
+    let e = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err();
+    assert!(e.contains("확정된 뒤"), "{e}");
     assert!(l.0.lock().unwrap().casts.is_empty());
     // 대기열이 비면 BTC 만 옮긴다(자산은 다시 보내지 않는다).
     l.0.lock().unwrap().mempool.clear();
@@ -821,6 +823,8 @@ async fn btc_waits_for_a_person_when_not_previewed() {
 
 #[test]
 fn stuck_switch_is_reconciled_from_restore_record() {
+    // HELD(새 단어 자리)를 지울 수 있는 시험 — 다른 이사 시험과 겹치지 않게.
+    let _s = SERIAL.blocking_lock();
     // 옮긴 돈 찾기가 멈춘 채면 「바꿈」으로 적지 않는다(페이블 2차 검토 12-03).
     let dir = tmp("stuck-stopped");
     let mut st = MoveState { id: "0123456789abcdef".into(), stage: "switching".into(), chain: "main".into(), new_rvn: "R".into(), new_btc: "b".into(), ..Default::default() };
@@ -987,4 +991,31 @@ async fn stop_before_anything_left_can_be_cancelled() {
     assert_eq!(cancel_in(&dir).unwrap()["cancelled"], true);
     assert!(read_state(&dir).is_none());
     forget_words();
+}
+
+/// 페이블 5차 검토 12-03: BTC 를 올리는 순간 앱이 죽어 칸이 todo 로 남아도, 보내기 기록이 있으면 그만둘 수 없다.
+/// 그만둘 때는 버리는 새 주소로 가는 서명본도 지운다.
+#[test]
+fn guard_record_counts_as_went_out_and_cancel_drops_signed_copy() {
+    // HELD(새 단어 자리)를 지울 수 있는 시험 — 다른 이사 시험과 겹치지 않게.
+    let _s = SERIAL.blocking_lock();
+    let app = tmp("wentout");
+    let dir = app.join("payouts");
+    std::fs::create_dir_all(&dir).unwrap();
+    let it = Item { kind: "btc".into(), name: "BTC".into(), key: "btc".into(), sats: 4_000, state: "todo".into(), ..Default::default() };
+    let mut st = MoveState { id: "0123456789abcdef".into(), stage: "moving".into(), chain: "main".into(), new_rvn: "R".into(), new_btc: "b".into(), items: vec![it.clone()], ..Default::default() };
+    write_state(&app, &mut st).unwrap();
+    std::fs::write(signed_path(&dir, &st, &it), br#"{"hex":"00","txid":"x"}"#).unwrap();
+    assert!(!went_out(&dir, &st));
+    // 기록만 남은 채(올리는 중 죽음).
+    let g = guard::begin(&dir, &lane(&st, &it), &st.id, &intent(&st, &it)).unwrap();
+    std::mem::forget(g);
+    assert!(went_out(&dir, &st));
+    assert!(cancel_in(&app).is_err(), "나갔을 수 있으면 그만두지 않는다");
+    // 기록이 없으면 그만두고, 서명본도 지운다.
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(signed_path(&dir, &st, &it), br#"{"hex":"00","txid":"x"}"#).unwrap();
+    assert_eq!(cancel_in(&app).unwrap()["cancelled"], true);
+    assert!(!signed_path(&dir, &st, &it).exists());
 }

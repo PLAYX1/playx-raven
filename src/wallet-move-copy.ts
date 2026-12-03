@@ -194,6 +194,10 @@ export const WALLET_MOVE_COPY: Record<string, [string, string, string]> = {
   "옛 지갑이 비트코인 주소를 너무 많이 써서 이 앱으로는 비트코인을 다 찾을 수 없어요. 아무것도 보내지 않았어요. 이사를 그만두고, 비트코인은 옛 12단어로 다른 비트코인 지갑에서 옮겨 주세요.": ["The old wallet used too many bitcoin addresses for this app to find all its bitcoin. Nothing was sent. Cancel the move and move the bitcoin with the old 12 words in another bitcoin wallet.", "古いウォレットがビットコインアドレスを使いすぎていて、このアプリではすべて見つけられません。何も送っていません。引っ越しをやめ、ビットコインは古い12単語で別のビットコインウォレットから移してください。", "旧钱包用过的比特币地址太多，本应用无法全部找到。没有发送任何东西。请取消搬家，用旧的12个词在其他比特币钱包中转移比特币。"],
   "단어·옛 지갑 다시 확인하는 중": ["Re-checking the words and old wallet", "単語と古いウォレットを再確認中", "正在重新确认助记词和旧钱包"],
   "옛 지갑에 추가 암호가 걸려 있어 12단어만으로는 확인할 수 없어요. 지우지 않고 보관만 해요.": ["The old wallet had an extra passphrase, so it can't be confirmed with the 12 words alone. It is kept, not deleted.", "古いウォレットに追加のパスワードがあるため、12単語だけでは確認できません。削除せず保管だけします。", "旧钱包设置了额外密码，仅凭12个词无法确认。不删除，只保留。"],
+  "옛 12단어로만 꺼낼 수 있어요": ["Can only be taken out with the old 12 words", "古い12単語でのみ取り出せます", "只能用旧的12个词取出"],
+  "보관한 옛 지갑 파일로 꺼낼 수 있어요": ["Can be taken out with the kept old wallet file", "保管した古いウォレットのファイルで取り出せます", "可用保留的旧钱包文件取出"],
+  "보관한 옛 지갑 파일이나 옛 12단어·추가 암호로 꺼낼 수 있어요": ["Can be taken out with the kept old wallet file, or the old 12 words plus the extra passphrase", "保管した古いウォレットのファイル、または古い12単語と追加のパスワードで取り出せます", "可用保留的旧钱包文件，或旧的12个词加额外密码取出"],
+  "보내지 못한 것이 있어요. 보내지 않았어요.": ["Something couldn't be sent. It was not sent.", "送れなかったものがあります。送っていません。", "有内容没能发送。没有发送。"],
 };
 
 for (const [source, values] of Object.entries(WALLET_MOVE_COPY)) {
