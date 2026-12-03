@@ -335,7 +335,8 @@ pub(crate) async fn begin_with(app_dir: &Path, node: &impl Node) -> Result<Value
         return Err("복구 단어 되살리기가 진행 중이에요. 그것을 먼저 끝내 주세요.".into());
     }
     if let Some(st) = read_state(app_dir) {
-        if !matches!(st.stage.as_str(), "words" | "ready" | "purged" | "closed") || st.items.iter().any(|i| i.state != "todo") {
+        let finished = matches!(st.stage.as_str(), "switched" | "purged" | "closed");
+        if !finished && (!matches!(st.stage.as_str(), "words" | "ready") || st.items.iter().any(|i| i.state != "todo")) {
             return Err("이사가 이미 진행 중이에요. 「이어 하기」로 끝까지 가 주세요.".into());
         }
         // 같은 실행 안에서 다시 열었다 — 같은 단어를 다시 보인다(새로 만들지 않는다).
