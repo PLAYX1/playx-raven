@@ -711,7 +711,7 @@ mod tests {
         for c in [
             "send_rvn", "send_asset", "send_from", "wallet_send_signed", "unlock_for", "lock_wallet", "encrypt_wallet",
             "change_passphrase", "reveal_seed", "recovery_card", "words_restore_start", "words_restore_check",
-            "sales_account_reveal", "sign_message", "save_api_key", "ai_chat", "ravi_agent_chat", "open_external",
+            "sales_account_reveal", "sign_message", "save_api_key", "ai_chat", "ravi_agent_chat", "talk_ravi_reply", "open_external",
             "phone_transaction_send", "swap_take", "fee_pay", "cloud_key_show", "backup_pass_set", "companion_save",
             "wallet_balance", "recent_transactions", "mode_set", "services_stop", "install_update",
         ] {

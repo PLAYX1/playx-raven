@@ -419,7 +419,7 @@ mod tests {
         "companion_save", "save_api_key", "save_device_api_key", "delete_api_key", "move_api_key_to_keychain",
         "save_custom_provider", "tunnel_start", "tunnel_install", "open_share", "door_open", "open_for_member",
         // 라비 도구·AI·대화(열쇠·돈 도구를 부를 수 있음)
-        "ravi_tool", "ravi_agent_chat", "ravi_consent_save", "ai_chat", "ai_answer", "voice_transcribe",
+        "ravi_tool", "ravi_agent_chat", "talk_ravi_reply", "ravi_consent_save", "ai_chat", "ai_answer", "voice_transcribe",
         "talk_post", "talk_photo_post", "fan_announce", "nostr_publish", "broadcast_message", "broadcast",
         "pubsub_send", "msg_send", "new_address", "receive_address", "addr_new", "keypool_fill",
     ];

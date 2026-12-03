@@ -1,0 +1,34 @@
+/* 12-02 「라비와 답 정하기」 — 남이 쓴 글 바로 아래 판(화면 이동 없음). 어르신 우선: 글 15~16px · 단추 44px · 단추 글자 한 줄. */
+.rvd { margin: 4px 0 10px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--ravi); border-radius: 14px;
+  background: var(--panel); color: var(--text); display: grid; gap: 10px; max-width: 640px; min-width: 0; box-sizing: border-box; }
+.rvd[hidden] { display: none; }
+#page-talk:not(.feedon) #tk-list .rvd { margin-left: 44px; margin-right: 6px; }
+.rvd p { margin: 0; }
+.rvd-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rvd-head strong { font-size: 16px; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.rvd-ic { width: 22px; height: 22px; flex: none; color: var(--ravi); }
+.rvd-x { flex: none; width: 48px; height: 48px; padding: 0; display: inline-grid; place-items: center;
+  border: 0; border-radius: 22px; background: transparent; color: var(--muted); cursor: pointer; }
+.rvd-x svg { width: 20px; height: 20px; }
+.rvd-x:hover, .rvd-x:focus-visible { background: var(--bg); color: var(--text); }
+.rvd-note, .rvd-said { font-size: 14px; color: var(--muted); }
+.rvd-wait { font-size: 15px; color: var(--muted); }
+.rvd-err { font-size: 15px; color: var(--danger); }
+.rvd-ok { font-size: 15px; color: var(--ok); }
+/* 앱 전체 「main 단추 64px」(index.html) 대신 이 판은 48px — 초안이 셋이라 판이 너무 길어지지 않게(44px 이상은 지킨다). */
+.rvd button { min-height: 48px !important; padding: 0 16px; font-size: 15px; white-space: nowrap; flex: none; border-radius: 10px; }
+.rvd button.ghost { border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.rvd .rvd-x { padding: 0; }
+.rvd-row, .rvd-quick { display: flex; gap: 8px; flex-wrap: wrap; }
+.rvd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rvd-d { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.rvd-d.on { border-color: var(--ravi); background: var(--ravi-tint); }
+.rvd-txt { flex: 1 1 220px; min-width: 0; display: grid; gap: 4px; }
+.rvd-reply { font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+.rvd-mean { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.rvd-ask { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
+.rvd-ask input { flex: 1 1 180px; min-width: 0; min-height: 48px; padding: 0 12px; font-size: 15px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--text); box-sizing: border-box; }
+.rvd button:disabled, .rvd input:disabled { opacity: .55; cursor: default; }
+/* 12-02 다시 받기 단추들 앞 「1칸 · 오늘 M칸 남음」(라비+ 일 때만). */
+.rvd-cost { font-size: 14px; color: var(--muted); }

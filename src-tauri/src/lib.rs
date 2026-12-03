@@ -551,6 +551,7 @@ pub fn run() {
             ravi_agent::ravi_tool,
             ravi_agent::ravi_today,
             ravi_agent::ravi_greeting,
+            ravi_agent::talk_ravi_reply,
             ravi_agent::ravi_public_address,
             chain_info::chain_overview,
             chain_info::chain_security,
