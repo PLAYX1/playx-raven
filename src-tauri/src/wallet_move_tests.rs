@@ -174,6 +174,8 @@ struct Book {
     confirmed: Vec<String>,
     cast: Option<Cast>,
     casts: Vec<(String, String)>,
+    /// 대기열에서 전액이 나가는 중인 주소(보낸 BTC 가 아직 블록에 안 듦).
+    leaving: Vec<String>,
 }
 struct MockLedger(Mutex<Book>);
 impl Ledger for MockLedger {
@@ -190,8 +192,9 @@ impl Ledger for MockLedger {
                     f += 1;
                 }
                 let m = b.mempool.iter().any(|x| x == a);
+                let out = if b.leaving.iter().any(|x| x == a) { f.saturating_sub(s) } else { 0 };
                 Ok(json!({ "chain_stats": { "funded_txo_sum": f, "spent_txo_sum": s, "tx_count": if f > 0 { 1 + (s > 0) as u64 } else { 0 } },
-                    "mempool_stats": { "funded_txo_sum": 0, "spent_txo_sum": 0, "tx_count": m as u64 } })
+                    "mempool_stats": { "funded_txo_sum": 0, "spent_txo_sum": out, "tx_count": (m || out > 0) as u64 } })
                 .to_string())
             }
             ["", "address", a, "utxo"] => {
@@ -551,6 +554,7 @@ async fn purge_only_after_switch_with_phrase_and_empty_old_btc() {
         btc_addrs: vec![old_btc.clone()],
         aside: Some(aside.into()),
         old_hd: false,
+        old_rvn0: Some(new_addresses(&words::check(ABANDON).unwrap(), "main", Net::Main).unwrap().0),
         ..Default::default()
     };
     write_state(&app, &mut st).unwrap();
@@ -567,25 +571,29 @@ async fn purge_only_after_switch_with_phrase_and_empty_old_btc() {
         }
     }
     let l = MockLedger(Mutex::new(Book::default()));
-    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.is_err(), "바꾸기 전");
+    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into(), Some(ABANDON.into())).await.is_err(), "바꾸기 전");
     st.stage = "switched".into();
     write_state(&app, &mut st).unwrap();
-    assert!(purge_with(&ctx, &NewWallet, &l, "지워".into()).await.is_err(), "문장 틀림");
-    assert_eq!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap_err(), PURGE_NOT_HD, "12단어 지갑이 아니면 지우지 않는다");
+    assert!(purge_with(&ctx, &NewWallet, &l, "지워".into(), Some(ABANDON.into())).await.is_err(), "문장 틀림");
+    assert_eq!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into(), Some(ABANDON.into())).await.unwrap_err(), PURGE_NOT_HD, "12단어 지갑이 아니면 지우지 않는다");
     st.old_hd = true;
     st.left_assets = true;
     write_state(&app, &mut st).unwrap();
-    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap_err().contains("두고 온 자산"));
+    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into(), Some(ABANDON.into())).await.unwrap_err().contains("두고 온 자산"));
     st.left_assets = false;
     write_state(&app, &mut st).unwrap();
-    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap_err().contains("확인하지 못했"), "옛 BTC 를 훑은 적 없음");
+    // 옛 12단어 종이가 없거나 다르면 지우지 않는다.
+    assert_eq!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into(), None).await.unwrap_err(), OLD_WORDS_SAY);
+    let other = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    assert_eq!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into(), Some(other.into())).await.unwrap_err(), OLD_WORDS_SAY);
+    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into(), Some(ABANDON.into())).await.unwrap_err().contains("확인하지 못했"), "옛 BTC 를 훑은 적 없음");
     st.btc_scanned = true;
     write_state(&app, &mut st).unwrap();
     l.0.lock().unwrap().addr.insert(old_btc.clone(), (5_000, 0, vec![]));
-    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap_err().contains("비트코인"));
+    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into(), Some(ABANDON.into())).await.unwrap_err().contains("비트코인"));
     assert!(data.join(aside).exists());
     l.0.lock().unwrap().addr.insert(old_btc, (5_000, 5_000, vec![]));
-    let v = purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap();
+    let v = purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into(), Some(ABANDON.into())).await.unwrap();
     assert_eq!(v["purged"], true);
     assert!(!data.join(aside).exists());
     let _ = std::fs::remove_dir_all(&base);
@@ -714,6 +722,10 @@ fn real_move_on_regtest() {
         if v["ok"] != true && !v["dust"].as_array().unwrap().is_empty() {
             dust_ok_with(&app).unwrap();
         }
+        // 격리한 시험 지갑의 옛 12단어(영구 삭제 때 「옛 종이」로 친다). 실제 지갑이 아니다.
+        node.call("walletpassphrase", json!(["pw", 30])).await.unwrap();
+        let old_words = node.call("getmywords", json!([])).await.unwrap()["word_list"].as_str().unwrap().to_string();
+        let _ = node.call("walletlock", json!([])).await;
         let answers: Vec<String> = ASK_SWITCH.iter().map(|p| list[p - 1].clone()).collect();
         let s = switch_with(&ctx, &node, &l, Some(answers), None, None).await.unwrap();
         eprintln!("바꿈: {s}");
@@ -729,7 +741,8 @@ fn real_move_on_regtest() {
         assert_eq!(na["MOVETEST"].as_f64(), Some(100.0));
         assert_eq!(na["MOVETEST!"].as_f64(), Some(1.0), "주인 표도 함께");
         assert_eq!(crate::wallet_origin::read_in(&app).unwrap().origin, "moved");
-        let p = purge_with(&ctx, &node, &l, PHRASE_PURGE.into()).await.unwrap();
+        assert!(purge_with(&ctx, &node, &l, PHRASE_PURGE.into(), Some(ABANDON.into())).await.is_err(), "다른 단어로는 안 지운다");
+        let p = purge_with(&ctx, &node, &l, PHRASE_PURGE.into(), Some(old_words)).await.unwrap();
         eprintln!("지움: {p}");
         assert!(!ctx.datadir.join(&aside).exists());
         wr::stop_and_wait(&ctx).await.unwrap();
@@ -808,6 +821,15 @@ async fn btc_waits_for_a_person_when_not_previewed() {
 
 #[test]
 fn stuck_switch_is_reconciled_from_restore_record() {
+    // 옮긴 돈 찾기가 멈춘 채면 「바꿈」으로 적지 않는다(페이블 2차 검토 12-03).
+    let dir = tmp("stuck-stopped");
+    let mut st = MoveState { id: "0123456789abcdef".into(), stage: "switching".into(), chain: "main".into(), new_rvn: "R".into(), new_btc: "b".into(), ..Default::default() };
+    write_state(&dir, &mut st).unwrap();
+    for stage in ["rescan_stopped", "rescan_wait", "restarting", "rescanning"] {
+        let rs = format!(r#"{{"v":1,"stage":"{stage}","aside":"wallet.dat.before-move-20261203-101010","branch":"full","rescan":"now","started":1,"updated":1}}"#);
+        std::fs::write(dir.join("words-restore.json"), rs).unwrap();
+        assert_eq!(status_in(&dir)["state"]["stage"], "switching", "{stage}");
+    }
     let dir = tmp("stuck");
     let mut st = MoveState { id: "0123456789abcdef".into(), stage: "switching".into(), chain: "main".into(), new_rvn: "R".into(), new_btc: "b".into(), ..Default::default() };
     write_state(&dir, &mut st).unwrap();
@@ -873,4 +895,75 @@ fn find_send_skips_txids_other_items_own() {
     let list = json!([{ "category": "send", "address": "Rnew", "txid": txid_n(1), "time": now() }]);
     assert_eq!(find_send(&list, "Rnew", &it, now(), &[]), Some(txid_n(1)));
     assert_eq!(find_send(&list, "Rnew", &it, now(), &[txid_n(1)]), None);
+}
+
+/// 페이블 2차 검토 12-03: 「두고 간다」 확인은 그때 본 목록에만 묶인다. 판매 계정을 못 읽으면 막는다.
+#[tokio::test]
+async fn dust_ack_is_bound_to_what_was_shown_and_sales_unread_blocks() {
+    let _s = SERIAL.lock().await;
+    let dir = tmp("dustbind");
+    let node = MockNode::new(400_000, &[]);
+    node.0.lock().unwrap().mnemonic = None;
+    let l = MockLedger(Mutex::new(Book::default()));
+    started(&dir, &node).await;
+    let pv = preview_with(&dir, &node, Sales::Unread).await.unwrap();
+    assert!(pv["blockers"].to_string().contains("판매 계정 잔액을 읽지 못했"));
+    run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
+    assert_eq!(verify_with(&dir, &node, &l, None).await.unwrap()["ok"], false);
+    dust_ok_with(&dir).unwrap();
+    assert_eq!(verify_with(&dir, &node, &l, None).await.unwrap()["ok"], true);
+    // 그 뒤 먼지가 달라지면 다시 묻는다.
+    node.0.lock().unwrap().balance = 500_000;
+    let v = verify_with(&dir, &node, &l, None).await.unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["dustOk"], false);
+    // 판매 계정을 못 읽으면 0 이라 하지 않는다.
+    dust_ok_with(&dir).unwrap();
+    let v = verify_with(&dir, &node, &l, Sales::Unread).await.unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["remaining"][0]["kind"], "check");
+    forget_words();
+}
+
+/// 네온 2차 검토 12-03: 보낸 BTC 가 아직 블록에 안 들었을 때(0-conf) 옛 잔액을 「남은 것」으로 보이지 않는다 — 기다림이다.
+#[tokio::test]
+async fn btc_leaving_in_mempool_is_waiting_not_remaining() {
+    let _s = SERIAL.lock().await;
+    let dir = tmp("zeroconf");
+    let node = MockNode::new(0, &[]);
+    let old = abandon_btc(0, 0);
+    let tx = "cd".repeat(32);
+    let mut st = MoveState {
+        id: "0123456789abcdef".into(), stage: "moved".into(), chain: "main".into(), new_rvn: "Rnew".into(), new_btc: "bc1qnew".into(), btc_net: "main".into(),
+        btc_addrs: vec![old.clone()], btc_scanned: true, old_hd: true,
+        items: vec![Item { kind: "btc".into(), name: "BTC".into(), key: "btc".into(), sats: 4_000, state: "sent".into(), txid: Some(tx.clone()), ..Default::default() }],
+        ..Default::default()
+    };
+    write_state(&dir, &mut st).unwrap();
+    let l = MockLedger(Mutex::new(Book::default()));
+    l.0.lock().unwrap().addr.insert(old.clone(), (5_000, 0, vec![]));
+    l.0.lock().unwrap().leaving.push(old.clone());
+    let v = verify_with(&dir, &node, &l, None).await.unwrap();
+    assert_eq!(v["ok"], false);
+    assert!(!v["remaining"].to_string().contains("BTC"), "{v}");
+    assert!(v["waiting"].as_u64().unwrap() > 0);
+    assert_eq!(v["pendingKeys"][0], "btc");
+    // 블록에 들면 0.
+    {
+        let mut b = l.0.lock().unwrap();
+        b.addr.insert(old, (5_000, 5_000, vec![]));
+        b.leaving.clear();
+        b.confirmed.push(tx);
+    }
+    assert_eq!(verify_with(&dir, &node, &l, None).await.unwrap()["ok"], true);
+}
+
+#[test]
+fn amounts_are_read_digit_by_digit() {
+    assert_eq!(sats_of(&json!("12.34000001")), 1_234_000_001);
+    assert_eq!(sats_of(&json!(0.1)), 10_000_000);
+    assert_eq!(sats_of(&json!(0.29)), 29_000_000, "0.29 × 1e8 은 f64 로 28999999.99…");
+    assert_eq!(sats_of(&json!("21000000000")), 2_100_000_000_000_000_000);
+    assert_eq!(sats_of(&json!(1e-8)), 1);
+    assert_eq!(sats_of(&json!(null)), 0);
 }

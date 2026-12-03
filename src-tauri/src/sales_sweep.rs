@@ -51,9 +51,9 @@ const BASE_BYTES: u64 = 10;
 const COINBASE_MATURITY: u64 = 100;
 
 const READ_ERROR: &str = "판매 계정 돈을 확인하지 못했어요. 노드가 켜져 있고 끝까지 따라잡았는지 확인해 주세요.";
-const NOT_SAVED: &str = "판매 계정을 먼저 지갑 암호로 한 번 봐 주세요.";
-const NOTHING: &str = "옮길 RVN이 없어요. 확정된 돈만 옮길 수 있어요.";
-const TOO_SMALL: &str = "옮길 돈이 너무 적어요(수수료를 빼면 0.01 RVN보다 적어요).";
+pub(crate) const NOT_SAVED: &str = "판매 계정을 먼저 지갑 암호로 한 번 봐 주세요.";
+pub(crate) const NOTHING: &str = "옮길 RVN이 없어요. 확정된 돈만 옮길 수 있어요.";
+pub(crate) const TOO_SMALL: &str = "옮길 돈이 너무 적어요(수수료를 빼면 0.01 RVN보다 적어요).";
 const FEE_HIGH: &str = "수수료가 옮길 돈에 비해 너무 커서 멈췄어요. 돈이 조금 더 모이면 옮겨 주세요.";
 const CHANGED: &str = "금액이 바뀌었어요. 다시 확인해 주세요.";
 const BUSY: &str = "이미 옮기는 중이에요. 잠시만 기다려 주세요.";

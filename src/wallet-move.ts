@@ -82,7 +82,7 @@ const STATE_SAY: Record<string, string> = {
 };
 const STATE_ICON: Record<string, string> = { todo: ICON.dot, sending: ICON.wait, sent: ICON.ok, unsure: ICON.wait, failed: ICON.stop, manual: ICON.stop, dust: ICON.stop, ready: ICON.dot };
 
-type Item = { kind: string; name: string; amount: string; state: string; txid?: string | null; why?: string | null };
+type Item = { kind: string; key?: string; name: string; amount: string; state: string; txid?: string | null; why?: string | null };
 type MoveState = {
   id: string; stage: string; newRvn: string; newBtc: string; items: Item[]; noBtc: boolean; dustOk: boolean;
   btcWhy: string | null; canPurge: boolean; fees: string[]; aside: string | null; why: string | null; askSwitch: number[];
@@ -105,7 +105,10 @@ export function wireWalletMove(deps: WalletMoveDeps) {
   let recheck: number | null = null;
   /** BTC 미리보기: 금액|수수료 또는 안내 한 줄. `btcSeen` = 화면이 금액·수수료를 미리 보였다. */
   let btcLine = "";
+  let btcAmt = "";
+  let btcFee = "";
   let btcSeen = false;
+  /** 기록(블록)을 기다리는 칸의 열쇠 — null 이면 아직 0 확인 전. */
   let pendingNames: string[] | null = null;
 
   const stopTimers = () => {
@@ -234,6 +237,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
   const answers = () => Array.from(body?.querySelectorAll<HTMLInputElement>(".wmv-quiz input") ?? []).map((i) => i.value.trim().toLowerCase());
   function markWrong(wrong: number[]) {
     body?.querySelectorAll<HTMLInputElement>(".wmv-quiz input").forEach((i) => i.classList.toggle("bad", wrong.includes(Number(i.dataset.pos))));
+    body?.querySelector<HTMLInputElement>(".wmv-quiz input.bad")?.focus();
   }
   const wrongSay = (wrong: number[]) => tf("{0}번째가 적은 단어와 달라요. 종이를 다시 봐 주세요.", wrong.join("·"));
   function quiz() {
@@ -242,7 +246,8 @@ export function wireWalletMove(deps: WalletMoveDeps) {
       `<p class="wmv-lede">${esc(t("적은 종이만 보고 12단어를 순서대로 넣어 주세요. 한 글자라도 틀리면 새 지갑을 못 열어요."))}</p>` +
         quizCells(ALL12) +
         sayHtml +
-        `<div class="wmv-acts"><button type="button" class="wmv-go" id="wmv-check">${esc(t("확인"))}</button><button type="button" class="linkbtn" id="wmv-again">${esc(t("단어 다시 보기"))}</button></div>`,
+        goBtn("wmv-check", t("확인")) +
+        `<div class="wmv-sub"><button type="button" class="linkbtn" id="wmv-again">${esc(t("단어 다시 보기"))}</button></div>`,
       0,
     );
     wireCells();
@@ -272,6 +277,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
   // ── ② 한 화면 요약 → 암호 한 번으로 옮기기 ─────────────────────────────
   async function btcPreview(): Promise<void> {
     btcSeen = false;
+    btcAmt = btcFee = "";
     try {
       const s = await deps.invoke<any>("btc_status");
       if (!s?.account?.xpub) { btcLine = t("비트코인 지갑을 연 적이 없어요. 옮길 때 찾아서 금액·수수료를 보여 드린 뒤 옮겨요."); return; }
@@ -285,7 +291,9 @@ export function wireWalletMove(deps: WalletMoveDeps) {
       const f = await readFees(get);
       const fee = BigInt(estimateVbytes(Math.max(1, coins.length), [22]) * f.normal);
       const pend = scan.pending > 0n ? `<small>${esc(tf("들어오는 중 {0}", fmtSats(scan.pending, { code: "BTC" })))}</small>` : "";
-      btcLine = `${sats(scan.confirmed, "BTC")}${pend}|${sats(fee, "BTC")}`;
+      btcAmt = `${sats(scan.confirmed, "BTC")}${pend}`;
+      btcFee = sats(fee, "BTC");
+      btcLine = "";
     } catch {
       btcLine = t("비트코인 장부를 읽지 못했어요. 옮길 때 찾아서 금액·수수료를 보여 드린 뒤 옮겨요.");
     }
@@ -301,8 +309,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
       on("#wmv-retry", () => void summary());
       return;
     }
-    if (!btcLine) await btcPreview();
-    const [btcAmt, btcFee] = btcLine.includes("|") ? btcLine.split("|") : ["", ""];
+    if (!btcLine && !btcAmt && !btcSeen) await btcPreview();
     const assets: any[] = pv.assets ?? [];
     const rows: string[] = [`<li><b>RVN</b><span>${sats(pv.rvn.sats, "RVN")}</span></li>`];
     for (const a of assets) {
@@ -320,8 +327,9 @@ export function wireWalletMove(deps: WalletMoveDeps) {
         (incoming > 0n ? `<p class="wmv-note">${esc(tf("들어오는 중인 {0}은 확정된 뒤 「이어 하기」로 옮겨요.", fmtSats(incoming, { code: "RVN" })))}</p>` : "") +
         `<dl class="wmv-kv">` +
         `<div><dt>${esc(t("받는 곳"))}</dt><dd>${esc(t("새 지갑"))} <code translate="no">${esc(shortAddr(pv.newRvn))}</code></dd></div>` +
-        `<div><dt>${esc(t("수수료"))}</dt><dd>${esc(tf("약 {0}", fmtSats(feeRvn, { code: "RVN" })))}${btcFee ? ` · ${esc(t("약"))} ${btcFee}` : ""} · ${esc(t("이사 이용료 0"))}</dd></div>` +
+        `<div><dt>${esc(t("수수료"))}</dt><dd>${esc(tf("약 {0}", fmtSats(feeRvn, { code: "RVN" })))}${btcFee ? ` · ${esc(t("약"))} ${btcFee}` : ""} · ${esc(t("이사 이용료 0"))}${!btcSeen && btcLine ? `<small class="wmv-dd-note">${esc(t("비트코인 수수료는 찾은 뒤 따로 보여 드려요"))}</small>` : ""}</dd></div>` +
         `</dl>` +
+        ((pv.notes ?? []) as string[]).map((n) => `<p class="wmv-note">${esc(t(n))}</p>`).join("") +
         (blockers.length ? `<p class="wmv-say warn">${blockers.map(esc).join("<br>")}</p>` : "") +
         passBlock(t("지갑 암호로 모두 옮기기"), !!blockers.length) +
         `<div class="wmv-sub"><button type="button" class="linkbtn" id="wmv-cancel">${esc(t("이사 그만두기"))}</button></div>`,
@@ -342,6 +350,8 @@ export function wireWalletMove(deps: WalletMoveDeps) {
   /** 지갑 암호 칸(+ 앱을 다시 켜 단어가 메모리에 없으면 새 12단어 칸). */
   function passBlock(label: string, disabled = false) {
     const need12 = !held;
+    // 새 12단어를 다시 받는 칸이 있으면 창 캡처를 막는다.
+    if (need12) void protectScreen(true);
     return (
       sayHtml +
       (need12 ? `<p class="wmv-note">${esc(t("앱을 다시 켜서 새 12단어가 한 번 더 필요해요. 적어 둔 종이를 보고 넣어 주세요."))}</p>${quizCells(ALL12)}` : "") +
@@ -399,7 +409,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
         let state = i.state === "sending" && !running ? "unsure" : i.state;
         let label = t(STATE_SAY[state] ?? state);
         if (state === "sent" && pendingNames) {
-          const waitRec = pendingNames.includes(i.name);
+          const waitRec = pendingNames.includes(i.key ?? i.name);
           label = t(waitRec ? "보냄 · 기록 기다림" : "기록됨");
           if (waitRec) state = "sent-wait";
         }
@@ -440,7 +450,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
     const open = items.some((i) => ["todo", "unsure", "sending", "failed"].includes(i.state)) || st?.stage === "ready" || !!st?.btcWhy;
     const ready = btcReadyBlock();
     paint(
-      `<h3 class="wmv-h">${esc(t(open && !ready ? "멈췄어요 — 남은 것만 이어 할 수 있어요" : "옮기는 중"))}</h3>` +
+      `<h3 class="wmv-h">${esc(t(ready ? "비트코인 금액을 확인해 주세요" : open ? "멈췄어요 — 남은 것만 이어 할 수 있어요" : "옮기는 중"))}</h3>` +
         itemsHtml() +
         (st?.btcWhy ? `<p class="wmv-note warn">${esc(t("비트코인은 아직 못 옮겼어요:"))} ${esc(t(st.btcWhy))}</p>` : "") +
         ready +
@@ -491,7 +501,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
     }
     st = v.state;
     if (v.ok) return switchView();
-    pendingNames = v.pending ?? [];
+    pendingNames = v.pendingKeys ?? v.pending ?? [];
     const remaining: any[] = v.remaining ?? [];
     const left: any[] = v.dust && !v.dustOk ? v.dust : [];
     const canRun = remaining.some((r) => ["rvn", "asset", "btc"].includes(r.kind));
@@ -506,7 +516,8 @@ export function wireWalletMove(deps: WalletMoveDeps) {
       );
     }
     if (waiting) {
-      parts.push(`<p class="wmv-note wait">${esc(t("보낸 거래가 블록에 기록되기를 기다려요. 보통 몇 분, 비트코인은 10~60분이에요. 1분마다 다시 봐요."))}<br>${esc(t("이 창을 닫거나 앱을 꺼도 괜찮아요 — 다시 열면 여기서 이어져요. 새 12단어 종이는 꼭 갖고 계세요."))}</p>`);
+      const btcWait = (st?.items ?? []).some((i) => i.kind === "btc" && pendingNames?.includes(i.key ?? i.name));
+      parts.push(`<p class="wmv-note wait">${esc(t(btcWait ? "보낸 거래가 블록에 기록되기를 기다려요. 보통 몇 분, 비트코인은 10~60분이에요. 1분마다 다시 봐요." : "보낸 거래가 블록에 기록되기를 기다려요. 보통 몇 분이에요. 1분마다 다시 봐요."))}<br>${esc(t("이 창을 닫거나 앱을 꺼도 괜찮아요 — 다시 열면 여기서 이어져요. 새 12단어 종이는 꼭 갖고 계세요."))}</p>`);
     }
     parts.push(sentBlock());
     // 두고 가는 것만 남았으면 그 확인이 이 화면의 주 단추다.
@@ -561,6 +572,10 @@ export function wireWalletMove(deps: WalletMoveDeps) {
       const args = ask12 ? { words: answers().join(" ") } : { answers: answers() };
       setBusy(true);
       lockBtn(b, t("바꾸는 중…"));
+      // 바꾸는 동안 입력칸·지난 안내를 치우고 진행 단계만(단어가 틀리면 되돌린다).
+      const quizBox = body?.querySelector<HTMLElement>(".wmv-quiz");
+      if (quizBox) quizBox.hidden = true;
+      say("");
       switchingLive();
       try {
         const r = await deps.invoke<any>("wallet_move_switch", args);
@@ -568,6 +583,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
         if (r.ok === false) {
           // 넣은 칸은 그대로 두고 틀린 칸만 표시한다.
           body?.querySelector(".wmv-switching")?.remove();
+          if (quizBox) quizBox.hidden = false;
           unlockBtn(b);
           if (r.wrong) markWrong(r.wrong);
           say(r.wrong ? wrongSay(r.wrong) : t("이 단어는 이번에 만든 새 지갑의 단어가 아니에요."));
@@ -582,6 +598,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
         await refresh();
         if (st?.stage === "switching") return stuck(t(errText(e)));
         body?.querySelector(".wmv-switching")?.remove();
+        if (quizBox) quizBox.hidden = false;
         unlockBtn(b);
         say(t(errText(e)));
       } finally {
@@ -629,13 +646,18 @@ export function wireWalletMove(deps: WalletMoveDeps) {
     void protectScreen(false);
     const purged = st?.stage === "purged";
     const moved = (st?.items ?? []).filter((i) => i.state === "sent");
+    const left = (st?.items ?? []).filter((i) => i.state === "manual" || i.state === "dust");
     // 새 지갑에 암호가 걸렸나(모르면 묻지 않은 것으로 — 경고를 띄우지 않고 닫기만).
     const enc = await deps.invoke<any>("encryption_state").catch(() => null);
     const needLock = enc?.encrypted === false;
     paint(
       `<p class="wmv-ok">${ICON.ok}<span>${esc(t("이사 끝 — 새 지갑이 기본 지갑이에요."))}</span></p>` +
-        `<h3 class="wmv-h">${esc(t("새 지갑으로 옮긴 것"))}</h3>` +
-        `<ul class="wmv-list">${moved.map((i) => `<li><b translate="no">${esc(i.name)}</b><span>${amt(i.amount, codeOf(i))}</span></li>`).join("")}</ul>` +
+        (moved.length
+          ? `<h3 class="wmv-h">${esc(t("새 지갑으로 옮긴 것"))}</h3><ul class="wmv-list">${moved.map((i) => `<li><b translate="no">${esc(i.name)}</b><span>${amt(i.amount, codeOf(i))}</span></li>`).join("")}</ul>`
+          : "") +
+        (left.length
+          ? `<h3 class="wmv-h">${esc(t("옛 지갑에 두고 온 것"))}</h3><ul class="wmv-list">${left.map((i) => `<li><b translate="no">${esc(i.name)}</b><span>${amt(i.amount, codeOf(i))}<small>${esc(t("옛 지갑 파일(보관)이나 옛 12단어로 꺼낼 수 있어요"))}</small></span></li>`).join("")}</ul>`
+          : "") +
         `<p class="wmv-note">${esc(t("지갑 화면 숫자는 노드가 옮긴 돈을 다 찾은 뒤(몇 분) 맞춰져요."))}</p>` +
         `<dl class="wmv-kv"><div><dt>${esc(t("옛 지갑 파일"))}</dt><dd>${esc(purged ? t("지웠어요") : t("보관했어요"))}</dd></div></dl>` +
         (needLock
@@ -646,17 +668,25 @@ export function wireWalletMove(deps: WalletMoveDeps) {
           : st?.canPurge
             ? `<details class="wmv-purge"><summary>${esc(t("옛 지갑 영구 삭제"))}</summary>` +
               `<p>${esc(t("지우면 되돌릴 수 없어요. 옛 주소로 나중에 들어오는 돈(이미 올린 상품 등)은 옛 12단어로만 찾을 수 있어요. 옛 단어 종이는 버리지 마세요."))}</p>` +
-              `<label class="wmv-pass"><span>${esc(tf("확인 문장 「{0}」을 그대로 적어 주세요", t(PHRASE_PURGE)))}</span><input id="wmv-phrase" autocomplete="off" spellcheck="false" /></label>` +
+              `<p class="wmv-note">${esc(t("옛 단어 종이가 정말 있는지 확인해요. 옛 12단어를 순서대로 넣어 주세요."))}</p>` +
+              quizCells(ALL12) +
+              `<label class="wmv-pass"><span>${esc(tf("확인 문장 「{0}」를 그대로 적어 주세요", t(PHRASE_PURGE)))}</span><input id="wmv-phrase" autocomplete="off" spellcheck="false" /></label>` +
               `<p class="wmv-hint" id="wmv-phrase-hint">${esc(t("문장이 똑같아지면 단추가 켜져요(띄어쓰기까지)."))}</p>` +
               sayHtml +
               `<div class="wmv-acts"><button type="button" class="wmv-danger" id="wmv-purge" disabled>${esc(t("영원히 지우기"))}</button></div></details>`
             : `<p class="wmv-note">${esc(t(st?.noBtc ? "옛 지갑은 12단어 지갑이 아니라서, 지우면 옛 주소로 들어오는 돈을 영영 찾을 수 없어요. 보관만 해요." : "옛 지갑에 두고 온 자산이 있어 지울 수 없어요. 보관만 해요."))}</p>`) +
-        `<div class="wmv-sub"><button type="button" class="linkbtn" id="wmv-again-move">${esc(t("다시 이사하기"))}</button></div>`,
+        (purged || !st?.canPurge ? `<div class="wmv-sub"><button type="button" class="linkbtn" id="wmv-again-move">${esc(t("다른 새 지갑으로 다시 이사하기"))}</button></div>` : ""),
       4,
     );
     on("#wmv-enc", () => { close(); deps.openEncrypt(); });
     on("#wmv-done", () => close());
     on("#wmv-again-move", () => intro());
+    body?.querySelector<HTMLDetailsElement>(".wmv-purge")?.addEventListener("toggle", (e) => {
+      if ((e.target as HTMLDetailsElement).open) body?.querySelector(".wmv-purge")?.scrollIntoView({ block: "start", behavior: "auto" });
+    });
+    wireCells();
+    // 고쳐 넣기 시작하면 지난 안내를 지운다.
+    body?.querySelector(".wmv-purge")?.addEventListener("input", () => say(""));
     const phrase = body?.querySelector<HTMLInputElement>("#wmv-phrase");
     const purgeBtn = body?.querySelector<HTMLButtonElement>("#wmv-purge");
     phrase?.addEventListener("input", () => {
@@ -668,7 +698,9 @@ export function wireWalletMove(deps: WalletMoveDeps) {
     on("#wmv-purge", async (b) => {
       lockBtn(b, t("지우는 중…"));
       try {
-        const r = await deps.invoke<any>("wallet_move_purge", { confirm: PHRASE_PURGE });
+        const oldWords = answers().join(" ").trim();
+        const r = await deps.invoke<any>("wallet_move_purge", { confirm: PHRASE_PURGE, oldWords });
+        wipeInputs();
         st = r.state;
         void done();
       } catch (e) {
@@ -692,7 +724,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
   async function open() {
     if (!sheet || !body) return;
     sheet.classList.remove("hidden");
-    btcLine = "";
+    btcLine = btcAmt = btcFee = "";
     btcSeen = false;
     paint(`<p class="wmv-lede">${esc(t("확인 중…"))}</p>`, 0);
     const s = await refresh();

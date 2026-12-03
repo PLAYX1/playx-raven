@@ -65,6 +65,10 @@ pub(crate) fn release_busy() {
     BUSY.store(false, Ordering::Release);
 }
 
+/// 되살리기 흐름(또는 그것을 빌린 지갑 이사 바꾸기)이 지금 도는 중.
+pub(crate) fn busy() -> bool {
+    BUSY.load(Ordering::Acquire)
+}
 pub fn rescanning() -> bool {
     RESCAN.load(Ordering::Acquire)
 }

@@ -28,6 +28,7 @@ function installMove({ words }) {
   let items = [];
   const state = () => st.stage && { id: '0123456789abcdef', stage: st.stage, newRvn: 'RNewWa11etAddressXXXXXXXXXXXXXXXXX', newBtc: 'bc1qnewwalletxxxxxxxxxxxxxxxxxxxxxxxxxxx', items, noBtc: false, dustOk: st.dustOk, btcWhy: null, canPurge: true, fees: [], aside: st.stage === 'switched' ? 'wallet.dat.before-move-20261203-101010' : null, why: null, askSwitch: [3, 7, 11] };
   const ALL = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  const OLD = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'.split(' ');
   const handlers = {
     wallet_move_status: () => ({ state: state(), held: st.held, restore: null }),
     wallet_move_begin: () => { st.stage = 'words'; st.held = true; return { id: '0123456789abcdef', words, ask: ALL, stage: 'words' }; },
@@ -63,9 +64,15 @@ function installMove({ words }) {
     wallet_move_switch: ({ answers }) => {
       const wrong = [3, 7, 11].filter((p, i) => answers?.[i] !== words[p - 1]);
       if (wrong.length) return { ok: false, wrong };
+      // 시험용: 영구 삭제 화면을 보이려고 두고 온 자산($GATE)이 없던 것으로 한다(실제로는 두고 온 자산이 있으면 지우기를 막는다).
+      items = items.filter(i => i.state !== 'manual');
       st.stage = 'switched'; st.held = false; return { ok: true, state: state() };
     },
-    wallet_move_purge: ({ confirm }) => { if (confirm !== '옛 지갑을 영원히 지웁니다') throw 'x'; st.stage = 'purged'; return { purged: true, state: state() }; },
+    wallet_move_purge: ({ confirm, oldWords }) => {
+      if (confirm !== '옛 지갑을 영원히 지웁니다') throw 'x';
+      if (oldWords !== OLD.join(' ')) throw '옛 12단어가 옛 지갑과 맞지 않아요. 옛 단어 종이를 보고 다시 넣어 주세요. 옛 지갑에 추가 암호를 걸었었다면 지울 수 없어요(보관만).';
+      st.stage = 'purged'; return { purged: true, state: state() };
+    },
     wallet_move_cancel: () => ({ cancelled: true }),
     encryption_state: () => ({ encrypted: false }),
     btc_status: () => ({ account: null, rules: { net: 'main' } }),
@@ -230,8 +237,15 @@ for (const [w, h] of [[1440, 900], [400, 820]]) {
     await buttonsOk(page, '끝'); await shot(page, `wmove-9-done-${w}.png`);
     await page.click('.wmv-purge summary');
     assert.equal(await page.$eval('#wmv-purge', b => b.disabled), true);
+    assert.equal(await page.$('#wmv-again-move'), null, '지울 수 있는 동안 「다시 이사하기」는 숨긴다');
+    const OLD = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'.split(' ');
+    // 옛 12단어가 틀리면 지우지 않는다.
+    for (let i = 0; i < 12; i++) await fill(page, `.wmv-purge .wmv-quiz label:nth-child(${i + 1}) input`, i === 11 ? 'abandon' : OLD[i]);
     await page.type('#wmv-phrase', '옛 지갑을 영원히 지웁니다');
     assert.equal(await page.$eval('#wmv-purge', b => b.disabled), false);
+    await page.click('#wmv-purge');
+    await page.waitForFunction(() => /옛 12단어가 옛 지갑과 맞지 않아요/.test(document.querySelector('.wmv-purge .wmv-say')?.textContent ?? ''));
+    for (let i = 0; i < 12; i++) await fill(page, `.wmv-purge .wmv-quiz label:nth-child(${i + 1}) input`, OLD[i]);
     await buttonsOk(page, '영구 삭제'); await shot(page, `wmove-10-purge-${w}.png`);
     await page.click('#wmv-purge');
     await page.waitForFunction(() => /지웠어요/.test(document.querySelector('#wmv-body')?.textContent ?? ''));
