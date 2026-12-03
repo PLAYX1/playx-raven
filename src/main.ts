@@ -5383,6 +5383,15 @@ function setupNavMore() {
 /** 가게 번호 — 「기기 연결」 화면의 「가게 문서 만들기」로 이 기기에 저장한 가게 문서(rev 0)의 번호. 문서가 없거나 지금 가게 키와 다르면 null → 기기 발급 닫힘. */
 const storeDocId = async (): Promise<string | null> => { try { return await (await import("./store-doc-ui")).savedStoreId((cmd, args) => invoke(cmd, args)); } catch { return null; } };
 let salesAccount: ReturnType<typeof wireSalesAccount> | undefined;
+/** 12-03 결제 QR 화면(src/pay-qr.ts) — 처음 열 때 내려받는다. payQrWant = 홈에서 누른 쪽(만들기·읽기). */
+let payQrUi: ReturnType<typeof import("./pay-qr").mountPayQr> | undefined;
+let payQrWant: "sell" | "pay" | undefined;
+document.addEventListener("click", (ev) => {
+  const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-payqr]");
+  if (!b) return;
+  payQrWant = b.dataset.payqr === "pay" ? "pay" : "sell";
+  showPage("payqr");
+});
 /** 12-03 비트코인 지갑 화면(src/btc-wallet.ts) — 처음 열 때 내려받는다. */
 let btcUi: ReturnType<typeof import("./btc-wallet").mountBtc> | undefined;
 /** 홈 「비트코인」 줄 — 마지막으로 확인한 잔액(네트워크 없이). 열어 본 적 없으면 안내 한 줄. */
@@ -5511,6 +5520,7 @@ function showPage(id: string) {
   if ((id === "sales" || id === "creator" || id === "devices" || id === "bulk") && !sellerModeOn()) return;
   if (id !== currentPage) salesAccount?.hide();
   if (id !== "btc") btcUi?.leave();
+  if (id !== "payqr") payQrUi?.leave();
   if (id !== "trade") majuMarket?.leave();
   if (id !== "trade") auctionUi?.leave();
   // 🔴 화면을 떠나면 그 화면 때문에 도는 타이머를 끈다.
@@ -5569,6 +5579,13 @@ function showPage(id: string) {
     if (currentPage === "trade") majuMarket.enter();
   }).catch(() => { /* 마주 칸은 없어도 장터는 돈다 */ });
   if (id === "chain") chainInfo?.enter();
+  if (id === "payqr") void import("./pay-qr").then(({ mountPayQr }) => {
+    payQrUi ??= mountPayQr($("payqr-host"), {
+      invoke: (cmd, args) => invoke(cmd, args), errText, openUrl: (url) => openUrl(url), active: () => currentPage === "payqr",
+      ask: (title, message) => ask(title, message, { password: true }), confirmPay, openBtcHistory: () => showPage("btc"),
+    });
+    if (currentPage === "payqr") { payQrUi.enter(payQrWant); payQrWant = undefined; }
+  }).catch((e) => paintLoadFail($("payqr-host"), () => showPage("payqr"), "pay-qr", e));
   if (id === "btc") void import("./btc-wallet").then(({ mountBtc }) => {
     btcUi ??= mountBtc($("btc-host"), {
       invoke: (cmd, args) => invoke(cmd, args), errText, openUrl: (url) => openUrl(url), active: () => currentPage === "btc",

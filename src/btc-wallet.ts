@@ -11,6 +11,7 @@ import { t, tf } from "./i18n";
 import { fmtSats, numLocale } from "./amount-ui";
 import { parseAmountInput } from "./amount-locale";
 import { confirmPayment } from "./pay-confirm";
+import { heldQrAddresses } from "./pay-qr-store";
 import { looksLikeSeedWords } from "./seed-leak";
 import { accountFromXpub, type BtcAccount } from "../core/btc/derive";
 import { BtcReadError, fees as readFees, history, scanWallet, spendable, type Fees, type Get, type HistoryRow, type Scan } from "../core/btc/esplora";
@@ -154,7 +155,16 @@ export function mountBtc(host: HTMLElement, deps: BtcDeps) {
       `</div>`;
   }
 
-  function receiveAddress() { return account ? account.address(0, receiveIndex) : ""; }
+  /** 받기 주소 — 결제 QR(src/pay-qr.ts)이 쥐고 있는 주소는 건너뛴다(같은 주소로 두 사람이 내면 누가 냈는지 모른다). */
+  function receiveAddress() {
+    if (!account || !status?.account) return "";
+    const held = heldQrAddresses(status.account.xpub, Date.now());
+    let i = receiveIndex;
+    // 받은 적 없는 첫 자리 + 19 까지만 건너뛴다(그 밖은 장부를 훑지 않는다 — gap 20).
+    const top = Math.max(receiveIndex, (scan?.nextReceive ?? 0) + 19);
+    while (held.has(account.address(0, i)) && i < top) i++;
+    return account.address(0, i);
+  }
   function receiveHtml() {
     const a = receiveAddress();
     return `<div class="btc-recv">` +

@@ -150,7 +150,7 @@ for (const [w, h] of [[1280, 820], [720, 900], [400, 820]]) {
     const reveal = (await page.evaluate(() => window.__btc.calls)).filter(c => c.cmd === 'btc_account_reveal');
     assert.deepEqual(reveal.map(c => c.args), [{ passphrase: 'test-only' }]);
     const amount = await page.$eval('#btc-host .btc-amount', el => el.textContent);
-    assert.equal(amount, '0.00105 BTC', '두 곳이 다르면 작은 쪽(80,000 + 25,000 sat)');
+    assert.equal(amount.replace(/\s/g, ' '), '0.00105 BTC', '두 곳이 다르면 작은 쪽(80,000 + 25,000 sat)');
     assert.match(await page.$eval('#btc-host .btc-pending', el => el.textContent), /들어오는 중 0\.000012/);
     const http = await page.evaluate(() => window.__btc.http);
     assert.ok(http[0] > 40 && http[1] > 40, `두 곳 모두 물었다: ${JSON.stringify(http)}`);
@@ -178,7 +178,7 @@ for (const [w, h] of [[1280, 820], [720, 900], [400, 820]]) {
     await page.type('#btc-to', TO);
     assert.equal(await page.$eval('#btc-to-note', el => el.textContent), '');
     await page.type('#btc-qty', '0.002');
-    assert.match(await page.$eval('#btc-qty-note', el => el.textContent), /0\.001 BTC까지만/);
+    assert.match(await page.$eval('#btc-qty-note', el => el.textContent), /0\.001\sBTC까지만/);
     assert.ok(await page.$eval('#btc-go', b => b.disabled), '한도 넘으면 막힘');
     await page.$eval('#btc-qty', el => { el.value = ''; });
     await page.type('#btc-qty', '0.0005');
@@ -221,7 +221,7 @@ for (const [w, h] of [[1280, 820], [720, 900], [400, 820]]) {
       inputs: [{ txid: 'aa'.repeat(32), vout: 0, valueSats: '80000', chain: 0, index: 0, address: A00 }],
       to: TO, amountSats: '50000', feeSats: '705', change: { index: 0, valueSats: '29295' },
     } }, '두 곳이 같은 값으로 본 확정 동전만 · 거스름은 0번 거스름 주소');
-    assert.match(await page.$eval('#btc-host .btc-notice', el => el.textContent), /0\.0005 BTC 보냈어요/);
+    assert.match(await page.$eval('#btc-host .btc-notice', el => el.textContent), /0\.0005[\s\u00a0\u202f]BTC 보냈어요/);
     assert.ok(await page.$eval('#btc-host .btc-hist', el => el.children.length >= 2), '내역으로 넘어간다');
     assert.ok(await noHScroll(page), '가로 넘침 없음(내역)');
     await shot(page, `btc-5-history-${w}.png`);

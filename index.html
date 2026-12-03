@@ -4119,6 +4119,8 @@
               <button type="button" class="v2-phonerow" id="v2-phone" data-linked="0" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span class="v2-phonerow-txt"><span id="v2-phone-t">폰과 지갑 연결</span><small id="v2-phone-d" hidden></small></span><span class="v2-phonerow-go" aria-hidden="true">›</span></button>
               <!-- 12-03 대표 「Btc 있는게 좋은듯해」: 같은 12단어의 비트코인 지갑 입구 한 줄. 받기·보내기는 들어간 화면에만(같은 단추 두 번 금지). -->
               <button type="button" class="v2-phonerow v2-btcrow" id="v2-btc" data-goto="btc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.5 7.5h3.6a2.2 2.2 0 0 1 0 4.4H9.5zM9.5 11.9h4.1a2.3 2.3 0 0 1 0 4.6H9.5zM9.5 7.5v9M11 6v1.5M11 16.5V18"/></svg><span class="v2-phonerow-txt"><span>비트코인</span><small id="v2-btc-d">같은 12단어로 쓰는 BTC 지갑</small></span><span class="v2-phonerow-go" aria-hidden="true">›</span></button>
+              <!-- 12-03 결제 QR(물건·서비스 값) — 「QR로 받기」(판매자) · 「QR로 내기」(손님). 지갑 홈에 바로(비트코인 안에만 두지 않는다). -->
+              <div class="v2-payqr" role="group" aria-label="결제 QR"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM14 20.5h2M20.5 14v2"/></svg><button type="button" id="v2-payqr-make" data-payqr="sell">QR로 받기</button><button type="button" id="v2-payqr-read" data-payqr="pay">QR로 내기</button></div>
             </div>
           </div>
           <div class="v2-today">
@@ -4177,6 +4179,11 @@
         </div>
       </section>
       <!-- 12-03 비트코인 지갑(src/btc-wallet.ts, 따로 내려받음) — 담기·받기·보내기. -->
+      <!-- 12-03 결제 QR(src/pay-qr.ts, 따로 내려받음) — 물건·서비스 값을 RVN(기본)·BTC(보조)로. -->
+      <section class="page" id="page-payqr">
+        <div class="pq-pagehead"><button type="button" class="ghost pq-back" data-goto="home">‹ 내 지갑</button><h1>결제 QR</h1></div>
+        <div id="payqr-host" aria-live="polite"></div>
+      </section>
       <section class="page" id="page-btc">
         <div class="btc-head"><button type="button" class="ghost btc-back" data-goto="home">‹ 내 지갑</button><h1>비트코인</h1></div>
         <div id="btc-host" aria-live="polite"></div>

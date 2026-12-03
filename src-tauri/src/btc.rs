@@ -58,6 +58,8 @@ const KEY_MISMATCH: &str = "이 지갑의 비트코인 주소가 아니에요. �
 const APP_LOCKED: &str = "앱이 잠겨 있어요. 잠금을 풀고 다시 해 주세요.";
 const BUSY: &str = "보내는 중이에요. 잠시만 기다려 주세요.";
 const SEND_FAIL: &str = "비트코인 장부에 올리지 못했어요. 돈은 나가지 않았어요. 잠시 뒤 다시 해 주세요.";
+/// 🔴 화면(src/pay-qr.ts · src/btc-wallet.ts)이 이 글로 「모름」을 알아본다 — 바꾸면 같이 바꾼다.
+pub const SEND_UNSURE: &str = "전달됐는지 확인하지 못했어요. 새로 보내지 말고 잠시 뒤 비트코인 내역을 확인해 주세요.";
 const NET_ERROR: &str = "비트코인 장부를 읽지 못했어요.";
 
 static SEND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -431,6 +433,153 @@ fn pubkey_of(k: &[u8; 32]) -> Option<[u8; 33]> {
     Some(pk)
 }
 
+// ── 물건·서비스 결제(결제 QR) — [판매자, 운영자 이용료(546 sat 이상일 때), 거스름] ─────────────
+//
+// 12-03 대표 결정: 물건·서비스 값만 BTC 로 받는다(판매자 이용료 1% · 값 안에서). 레이븐코인 자산(토큰)을 BTC 로 파는 것은 금지.
+// 화면(core/market/btc-pay.ts)은 입력·거스름·수수료만 넘기고, **출력은 여기서 주문으로부터 다시 만든다** —
+// 판매자 몫·이용료를 화면 숫자로 받지 않는다.
+
+/// 🔴 운영자 BTC 이용료 주소 — 대표가 정할 때까지 자리표시(일부러 비트코인 주소가 아니다). 이대로면 BTC 결제는 서명하지 않는다.
+/// 화면(core/market/btc-pay.ts `PLATFORM_BTC_ADDRESS`)과 같이 바꾼다. 주소를 지어내거나 씨앗에서 끌어내지 않는다.
+pub const PLATFORM_BTC_ADDRESS: &str = "TODO-OWNER-SETS-BC1Q-FEE-ADDRESS";
+/// 값 안에서 1%.
+pub const PAY_FEE_BPS: u64 = 100;
+const NO_OPERATOR: &str = "비트코인 결제는 아직 준비 중이에요. 운영자 비트코인 주소가 정해지면 열려요. 지금은 RVN으로 내 주세요.";
+const TOKEN_ORDER: &str = "비트코인으로는 레이븐코인 자산(토큰)을 살 수 없어요. RVN으로 내 주세요.";
+const OVER_LIMIT: &str = "BTC 는 한 번에 0.001 BTC 까지예요.";
+const SELLER_BAD: &str = "판매자 비트코인 주소가 맞지 않아요. 판매자에게 결제 QR 을 다시 받아 주세요.";
+const SELLER_DUST: &str = "너무 작은 금액이에요. 비트코인은 이보다 작으면 보낼 수 없어요.";
+
+/// 운영자 주소(P2WPKH 만). 출시판은 늘 상수. 시험넷 디버그 빌드에서만 `RAVENVAULT_BTC_OPERATOR_TEST` 로 시험 주소를 넣을 수 있다.
+pub fn operator_address(n: Net) -> Option<String> {
+    let test = (cfg!(debug_assertions) && n == Net::Test).then(|| std::env::var("RAVENVAULT_BTC_OPERATOR_TEST").ok()).flatten();
+    let a = test.unwrap_or_else(|| PLATFORM_BTC_ADDRESS.to_string());
+    let s = script_for(&a, n)?;
+    (s.len() == 22 && s[0] == 0 && a == a.to_ascii_lowercase() && a.starts_with(&format!("{}1", n.hrp()))).then_some(a)
+}
+
+/// 값 안에서 1%(내림). 546 sat 미만이면 면제(0) — 올려 받지 않는다. → (판매자 몫, 이용료)
+pub fn fee_split(price: u64) -> (u64, u64) {
+    let raw = (price as u128 * PAY_FEE_BPS as u128 / 10_000) as u64;
+    let fee = if raw >= DUST_SATS { raw } else { 0 };
+    (price - fee, fee)
+}
+/// 받는 스크립트 종류별 먼지 한도(core/market/btc-pay.ts `btcDustLimit` 과 같다).
+pub fn dust_for(script: &[u8]) -> u64 {
+    match (script.len(), script.first()) {
+        (22, Some(0)) => 294,
+        (34, _) => 330,
+        (23, _) => 540,
+        _ => 546,
+    }
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PayOrder { pub pay_to: String, pub price_sats: String, #[serde(default)] pub asset: Option<String> }
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PayPlan { pub inputs: Vec<PlanInput>, pub change: Option<PlanChange>, pub fee_sats: String, pub fee_rate: u64 }
+
+/// 서명 전 검사 — 주문에서 출력을 다시 만들고, 수수료 허용 범위는 실제로 흡수한 잔돈에서 나온다:
+/// 거스름이 있으면 정확히 크기×율, 없으면 크기×율 ~ (거스름까지 넣은 크기×율 + 545).
+pub fn check_order(o: &PayOrder, p: &PayPlan, net: Net, operator: Option<&str>, change_script: Option<Vec<u8>>) -> Result<Checked, &'static str> {
+    if o.asset.as_deref().is_some_and(|a| !a.is_empty()) { return Err(TOKEN_ORDER); }
+    let op = operator.ok_or(NO_OPERATOR)?;
+    let op_script = script_for(op, net).filter(|s| s.len() == 22 && s[0] == 0).ok_or(NO_OPERATOR)?;
+    let price = sats(&o.price_sats).ok_or(PLAN_ERROR)?;
+    if price == 0 { return Err(PLAN_ERROR); }
+    if price > LIMIT_SATS { return Err(OVER_LIMIT); }
+    let seller_script = script_for(&o.pay_to, net).ok_or(SELLER_BAD)?;
+    if seller_script == op_script { return Err(SELLER_BAD); }
+    let (seller_gets, fee_out) = fee_split(price);
+    if seller_gets < dust_for(&seller_script) { return Err(SELLER_DUST); }
+    if p.inputs.is_empty() || p.inputs.len() > MAX_INPUTS { return Err(PLAN_ERROR); }
+    if p.fee_rate < 1 || p.fee_rate > MAX_FEE_RATE { return Err(PLAN_ERROR); }
+    let fee = sats(&p.fee_sats).ok_or(PLAN_ERROR)?;
+    let mut seen = std::collections::HashSet::new();
+    let (mut inputs, mut amounts, mut total) = (Vec::new(), Vec::new(), 0u64);
+    for i in &p.inputs {
+        let v = sats(&i.value_sats).ok_or(PLAN_ERROR)?;
+        if i.chain > 1 || i.index >= MAX_INDEX || v == 0 { return Err(PLAN_ERROR); }
+        if !seen.insert((i.txid.to_ascii_lowercase(), i.vout)) { return Err(PLAN_ERROR); }
+        inputs.push(TxIn { txid: txid_bytes(&i.txid).ok_or(PLAN_ERROR)?, vout: i.vout, sequence: SEQ_RBF });
+        amounts.push(v);
+        total = total.checked_add(v).ok_or(PLAN_ERROR)?;
+    }
+    let mut outputs = vec![TxOut { value: seller_gets, script: seller_script }];
+    if fee_out > 0 { outputs.push(TxOut { value: fee_out, script: op_script }); }
+    let mut change_value = 0;
+    match (&p.change, change_script) {
+        (Some(c), Some(script)) => {
+            change_value = sats(&c.value_sats).ok_or(PLAN_ERROR)?;
+            if c.index >= MAX_INDEX || change_value < DUST_SATS { return Err(PLAN_ERROR); }
+            outputs.push(TxOut { value: change_value, script });
+        }
+        (None, None) => {}
+        _ => return Err(PLAN_ERROR),
+    }
+    if price.checked_add(change_value).and_then(|x| x.checked_add(fee)) != Some(total) { return Err(PLAN_ERROR); }
+    let lens: Vec<usize> = outputs.iter().map(|o| o.script.len()).collect();
+    let base = estimate_vbytes(inputs.len(), &lens) * p.fee_rate;
+    let ceiling = if p.change.is_some() { base } else {
+        let mut with = lens.clone(); with.push(22);
+        estimate_vbytes(inputs.len(), &with) * p.fee_rate + DUST_SATS - 1
+    };
+    if fee < base || fee > ceiling || fee > MAX_FEE_SATS || fee >= price { return Err(PLAN_ERROR); }
+    Ok(Checked { tx: Tx { version: 2, inputs, outputs, locktime: 0 }, amounts, fee, amount: price })
+}
+
+fn change_script_of(seed: &[u8; 64], net: Net, index: u32) -> Result<Vec<u8>, &'static str> {
+    let mut k = Secret(crate::identity::derive(seed, &key_path(net, 1, index)).ok_or(AUTH_ERROR)?);
+    let pk = pubkey_of(&k.0).ok_or(AUTH_ERROR)?;
+    wipe_bytes(&mut k.0);
+    let mut s = vec![0x00, 0x14]; s.extend(hash160(&pk)); Ok(s)
+}
+
+/// 검사를 통과한 거래에 서명(입력 주소가 내 열쇠의 주소인지 하나씩 본다).
+fn sign_checked(seed: &[u8; 64], inputs: &[PlanInput], checked: &Checked, net: Net) -> Result<(String, String), &'static str> {
+    let mut keys: Vec<([u8; 32], u64)> = Vec::with_capacity(inputs.len());
+    let result = (|| {
+        for (i, amount) in inputs.iter().zip(&checked.amounts) {
+            let k = crate::identity::derive(seed, &key_path(net, i.chain, i.index)).ok_or(AUTH_ERROR)?;
+            keys.push((k, *amount));
+            let pk = pubkey_of(&k).ok_or(AUTH_ERROR)?;
+            if p2wpkh_address(&pk, net) != i.address.trim().to_ascii_lowercase() { return Err(KEY_MISMATCH); }
+        }
+        sign_all(&checked.tx, &keys).ok_or(AUTH_ERROR)
+    })();
+    for (k, _) in keys.iter_mut() { wipe_bytes(k); }
+    result
+}
+
+/// 결제 거래 서명 → (16진, txid, 판매자 몫, 이용료, 네트워크 수수료).
+pub fn sign_order_with_seed(seed: &[u8; 64], o: &PayOrder, p: &PayPlan, net: Net, operator: Option<&str>) -> Result<(String, String, u64, u64, u64), &'static str> {
+    let change = match &p.change { Some(c) => Some(change_script_of(seed, net, c.index)?), None => None };
+    let checked = check_order(o, p, net, operator, change)?;
+    let (hex, txid) = sign_checked(seed, &p.inputs, &checked, net)?;
+    let (seller, fee_out) = fee_split(checked.amount);
+    Ok((hex, txid, seller, fee_out, checked.fee))
+}
+
+/// 결제 QR 로 물건·서비스 값을 BTC 로 낸다. 화면은 이 부름 전에 결제 확인 시트를 지나야 한다(src/pay-qr.ts).
+#[tauri::command]
+pub async fn btc_pay_order(passphrase: String, order: PayOrder, plan: PayPlan) -> Result<Value, String> {
+    let passphrase = Text(passphrase);
+    let Ok(_one) = SEND.try_lock() else { return Err(BUSY.into()) };
+    let epoch = crate::app_lock::unlocked_epoch().ok_or(APP_LOCKED)?;
+    let n = net();
+    let op = operator_address(n);
+    // 씨앗 없이 볼 수 있는 것(토큰·운영자 주소·한도·합계·수수료 범위)은 암호를 묻기 전에 본다.
+    let shape = plan.change.as_ref().map(|_| { let mut s = vec![0x00, 0x14]; s.extend([0u8; 20]); s });
+    check_order(&order, &plan, n, op.as_deref(), shape)?;
+    let signed = with_seed(&NativeRpc, passphrase, |seed| Some(sign_order_with_seed(seed, &order, &plan, n, op.as_deref()))).await.map_err(|_| AUTH_ERROR.to_string())?;
+    let (hex, txid, seller, fee_out, fee) = signed.map_err(|e| e.to_string())?;
+    if !crate::app_lock::still_unlocked(epoch) { return Err(APP_LOCKED.into()); }
+    let accepted = broadcast(&hex, &txid, n).await?;
+    Ok(json!({ "txid": txid, "sellerSats": seller.to_string(), "operatorFeeSats": fee_out.to_string(), "feeSats": fee.to_string(), "accepted": accepted }))
+}
+
 // ── 저장(공개 값만) ─────────────────────────────────────────────────
 
 fn account_file() -> std::path::PathBuf { crate::paths::app_dir().join("btc-account.json") }
@@ -444,7 +593,7 @@ fn saved() -> Option<Value> {
 pub async fn btc_status() -> Result<Value, String> {
     let n = net();
     let base = json!({ "net": n.name(), "hrp": n.hrp(), "limitSats": LIMIT_SATS.to_string(), "dustSats": DUST_SATS.to_string(),
-        "maxFeeSats": MAX_FEE_SATS.to_string(), "maxFeeRate": MAX_FEE_RATE });
+        "maxFeeSats": MAX_FEE_SATS.to_string(), "maxFeeRate": MAX_FEE_RATE, "payOperator": operator_address(n) });
     let Some(v) = saved() else { return Ok(json!({ "account": null, "rules": base })) };
     // 저장할 때 적은 「이 지갑의 RVN 첫 주소」를 노드가 지금도 내 것이라 하는가(다른 12단어로 바꿨으면 숨긴다).
     let owner = v["owner"].as_str().unwrap_or("");
@@ -506,24 +655,33 @@ async fn read_capped(r: reqwest::Response) -> Result<String, String> {
     if b.len() > 4_000_000 { return Err(NET_ERROR.into()); }
     String::from_utf8(b.to_vec()).map_err(|_| NET_ERROR.into())
 }
-
-/// 두 곳에 올린다. 한 곳이라도 같은 txid 를 돌려주면 성공. 둘 다 거절하면 장부가 준 까닭(짧게)과 함께 실패.
+/// 한 곳의 답: Ok(돌려준 txid) · Err(Some(거절 까닭)) = 장부가 받지 않았다 · Err(None) = 닿지 못했다(보냈는지 모름).
+pub type HostAnswer = Result<String, Option<String>>;
+/// 두 곳의 답 → 성공(받은 곳 수) · 거절(SEND_FAIL — 돈이 나가지 않았다) · 모름(SEND_UNSURE — 다시 보내지 말 것).
+/// 거절은 **두 곳 모두 거절이라고 답했을 때만**. 하나라도 닿지 못했거나 다른 txid 를 돌려주면 「모름」.
+pub fn classify(results: &[HostAnswer], txid: &str) -> Result<usize, String> {
+    let accepted = results.iter().filter(|r| matches!(r, Ok(t) if t == txid)).count();
+    if accepted > 0 { return Ok(accepted); }
+    if !results.is_empty() && results.iter().all(|r| matches!(r, Err(Some(_)))) {
+        let why = results.iter().filter_map(|r| r.as_ref().err().cloned().flatten()).find(|e| !e.is_empty()).unwrap_or_default();
+        return Err(if why.is_empty() { SEND_FAIL.to_string() } else { format!("{SEND_FAIL} ({why})") });
+    }
+    Err(SEND_UNSURE.to_string())
+}
+/// 두 곳에 올린다.
 async fn broadcast(hex: &str, txid: &str, n: Net) -> Result<usize, String> {
     let c = client()?;
     let sends = n.hosts().map(|base| {
         let c = c.clone(); let body = hex.to_string();
         async move {
-            let r = c.post(format!("{base}/tx")).header("content-type", "text/plain").body(body).send().await.map_err(|_| String::new())?;
+            let r = c.post(format!("{base}/tx")).header("content-type", "text/plain").body(body).send().await.map_err(|_| None)?;
             let ok = r.status().is_success();
             let text = read_capped(r).await.unwrap_or_default();
-            if ok { Ok(text.trim().to_string()) } else { Err(text.chars().filter(|c| c.is_ascii() && !c.is_control()).take(160).collect::<String>()) }
+            if ok { Ok(text.trim().to_string()) } else { Err(Some(text.chars().filter(|c| c.is_ascii() && !c.is_control()).take(160).collect::<String>())) }
         }
     });
-    let results = futures_util::future::join_all(sends).await;
-    let accepted = results.iter().filter(|r| matches!(r, Ok(t) if t == txid)).count();
-    if accepted > 0 { return Ok(accepted); }
-    let why = results.iter().filter_map(|r| r.as_ref().err()).find(|e| !e.is_empty()).cloned().unwrap_or_default();
-    Err(if why.is_empty() { SEND_FAIL.to_string() } else { format!("{SEND_FAIL} ({why})") })
+    let results: Vec<HostAnswer> = futures_util::future::join_all(sends).await;
+    classify(&results, txid)
 }
 
 /// 보내기. 화면은 이 부름 전에 결제 확인 시트를 지나야 한다(src/btc-wallet.ts).
@@ -700,6 +858,114 @@ mod tests {
         assert!(serde_json::from_value::<Plan>(json!({"inputs":[],"to":"x","amountSats":"1","change":null,"feeSats":"1","extra":1})).is_err());
     }
 
+    // ── 결제 QR(물건·서비스) ──
+    const OP: &str = "bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g"; // 시험용 운영자 주소(abandon 0/1 — 공개 벡터, 실제 돈 아님)
+    const SELLER: &str = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    fn order(price: u64) -> PayOrder { PayOrder { pay_to: SELLER.into(), price_sats: price.to_string(), asset: None } }
+    fn pay_plan(seed: &[u8; 64], inputs: &[(u32, u32, u64)], change: Option<(u32, u64)>, fee: u64, rate: u64) -> PayPlan {
+        let p = plan_for(seed, 1_000, None, 0, inputs);
+        PayPlan { inputs: p.inputs, change: change.map(|(index, v)| PlanChange { index, value_sats: v.to_string() }), fee_sats: fee.to_string(), fee_rate: rate }
+    }
+    /// 계획 짜기(화면 core/market/btc-pay.ts planBtcOrderPayment 와 같은 식) — 시험 안에서만.
+    fn plan_like_ui(seed: &[u8; 64], price: u64, coin: u64, rate: u64) -> PayPlan {
+        let (_, fee_out) = fee_split(price);
+        let mut lens = vec![22usize]; if fee_out > 0 { lens.push(22); }
+        let mut with = lens.clone(); with.push(22);
+        let fee_c = estimate_vbytes(1, &with) * rate;
+        if coin >= price + fee_c + DUST_SATS { return pay_plan(seed, &[(0, 0, coin)], Some((0, coin - price - fee_c)), fee_c, rate); }
+        pay_plan(seed, &[(0, 0, coin)], None, coin - price, rate)
+    }
+
+    #[test]
+    fn fee_split_and_dust() {
+        assert_eq!(fee_split(100_000), (99_000, 1_000), "1% = 1,000 sat");
+        assert_eq!(fee_split(54_600), (54_054, 546), "546 딱 — 받는다");
+        assert_eq!(fee_split(54_599), (54_599, 0), "545 → 면제(출력 없음 · 판매자가 다 받는다)");
+        assert_eq!(fee_split(1_000), (1_000, 0));
+        assert_eq!(dust_for(&script_for(SELLER, Net::Main).unwrap()), 294);
+        assert_eq!(dust_for(&script_for("1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", Net::Main).unwrap()), 546);
+    }
+
+    #[test]
+    fn order_refuses_without_operator_token_and_over_limit() {
+        let seed = seed_of(ABANDON);
+        let p = plan_like_ui(&seed, 50_000, 80_000, 2);
+        // 출시판 상수는 자리표시 → 운영자 주소 없음 → 서명하지 않는다.
+        assert_eq!(operator_address(Net::Main), None, "🔴 자리표시는 주소가 아니다");
+        assert_eq!(sign_order_with_seed(&seed, &order(50_000), &p, Net::Main, None).unwrap_err(), NO_OPERATOR);
+        assert_eq!(sign_order_with_seed(&seed, &order(50_000), &p, Net::Main, Some(PLATFORM_BTC_ADDRESS)).unwrap_err(), NO_OPERATOR);
+        assert_eq!(sign_order_with_seed(&seed, &order(50_000), &p, Net::Main, Some("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0")).unwrap_err(), NO_OPERATOR, "P2WPKH 만");
+        let mut tok = order(50_000); tok.asset = Some("PLAYX#A1".into());
+        assert_eq!(check_order(&tok, &p, Net::Main, Some(OP), None).unwrap_err(), TOKEN_ORDER, "토큰 주문은 BTC 로 받지 않는다");
+        let big = plan_like_ui(&seed, LIMIT_SATS + 1, 200_000, 2);
+        assert_eq!(check_order(&order(LIMIT_SATS + 1), &big, Net::Main, Some(OP), None).unwrap_err(), OVER_LIMIT);
+        let mut same = order(50_000); same.pay_to = OP.into();
+        assert_eq!(check_order(&same, &p, Net::Main, Some(OP), None).unwrap_err(), SELLER_BAD);
+        let tiny = plan_like_ui(&seed, 293, 10_000, 2);
+        assert_eq!(check_order(&order(293), &tiny, Net::Main, Some(OP), None).unwrap_err(), SELLER_DUST);
+    }
+
+    #[test]
+    fn order_outputs_seller_operator_change_and_waived() {
+        let seed = seed_of(ABANDON);
+        let chg = { let mut s = vec![0, 0x14]; s.extend(hash160(&pubkey_of(&crate::identity::derive(&seed, "m/84'/0'/0'/1/0").unwrap()).unwrap())); s };
+        // 1% ≥ 546 → [판매자 99,000 · 운영자 1,000 · 거스름]
+        let p = plan_like_ui(&seed, 100_000, 150_000, 3);
+        let c = check_order(&order(100_000), &p, Net::Main, Some(OP), Some(chg.clone())).unwrap();
+        assert_eq!(c.tx.outputs.iter().map(|o| o.value).collect::<Vec<_>>()[..2], [99_000, 1_000]);
+        assert_eq!(c.tx.outputs[1].script, script_for(OP, Net::Main).unwrap());
+        assert_eq!(c.tx.outputs[2].script, chg, "거스름은 내 1/0");
+        assert!(c.tx.inputs.iter().all(|i| i.sequence == SEQ_RBF));
+        let (_hex, _txid, seller, fee_out, _) = sign_order_with_seed(&seed, &order(100_000), &p, Net::Main, Some(OP)).unwrap();
+        assert_eq!((seller, fee_out), (99_000, 1_000));
+        // 1% < 546 → 운영자 출력 없음(면제)
+        let p = plan_like_ui(&seed, 40_000, 80_000, 3);
+        let c = check_order(&order(40_000), &p, Net::Main, Some(OP), Some(chg.clone())).unwrap();
+        assert_eq!(c.tx.outputs.len(), 2);
+        assert_eq!(c.tx.outputs[0].value, 40_000);
+        assert!(c.tx.outputs.iter().all(|o| o.script != script_for(OP, Net::Main).unwrap()), "면제면 운영자 출력이 없다");
+    }
+
+    #[test]
+    fn order_fee_tolerance_comes_from_absorbed_dust_1_to_100_sat_vb() {
+        let seed = seed_of(ABANDON);
+        let price = 60_000u64;
+        for rate in 1..=100u64 {
+            // 거스름 있음: 정확히 크기×율. 한 사토시라도 많거나 적으면 거절.
+            let p = plan_like_ui(&seed, price, 2_000_000, rate);
+            assert!(p.change.is_some());
+            assert!(check_order(&order(price), &p, Net::Main, Some(OP), Some(vec![0; 22]).map(|mut s| { s[1] = 0x14; s })).is_ok(), "rate {rate}");
+            let fee = sats(&p.fee_sats).unwrap();
+            let c = sats(&p.change.as_ref().unwrap().value_sats).unwrap();
+            let mut more = p.clone(); more.fee_sats = (fee + 1).to_string(); more.change = Some(PlanChange { index: 0, value_sats: (c - 1).to_string() });
+            assert!(check_order(&order(price), &more, Net::Main, Some(OP), Some({ let mut s = vec![0; 22]; s[1] = 0x14; s })).is_err(), "rate {rate} +1");
+            // 거스름 없음: 흡수한 잔돈이 (거스름 출력 몫 + 545) 까지만.
+            let (_, fee_out) = fee_split(price);
+            let mut lens = vec![22usize]; if fee_out > 0 { lens.push(22); }
+            let base = estimate_vbytes(1, &lens) * rate;
+            let mut with = lens.clone(); with.push(22);
+            let ceiling = estimate_vbytes(1, &with) * rate + DUST_SATS - 1;
+            for (coin, ok) in [(price + base, true), (price + ceiling, true), (price + ceiling + 1, false), (price + base - 1, false)] {
+                let p = pay_plan(&seed, &[(0, 0, coin)], None, coin - price, rate);
+                assert_eq!(check_order(&order(price), &p, Net::Main, Some(OP), None).is_ok(), ok, "rate {rate} coin {coin}");
+            }
+        }
+    }
+
+    #[test]
+    fn order_plan_shape_is_strict() {
+        let seed = seed_of(ABANDON);
+        let p = plan_like_ui(&seed, 50_000, 80_000, 2);
+        assert!(serde_json::from_value::<PayPlan>(json!({"inputs":[],"change":null,"feeSats":"1","feeRate":1,"outputs":[]})).is_err(), "화면이 출력을 넘길 수 없다");
+        assert!(serde_json::from_value::<PayOrder>(json!({"payTo":SELLER,"priceSats":"1","sellerSats":"1"})).is_err());
+        // 남의 주소를 내 입력이라고 넣으면 서명하지 않는다.
+        let mut bad = p.clone(); bad.inputs[0].address = SELLER.into();
+        assert_eq!(sign_order_with_seed(&seed, &order(50_000), &bad, Net::Main, Some(OP)).unwrap_err(), KEY_MISMATCH);
+        // 수수료율 0·상한 초과
+        let mut r0 = p.clone(); r0.fee_rate = 0;
+        assert!(check_order(&order(50_000), &r0, Net::Main, Some(OP), p.change.as_ref().map(|_| vec![0, 0x14, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0])).is_err());
+    }
+
     #[test]
     fn only_listed_paths_leave() {
         let m = Net::Main;
@@ -715,8 +981,21 @@ mod tests {
     }
 
     #[test]
+    fn broadcast_rejection_vs_unsure() {
+        let t = "ab".repeat(32);
+        assert_eq!(classify(&[Ok(t.clone()), Err(None)], &t), Ok(1));
+        assert_eq!(classify(&[Ok(t.clone()), Ok(t.clone())], &t), Ok(2));
+        // 두 곳 모두 거절 → 돈이 나가지 않았다(잠금 풀고 다시 내기).
+        assert!(classify(&[Err(Some("bad-txns".into())), Err(Some(String::new()))], &t).unwrap_err().starts_with(SEND_FAIL));
+        // 하나라도 닿지 못함 · 다른 txid → 모름(다시 보내지 않는다).
+        assert_eq!(classify(&[Err(Some("x".into())), Err(None)], &t).unwrap_err(), SEND_UNSURE);
+        assert_eq!(classify(&[Err(None), Err(None)], &t).unwrap_err(), SEND_UNSURE);
+        assert_eq!(classify(&[Ok("cd".repeat(32)), Err(Some("x".into()))], &t).unwrap_err(), SEND_UNSURE);
+    }
+
+    #[test]
     fn errors_never_carry_secrets() {
-        for e in [AUTH_ERROR, PLAN_ERROR, KEY_MISMATCH, APP_LOCKED, BUSY, SEND_FAIL, NET_ERROR] {
+        for e in [AUTH_ERROR, PLAN_ERROR, KEY_MISMATCH, APP_LOCKED, BUSY, SEND_FAIL, SEND_UNSURE, NET_ERROR, NO_OPERATOR, TOKEN_ORDER, OVER_LIMIT, SELLER_BAD, SELLER_DUST] {
             for bad in ["mnemonic", "seed", "xprv", "private", "abandon"] { assert!(!e.contains(bad)); }
         }
     }
