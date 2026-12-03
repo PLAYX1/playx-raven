@@ -58,11 +58,19 @@ struct MutationGuard(PathBuf);
 impl MutationGuard {
     fn take(dir: &Path, lane: &str) -> Result<Self, String> {
         let path = dir.join(format!("{lane}.guard"));
+        // 결제 QR 칸만: 이 표지는 파일 몇 개를 고치는 동안(밀리초)만 쥔다 — 네트워크를 기다리지 않는다.
+        // 10분 넘게 남아 있으면 앞 프로세스가 그 사이 죽은 것이다(확인: 파일 시각). 지우고 한 번만 다시 잡는다.
+        // 다른 칸은 예전대로 닫힌 채 둔다(사람이 본다).
+        if (lane.starts_with("payqr-") || lane.starts_with("btcpay-")) && stale_guard(&path) { let _ = fs::remove_file(&path); }
         let f = private_new(&path).map_err(|_| BLOCKED)?;
         f.sync_all().map_err(|_| BLOCKED)?;
         sync_parent(&path)?;
         Ok(Self(path))
     }
+}
+pub const STALE_GUARD_SECS: u64 = 600;
+fn stale_guard(path: &Path) -> bool {
+    fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > STALE_GUARD_SECS)
 }
 impl Drop for MutationGuard {
     fn drop(&mut self) {
@@ -350,6 +358,17 @@ mod pending_tests {
         assert!(!touched(&d, &["btcpay-aaaaaaaaaaaaaaaa".into()], "aaaaaaaaaaaaaaaa"));
         let _pend = match begin(&d, "btcpay-dddddddddddddddd", "dddddddddddddddd", b"[3]").unwrap() { Begin::New(g) => g, _ => panic!() };
         assert!(touched(&d, &["btcpay-dddddddddddddddd".into()], "dddddddddddddddd"));
+        // 죽은 프로세스가 남긴 표지(.guard): 결제 QR 칸은 10분 넘으면 풀고, 새 것·다른 칸은 그대로 막힌다.
+        let g = d.join("payqr-eeeeeeeeeeeeeeee.guard");
+        fs::write(&g, b"").unwrap();
+        assert!(begin(&d, "payqr-eeeeeeeeeeeeeeee", "eeeeeeeeeeeeeeee", b"[5]").is_err(), "갓 생긴 표지는 그대로 막는다");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(STALE_GUARD_SECS + 5);
+        fs::File::options().write(true).open(&g).unwrap().set_modified(old).unwrap();
+        assert!(matches!(begin(&d, "payqr-eeeeeeeeeeeeeeee", "eeeeeeeeeeeeeeee", b"[5]").unwrap(), Begin::New(_)), "10분 넘은 표지는 풀린다");
+        let g2 = d.join("arcade.guard");
+        fs::write(&g2, b"").unwrap();
+        fs::File::options().write(true).open(&g2).unwrap().set_modified(old).unwrap();
+        assert!(begin(&d, "arcade", "x1", b"[6]").is_err(), "다른 칸은 사람이 본다");
         let _ = fs::remove_dir_all(&d);
     }
 }

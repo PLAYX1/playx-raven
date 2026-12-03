@@ -13,7 +13,7 @@ export type MadeQr = { request: PayRequest; qr: string; madeAt: number; baseBtc:
 export type PaidRef = { via: "btc" | "rvn"; at: number; txid?: string; unsure?: boolean };
 export type QrAddr = { address: string; exp: number; got: boolean };
 /** spent = 방금 BTC 결제·보내기에 쓴 조각(txid:vout) — 장부가 아직 모를 수 있어 2시간 동안 다시 고르지 않는다. */
-export type Store = { v: 2; current?: MadeQr; earlier: MadeQr[]; btc: Record<string, QrAddr[]>; settled: string[]; ratio?: number; paid: Record<string, PaidRef>; spent: { o: string; at: number; ref?: string }[] };
+export type Store = { v: 2; current?: MadeQr; earlier: MadeQr[]; btc: Record<string, QrAddr[]>; settled: string[]; ratio?: number; paid: Record<string, PaidRef>; spent: { o: string; at: number; ref?: string; reuse?: boolean }[] };
 export const PAYQR_KEY = "rv-payqr-v1";
 const TXID = /^[a-f0-9]{64}$/;
 const list = (x: unknown, max: number, ok: (s: string) => boolean): string[] => Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && ok(s)).slice(-max) : [];
@@ -49,7 +49,7 @@ export function decodeStore(raw: string | null, net: BtcNet = "main"): Store {
     return {
       v: 2, current: made(v.current, net), earlier: (Array.isArray(v.earlier) ? v.earlier : []).map((c: any) => made(c, net)).filter((c: MadeQr | undefined): c is MadeQr => !!c).slice(-5),
       btc, settled: list(v.settled, 500, (s) => TXID.test(s)), ...(Number(v.ratio) > 0 ? { ratio: Number(v.ratio) } : {}), paid,
-      spent: (Array.isArray(v.spent) ? v.spent : []).filter((x: any) => x && typeof x.o === "string" && /^[a-f0-9]{64}:\d{1,5}$/.test(x.o)).slice(-200).map((x: any) => ({ o: x.o, at: Number(x.at) || 0, ...(typeof x.ref === "string" && /^[a-f0-9]{16}$/.test(x.ref) ? { ref: x.ref } : {}) })),
+      spent: (Array.isArray(v.spent) ? v.spent : []).filter((x: any) => x && typeof x.o === "string" && /^[a-f0-9]{64}:\d{1,5}$/.test(x.o)).slice(-200).map((x: any) => ({ o: x.o, at: Number(x.at) || 0, ...(typeof x.ref === "string" && /^[a-f0-9]{16}$/.test(x.ref) ? { ref: x.ref } : {}), ...(x.reuse === true ? { reuse: true } : {}) })),
     };
   } catch { return { v: 2, earlier: [], btc: {}, settled: [], paid: {}, spent: [] }; }
 }
@@ -77,7 +77,14 @@ export function mutateStoreStrict(change: (s: Store) => Store, net: BtcNet = "ma
 /** 방금 쓴 조각(2시간 안) — BTC 결제 계획이 다시 고르지 않는다. */
 export const SPENT_KEEP_MS = 2 * 3600_000;
 export function recentlySpent(s: Store, now: number): Set<string> {
-  return new Set(s.spent.filter((x) => now - x.at < SPENT_KEEP_MS).map((x) => x.o));
+  return new Set(s.spent.filter((x) => !x.reuse && now - x.at < SPENT_KEEP_MS).map((x) => x.o));
+}
+/**
+ * 「안 나감」으로 확인된 앞 BTC 서명의 조각(그 결제 번호) — 다시 낼 때 이 중 하나 이상을 같이 써야 앞 서명과 충돌해 둘 중 하나만 산다.
+ * (러스트 btc_pay_order 가 같은 규칙으로 다시 본다.)
+ */
+export function reuseFor(s: Store, ref: string): Set<string> {
+  return new Set(s.spent.filter((x) => x.reuse && x.ref === ref).map((x) => x.o));
 }
 /** 이 BTC 계정에서 지금 결제 QR 이 쥐고 있는 주소(만료 전이거나 받은 것 · 못 받고 지켜보는 것) — 지갑 「받기」가 피한다. */
 export function heldQrAddresses(xpub: string, now: number, s: Store = readStore()): Set<string> {

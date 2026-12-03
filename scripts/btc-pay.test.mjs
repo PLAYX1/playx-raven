@@ -244,6 +244,11 @@ test('QR 기억 — 지갑 받기 주소와 겹치지 않음 · 만료·못 받�
   assert.equal(S.readStore().paid.bbbbbbbbbbbbbbbb.unsure, true);
   assert.deepEqual([...S.recentlySpent(S.readStore(), T0 + 1000)], [id(3) + ':1']);
   assert.deepEqual([...S.recentlySpent(S.readStore(), T0 + S.SPENT_KEEP_MS)], []);
+  // 「안 나감」 뒤: 그 결제의 조각은 「다시 쓸 조각」 — 빼지 않고(recentlySpent 밖) 그 결제 번호로만 돌려준다.
+  const re = S.decodeStore(JSON.stringify({ v: 2, earlier: [], btc: {}, settled: [], paid: {}, spent: [{ o: id(4) + ':0', at: T0, ref: 'cccccccccccccccc', reuse: true }, { o: id(5) + ':1', at: T0, ref: 'dddddddddddddddd' }] }));
+  assert.deepEqual([...S.recentlySpent(re, T0 + 1)], [id(5) + ':1']);
+  assert.deepEqual([...S.reuseFor(re, 'cccccccccccccccc')], [id(4) + ':0']);
+  assert.deepEqual([...S.reuseFor(re, 'dddddddddddddddd')], []);
 });
 
 test('비율 경고 — 지난번과 3배 넘게 다를 때만', () => {

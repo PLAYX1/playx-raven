@@ -48,9 +48,9 @@ fn in_flight(r: &str) -> bool { IN_FLIGHT.lock().map(|v| v.iter().any(|x| x == r
 /// 근거: Ravencoin 은 Bitcoin Core 0.15 지갑을 이어받았다 — `sendmany` 는 CreateTransaction 실패를 RPC_WALLET_INSUFFICIENT_FUNDS(-6)로,
 /// 인자·주소 오류를 -3·-5·-8 로, 잠김·암호를 -13·-14 로 **거래를 만들기 전에** 던진다. 반면 CommitTransaction 은 지갑에 먼저
 /// 적은 뒤(AddToWallet) 장부 대기열에 넣으므로, 그 단계의 오류(-4 RPC_WALLET_ERROR 「Transaction commit failed」·-25·-26·-27 장부 거절)는
-/// 이미 지갑에 거래가 생겼을 수 있다 → 「모름」으로 둔다(확인으로만 닫는다). JSON-RPC 자체 오류(-32600~-32700)는 부름을 읽지도 않은 것이다.
+/// 이미 지갑에 거래가 생겼을 수 있다 → 「모름」으로 둔다(확인으로만 닫는다). JSON-RPC 자체 오류 중 부름을 읽지도 않은 것(-32700 파싱·-32600 요청·-32601 없는 명령·-32602 인자)만. -32603(내부 오류)은 모름.
 pub fn definitely_unsent(code: i64) -> bool {
-    matches!(code, -3 | -5 | -6 | -8 | -13 | -14) || (-32700..=-32600).contains(&code)
+    matches!(code, -3 | -5 | -6 | -8 | -13 | -14 | -32700 | -32600 | -32601 | -32602)
 }
 
 /// 「안 나감」 판단(한 번 읽고 단정하지 않는다). first_missing = 처음 못 찾은 때(유닉스 초).
@@ -176,7 +176,9 @@ async fn resolve(p: &Pay) -> Result<Resolved, String> {
         // 충돌·버려진 거래 — 나갔다고도, 안 나갔다고도 단정하지 않는다.
         Some(_) => { let _ = std::fs::remove_file(&mark); Ok(Resolved::Unknown) }
         None => {
-            let first = std::fs::read_to_string(&mark).ok().and_then(|t| t.trim().parse::<u64>().ok());
+            // 이 기록보다 먼저 적힌 「못 찾음」(지우지 못하고 남은 옛 것)은 쓰지 않는다.
+            let born = now_secs().saturating_sub(age.as_secs());
+            let first = std::fs::read_to_string(&mark).ok().and_then(|t| t.trim().parse::<u64>().ok()).filter(|t| *t >= born);
             match missing_decision(age.as_secs(), first, now_secs(), in_flight(&p.pay_ref)) {
                 Missing::Unsent => {
                     settle(None).map_err(|_| format!("{UNSURE}{UNSURE_SAY}"))?;
@@ -227,6 +229,8 @@ pub async fn pay_qr_rvn(pay_to: String, price_sats: String, pay_ref: String, ass
             Ok(crate::payout_guard::Begin::New(g)) => g,
             Err(_) => return Err(format!("{UNSURE}{UNSURE_SAY}")),
         };
+        // 앞 결제의 「못 찾음」 표시는 새 기록과 상관없다 — 지운다(못 지워도 resolve 가 기록보다 오래된 것은 버린다).
+        let _ = std::fs::remove_file(dir.join(format!("{}.notfound", p.lane)));
         let _flying = Flight::take(&p.pay_ref);
         match call_rpc_detailed("sendmany", json!(["", Value::Object(outs)])).await {
             Ok(v) => match v.as_str().filter(|t| txid_ok(t)) {
@@ -464,9 +468,9 @@ mod tests {
 
     #[test]
     fn only_pre_creation_rpc_errors_release() {
-        for c in [-3, -5, -6, -8, -13, -14, -32600, -32601, -32700] { assert!(definitely_unsent(c), "{c}"); }
-        // 지갑에 먼저 적은 뒤의 실패(커밋·장부 거절)는 모름.
-        for c in [-1, -4, -25, -26, -27, -28, -90_001] {
+        for c in [-3, -5, -6, -8, -13, -14, -32600, -32601, -32602, -32700] { assert!(definitely_unsent(c), "{c}"); }
+        // 지갑에 먼저 적은 뒤의 실패(커밋·장부 거절)·내부 오류는 모름.
+        for c in [-1, -4, -25, -26, -27, -28, -32603, -32650, -90_001] {
             assert!(!definitely_unsent(c), "{c}");
             assert!(rejected_say(c, true).starts_with(UNSURE), "{c}");
         }

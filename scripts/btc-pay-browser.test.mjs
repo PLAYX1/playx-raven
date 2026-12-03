@@ -230,12 +230,14 @@ for (const theme of ['light', 'dark']) for (const [w, h] of [[1280, 820], [720, 
     assert.ok(saved.current.request.exp - saved.current.madeAt <= 30 * 60_000 + 1000);
     const status = await text(page, '.pq-status');
     assert.match(status, /RVN 기다리는 중/); assert.match(status, /BTC 기다리는 중/);
-    assert.equal(await page.$eval('.pq-status', el => getComputedStyle(el).position), w > 640 ? 'sticky' : 'static', '넓은 창은 맨 위에 붙고 · 좁은 창은 QR 을 덮지 않게 붙이지 않는다');
+    // 기다림 상태는 그 QR 카드 안(제목 아래) — 빈 카드에 떠 있지 않다.
+    assert.ok(await page.$eval('.pq-status', el => !!el.closest('.pq-showgrid .pq-showinfo') && getComputedStyle(el).position === 'static'), '기다림 알약은 지금 QR 카드 안');
+    assert.equal(await page.$('.pq-show > .pq-status'), null, '맨 위 빈 상태 카드 없음');
     assert.equal(await page.$('.pq-backup'), null, '결제 화면에 백업 줄 없음');
     // 넓은 창: QR 320~400px · 가운데(오른쪽 큰 빈칸 없음) · 상태 띠는 카드 너비.
     const geo = await page.evaluate(() => { const q = document.getElementById('pq-qr').getBoundingClientRect(), pg = document.getElementById('page-payqr').getBoundingClientRect(), st = document.querySelector('.pq-status').getBoundingClientRect(), card = document.querySelector('.pq-showgrid').getBoundingClientRect(), main = document.getElementById('page-payqr').parentElement.getBoundingClientRect(); return { q: q.width, left: pg.left - main.left, right: main.right - pg.right, st: st.width, card: card.width }; });
     if (w >= 1280) { assert.ok(geo.q >= 320 && geo.q <= 400, `QR 크기 ${JSON.stringify(geo)}`); assert.ok(Math.abs(geo.left - geo.right) <= 40, `가운데 ${JSON.stringify(geo)}`); }
-    assert.ok(Math.abs(geo.st - geo.card) <= 1, `상태 띠 = 카드 너비 ${JSON.stringify(geo)}`);
+    assert.ok(geo.st < geo.card, `상태는 카드 안 ${JSON.stringify(geo)}`);
     await actionsOk(page, `show-${w}`);
     if (w <= 400) {
       // 좁은 창: QR 과 단추가 한 화면에(맨 위에서).
@@ -486,7 +488,7 @@ test('1280px BTC 보내기 결과: 두 곳 분명한 거절 → 잠금 풀림 ·
     await page.waitForFunction(() => !document.querySelector('[data-pq="pay-btc"]')?.disabled, { timeout: 10000 });
   };
   const paid = (ref) => page.evaluate(r => JSON.parse(localStorage.getItem('rv-payqr-v1') ?? '{}').paid?.[r] ?? null, ref);
-  const answer = (fn) => page.evaluate((src) => { const inv = window.__TAURI_INTERNALS__.orig ?? window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.orig = inv; const f = async (c, a) => { if (c === 'btc_pay_order') { window.__pq.lockAtSend = JSON.parse(localStorage.getItem('rv-payqr-v1')).paid; return new Function('return ' + src)()(); } return inv(c, a); }; window.__TAURI_INTERNALS__.invoke = f; window.__TAURI__.core.invoke = f; }, fn.toString());
+  const answer = (fn) => page.evaluate((src) => { const inv = window.__TAURI_INTERNALS__.orig ?? window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.orig = inv; const f = async (c, a) => { if (c === 'btc_pay_order') { window.__pq.lockAtSend = JSON.parse(localStorage.getItem('rv-payqr-v1')).paid; window.__pq.lastArgs = JSON.parse(JSON.stringify(a)); return new Function('return ' + src)()(); } return inv(c, a); }; window.__TAURI_INTERNALS__.invoke = f; window.__TAURI__.core.invoke = f; }, fn.toString());
   // 거절(러스트가 두 곳 모두 분명한 400 이라 판정) → 돈 안 나감 → 잠금 풀림 · 다시 낼 수 있음 · 영어 원문 없음.
   await answer(() => { throw 'BTC_REJECTED: 비트코인 장부에 올리지 못했어요. 돈은 나가지 않았어요. 잠시 뒤 다시 해 주세요.'; });
   await go('f1b2c3d4e5f60718');
@@ -544,18 +546,31 @@ test('1280px BTC 보내기 결과: 두 곳 분명한 거절 → 잠금 풀림 ·
   await page.click('[data-pq="recheck-sent"]');
   await page.waitForSelector('.pq-notice.ok', { visible: true, timeout: 10000 });
   assert.equal(await paid('f3b2c3d4e5f60718'), null);
-  assert.equal(await spentOf(), 0);
-  // 잔액이 1분 넘게 묵었는데 다시 읽지 못하면 서명하지 않는다(진행 중 잠금 유지).
+  const reuse = await page.evaluate(() => JSON.parse(localStorage.getItem('rv-payqr-v1')).spent.filter(x => x.ref === 'f3b2c3d4e5f60718').map(x => [x.o, x.reuse]));
+  assert.deepEqual(reuse, [['aa'.repeat(32) + ':0', true]], '안 나감 뒤 그 조각은 「다시 쓸 조각」');
+  await shot(page, 'pq-e18-btc-unsent-1280.png');
+  // 다시 내기 → 앞 서명과 같은 조각을 쓴다(충돌 — 둘 중 하나만 산다).
+  await answer(() => ({ state: 'sent', txid: 'c4'.repeat(32) }));
   await page.click('[data-pq-choice="btc"]');
   await page.click('[data-pq="to-review"]');
   await page.waitForFunction(() => !document.querySelector('[data-pq="pay-btc"]')?.disabled, { timeout: 10000 });
+  await page.click('[data-pq="pay-btc"]');
+  await answerAsk(page, 'test-only');
+  await page.waitForFunction(() => /확인 기다리는 중/.test(document.querySelector('#payqr-host .pq-status')?.textContent ?? ''), { timeout: 10000 });
+  assert.deepEqual((await page.evaluate(() => window.__pq.lastArgs)).plan.inputs.map(i => `${i.txid}:${i.vout}`), ['aa'.repeat(32) + ':0'], '다시 낼 때 앞 서명의 조각을 쓴다');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('rv-payqr-v1')).spent.filter(x => x.reuse).length), 0, '다시 쓸 조각 표시는 새 결제 조각으로 바뀐다');
+  // 잔액이 1분 넘게 묵었는데 다시 읽지 못하면 서명하지 않는다(진행 중 잠금 유지).
+  await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('rv-payqr-v1')); s.spent = []; localStorage.setItem('rv-payqr-v1', JSON.stringify(s)); });
+  await page.click('#page-payqr .pq-back');
+  await go('f4b2c3d4e5f60718');
   await page.evaluate(() => { const real = Date.now.bind(Date); Date.now = () => real() + 120_000; window.__pq.down[0] = true; window.__pq.down[1] = true; });
   const asks = await calls(page, 'btc_pay_order');
   await page.click('[data-pq="pay-btc"]');
   await page.waitForSelector('.pq-notice.bad', { visible: true, timeout: 15000 });
   assert.equal((await calls(page, 'btc_pay_order')).length, asks.length, '묵은 조각으로 서명하지 않는다');
   assert.equal(await page.evaluate(() => document.getElementById('ask-input')?.offsetParent ?? null), null, '비밀번호도 묻지 않는다');
-  assert.equal(await paid('f3b2c3d4e5f60718'), null);
+  assert.equal(await paid('f4b2c3d4e5f60718'), null);
+  await shot(page, 'pq-e19-btc-stale-1280.png');
   assert.deepEqual(errors, []);
   await page.close();
 });

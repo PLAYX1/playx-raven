@@ -90,6 +90,8 @@
 #payqr-host .pq-status.wait { border-color: #e8913a; background: #fff6ea; color: #7a3e08; }
 #payqr-host .pq-status.warn { border-color: #d4582b; background: #fff0ea; color: #8a2d0b; position: static; box-shadow: none; }
 #payqr-host .pq-card > .pq-status { position: static; box-shadow: none; }
+#payqr-host .pq-status.pq-inline { position: static; box-shadow: none; padding: 8px 10px; border-radius: 12px; }
+#payqr-host .pq-status.pq-inline:not(.wait) { border: 0; padding: 0; background: none; }
 #payqr-host .pq-status.wait > svg, #payqr-host .pq-status.warn > svg { width: 24px; height: 24px; flex: none; }
 #payqr-host .pq-status > span:not(.pq-pill) { display: grid; gap: 2px; min-width: 0; }
 #payqr-host .pq-status > span b { font-size: 17px; white-space: nowrap; }

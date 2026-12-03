@@ -154,6 +154,11 @@ export const PAY_QR_COPY: Record<string, [string, string, string]> = {
   "{0} + 네트워크 수수료": ["{0} + network fee", "{0} + ネットワーク手数料", "{0} + 网络手续费"],
   "이 결제는 이미 BTC로 냈거나 확인하는 중이에요. RVN으로 다시 내지 않아요.": ["This payment was already paid in BTC or is being checked. It won't be paid again in RVN.", "この支払いはすでにBTCで支払ったか確認中です。RVNでもう一度支払いません。", "此付款已用BTC支付或正在确认中。不会再用RVN支付。"],
   "이 결제는 이미 RVN으로 냈거나 확인하는 중이에요. BTC로 다시 내지 않아요.": ["This payment was already paid in RVN or is being checked. It won't be paid again in BTC.", "この支払いはすでにRVNで支払ったか確認中です。BTCでもう一度支払いません。", "此付款已用RVN支付或正在确认中。不会再用BTC支付。"],
+  "네트워크 수수료 정보를 받지 못했어요. 다시 확인을 눌러 주세요.": ["Couldn't get network fee info. Press check again.", "ネットワーク手数料の情報を取得できませんでした。もう一度確認を押してください。", "未能获取网络手续费信息。请再按一次确认。"],
+  "잔액이 모자라요. 네트워크 수수료까지 함께 있어야 해요.": ["Not enough balance. You also need the network fee.", "残高が足りません。ネットワーク手数料も必要です。", "余额不足。还需要网络手续费。"],
+  "네트워크 수수료가 너무 높아요. 「보통」을 고르거나 RVN으로 내 주세요.": ["The network fee is too high. Choose “Normal” or pay in RVN.", "ネットワーク手数料が高すぎます。「普通」を選ぶかRVNで支払ってください。", "网络手续费太高。请选择“普通”或用RVN支付。"],
+  "네트워크 수수료가 결제 값보다 커요. RVN으로 내 주세요.": ["The network fee is higher than the price. Pay in RVN.", "ネットワーク手数料が支払額より高いです。RVNで支払ってください。", "网络手续费高于付款金额。请用RVN支付。"],
+  "앞서 서명한 결제와 같은 비트코인 조각으로 내야 두 번 나가지 않아요. 잔액을 다시 확인한 뒤 내 주세요.": ["To avoid paying twice, this must reuse the bitcoin from the earlier signed payment. Check your balance again, then pay.", "二重払いを防ぐため、先に署名した支払いと同じビットコインで支払う必要があります。残高を再確認してから支払ってください。", "为避免重复付款，必须使用先前签名付款中的同一笔比特币。请重新确认余额后再付款。"],
   // 익명 사용 통계(src/usage-ping.ts · 설정)
   "사용 통계 보내기": ["Send usage statistics", "利用統計を送る", "发送使用统计"],
   "켜진 날과 기기 종류만 세요. 주소·이름은 보내지 않아요.": ["Counts only the days the app is on and the device type. No addresses or names are sent.", "起動した日と端末の種類だけを数えます。アドレスや名前は送りません。", "只统计开启的日期和设备类型。不发送地址或名字。"],

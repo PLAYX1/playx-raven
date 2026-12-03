@@ -590,6 +590,16 @@ pub async fn btc_pay_order(passphrase: String, order: PayOrder, plan: PayPlan, p
     // 씨앗 없이 볼 수 있는 것(토큰·운영자 주소·한도·합계·수수료 범위)은 암호를 묻기 전에 본다.
     let shape = plan.change.as_ref().map(|_| { let mut s = vec![0x00, 0x14]; s.extend([0u8; 20]); s });
     check_order(&order, &plan, n, op.as_deref(), shape)?;
+    // 「안 나감」으로 확인된 앞 서명이 있으면, 새 거래는 그 거래와 조각 하나 이상을 같이 써야 한다(둘 다 살아남지 못하게).
+    // 앞 조각이 이미 다른 거래로 쓰였으면(앞 서명은 죽었다) 상관없다.
+    let inputs_file = dir.join(format!("{lane}.inputs"));
+    if let Ok(bytes) = std::fs::read(&inputs_file) {
+        let old: OldSign = serde_json::from_slice(&bytes).map_err(|_| format!("{BTC_UNSURE}{SEND_UNSURE}"))?;
+        let mine: Vec<String> = plan.inputs.iter().map(|i| format!("{}:{}", i.txid.to_ascii_lowercase(), i.vout)).collect();
+        if let Some(check) = repay_needs_chain_check(&old.inputs, &mine) {
+            if !old_sign_dead(&old.txid, &check, n).await { return Err(format!("{BTC_REJECTED}{REPAY_SAY}")); }
+        }
+    } else if inputs_file.exists() { return Err(format!("{BTC_UNSURE}{SEND_UNSURE}")); }
     let signed = with_seed(&NativeRpc, passphrase, |seed| Some(sign_order_with_seed(seed, &order, &plan, n, op.as_deref()))).await.map_err(|_| AUTH_ERROR.to_string())?;
     let (hex, txid, seller, fee_out, fee) = signed.map_err(|e| e.to_string())?;
     if !crate::app_lock::still_unlocked(epoch) { return Err(APP_LOCKED.into()); }
@@ -600,18 +610,54 @@ pub async fn btc_pay_order(passphrase: String, order: PayOrder, plan: PayPlan, p
         // 다른 거래로 이미 시작한 같은 결제 — 결과를 모른다.
         Err(_) => return Err(format!("{BTC_UNSURE}{SEND_UNSURE}")),
     };
+    // 이 서명의 조각을 기록 옆에 적는다(나중에 「안 나감」이 되면 다시 낼 때 같은 조각을 쓰게). 못 적으면 올리지 않는다.
+    let record = OldSign { txid: txid.clone(), inputs: plan.inputs.iter().map(|i| format!("{}:{}", i.txid.to_ascii_lowercase(), i.vout)).collect() };
+    if crate::payout_guard::atomic_write(&inputs_file, &serde_json::to_vec(&record).unwrap_or_default()).is_err() {
+        let _ = guard.abandon_unsent();
+        return Err(format!("{BTC_REJECTED}{SEND_FAIL}"));
+    }
     let base = json!({ "txid": txid, "sellerSats": seller.to_string(), "operatorFeeSats": fee_out.to_string(), "feeSats": fee.to_string() });
     match broadcast(&hex, &txid, n).await {
         Cast::Sent(k) => {
             let _ = guard.complete(&txid);
+            let _ = std::fs::remove_file(&inputs_file);
             let mut v = base; v["state"] = json!("sent"); v["accepted"] = json!(k);
             Ok(v)
         }
-        Cast::Rejected => { let _ = guard.abandon_unsent(); Err(format!("{BTC_REJECTED}{SEND_FAIL}")) }
+        // 두 곳 모두 분명히 거절 — 이 서명은 어디에도 없다(조각 기록도 지운다).
+        Cast::Rejected => { let _ = guard.abandon_unsent(); let _ = std::fs::remove_file(&inputs_file); Err(format!("{BTC_REJECTED}{SEND_FAIL}")) }
         _ => { let mut v = base; v["state"] = json!("unsure"); Ok(v) }
     }
 }
 const OTHER_RAIL_SAY: &str = "이 결제는 이미 RVN으로 냈거나 확인하는 중이에요. BTC로 다시 내지 않아요.";
+const REPAY_SAY: &str = "앞서 서명한 결제와 같은 비트코인 조각으로 내야 두 번 나가지 않아요. 잔액을 다시 확인한 뒤 내 주세요.";
+/// 앞 서명(결과 모름 → 「안 나감」 확인)의 거래 번호와 조각(txid:vout).
+#[derive(serde::Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct OldSign { pub txid: String, pub inputs: Vec<String> }
+/// 새 계획이 앞 서명과 조각을 하나라도 같이 쓰면 None(충돌 — 둘 중 하나만 산다).
+/// 아니면 장부에서 「앞 조각이 이미 다른 거래로 쓰였나」를 볼 조각 목록.
+pub fn repay_needs_chain_check(old: &[String], plan: &[String]) -> Option<Vec<String>> {
+    if old.is_empty() || old.iter().any(|o| plan.iter().any(|p| p.eq_ignore_ascii_case(o))) { None } else { Some(old.to_vec()) }
+}
+/// 한 조각의 장부 답(GET /tx/{txid}/outspend/{vout}) → 앞 서명이 죽었나: 다른 거래가 그 조각을 썼으면 true.
+pub fn outspend_kills(answer: &Value, old_txid: &str) -> bool {
+    answer["spent"].as_bool() == Some(true) && answer["txid"].as_str().is_some_and(|t| hex64(t) && !t.eq_ignore_ascii_case(old_txid))
+}
+/// 앞 조각 중 하나라도 다른 거래로 쓰였다고 장부가 답하면 앞 서명은 죽었다. 못 읽으면 살아 있다고 본다(막는다).
+async fn old_sign_dead(old_txid: &str, outpoints: &[String], n: Net) -> bool {
+    let Ok(c) = client() else { return false };
+    for o in outpoints {
+        let Some((t, v)) = o.split_once(':') else { continue };
+        if !hex64(t) || v.parse::<u32>().is_err() { continue; }
+        for base in n.hosts() {
+            let Ok(r) = c.get(format!("{base}/tx/{t}/outspend/{v}")).send().await else { continue };
+            if !r.status().is_success() { continue; }
+            let Ok(text) = read_capped(r).await else { continue };
+            if serde_json::from_str::<Value>(&text).is_ok_and(|a| outspend_kills(&a, old_txid)) { return true; }
+        }
+    }
+    false
+}
 fn pay_ref_ok(r: &str) -> bool { r.len() == 16 && r.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) }
 fn pay_intent(order: &PayOrder, txid: &str) -> Vec<u8> {
     serde_json::to_vec(&json!(["btcpay", order.pay_to, order.price_sats, txid])).unwrap_or_default()
@@ -640,7 +686,7 @@ pub async fn btc_pay_resolve(pay_ref: String) -> Result<Value, String> {
     let n = net();
     let settle = |t: Option<&str>| crate::payout_guard::settle_pending(&dir, &lane, &pay_ref, &intent, t);
     Ok(match seen_by(&txid, n).await {
-        Some(k) if k > 0 => { settle(Some(&txid)).map_err(|_| SEND_UNSURE.to_string())?; json!({ "state": "sent", "txid": txid }) }
+        Some(k) if k > 0 => { settle(Some(&txid)).map_err(|_| SEND_UNSURE.to_string())?; let _ = std::fs::remove_file(dir.join(format!("{lane}.inputs"))); json!({ "state": "sent", "txid": txid }) }
         Some(_) if age.as_secs() > UNSENT_AFTER_SECS => { settle(None).map_err(|_| SEND_UNSURE.to_string())?; json!({ "state": "unsent" }) }
         _ => json!({ "state": "unknown", "txid": txid }),
     })
@@ -1120,6 +1166,18 @@ mod tests {
         assert_eq!(cast_error(&Cast::Rejected), format!("{BTC_REJECTED}{SEND_FAIL}"));
         assert_eq!(cast_error(&Cast::Unsure), format!("{BTC_UNSURE}{SEND_UNSURE}"));
         assert!(pay_ref_ok("0123456789abcdef") && !pay_ref_ok("0123456789ABCDEF") && !pay_ref_ok("../x"));
+        // 「안 나감」 뒤 다시 내기: 앞 서명과 조각을 같이 쓰면 그대로(충돌), 아니면 장부에서 앞 조각이 다른 거래로 쓰였는지 본다.
+        let a = format!("{}:0", "aa".repeat(32)); let b = format!("{}:1", "bb".repeat(32)); let c = format!("{}:2", "cc".repeat(32));
+        assert_eq!(repay_needs_chain_check(&[a.clone(), b.clone()], &[b.to_uppercase().replace(":1", ":1"), c.clone()]), None, "같은 조각 하나 → 허용");
+        assert_eq!(repay_needs_chain_check(&[a.clone()], std::slice::from_ref(&c)), Some(vec![a.clone()]), "겹치지 않음 → 장부 확인");
+        assert_eq!(repay_needs_chain_check(&[], std::slice::from_ref(&c)), None);
+        let old = "dd".repeat(32);
+        assert!(outspend_kills(&json!({"spent": true, "txid": "ee".repeat(32), "vin": 0}), &old), "다른 거래가 썼다 → 앞 서명은 죽었다 → 허용");
+        assert!(!outspend_kills(&json!({"spent": true, "txid": old.clone()}), &old), "앞 서명 자신이 썼다 → 살아 있다 → 막는다");
+        assert!(!outspend_kills(&json!({"spent": false}), &old), "아직 안 쓰였다 → 막는다");
+        assert!(!outspend_kills(&json!({}), &old));
+        let rec = OldSign { txid: old.clone(), inputs: vec![a.clone()] };
+        assert_eq!(serde_json::from_slice::<OldSign>(&serde_json::to_vec(&rec).unwrap()).unwrap(), rec);
         let o = PayOrder { pay_to: "bc1qx".into(), price_sats: "60000".into(), asset: None };
         assert_ne!(pay_intent(&o, &t), pay_intent(&o, &"cd".repeat(32)));
     }
