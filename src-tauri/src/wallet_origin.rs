@@ -20,6 +20,7 @@
 //! | 노드를 켤 때 지갑 자리가 **비어 있음** | `created` | `created`(새 지갑이 태어난다 — 덮어쓴다) |
 //! | 노드를 켤 때 지갑이 **이미 있음** | `unknown`(이 기능 전부터 있던 지갑) | 그대로 |
 //! | 복구 단어로 되살림이 확인됨 | `imported` | `imported`(앞 기록은 옆에 둔다) |
+//! | 지갑 이사로 앱이 만든 새 단어 지갑이 확인됨 | `moved` | `moved`(앞 기록은 옆에 둔다) |
 //! | 화면이 읽을 때 지갑이 있음 | `unknown` | 그대로 |
 //! | 화면이 읽을 때 지갑이 없음 | 아무것도 안 씀 | 그대로 |
 
@@ -53,6 +54,8 @@ pub enum Event {
     NodeStart { wallet_present: bool },
     /// 복구 단어로 만든 지갑이 노드에 정말 들어갔다(주소 대조까지 끝).
     Restored,
+    /// 지갑 이사(wallet_move.rs) — **이 앱이 새로 만든** 12단어 지갑이 노드에 들어갔다(주소 대조까지 끝).
+    Moved,
     /// 화면이 기록을 읽는다.
     Read { wallet_present: bool },
 }
@@ -70,6 +73,7 @@ pub fn next_record(existing: Option<&Birth>, ev: Event, app_version: &str, node_
     };
     match ev {
         Event::Restored => Some(make("imported", node_version)),
+        Event::Moved => Some(make("moved", node_version)),
         // 빈 자리에서 노드가 켜지면 노드가 새 지갑(새 단어)을 만든다. 앞 기록이 있어도 그 지갑은 이제 여기 없다.
         Event::NodeStart { wallet_present: false } => Some(make("created", node_version)),
         Event::NodeStart { wallet_present: true } | Event::Read { wallet_present: true } => {
@@ -113,7 +117,7 @@ fn write_in(app_dir: &Path, b: &Birth) {
 pub fn apply_in(app_dir: &Path, ev: Event, node_version: Option<&str>) -> Option<Birth> {
     let cur = read_in(app_dir);
     let next = next_record(cur.as_ref(), ev, app_version(), node_version, now_ms())?;
-    if ev == Event::Restored {
+    if matches!(ev, Event::Restored | Event::Moved) {
         // 되돌리기에 대비해 앞 기록을 옆에 둔다(없으면 옆 기록도 지운다 — 되돌리면 「모름」이 맞다).
         let side = app_dir.join(BEFORE_WORDS);
         match &cur {

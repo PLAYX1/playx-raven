@@ -57,6 +57,14 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 /// `rescanblockchain` 이 지금 도는 중. raven.rs 가 보고 질문을 쉰다.
 static RESCAN: AtomicBool = AtomicBool::new(false);
 
+/// 지갑 이사가 되살리기 흐름을 빌려 쓸 때 같은 자물쇠를 잡는다(한 번에 하나).
+pub(crate) fn try_busy() -> bool {
+    !BUSY.swap(true, Ordering::AcqRel)
+}
+pub(crate) fn release_busy() {
+    BUSY.store(false, Ordering::Release);
+}
+
 pub fn rescanning() -> bool {
     RESCAN.load(Ordering::Acquire)
 }
@@ -64,7 +72,7 @@ pub fn rescanning() -> bool {
 /// 떨어질 때 스스로 지우는 비밀 글자(추가 암호). `Debug`·`Clone` 없음.
 pub struct Secret(String);
 impl Secret {
-    fn new(s: String) -> Self {
+    pub(crate) fn new(s: String) -> Self {
         Secret(s)
     }
     fn expose(&self) -> &str {
@@ -109,6 +117,9 @@ pub(crate) struct State {
     /// 고정 문장만.
     #[serde(default)]
     pub why: Option<String>,
+    /// 지갑 이사(wallet_move.rs): 옛 거래를 이 높이부터만 찾는다(이사 거래가 그 뒤에 있다). 없으면 처음부터.
+    #[serde(default)]
+    pub rescan_from: Option<u64>,
 }
 
 fn now() -> u64 {
@@ -119,7 +130,7 @@ fn now() -> u64 {
 }
 
 /// `20260925-143012` (UTC). 옆에 둔 파일 이름에 붙인다.
-fn stamp() -> String {
+pub(crate) fn stamp() -> String {
     let t = now() as i64;
     let ymd = crate::ledger::local_ymd(t, 0);
     let s = t.rem_euclid(86_400);
@@ -217,6 +228,8 @@ pub(crate) struct Ctx {
     pub direct: Option<Direct>,
     /// 시험용 격리 인자(포트·네트워크 끔). 앱은 비어 있다.
     pub extra: Vec<String>,
+    /// 시험용: `-datadir=` 로 줄 폴더가 `datadir` 와 다를 때(regtest 는 지갑이 `<datadir>/regtest/` 에 있다). 앱은 `None`.
+    pub launch: Option<PathBuf>,
 }
 
 pub(crate) struct Direct {
@@ -232,10 +245,18 @@ impl Ctx {
             ravend: crate::services::which("ravend").map(PathBuf::from),
             direct: None,
             extra: Vec::new(),
+            launch: None,
         }
+    }
+    pub(crate) fn app_ctx() -> Ctx {
+        Ctx::app()
     }
     fn is_app(&self) -> bool {
         self.direct.is_none()
+    }
+    /// 노드에 `-datadir=` 로 주는 폴더.
+    fn launch_dir(&self) -> &Path {
+        self.launch.as_deref().unwrap_or(&self.datadir)
     }
 }
 
@@ -257,7 +278,7 @@ async fn direct_call(d: &Direct, method: &str, params: Value, secs: u64) -> Resu
     Ok(v.get("result").cloned().unwrap_or(Value::Null))
 }
 
-async fn rpc(ctx: &Ctx, method: &str, params: Value) -> Result<Value, String> {
+pub(crate) async fn rpc(ctx: &Ctx, method: &str, params: Value) -> Result<Value, String> {
     match &ctx.direct {
         None => crate::raven::call_rpc(method, params).await,
         Some(d) => direct_call(d, method, params, 30).await,
@@ -271,7 +292,7 @@ async fn rpc_long(ctx: &Ctx, method: &str, params: Value, secs: u64) -> Result<V
     }
 }
 
-fn log_len(ctx: &Ctx) -> u64 {
+pub(crate) fn log_len(ctx: &Ctx) -> u64 {
     std::fs::metadata(ctx.datadir.join("debug.log")).map(|m| m.len()).unwrap_or(0)
 }
 
@@ -292,7 +313,7 @@ fn log_since(ctx: &Ctx, from: u64) -> String {
 }
 
 /// 노드가 지갑까지 열어 답할 때까지 기다린다. 죽었으면 일찍 알린다.
-async fn wait_ready(ctx: &Ctx, from: u64, mut child: Option<&mut std::process::Child>, secs: u64) -> Result<(), String> {
+pub(crate) async fn wait_ready(ctx: &Ctx, from: u64, mut child: Option<&mut std::process::Child>, secs: u64) -> Result<(), String> {
     let t0 = std::time::Instant::now();
     while t0.elapsed() < Duration::from_secs(secs) {
         if rpc(ctx, "getwalletinfo", json!([])).await.is_ok() {
@@ -317,7 +338,7 @@ async fn wait_ready(ctx: &Ctx, from: u64, mut child: Option<&mut std::process::C
 
 /// 노드에 「그만」이라 하고, **정말 꺼질 때까지**(`.lock` 이 풀릴 때까지) 기다린다.
 /// 깨끗이 꺼졌는지(`database/` 기록이 정리됐는지)도 본다 — 설계서 4.1.
-async fn stop_and_wait(ctx: &Ctx) -> Result<(), String> {
+pub(crate) async fn stop_and_wait(ctx: &Ctx) -> Result<(), String> {
     let _ = rpc(ctx, "stop", json!([])).await;
     for _ in 0..300 {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -409,7 +430,7 @@ fn channel_body(ctx: &Ctx, phrase: &Phrase, pass: &Secret) -> String {
 /// 만들기 한 번에 쓰는 명령줄. 🔴 단어가 없다 — 통로 경로만.
 fn creation_args(ctx: &Ctx, conf: &str) -> Vec<String> {
     let mut a = vec![
-        format!("-datadir={}", ctx.datadir.to_string_lossy()),
+        format!("-datadir={}", ctx.launch_dir().to_string_lossy()),
         format!("-conf={conf}"),
         "-server=1".to_string(),
         // 단어를 쥔 몇 분 동안은 밖과 잇지 않는다. 지갑을 만들고 확인만 하고 끈다.
@@ -756,6 +777,17 @@ pub(crate) struct Opts {
     pub prune_reindex: bool,
     /// true = A-2 임시 파일(윈도우에서 파이프가 안 읽혔을 때 사람이 따로 고른 때만).
     pub file: bool,
+    /// 지갑 이사: 옛 거래를 이 높이부터만 찾는다. `None` = 처음부터(보통 되살리기).
+    pub rescan_from: Option<u64>,
+    /// 옆에 둘 옛 지갑 이름 꼬리 — 보통 `before-words`, 지갑 이사는 `before-move`.
+    pub tail: &'static str,
+    /// 지갑 출생 기록: 이 앱이 만든 새 단어(지갑 이사)면 true.
+    pub moved: bool,
+}
+impl Opts {
+    pub(crate) fn plain(confirm: String, rescan: String, prune_reindex: bool, file: bool) -> Opts {
+        Opts { confirm, rescan, prune_reindex, file, rescan_from: None, tail: "before-words", moved: false }
+    }
 }
 
 /// 지금 이 컴퓨터를 살핀다(단어 없이). 화면의 ①과 시작 직전 서버 쪽 확인이 같은 것을 쓴다.
@@ -861,7 +893,17 @@ pub(crate) async fn run_flow(ctx: &Ctx, phrase: Phrase, pass: Secret, opts: Opts
             return Err(b.to_string());
         }
     }
-    let branch = info["branch"].as_str().unwrap_or("full").to_string();
+    let mut branch = info["branch"].as_str().unwrap_or("full").to_string();
+    if let Some(from) = opts.rescan_from {
+        // 지갑 이사: 찾을 거래가 방금 것이라 장부를 아껴 써도(prune) 그 높이 블록이 남아 있으면 된다.
+        if branch == "prune" {
+            let ph = info["chain"]["pruneheight"].as_u64().unwrap_or(u64::MAX);
+            if ph > from {
+                return Err("장부를 아껴 쓰는 컴퓨터라 이사 거래가 든 블록이 벌써 지워졌습니다. 「복구 단어로 되살리기」에서 장부를 처음부터 다시 받으며 되살려 주세요.".into());
+            }
+            branch = "full".into();
+        }
+    }
     if branch == "prune" && !opts.prune_reindex {
         return Err("이 컴퓨터는 장부를 아껴 쓰고 있어(prune) 옛 거래를 찾을 수 없습니다. 「장부를 처음부터 다시 받으며 되살리기」를 고르셔야 합니다.".into());
     }
@@ -876,6 +918,7 @@ pub(crate) async fn run_flow(ctx: &Ctx, phrase: Phrase, pass: Secret, opts: Opts
         started: now(),
         branch: branch.clone(),
         rescan: if opts.rescan == "after_close" { "after_close".into() } else { "now".into() },
+        rescan_from: opts.rescan_from,
         ..Default::default()
     });
     st.first = Some(first.clone());
@@ -906,7 +949,7 @@ pub(crate) async fn run_flow(ctx: &Ctx, phrase: Phrase, pass: Secret, opts: Opts
             return Err(abandon(ctx, &mut st, "다른 프로그램이 노드 폴더를 쓰고 있습니다. 그 프로그램을 끄고 다시 해 주세요.".into()));
         }
         // ── 2. 옆에 두기 ───────────────────────────────────────────────
-        match set_aside(ctx, "before-words") {
+        match set_aside(ctx, opts.tail) {
             Ok(name) => st.aside = name,
             Err(e) => return Err(abandon(ctx, &mut st, e)),
         }
@@ -982,7 +1025,8 @@ pub(crate) async fn run_flow(ctx: &Ctx, phrase: Phrase, pass: Secret, opts: Opts
     let keypool = rpc(ctx, "getwalletinfo", json!([])).await.ok();
     // 0.9.60 지갑 출생 기록 — 단어가 정말 들어간 것을 확인한 뒤에만 「복구 단어로 되살림」이라 적는다.
     let node_version = rpc(ctx, "getnetworkinfo", json!([])).await.ok().and_then(|v| crate::wallet_origin::version_from_networkinfo(&v));
-    let _ = crate::wallet_origin::apply_in(&ctx.app_dir, crate::wallet_origin::Event::Restored, node_version.as_deref());
+    let ev = if opts.moved { crate::wallet_origin::Event::Moved } else { crate::wallet_origin::Event::Restored };
+    let _ = crate::wallet_origin::apply_in(&ctx.app_dir, ev, node_version.as_deref());
     write_state(&ctx.app_dir, &st)?;
 
     // ── 5. 끄고 보통대로 다시 켜기 — 여기서부터 노드는 단어를 모른다 ─────────
@@ -1033,7 +1077,7 @@ fn keep(ctx: &Ctx, st: &mut State, why: String) -> String {
 }
 
 /// 단어 없이 보통대로 켠다. 앱: launchd 를 내려 뒀으면 돌려놔 그쪽이 켜게 하고, 아니면 우리가 켠다.
-async fn start_normal(ctx: &Ctx, st: &mut State) -> Result<(), String> {
+pub(crate) async fn start_normal(ctx: &Ctx, st: &mut State) -> Result<(), String> {
     let from = log_len(ctx);
     if ctx.is_app() {
         if st.branch == "prune" {
@@ -1050,7 +1094,7 @@ async fn start_normal(ctx: &Ctx, st: &mut State) -> Result<(), String> {
     } else {
         let ravend = ctx.ravend.clone().ok_or("노드 프로그램(ravend)을 찾지 못했습니다.")?;
         let mut cmd = std::process::Command::new(ravend);
-        cmd.arg(format!("-datadir={}", ctx.datadir.to_string_lossy())).arg("-server=1").args(&ctx.extra);
+        cmd.arg(format!("-datadir={}", ctx.launch_dir().to_string_lossy())).arg("-server=1").args(&ctx.extra);
         #[cfg(unix)]
         cmd.arg("-daemon");
         let _ = cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
@@ -1071,7 +1115,8 @@ async fn rescan(ctx: &Ctx, st: &mut State) -> Result<(), String> {
         RESCAN.store(true, Ordering::Release);
         crate::awake::sync_with_mode();
     }
-    let r = rpc_long(ctx, "rescanblockchain", json!([]), 72 * 3600).await;
+    let params = match st.rescan_from { Some(h) => json!([h]), None => json!([]) };
+    let r = rpc_long(ctx, "rescanblockchain", params, 72 * 3600).await;
     let mut outcome = match &r {
         Ok(_) => "done",
         Err(e) if e.contains("Rescan aborted") => "rescan_stopped",
@@ -1250,12 +1295,12 @@ pub async fn words_restore_start(
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err("이미 되살리는 중입니다.".into());
     }
-    let opts = Opts {
-        confirm: confirm.unwrap_or_default(),
-        rescan: rescan.unwrap_or_else(|| "now".into()),
-        prune_reindex: prune_reindex.unwrap_or(false),
-        file: channel.as_deref() == Some("file"),
-    };
+    let opts = Opts::plain(
+        confirm.unwrap_or_default(),
+        rescan.unwrap_or_else(|| "now".into()),
+        prune_reindex.unwrap_or(false),
+        channel.as_deref() == Some("file"),
+    );
     tauri::async_runtime::spawn(async move {
         let ctx = Ctx::app();
         let r = run_flow(&ctx, phrase, pass, opts).await;
@@ -1426,7 +1471,7 @@ mod tests {
     fn ctx(dir: &Path) -> Ctx {
         let datadir = dir.join("node");
         std::fs::create_dir_all(&datadir).unwrap();
-        Ctx { datadir, app_dir: dir.join("app"), ravend: None, direct: Some(Direct { port: 9, cookie: dir.join("none") }), extra: vec![] }
+        Ctx { datadir, app_dir: dir.join("app"), ravend: None, direct: Some(Direct { port: 9, cookie: dir.join("none") }), extra: vec![], launch: None }
     }
 
     /// U7 — 명령줄에는 단어가 없다. 통로 경로만.
@@ -1592,7 +1637,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         for bad in [V1, "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"] {
             let p = words::check(bad).ok().unwrap();
-            let e = rt.block_on(run_flow(&c, p, Secret::new("TREZOR".into()), Opts { confirm: String::new(), rescan: "now".into(), prune_reindex: false, file: false }))
+            let e = rt.block_on(run_flow(&c, p, Secret::new("TREZOR".into()), Opts::plain(String::new(), "now".into(), false, false)))
                 .err()
                 .unwrap_or_default();
             assert!(!e.is_empty());
@@ -1638,6 +1683,7 @@ mod tests {
             ravend: Some(PathBuf::from(&ravend)),
             direct: Some(Direct { port: rpcport, cookie: base.join("node/.cookie") }),
             extra: extra.clone(),
+            launch: None,
         };
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
         rt.block_on(async {
@@ -1663,7 +1709,7 @@ mod tests {
                 }
                 seen
             });
-            let out = run_flow(&c, p, Secret::new(String::new()), Opts { confirm: String::new(), rescan: "now".into(), prune_reindex: false, file: false })
+            let out = run_flow(&c, p, Secret::new(String::new()), Opts::plain(String::new(), "now".into(), false, false))
                 .await
                 .unwrap();
             assert!(!watch_ps.join().unwrap(), "프로세스 목록에 단어가 보였다");

@@ -50,7 +50,7 @@ pub const MAX_FEE_RATE: u64 = 500;
 const MAX_INPUTS: usize = 60;
 const MAX_INDEX: u32 = 100_000;
 /// 교체 가능(RBF, BIP125). 막히면 나중에 수수료를 올려 다시 보낼 수 있다.
-const SEQ_RBF: u32 = 0xffff_fffd;
+pub(crate) const SEQ_RBF: u32 = 0xffff_fffd;
 
 const AUTH_ERROR: &str = "비트코인 지갑을 열지 못했어요. 암호가 설정된 12단어 지갑인지, 지갑 비밀번호가 맞는지 확인해 주세요.";
 const PLAN_ERROR: &str = "보낼 내용이 바뀌었어요. 다시 확인해 주세요.";
@@ -74,7 +74,7 @@ impl Net {
     fn p2pkh(self) -> u8 { match self { Net::Main => 0x00, Net::Test => 0x6f } }
     fn p2sh(self) -> u8 { match self { Net::Main => 0x05, Net::Test => 0xc4 } }
     fn xpub_version(self) -> [u8; 4] { match self { Net::Main => [0x04, 0x88, 0xb2, 0x1e], Net::Test => [0x04, 0x35, 0x87, 0xcf] } }
-    fn hosts(self) -> [&'static str; 2] {
+    pub(crate) fn hosts(self) -> [&'static str; 2] {
         match self {
             Net::Main => ["https://mempool.space/api", "https://blockstream.info/api"],
             Net::Test => ["https://mempool.space/testnet/api", "https://blockstream.info/testnet/api"],
@@ -200,7 +200,7 @@ pub fn script_for(addr: &str, net: Net) -> Option<Vec<u8>> {
     } else { None }
 }
 
-fn hash160(b: &[u8]) -> [u8; 20] { crate::words::ripemd160(&Sha256::digest(b)) }
+pub(crate) fn hash160(b: &[u8]) -> [u8; 20] { crate::words::ripemd160(&Sha256::digest(b)) }
 fn dsha(b: &[u8]) -> [u8; 32] { Sha256::digest(Sha256::digest(b)).into() }
 
 /// 압축 공개키 → bc1q… (P2WPKH).
@@ -250,7 +250,7 @@ pub fn account_xpub(seed: &[u8; 64], net: Net) -> Option<String> {
     Some(crate::words::base58check(raw[0], &raw[1..]))
 }
 
-fn key_path(net: Net, chain: u32, index: u32) -> String { format!("m/84'/{}'/0'/{chain}/{index}", net.coin()) }
+pub(crate) fn key_path(net: Net, chain: u32, index: u32) -> String { format!("m/84'/{}'/0'/{chain}/{index}", net.coin()) }
 
 // ── 거래(BIP143 서명 · 세그윗 직렬화) ───────────────────────────────
 
@@ -425,7 +425,7 @@ pub fn sign_with_seed(seed: &[u8; 64], plan: &Plan, net: Net) -> Result<(String,
     let (hex, txid) = result?;
     Ok((hex, txid, checked.amount, checked.fee))
 }
-fn pubkey_of(k: &[u8; 32]) -> Option<[u8; 33]> {
+pub(crate) fn pubkey_of(k: &[u8; 32]) -> Option<[u8; 33]> {
     let secp = secp256k1::Secp256k1::new();
     let mut sk = secp256k1::SecretKey::from_byte_array(k).ok()?;
     let pk = secp256k1::PublicKey::from_secret_key(&secp, &sk).serialize();
@@ -763,7 +763,7 @@ pub async fn btc_account_reveal(passphrase: String) -> Result<Value, String> {
 
 // ── 공개 Esplora 두 곳 ──────────────────────────────────────────────
 
-fn hex64(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) }
+pub(crate) fn hex64(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) }
 /// 허용 경로만. 주소는 이 망의 주소여야 한다.
 pub fn path_ok(path: &str, net: Net) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
@@ -786,10 +786,10 @@ pub async fn btc_http(host: u8, path: String) -> Result<String, String> {
     if !r.status().is_success() { return Err(NET_ERROR.into()); }
     read_capped(r).await
 }
-fn client() -> Result<reqwest::Client, String> {
+pub(crate) fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).user_agent("RavenVault").build().map_err(|_| NET_ERROR.to_string())
 }
-async fn read_capped(r: reqwest::Response) -> Result<String, String> {
+pub(crate) async fn read_capped(r: reqwest::Response) -> Result<String, String> {
     let b = r.bytes().await.map_err(|_| NET_ERROR)?;
     if b.len() > 4_000_000 { return Err(NET_ERROR.into()); }
     String::from_utf8(b.to_vec()).map_err(|_| NET_ERROR.into())
@@ -827,7 +827,7 @@ pub fn classify(results: &[HostAnswer], txid: &str) -> Cast {
     Cast::Unsure
 }
 /// 두 곳에 올린다. 「이미 안다」면 GET /tx/{txid}/status 로 한 곳이라도 보는지 확인한다.
-async fn broadcast(hex: &str, txid: &str, n: Net) -> Cast {
+pub(crate) async fn broadcast(hex: &str, txid: &str, n: Net) -> Cast {
     let Ok(c) = client() else { return Cast::Rejected };
     let sends = n.hosts().map(|base| {
         let c = c.clone(); let body = hex.to_string();

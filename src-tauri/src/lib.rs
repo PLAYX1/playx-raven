@@ -183,6 +183,7 @@ mod rehearse;
 // 0.4.9 — 복구 단어(12단어)로 지갑 되살리기. 검사·주소(words) · 흐름(words_restore).
 mod words;
 mod words_restore;
+mod wallet_move;
 mod wallet_origin;
 // 11-08 — 노드 지킴이: 하루 한 번 확인 서버가 이 노드에서 블록 하나를 받아 본다(켠 사람만).
 mod node_keeper;
@@ -751,6 +752,16 @@ pub fn run() {
             words_restore::words_restore_abort,
             words_restore::words_restore_undo,
             words_restore::words_restore_close,
+            wallet_move::wallet_move_status,
+            wallet_move::wallet_move_begin,
+            wallet_move::wallet_move_words,
+            wallet_move::wallet_move_preview,
+            wallet_move::wallet_move_run,
+            wallet_move::wallet_move_verify,
+            wallet_move::wallet_move_dust_ok,
+            wallet_move::wallet_move_switch,
+            wallet_move::wallet_move_purge,
+            wallet_move::wallet_move_cancel,
             recover::recovery_card,
             recover::recovery_card_print,
             recover::phone_lost_plan,
