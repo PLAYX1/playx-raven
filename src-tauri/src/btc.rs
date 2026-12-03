@@ -577,8 +577,16 @@ pub async fn btc_pay_order(passphrase: String, order: PayOrder, plan: PayPlan, p
     let op = operator_address(n);
     let dir = crate::paths::app_file("payouts");
     let lane = format!("btcpay-{pay_ref}");
+    // 이미 끝난 같은 결제(영수증)면 그 거래를 돌려준다 · 영수증이 망가졌으면 모름.
+    match crate::payout_guard::receipt_any(&dir, &lane, &pay_ref) {
+        Ok(Some(t)) => return Ok(json!({ "state": "sent", "txid": t, "replayed": true })),
+        Ok(None) => {}
+        Err(_) => return Err(format!("{BTC_UNSURE}{SEND_UNSURE}")),
+    }
     // 앞서 결과를 모른 채 남은 같은 결제가 있으면 새로 서명하지 않는다.
-    if crate::payout_guard::pending(&dir, &lane).is_some() { return Err(format!("{BTC_UNSURE}{SEND_UNSURE}")); }
+    if crate::payout_guard::pending(&dir, &lane).is_some() || dir.join(format!("{lane}.pending")).exists() { return Err(format!("{BTC_UNSURE}{SEND_UNSURE}")); }
+    // 같은 결제를 RVN 으로 냈거나 확인 중이면 BTC 로 내지 않는다(교차 이중 결제 막기).
+    if crate::payout_guard::touched(&dir, &[format!("payqr-{pay_ref}")], &pay_ref) { return Err(format!("{BTC_REJECTED}{OTHER_RAIL_SAY}")); }
     // 씨앗 없이 볼 수 있는 것(토큰·운영자 주소·한도·합계·수수료 범위)은 암호를 묻기 전에 본다.
     let shape = plan.change.as_ref().map(|_| { let mut s = vec![0x00, 0x14]; s.extend([0u8; 20]); s });
     check_order(&order, &plan, n, op.as_deref(), shape)?;
@@ -603,20 +611,32 @@ pub async fn btc_pay_order(passphrase: String, order: PayOrder, plan: PayPlan, p
         _ => { let mut v = base; v["state"] = json!("unsure"); Ok(v) }
     }
 }
+const OTHER_RAIL_SAY: &str = "이 결제는 이미 RVN으로 냈거나 확인하는 중이에요. BTC로 다시 내지 않아요.";
 fn pay_ref_ok(r: &str) -> bool { r.len() == 16 && r.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) }
 fn pay_intent(order: &PayOrder, txid: &str) -> Vec<u8> {
     serde_json::to_vec(&json!(["btcpay", order.pay_to, order.price_sats, txid])).unwrap_or_default()
 }
-/// 「전달 확인 필요」였던 BTC 결제가 어떻게 됐나. sent(장부가 안다) · unsent(두 곳 모두 1시간 넘게 모른다 — 다시 내도 된다) · unknown.
+/// 「전달 확인 필요」였던 BTC 결제가 어떻게 됐나 — 사실로만 닫는다.
+/// · 영수증(.done)을 먼저: 있으면 보냄(replayed) · 망가졌으면 모름.
+/// · 기록도 영수증도 없으면 러스트가 장부에 올린 적 없음(기록은 올리기 전에 남는다) = 안 나감.
+/// · 남은 기록: 한 곳이라도 거래를 알면 보냄 · 두 곳 모두 1시간 넘게 「없다」(404)면 안 나감 · 그 밖은 모름.
 #[tauri::command]
 pub async fn btc_pay_resolve(pay_ref: String) -> Result<Value, String> {
     if !pay_ref_ok(&pay_ref) { return Err(PLAN_ERROR.into()); }
     let dir = crate::paths::app_file("payouts");
     let lane = format!("btcpay-{pay_ref}");
-    let Some((bytes, age)) = crate::payout_guard::pending(&dir, &lane) else { return Ok(json!({ "state": "none" })) };
+    match crate::payout_guard::receipt_any(&dir, &lane, &pay_ref) {
+        Ok(Some(t)) => return Ok(json!({ "state": "sent", "txid": t, "replayed": true })),
+        Ok(None) => {}
+        Err(_) => return Ok(json!({ "state": "unknown" })),
+    }
+    let Some((bytes, age)) = crate::payout_guard::pending(&dir, &lane) else {
+        if dir.join(format!("{lane}.pending")).exists() { return Ok(json!({ "state": "unknown" })); }
+        return Ok(json!({ "state": "unsent" }));
+    };
     // 기록 = ref\n["btcpay", 주소, 값, txid]
     let intent = bytes.splitn(2, |b| *b == b'\n').nth(1).unwrap_or_default().to_vec();
-    let txid = serde_json::from_slice::<Value>(&intent).ok().and_then(|v| v[3].as_str().map(str::to_string)).filter(|t| hex64(t)).ok_or(PLAN_ERROR)?;
+    let Some(txid) = serde_json::from_slice::<Value>(&intent).ok().and_then(|v| v[3].as_str().map(str::to_string)).filter(|t| hex64(t)) else { return Ok(json!({ "state": "unknown" })) };
     let n = net();
     let settle = |t: Option<&str>| crate::payout_guard::settle_pending(&dir, &lane, &pay_ref, &intent, t);
     Ok(match seen_by(&txid, n).await {

@@ -1,6 +1,6 @@
 /* 12-02 결제 확인 시트 하나 — 데스크탑의 모든 결제(열린 장터 사기 · 경매 결제 · 오락실 한 판)가 보내기 직전에 이 창을 지난다.
  *
- * 보여 주는 것(늘 같은 순서 · 같은 말): 받을 것 · 판매자에게 가는 몫 · 1% 이용료 · 송금 수수료 · 받는 곳(가게 이름 위 · 주소 아래) ·
+ * 보여 주는 것(늘 같은 순서 · 같은 말): 받을 것 · 판매자에게 가는 몫 · 1% 이용료 · 네트워크 수수료 · 받는 곳(가게 이름 위 · 주소 아래) ·
  *   맨 아래 굵은 합계 「모두 약 X RVN」 · 되돌릴 수 없음. 단추는 「X RVN 보내기」.
  *   12-02 v2(페이블·네온 채점): 이용료 말을 하나로 — 장터·오락실 「값 안에 1% 포함 → 판매자가 99%를 받아요」, 경매 「낙찰자가 1%를 더 내요」.
  *   - 1% 이용료는 판매에만 붙는다(보내기·맞교환 받기에는 없다). 값 「안에」 든 것(장터·오락실)과 값에 「더해」 내는 것(경매)을 글로 구분한다.
@@ -90,7 +90,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     const qty = s.qty === null || /×/.test(s.receive) ? "" : tf("{0}개", String(s.qty ?? 1));
     const priceNote = fee > 0n && s.feeIncluded ? tf("이용료 1%({0}) 포함 · 판매자 {1}", rvnText(fee), rvnText(sellerShare(s))) : "";
     const approx = net === null ? rvnText(total) : btc ? rvnText(total + net) : tf("약 {0}", fmtSats(total + net, { maxFraction: 3 }));
-    const grand = net === null ? tf("{0} + 송금 수수료", rvnText(total)) : approx;
+    const grand = net === null ? tf("{0} + 네트워크 수수료", rvnText(total)) : approx;
     const verb = s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : s.ok === "내기" ? "{0} 내기" : "{0} 보내기";
     wrap.innerHTML =
       `<div class="askbox pc-box" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
@@ -99,7 +99,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
       (btc ? "" : row("받을 것", `<span class="pc-recv">${esc(s.receive)}${qty ? `<span class="pc-qty">\u00a0·\u00a0${esc(qty).replace(/ /g, "\u00a0")}</span>` : ""}</span>`)) +
       row(btc ? "보낼 금액" : "값", esc(rvnText(price)), priceNote) +
       (fee > 0n && !s.feeIncluded ? row("1% 이용료", esc(rvnText(fee)), t("낙찰자가 1%를 더 내요")) : "") +
-      row("송금 수수료", net === null ? esc(t("노드가 정해요(아주 조금)")) : esc(rvnText(net))) +
+      row("네트워크 수수료", net === null ? esc(t("노드가 정해요(아주 조금)")) : esc(rvnText(net))) +
       `<div class="pc-row pc-to"><span>${esc(t("받는 곳"))}</span><div>` +
       (name || s.payToVerified ? `<b class="pc-shop" translate="no">${esc(name || t("인증 가게"))}${name && s.payToVerified ? ` <em class="pc-badge">${esc(t("인증 가게"))}</em>` : ""}</b>` : "") +
       `<code translate="no">${esc(String(s.payTo).trim())}</code></div></div>` +

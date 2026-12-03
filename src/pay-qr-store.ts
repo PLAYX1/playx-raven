@@ -13,7 +13,7 @@ export type MadeQr = { request: PayRequest; qr: string; madeAt: number; baseBtc:
 export type PaidRef = { via: "btc" | "rvn"; at: number; txid?: string; unsure?: boolean };
 export type QrAddr = { address: string; exp: number; got: boolean };
 /** spent = 방금 BTC 결제·보내기에 쓴 조각(txid:vout) — 장부가 아직 모를 수 있어 2시간 동안 다시 고르지 않는다. */
-export type Store = { v: 2; current?: MadeQr; earlier: MadeQr[]; btc: Record<string, QrAddr[]>; settled: string[]; ratio?: number; paid: Record<string, PaidRef>; spent: { o: string; at: number }[] };
+export type Store = { v: 2; current?: MadeQr; earlier: MadeQr[]; btc: Record<string, QrAddr[]>; settled: string[]; ratio?: number; paid: Record<string, PaidRef>; spent: { o: string; at: number; ref?: string }[] };
 export const PAYQR_KEY = "rv-payqr-v1";
 const TXID = /^[a-f0-9]{64}$/;
 const list = (x: unknown, max: number, ok: (s: string) => boolean): string[] => Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && ok(s)).slice(-max) : [];
@@ -49,7 +49,7 @@ export function decodeStore(raw: string | null, net: BtcNet = "main"): Store {
     return {
       v: 2, current: made(v.current, net), earlier: (Array.isArray(v.earlier) ? v.earlier : []).map((c: any) => made(c, net)).filter((c: MadeQr | undefined): c is MadeQr => !!c).slice(-5),
       btc, settled: list(v.settled, 500, (s) => TXID.test(s)), ...(Number(v.ratio) > 0 ? { ratio: Number(v.ratio) } : {}), paid,
-      spent: (Array.isArray(v.spent) ? v.spent : []).filter((x: any) => x && typeof x.o === "string" && /^[a-f0-9]{64}:\d{1,5}$/.test(x.o)).slice(-200).map((x: any) => ({ o: x.o, at: Number(x.at) || 0 })),
+      spent: (Array.isArray(v.spent) ? v.spent : []).filter((x: any) => x && typeof x.o === "string" && /^[a-f0-9]{64}:\d{1,5}$/.test(x.o)).slice(-200).map((x: any) => ({ o: x.o, at: Number(x.at) || 0, ...(typeof x.ref === "string" && /^[a-f0-9]{16}$/.test(x.ref) ? { ref: x.ref } : {}) })),
     };
   } catch { return { v: 2, earlier: [], btc: {}, settled: [], paid: {}, spent: [] }; }
 }

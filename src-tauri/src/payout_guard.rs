@@ -1,5 +1,8 @@
 //! Before money RPCs, persist an exclusive intent. Errors/crashes leave it blocked.
-//! Reconciliation is intentionally manual until Core transaction matching is implemented.
+//! Most lanes are reconciled by a person. Payment-QR lanes (`payqr-<ref>`, `btcpay-<ref>`) are reconciled
+//! automatically from verified facts only: `pay_qr.rs` finds the payment in the node's own wallet history
+//! (two reads ≥30s apart before declaring "not sent"), `btc.rs` asks both Esplora hosts for the txid.
+//! Anything unreadable or ambiguous stays blocked (fail closed) — see `settle_pending`.
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -276,6 +279,24 @@ pub fn settle_pending(dir: &Path, lane: &str, id: &str, intent: &[u8], txid: Opt
     sync_parent(&marker)
 }
 
+/// 이 칸·이 결제의 영수증이 있나 — 내용(intent)을 모를 때(BTC 는 거래 번호가 내용에 들어 있다).
+/// Ok(None) = 영수증 없음(파일이 없다) · Ok(Some(txid)) · Err = 읽지 못함·망가짐(부르는 쪽은 「모름」으로 닫는다).
+pub fn receipt_any(dir: &Path, lane: &str, id: &str) -> Result<Option<String>, String> {
+    if !name_ok(lane) || !name_ok(id) { return Err("지급 식별자 오류".into()); }
+    let bytes = match fs::read(dir.join(format!("{lane}-{id}.done"))) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BLOCKED.into()),
+    };
+    if bytes.len() < 65 || bytes[64] != b'\n' || !bytes[..64].iter().all(|b| b.is_ascii_hexdigit()) { return Err(BLOCKED.into()); }
+    Ok(Some(String::from_utf8(bytes[..64].to_vec()).map_err(|_| BLOCKED)?))
+}
+/// 이 결제(id)가 다른 칸(`lanes`)에 기록이 있나 — 대기 중이거나 영수증이 있으면(또는 읽지 못하면) true.
+/// 같은 결제 QR 을 BTC·RVN 두 수단으로 두 번 내지 않게 한다.
+pub fn touched(dir: &Path, lanes: &[String], id: &str) -> bool {
+    lanes.iter().any(|lane| pending(dir, lane).is_some() || dir.join(format!("{lane}.pending")).exists() || !matches!(receipt_any(dir, lane, id), Ok(None)))
+}
+
 /// 칸 이름이 `prefix` 로 시작하는 영수증들의 거래 번호(이미 어느 결제로 친 거래 — 다른 결제의 증거로 다시 쓰지 않는다).
 pub fn receipt_txids(dir: &Path, prefix: &str) -> Vec<String> {
     let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
@@ -318,6 +339,17 @@ mod pending_tests {
         assert!(pending(&d, "payqr-bbbbbbbbbbbbbbbb").is_none());
         assert!(matches!(begin(&d, "payqr-bbbbbbbbbbbbbbbb", "bbbbbbbbbbbbbbbb", b"[2]").unwrap(), Begin::New(_)));
         drop((a, b));
+        // 내용을 몰라도 영수증을 읽는다 · 망가지면 오류(모름).
+        assert_eq!(receipt_any(&d, "payqr-aaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa").unwrap(), Some(tx.clone()));
+        assert_eq!(receipt_any(&d, "payqr-cccccccccccccccc", "cccccccccccccccc").unwrap(), None);
+        fs::write(d.join("payqr-cccccccccccccccc-cccccccccccccccc.done"), b"zz").unwrap();
+        assert!(receipt_any(&d, "payqr-cccccccccccccccc", "cccccccccccccccc").is_err());
+        // 다른 수단(칸)의 기록: 영수증·대기·망가짐 모두 「건드렸다」.
+        assert!(touched(&d, &["payqr-aaaaaaaaaaaaaaaa".into()], "aaaaaaaaaaaaaaaa"));
+        assert!(touched(&d, &["payqr-cccccccccccccccc".into()], "cccccccccccccccc"));
+        assert!(!touched(&d, &["btcpay-aaaaaaaaaaaaaaaa".into()], "aaaaaaaaaaaaaaaa"));
+        let _pend = match begin(&d, "btcpay-dddddddddddddddd", "dddddddddddddddd", b"[3]").unwrap() { Begin::New(g) => g, _ => panic!() };
+        assert!(touched(&d, &["btcpay-dddddddddddddddd".into()], "dddddddddddddddd"));
         let _ = fs::remove_dir_all(&d);
     }
 }

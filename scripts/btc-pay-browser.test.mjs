@@ -209,8 +209,12 @@ for (const theme of ['light', 'dark']) for (const [w, h] of [[1280, 820], [720, 
     await page.click('#pq-next');
     await page.waitForSelector('[data-pq="show"]', { visible: true });
     const confirm = await text(page, '#payqr-host');
-    for (const want of ['RVN', '10 RVN', '9.9 RVN', '레이븐볼트 이용료 1% 0.1 RVN', '0.0003 BTC', '= 30,000 sat', '이용료 면제(소액)', 'QR은 30분 동안 쓸 수 있어요.']) assert.ok(confirm.includes(want), `확인에 「${want}」: ${confirm}`);
+    for (const want of ['RVN', '10 RVN', '9.9 RVN', '레이븐볼트 이용료 1%', '0.1 RVN', '0.0003 BTC', '= 30,000 sat', '면제(소액)', 'QR은 30분 동안 쓸 수 있어요.']) assert.ok(confirm.includes(want), `확인에 「${want}」: ${confirm}`);
     assert.ok(!/0의 개수/.test(confirm), '처음에는 비율 경고 없음');
+    // 이용료 줄도 위 줄들처럼 이름 왼쪽 · 값 오른쪽.
+    const feeRows = await page.$$eval('.pq-feeline', els => els.map(e => { const [a, b] = e.children; const r = e.getBoundingClientRect(); return { l: a.getBoundingClientRect().left - r.left, r: r.right - b.getBoundingClientRect().right, top: Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) }; }));
+    assert.equal(feeRows.length, 2);
+    for (const f of feeRows) assert.ok(f.l < 2 && f.r < 2 && f.top < 6, `이용료 줄 정렬 ${JSON.stringify(f)}`);
     await layoutOk(page, `confirm-${w}`);
     await shot(page, `pq-2-confirm-waived-${sfx}.png`);
     await page.click('[data-pq="show"]');
@@ -370,7 +374,9 @@ for (const w of [1280, 400]) {
     await page.waitForSelector('.pc-wrap [data-pc-go]', { visible: true });
     const sheet = await text(page, '.pc-box');
     assert.ok(sheet.includes(OTHER_RVN) && /10 RVN/.test(sheet), sheet);
-    assert.match(sheet, /송금 수수료\s*0\.00226 RVN/, '네트워크 수수료 숫자(「노드가 정해요」 아님)');
+    assert.match(sheet, /네트워크 수수료\s*0\.00226 RVN/, '네트워크 수수료 숫자(「노드가 정해요」 아님)');
+    assert.ok(!/송금 수수료/.test(sheet), '수수료 이름은 하나(네트워크 수수료)');
+    assert.equal(await text(page, '[data-pq="pay-rvn"]'), '확인 중', '확인 창이 열린 동안 뒤 단추는 「보내는 중」이 아니다');
     assert.ok(!/노드가 정해요/.test(sheet));
     assert.match(await text(page, '.pc-wrap [data-pc-go]'), /내기$/, '동사는 「내기」');
     assert.match(sheet, /모두 내는 금액/);
@@ -460,6 +466,9 @@ test('1280px 어두운 화면 · 「새 결제 QR」 해도 못 받은 앞 QR �
   await page.click('[data-pq="check"]');
   await page.waitForSelector('.pq-earlier li.ok', { timeout: 10000 });
   assert.match(await text(page, '.pq-earlier li.ok'), /수업 1회[\s\S]*BTC 받았어요/);
+  // 앞 결제 줄: 물건 이름은 본문 크기·색 — 「받았어요」보다 작지 않다.
+  const band = await page.$eval('.pq-earlier li.ok', li => { const t = getComputedStyle(li.querySelector('.pq-earlier-t')), b = getComputedStyle(li.querySelector('b')), body = getComputedStyle(document.body); return { t: parseFloat(t.fontSize), b: parseFloat(b.fontSize), color: t.color, text: body.color }; });
+  assert.ok(band.t >= band.b && band.t >= 15, `앞 결제 이름 크기 ${JSON.stringify(band)}`);
   await layoutOk(page, 'earlier-dark');
   await shot(page, 'pq-e9-earlier-received-dark-1280.png');
   assert.deepEqual(errors, []);
@@ -505,15 +514,48 @@ test('1280px BTC 보내기 결과: 두 곳 분명한 거절 → 잠금 풀림 ·
   await readQr(page, qrText(req({ ref: 'f2b2c3d4e5f60718' })));
   await page.waitForSelector('.pq-status.warn', { visible: true });
   assert.equal(await page.$('[data-pq="to-review"], [data-pq="pay-rvn"]'), null, '다시 낼 단추 없음');
-  // 다시 확인 → 아직 모름 → 그대로 · 장부가 안다 → 「확인 기다리는 중」.
+  // 다시 확인 → 아직 모름 → 그대로 · 「기록 없음(none)」도 잠금을 풀지 않는다 · 장부가 안다 → 「확인 기다리는 중」.
   await page.click('[data-pq="recheck-sent"]');
   await page.waitForSelector('.pq-notice.warn', { visible: true });
   assert.match(await text(page, '.pq-notice.warn'), /아직 확인되지 않았어요/);
+  await page.evaluate(() => { window.__pq.btcResolve = { state: 'none' }; });
+  await page.click('[data-pq="recheck-sent"]');
+  await page.waitForFunction(() => !document.querySelector('[data-pq="recheck-sent"]')?.disabled);
+  assert.equal((await paid('f2b2c3d4e5f60718')).unsure, true, '러스트가 확인한 「안 나감」이 아니면 잠금을 풀지 않는다');
+  assert.ok(await page.$('.pq-status.warn'));
   await page.evaluate(() => { window.__pq.btcResolve = { state: 'sent', txid: 'c1'.repeat(32) }; });
   await page.click('[data-pq="recheck-sent"]');
   await page.waitForFunction(() => /확인 기다리는 중/.test(document.querySelector('#payqr-host .pq-status')?.textContent ?? ''), { timeout: 10000 });
   assert.equal((await paid('f2b2c3d4e5f60718')).unsure, undefined);
   assert.equal((await paid('f2b2c3d4e5f60718')).txid, 'c1'.repeat(32));
+  // 러스트가 확인한 「안 나감」 → 잠금 풀림 · 그 결제에 쓴 조각 표시도 지움(다시 낼 때 같은 조각 → 둘 중 하나만 산다).
+  await page.evaluate(() => { window.__pq.btcResolve = { state: 'unknown' }; });
+  await answer(() => ({ state: 'unsure', txid: 'c3'.repeat(32) }));
+  // (가짜 장부의 조각은 하나뿐 — 앞 결제가 쓴 조각 표시는 장부가 따라잡았다고 치고 지운다.)
+  await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('rv-payqr-v1')); s.spent = []; localStorage.setItem('rv-payqr-v1', JSON.stringify(s)); });
+  await page.click('#page-payqr .pq-back');
+  await go('f3b2c3d4e5f60718');
+  await page.click('[data-pq="pay-btc"]');
+  await answerAsk(page, 'test-only');
+  await page.waitForSelector('.pq-status.warn', { visible: true, timeout: 10000 });
+  const spentOf = () => page.evaluate(() => JSON.parse(localStorage.getItem('rv-payqr-v1')).spent.filter(x => x.ref === 'f3b2c3d4e5f60718').length);
+  assert.ok(await spentOf() > 0, '쓴 조각은 결제 번호와 함께 적힌다');
+  await page.evaluate(() => { window.__pq.btcResolve = { state: 'unsent' }; });
+  await page.click('[data-pq="recheck-sent"]');
+  await page.waitForSelector('.pq-notice.ok', { visible: true, timeout: 10000 });
+  assert.equal(await paid('f3b2c3d4e5f60718'), null);
+  assert.equal(await spentOf(), 0);
+  // 잔액이 1분 넘게 묵었는데 다시 읽지 못하면 서명하지 않는다(진행 중 잠금 유지).
+  await page.click('[data-pq-choice="btc"]');
+  await page.click('[data-pq="to-review"]');
+  await page.waitForFunction(() => !document.querySelector('[data-pq="pay-btc"]')?.disabled, { timeout: 10000 });
+  await page.evaluate(() => { const real = Date.now.bind(Date); Date.now = () => real() + 120_000; window.__pq.down[0] = true; window.__pq.down[1] = true; });
+  const asks = await calls(page, 'btc_pay_order');
+  await page.click('[data-pq="pay-btc"]');
+  await page.waitForSelector('.pq-notice.bad', { visible: true, timeout: 15000 });
+  assert.equal((await calls(page, 'btc_pay_order')).length, asks.length, '묵은 조각으로 서명하지 않는다');
+  assert.equal(await page.evaluate(() => document.getElementById('ask-input')?.offsetParent ?? null), null, '비밀번호도 묻지 않는다');
+  assert.equal(await paid('f3b2c3d4e5f60718'), null);
   assert.deepEqual(errors, []);
   await page.close();
 });

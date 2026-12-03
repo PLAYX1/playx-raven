@@ -201,7 +201,7 @@ for (const [w, h] of [[1280, 820], [720, 900], [400, 820]]) {
     await page.click('#btc-go');
     await page.waitForSelector('.pc-wrap [data-pc-go]', { visible: true });
     const sheet = (await page.$eval('.pc-box', el => el.innerText)).replace(/\u00a0/g, ' ');
-    for (const want of ['비트코인 보내기 확인', '보낼 금액', '0.0005 BTC', '송금 수수료', '0.00000705 BTC', TO, '보낸 BTC는 누구도 되돌릴 수 없어요.']) assert.ok(sheet.includes(want), `시트에 「${want}」: ${sheet}`);
+    for (const want of ['비트코인 보내기 확인', '보낼 금액', '0.0005 BTC', '네트워크 수수료', '0.00000705 BTC', TO, '보낸 BTC는 누구도 되돌릴 수 없어요.']) assert.ok(sheet.includes(want), `시트에 「${want}」: ${sheet}`);
     assert.ok(!/RVN/.test(sheet.replace('보낸 BTC', '')), `시트에 RVN 없음: ${sheet}`);
     const box = await page.$eval('.pc-box', el => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right }; });
     assert.ok(box.l >= 0 && box.r <= w + .5, `시트가 창 안: ${JSON.stringify(box)}`);

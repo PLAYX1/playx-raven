@@ -30,6 +30,43 @@ pub const MIN_PRICE_SATS: u64 = 150_000;
 const MAX_PRICE_SATS: u64 = 21_000_000_000 * 100_000_000;
 /// 결과를 모르는 결제를 「안 나갔다」로 닫기까지 기다리는 시간 — 노드 보내기 시간 한도(180초) + 여유.
 const UNSENT_AFTER_SECS: u64 = crate::raven::SEND_TIMEOUT_SECS + 60;
+/// 「노드 기록에 없다」를 한 번 읽고 단정하지 않는다 — 처음 못 찾은 때부터 이만큼 지나 다시 읽어도 없어야 「안 나감」.
+const RECHECK_GAP_SECS: u64 = 30;
+
+/// 지금 이 프로세스에서 sendmany 가 진행 중인 결제(ref). 진행 중이면 「안 나감」으로 닫지 않는다.
+static IN_FLIGHT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+struct Flight(String);
+impl Flight {
+    fn take(r: &str) -> Self { if let Ok(mut v) = IN_FLIGHT.lock() { v.push(r.to_string()); } Flight(r.to_string()) }
+}
+impl Drop for Flight {
+    fn drop(&mut self) { if let Ok(mut v) = IN_FLIGHT.lock() { if let Some(i) = v.iter().position(|x| x == &self.0) { v.remove(i); } } }
+}
+fn in_flight(r: &str) -> bool { IN_FLIGHT.lock().map(|v| v.iter().any(|x| x == r)).unwrap_or(true) }
+
+/// 노드가 번호를 붙여 거절한 것 중 **거래를 만들기 전**이 확실한 것만(이때만 지급 기록을 지운다).
+/// 근거: Ravencoin 은 Bitcoin Core 0.15 지갑을 이어받았다 — `sendmany` 는 CreateTransaction 실패를 RPC_WALLET_INSUFFICIENT_FUNDS(-6)로,
+/// 인자·주소 오류를 -3·-5·-8 로, 잠김·암호를 -13·-14 로 **거래를 만들기 전에** 던진다. 반면 CommitTransaction 은 지갑에 먼저
+/// 적은 뒤(AddToWallet) 장부 대기열에 넣으므로, 그 단계의 오류(-4 RPC_WALLET_ERROR 「Transaction commit failed」·-25·-26·-27 장부 거절)는
+/// 이미 지갑에 거래가 생겼을 수 있다 → 「모름」으로 둔다(확인으로만 닫는다). JSON-RPC 자체 오류(-32600~-32700)는 부름을 읽지도 않은 것이다.
+pub fn definitely_unsent(code: i64) -> bool {
+    matches!(code, -3 | -5 | -6 | -8 | -13 | -14) || (-32700..=-32600).contains(&code)
+}
+
+/// 「안 나감」 판단(한 번 읽고 단정하지 않는다). first_missing = 처음 못 찾은 때(유닉스 초).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Missing { Unsent, MarkNow, Wait }
+pub fn missing_decision(age_secs: u64, first_missing: Option<u64>, now: u64, flying: bool) -> Missing {
+    if flying || age_secs <= UNSENT_AFTER_SECS { return Missing::Wait; }
+    match first_missing {
+        Some(t) if now >= t + RECHECK_GAP_SECS => Missing::Unsent,
+        Some(_) => Missing::Wait,
+        None => Missing::MarkNow,
+    }
+}
+fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+/// 이 결제가 다른 수단(BTC)으로 이미 냈거나 확인 중이면 RVN 으로 내지 않는다(교차 이중 결제 막기).
+const OTHER_RAIL_SAY: &str = "이 결제는 이미 BTC로 냈거나 확인하는 중이에요. RVN으로 다시 내지 않아요.";
 
 pub const UNSURE: &str = "PAYQR_UNSURE: ";
 pub const REJECTED: &str = "PAYQR_REJECTED: ";
@@ -112,20 +149,44 @@ pub fn find_sent(list: &Value, p_to: &str, seller: u64, fee: u64, price: u64, si
 }
 
 enum Resolved { Sent(String), Unsent, Unknown }
-/// 결과를 모르는 이 결제를 내 노드 기록으로 닫아 본다(기록이 없으면 그대로 Unknown 이 아니라 아무 일도 없다 — 부르는 쪽이 먼저 본다).
+/// 결과를 모르는 이 결제를 사실로만 닫아 본다.
+/// · 영수증이 있으면 보냄(망가졌으면 모름) · 기록도 영수증도 없으면 러스트가 보낸 적 없음(기록은 sendmany 전에 남는다) = 안 나감.
+/// · 남은 기록: 내 노드 거래 목록에서 찾으면 보냄 · 4분이 지났고 처음 못 찾은 뒤 30초 넘게 지나 다시 읽어도 없고 지금 보내는 중이 아니면 안 나감.
 async fn resolve(p: &Pay) -> Result<Resolved, String> {
     let dir = crate::paths::app_file("payouts");
-    let Some((_, age)) = crate::payout_guard::pending(&dir, &p.lane) else { return Ok(Resolved::Unsent) };
+    let Some((_, age)) = crate::payout_guard::pending(&dir, &p.lane) else {
+        if dir.join(format!("{}.pending", p.lane)).exists() { return Ok(Resolved::Unknown); }
+        return Ok(match crate::payout_guard::receipt_any(&dir, &p.lane, &p.pay_ref) {
+            Ok(Some(t)) => Resolved::Sent(t),
+            Ok(None) => Resolved::Unsent,
+            Err(_) => Resolved::Unknown,
+        });
+    };
     let Ok(list) = call_rpc("listtransactions", json!(["*", 500, 0, true])).await else { return Ok(Resolved::Unknown) };
-    let since = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).saturating_sub(age.as_secs())) as i64;
+    let since = now_secs().saturating_sub(age.as_secs()) as i64;
     let used = crate::payout_guard::receipt_txids(&dir, "payqr-");
     let settle = |tx: Option<&str>| crate::payout_guard::settle_pending(&dir, &p.lane, &p.pay_ref, &p.intent, tx);
+    let mark = dir.join(format!("{}.notfound", p.lane));
     match find_sent(&list, &p.pay_to, p.seller, p.fee, p.price, since, &used) {
-        Some((txid, conf, abandoned)) if conf >= 0 && !abandoned => { settle(Some(&txid)).map_err(|_| format!("{UNSURE}{UNSURE_SAY}"))?; Ok(Resolved::Sent(txid)) }
+        Some((txid, conf, abandoned)) if conf >= 0 && !abandoned => {
+            settle(Some(&txid)).map_err(|_| format!("{UNSURE}{UNSURE_SAY}"))?;
+            let _ = std::fs::remove_file(&mark);
+            Ok(Resolved::Sent(txid))
+        }
         // 충돌·버려진 거래 — 나갔다고도, 안 나갔다고도 단정하지 않는다.
-        Some(_) => Ok(Resolved::Unknown),
-        None if age.as_secs() > UNSENT_AFTER_SECS => { settle(None).map_err(|_| format!("{UNSURE}{UNSURE_SAY}"))?; Ok(Resolved::Unsent) }
-        None => Ok(Resolved::Unknown),
+        Some(_) => { let _ = std::fs::remove_file(&mark); Ok(Resolved::Unknown) }
+        None => {
+            let first = std::fs::read_to_string(&mark).ok().and_then(|t| t.trim().parse::<u64>().ok());
+            match missing_decision(age.as_secs(), first, now_secs(), in_flight(&p.pay_ref)) {
+                Missing::Unsent => {
+                    settle(None).map_err(|_| format!("{UNSURE}{UNSURE_SAY}"))?;
+                    let _ = std::fs::remove_file(&mark);
+                    Ok(Resolved::Unsent)
+                }
+                Missing::MarkNow => { let _ = crate::payout_guard::atomic_write(&mark, now_secs().to_string().as_bytes()); Ok(Resolved::Unknown) }
+                Missing::Wait => Ok(Resolved::Unknown),
+            }
+        }
     }
 }
 
@@ -135,7 +196,8 @@ fn rejected_say(code: i64, had_pass: bool) -> String {
         -13 if !had_pass => format!("{NEED_PASS}{PASS_SAY}"),
         -14 => format!("{REJECTED}암호가 맞지 않습니다."),
         -6 => format!("{REJECTED}{NO_FUNDS_SAY}"),
-        _ => format!("{REJECTED}{NOT_SENT_SAY}"),
+        c if definitely_unsent(c) => format!("{REJECTED}{NOT_SENT_SAY}"),
+        _ => format!("{UNSURE}{UNSURE_SAY}"),
     }
 }
 
@@ -150,6 +212,7 @@ pub async fn pay_qr_rvn(pay_to: String, price_sats: String, pay_ref: String, ass
     if addr["is_mine"].as_bool().unwrap_or(false) { return Err(format!("{REJECTED}내 지갑 주소로 된 결제 QR이에요. 판매자 화면의 QR을 읽어 주세요.")); }
     let had_pass = passphrase.is_some();
     let dir = crate::paths::app_file("payouts");
+    if crate::payout_guard::touched(&dir, &[format!("btcpay-{}", p.pay_ref)], &p.pay_ref) { return Err(format!("{REJECTED}{OTHER_RAIL_SAY}")); }
     // 같은 결제가 결과를 모르는 채 남아 있으면 먼저 노드 기록으로 닫는다(비밀번호를 열기 전에 — 읽기만).
     if crate::payout_guard::pending(&dir, &p.lane).is_some() {
         match resolve(&p).await? {
@@ -164,6 +227,7 @@ pub async fn pay_qr_rvn(pay_to: String, price_sats: String, pay_ref: String, ass
             Ok(crate::payout_guard::Begin::New(g)) => g,
             Err(_) => return Err(format!("{UNSURE}{UNSURE_SAY}")),
         };
+        let _flying = Flight::take(&p.pay_ref);
         match call_rpc_detailed("sendmany", json!(["", Value::Object(outs)])).await {
             Ok(v) => match v.as_str().filter(|t| txid_ok(t)) {
                 Some(txid) => {
@@ -174,8 +238,8 @@ pub async fn pay_qr_rvn(pay_to: String, price_sats: String, pay_ref: String, ass
                 }
                 None => Err(format!("{UNSURE}{UNSURE_SAY}")),
             },
-            // 노드가 번호를 붙여 거절 = 거래를 만들기 전이다(안 나갔다). 기록을 지운다.
-            Err(f) if f.code.is_some() => {
+            // 거래를 만들기 전의 번호 붙은 거절만(definitely_unsent) 기록을 지운다. 나머지 번호는 「모름」 — 기록을 남긴다.
+            Err(f) if f.code.is_some_and(definitely_unsent) => {
                 let _ = guard.abandon_unsent();
                 Err(rejected_say(f.code.unwrap_or(0), had_pass))
             }
@@ -212,8 +276,11 @@ pub async fn pay_qr_rvn_fee_estimate(pay_to: String, price_sats: String, pay_ref
 pub async fn pay_qr_rvn_check(pay_to: String, price_sats: String, pay_ref: String, asset: Option<String>) -> Result<Value, String> {
     let p = pay_of(&pay_to, &price_sats, &pay_ref, &asset)?;
     let dir = crate::paths::app_file("payouts");
-    if let Ok(Some(txid)) = crate::payout_guard::receipt(&dir, &p.lane, &p.pay_ref, &p.intent) {
-        return Ok(json!({ "state": "sent", "txid": txid }));
+    // 영수증을 먼저 — 읽지 못하거나 내용이 다르면 「모름」(안 나감으로 떨어지지 않는다).
+    match crate::payout_guard::receipt(&dir, &p.lane, &p.pay_ref, &p.intent) {
+        Ok(Some(txid)) => return Ok(json!({ "state": "sent", "txid": txid })),
+        Ok(None) => {}
+        Err(_) => return Ok(json!({ "state": "unknown" })),
     }
     Ok(match resolve(&p).await? {
         Resolved::Sent(txid) => json!({ "state": "sent", "txid": txid }),
@@ -382,11 +449,35 @@ mod tests {
     }
 
     #[test]
+    fn unsent_needs_two_reads_and_no_send_in_flight() {
+        let old = UNSENT_AFTER_SECS + 1;
+        assert_eq!(missing_decision(UNSENT_AFTER_SECS, None, 1000, false), Missing::Wait, "4분 전에는 기다린다");
+        assert_eq!(missing_decision(old, None, 1000, false), Missing::MarkNow, "처음 못 찾음 — 적어만 둔다");
+        assert_eq!(missing_decision(old, Some(1000), 1029, false), Missing::Wait, "30초 전 다시 읽기는 단정하지 않는다");
+        assert_eq!(missing_decision(old, Some(1000), 1030, false), Missing::Unsent);
+        assert_eq!(missing_decision(old, Some(1000), 5000, true), Missing::Wait, "보내는 중이면 닫지 않는다");
+        let _f = Flight::take("0123456789abcdef");
+        assert!(in_flight("0123456789abcdef"));
+        drop(_f);
+        assert!(!in_flight("0123456789abcdef"));
+    }
+
+    #[test]
+    fn only_pre_creation_rpc_errors_release() {
+        for c in [-3, -5, -6, -8, -13, -14, -32600, -32601, -32700] { assert!(definitely_unsent(c), "{c}"); }
+        // 지갑에 먼저 적은 뒤의 실패(커밋·장부 거절)는 모름.
+        for c in [-1, -4, -25, -26, -27, -28, -90_001] {
+            assert!(!definitely_unsent(c), "{c}");
+            assert!(rejected_say(c, true).starts_with(UNSURE), "{c}");
+        }
+    }
+
+    #[test]
     fn rejections_never_show_raw_english_and_carry_markers() {
         assert!(rejected_say(-13, false).starts_with(NEED_PASS));
         assert!(rejected_say(-13, true).starts_with(REJECTED));
         assert!(rejected_say(-6, true).starts_with(REJECTED));
-        for code in [-4, -5, -6, -8, -13, -14, -25, -26] {
+        for code in [-3, -5, -6, -8, -13, -14] {
             let s = rejected_say(code, true);
             assert!(!s.chars().any(|c| c.is_ascii_lowercase()), "{s}");
         }

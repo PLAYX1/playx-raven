@@ -91,6 +91,8 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
   let earlierState: Record<string, "none" | "pending" | "one"> = {};
   // 손님
   let pasted = "", request: PayRequest | null = null, choice: "rvn" | "btc" = "rvn", tier: FeeTier = "fast";
+  /** RVN: 확인 창을 보는 동안은 「확인 중」, 노드에 보낸 뒤에만 「보내는 중」. */
+  let sending = false;
   let sent: { via: "btc" | "rvn"; txid: string; paySats: number; feeSats: number | null; unsure?: boolean } | null = null;
   /** 「이미 낸 결제」 잠금 풀기 — 노드·장부가 **분명히 거절**했을 때만(또는 확인 결과 안 나갔을 때). */
   const unlock = (ref: string) => save((s) => { const paid = { ...s.paid }; if (!paid[ref]?.txid || paid[ref]?.unsure) delete paid[ref]; return { ...s, paid }; });
@@ -278,14 +280,15 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
     const rv = r.rvn ? rvnPaySplit(r) : null, bt = r.btc ? btcFeeSplit(r.btc.sats) : null;
     const off = r.rvn && r.btc ? ratioLooksOff(store.ratio, r.rvn.sats, r.btc.sats) : false;
     const twin = !!r.rvn && [currentQr(), ...earlierQrs()].some((c) => open(c) && c!.request.rvn?.payTo === r.rvn!.payTo && c!.request.rvn?.sats === r.rvn!.sats);
-    const box = (coin: string, pays: string, gets: string, fee: string, sub = "") =>
-      `<section class="pq-box"><h3>${coin}</h3>${line(t("손님이 내는 값"), pays, true)}${sub ? `<p class="pq-sub pq-right" translate="no">${esc(sub)}</p>` : ""}${line(t("내가 받는 값"), gets)}<p class="pq-sub">${esc(fee)}</p></section>`;
+    // 이용료도 위 줄들과 같은 모양(이름 왼쪽 · 값 오른쪽).
+    const box = (coin: string, pays: string, gets: string, fee: [string, string], sub = "") =>
+      `<section class="pq-box"><h3>${coin}</h3>${line(t("손님이 내는 값"), pays, true)}${sub ? `<p class="pq-sub pq-right" translate="no">${esc(sub)}</p>` : ""}${line(t("내가 받는 값"), gets)}<div class="pq-line pq-feeline"><span>${esc(fee[0])}</span><b translate="no">${esc(fee[1])}</b></div></section>`;
     return (twin ? `<p class="pq-band warn" role="alert">${ICON.warn}<span>${esc(t("같은 RVN 값의 결제 QR이 아직 열려 있어요. 들어온 RVN은 먼저 만든 QR부터 채워요. 값을 조금 다르게 하면 헷갈리지 않아요."))}</span></p>` : "") +
       (off ? `<p class="pq-band bad" role="alert">${ICON.warn}<span>${esc(t("0의 개수를 다시 봐 주세요. 지난번 RVN·BTC 값 비율과 3배 넘게 달라요."))}</span></p>` : "") +
       `<div class="pq-card"><h2 class="pq-title">${esc(r.title)}</h2>` +
       `<div class="pq-boxes">` +
-      (rv ? box("RVN", rvn(rv.total), rvn(rv.toSeller), rv.feeExempt ? t("이용료 면제(소액)") : tf("레이븐볼트 이용료 1% {0}", rvn(rv.devFee))) : "") +
-      (bt && r.btc ? box("BTC", btc(bt.buyerPaysSats), btc(bt.sellerGetsSats), bt.feeWaived ? t("이용료 면제(소액)") : tf("레이븐볼트 이용료 1% {0}", btc(bt.feeSats)), satText(r.btc.sats)) : "") +
+      (rv ? box("RVN", rvn(rv.total), rvn(rv.toSeller), rv.feeExempt ? [t("레이븐볼트 이용료"), t("면제(소액)")] : [t("레이븐볼트 이용료 1%"), rvn(rv.devFee)]) : "") +
+      (bt && r.btc ? box("BTC", btc(bt.buyerPaysSats), btc(bt.sellerGetsSats), bt.feeWaived ? [t("레이븐볼트 이용료"), t("면제(소액)")] : [t("레이븐볼트 이용료 1%"), btc(bt.feeSats)], satText(r.btc.sats)) : "") +
       `</div><p class="pq-sub">${esc(t("QR은 30분 동안 쓸 수 있어요."))}</p>` +
       `<div class="pq-actions"><button type="button" class="ghost" data-pq="edit">${esc(t("고치기"))}</button>` +
       `<button type="button" class="pq-primary" data-pq="show" ${busy ? "disabled" : ""}>${ICON.qr}<span>${esc(busy ? t("준비하는 중") : t("이대로 QR 띄우기"))}</span></button></div></div>`;
@@ -537,7 +540,7 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
       (!blocked && (pickRvn || (choice === "btc" && btcChoosable(r))) ? `<p class="pq-sub">${esc(pickRvn ? t("네트워크 수수료는 결제 확인 창에서 보여요.") : t("비트코인은 확인까지 약 20분 이상 걸려요."))}</p>` : "") +
       (!blocked && pickRvn && r.rvn ? `<p class="pq-sub pq-to">${esc(t("받는 곳"))} <code translate="no">${esc(shortAddr(r.rvn.payTo))}</code></p>` : "") +
       `<div class="pq-actions"><button type="button" class="ghost" data-pq="back-read">${esc(t("다른 QR"))}</button>` +
-      (blocked ? "" : pickRvn ? `<button type="button" class="pq-primary" data-pq="pay-rvn" ${busy ? "disabled" : ""}>${esc(busy ? t("보내는 중") : t("RVN으로 내기"))}</button>`
+      (blocked ? "" : pickRvn ? `<button type="button" class="pq-primary" data-pq="pay-rvn" ${busy ? "disabled" : ""}>${esc(busy ? t(sending ? "보내는 중" : "확인 중") : t("RVN으로 내기"))}</button>`
         : choice === "btc" && btcChoosable(r) ? `<button type="button" class="pq-primary" data-pq="to-review">${esc(t("BTC 확인으로"))}</button>`
         : !rv && offered && btcReady() && !ctx.account ? `<button type="button" class="pq-primary" data-pq="open-btc" ${busy ? "disabled" : ""}>${ICON.btc}<span>${esc(t("비트코인 열고 내기"))}</span></button>` : "") +
       `</div></div>`;
@@ -564,6 +567,7 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
       // 「이미 낸 결제」 잠금은 보내기 **전에** — 못 남기면 보내지 않는다.
       store = mutateStoreStrict((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: "rvn", at: now() } } }), ctx.net);
       locked = true;
+      sending = true; paint();
       let res: { txid: string };
       try { res = await deps.invoke<{ txid: string }>("pay_qr_rvn", { ...args, passphrase: null }); }
       catch (e) {
@@ -587,7 +591,7 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
         say(e instanceof BtcPayError ? problemText(e) : shown(e), "bad");
       }
     }
-    finally { busy = false; paint(); }
+    finally { busy = false; sending = false; paint(); }
   }
 
   // ───── 손님: BTC 확인(세 줄) ─────
@@ -636,7 +640,9 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
     try {
       // 잔액·조각이 1분 넘게 묵었으면 다시 읽는다. 합계가 바뀌면 멈추고 다시 보여 준다.
       if (now() - ctx.readAt > STALE_MS) {
-        busy = false; await loadBtc(true); busy = true;
+        // 진행 중 잠금은 그대로 두고 다시 읽는다. 못 읽어 여전히 묵었으면 서명하지 않는다(지갑 보내기와 같다).
+        await loadBtc(true);
+        if (now() - ctx.readAt > STALE_MS) { say(ctx.problem || t("장부를 확인하는 중이에요. 잠시만 기다려 주세요."), "bad"); return; }
         const fresh = plans()[tier]?.plan;
         if (!fresh || fresh.totalOutSats !== before.totalOutSats) { say(t("잔액을 다시 읽었어요. 바뀐 금액을 확인하고 다시 눌러 주세요."), "warn"); return; }
       }
@@ -654,7 +660,7 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
       locked = true;
       const res = await deps.invoke<{ txid: string; state?: "sent" | "unsure" }>("btc_pay_order", { passphrase: pass, payRef: r.ref, ...orderForSigner(order, p) });
       const unsure = res.state === "unsure";
-      const used = p.inputs.map((u) => ({ o: `${u.txid}:${u.vout}`, at: now() }));
+      const used = p.inputs.map((u) => ({ o: `${u.txid}:${u.vout}`, at: now(), ref: r.ref }));
       save((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: "btc", at: now(), txid: res.txid, ...(unsure ? { unsure: true } : {}) } }, spent: [...s.spent, ...used].slice(-200) }));
       sent = { via: "btc", txid: res.txid, paySats: p.buyerPaysSats, feeSats: p.networkFeeSats, ...(unsure ? { unsure: true } : {}) }; say(""); page = "sent";
       deps.paid?.();
@@ -685,8 +691,11 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
         save((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: s0.via, at: now(), txid: got.txid } } }));
         sent = { ...s0, txid: got.txid, unsure: false }; say("");
         deps.paid?.();
-      } else if (got.state === "unsent" || got.state === "none") {
+      } else if (got.state === "unsent") {
+        // 러스트가 사실(영수증 없음·기록 없음·두 번 읽어도 없음)로 확인한 「안 나감」일 때만 잠금을 푼다.
+        // BTC 는 그 결제에 쓴 조각 표시도 지운다 — 다시 낼 때 같은 조각을 쓰면 둘 중 하나만 살아남는다.
         unlock(r.ref);
+        if (s0.via === "btc") save((s) => ({ ...s, spent: s.spent.filter((x) => x.ref !== r.ref) }));
         sent = null; page = "choose"; say(t("보내지 않은 것을 확인했어요. 다시 내도 돼요."), "ok");
       } else say(t("아직 확인되지 않았어요. 잠시 뒤 다시 확인해 주세요."), "warn");
     } catch (e) { say(shown(e), "bad"); }

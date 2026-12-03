@@ -148,6 +148,12 @@ export const PAY_QR_COPY: Record<string, [string, string, string]> = {
   "지금은 결제 QR들이 받는 주소를 모두 쓰고 있어요. 앞 결제 QR이 끝나거나 시간이 지나면 다시 보여 드려요.": ["Payment QRs are using all receive addresses right now. One will show again when an earlier payment QR finishes or expires.", "いま支払いQRが受け取りアドレスをすべて使っています。前の支払いQRが終わるか時間が過ぎると再び表示します。", "付款码目前占用了所有收款地址。较早的付款码完成或过期后会再次显示。"],
   "가게 결제 · 벤딩머신 · 결제 QR · 중고 물건 사기 · 고유 한 점(#) 거래": ["Shop payments · Vending machine · Payment QR · Buying used goods · Unique (#) asset trades", "店舗決済 · 自動販売機 · 支払いQR · 中古品の購入 · 固有の一点物(#)の取引", "店铺付款 · 自动售货机 · 付款码 · 购买二手商品 · 唯一单件(#)资产交易"],
   "채굴 · 그냥 보내기 · 자산 발행 · 수량형 자산 거래": ["Mining · Plain transfers · Issuing assets · Quantity asset trades", "マイニング · 通常の送金 · 資産の発行 · 数量型資産の取引", "挖矿 · 普通转账 · 发行资产 · 数量型资产交易"],
+  "레이븐볼트 이용료": ["RavenVault fee", "RavenVault手数料", "RavenVault服务费"],
+  "레이븐볼트 이용료 1%": ["RavenVault fee 1%", "RavenVault手数料1%", "RavenVault服务费1%"],
+  "면제(소액)": ["Waived (small amount)", "免除（少額）", "免收（小额）"],
+  "{0} + 네트워크 수수료": ["{0} + network fee", "{0} + ネットワーク手数料", "{0} + 网络手续费"],
+  "이 결제는 이미 BTC로 냈거나 확인하는 중이에요. RVN으로 다시 내지 않아요.": ["This payment was already paid in BTC or is being checked. It won't be paid again in RVN.", "この支払いはすでにBTCで支払ったか確認中です。RVNでもう一度支払いません。", "此付款已用BTC支付或正在确认中。不会再用RVN支付。"],
+  "이 결제는 이미 RVN으로 냈거나 확인하는 중이에요. BTC로 다시 내지 않아요.": ["This payment was already paid in RVN or is being checked. It won't be paid again in BTC.", "この支払いはすでにRVNで支払ったか確認中です。BTCでもう一度支払いません。", "此付款已用RVN支付或正在确认中。不会再用BTC支付。"],
   // 익명 사용 통계(src/usage-ping.ts · 설정)
   "사용 통계 보내기": ["Send usage statistics", "利用統計を送る", "发送使用统计"],
   "켜진 날과 기기 종류만 세요. 주소·이름은 보내지 않아요.": ["Counts only the days the app is on and the device type. No addresses or names are sent.", "起動した日と端末の種類だけを数えます。アドレスや名前は送りません。", "只统计开启的日期和设备类型。不发送地址或名字。"],
