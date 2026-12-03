@@ -399,6 +399,13 @@ pub(crate) async fn begin_with(app_dir: &Path, node: &impl Node) -> Result<Value
                 return Ok(json!({ "id": st.id, "words": list, "ask": ASK_WRITE, "newRvn": st.new_rvn, "newBtc": st.new_btc, "stage": st.stage }));
             }
         }
+        // 옛 기록을 새 이사로 덮는다 — 버리는 새 주소로 가는 서명본을 남기지 않는다(cancel_in 과 같게).
+        if !finished {
+            let dir = app_dir.join("payouts");
+            for it in &st.items {
+                let _ = std::fs::remove_file(signed_path(&dir, &st, it));
+            }
+        }
     }
     let chain = chain_of(node).await?;
     let (_, _, encrypted) = wallet_money(node).await?;
