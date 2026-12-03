@@ -349,7 +349,7 @@ async fn auction_and_resell_end_to_end_on_regtest() {
     println!("  ✔ 묶음 자리 {lot} 에 정확히 3개");
     let listing_body = |lot: &Value, closes: u64, amount: u64| {
         json!({ "type": "listing", "asset": ASSET, "description": "regtest 경매 시험", "startSats": 100 * COIN, "closesAt": closes,
-                "txid": lot["txid"], "vout": lot["vout"], "feeBps": 100, "feeAddress": "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB", "assetAmount": amount })
+                "txid": lot["txid"], "vout": lot["vout"], "feeBps": 0, "feeAddress": "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB", "assetAmount": amount })
     };
     let closes = srv.now().await + 60_000;
     let mut wrong = listing_body(&lot, closes, 3);
@@ -365,7 +365,8 @@ async fn auction_and_resell_end_to_end_on_regtest() {
     let bid_b = post(json!({ "type": "bid", "auction": auction, "amountSats": 100 * COIN, "funding": [fb], "networkFeeSats": NET_FEE })).await.expect("B 입찰");
     as_actor(net.c());
     expect_err("최소 입찰가 미만", post(json!({ "type": "bid", "auction": auction, "amountSats": 104 * COIN, "funding": [fc], "networkFeeSats": NET_FEE })).await, "최소 입찰");
-    expect_err("RVN 이 모자란 입찰", post(json!({ "type": "bid", "auction": auction, "amountSats": 119 * COIN, "funding": [fc], "networkFeeSats": NET_FEE })).await, "부족");
+    // 12-03: 수량형 경매는 이용료 0 — 담은 120 RVN 으로 120 RVN + 네트워크 수수료는 모자란다.
+    expect_err("RVN 이 모자란 입찰", post(json!({ "type": "bid", "auction": auction, "amountSats": 120 * COIN, "funding": [fc], "networkFeeSats": NET_FEE })).await, "부족");
     let bid_c = post(json!({ "type": "bid", "auction": auction, "amountSats": 110 * COIN, "funding": [fc], "networkFeeSats": NET_FEE })).await.expect("C 입찰");
     println!("  ✔ 입찰 B 100 · C 110 RVN 접수");
 
@@ -404,7 +405,7 @@ async fn auction_and_resell_end_to_end_on_regtest() {
     println!("\n[3] 목록만 다시 읽어 재개 → B 결제");
     as_actor(net.b());
     let rows = srv.rows().await;
-    let close = rows.iter().rev().find(|r| r["event"]["body"]["type"] == "close" && r["event"]["body"]["auction"] == auction.as_str()).expect("마지막 낙찰 확정");
+    let close = rows.iter().rev().find(|r| r["event"]["body"]["type"] == "close" && r["event"]["body"]["auction"] == auction.as_str()).unwrap_or_else(|| panic!("마지막 낙찰 확정 없음: {}", serde_json::to_string(&rows.iter().map(|r| (r["event"]["body"]["type"].clone(), r["event"]["body"]["auction"].clone())).collect::<Vec<_>>()).unwrap()));
     let body = &close["event"]["body"];
     assert_eq!(body["winningBid"], bid_b["id"]);
     let bid_row = rows.iter().find(|r| r["event"]["id"] == body["winningBid"]).unwrap();
@@ -425,11 +426,11 @@ async fn auction_and_resell_end_to_end_on_regtest() {
     assert_eq!(sats(&outs[0]), 100 * COIN, "판매 대금 100 RVN");
     assert_eq!(outs[1]["scriptPubKey"]["asset"]["name"], ASSET);
     assert_eq!(outs[1]["scriptPubKey"]["addresses"][0], reg(&mb).as_str());
-    assert_eq!(outs[2]["scriptPubKey"]["hex"], fee_script.as_str(), "이용료는 PLATFORM_ADDRESS 잠금 글자로");
-    assert_eq!(sats(&outs[2]), COIN, "이용료 = 100 RVN 의 1% = 1 RVN");
+    // 12-03: 수량형 묶음은 이용료 0 — PLATFORM_ADDRESS 잠금 글자 출력이 아예 없다(한 점 # 만 1%).
+    assert!(outs.iter().all(|o| o["scriptPubKey"]["hex"] != fee_script.as_str()), "수량형 경매에 이용료 출력이 있으면 안 된다");
     let seller_after = net.a().cli(&["getreceivedbyaddress", &reg(&ma), "0"]).as_f64().unwrap();
     assert!((seller_after - seller_before - 100.0).abs() < 1e-8);
-    println!("  ✔ 결제 {txid}: 자산 3 → B · 100 RVN → 판매자 · 1 RVN → 이용료 주소(hash160 같음)");
+    println!("  ✔ 결제 {txid}: 자산 3 → B · 100 RVN → 판매자 · 이용료 출력 없음(수량형)");
     as_actor(net.c());
     expect_err("낙찰자 아닌 C 의 정산 글", post(json!({ "type": "settlement", "auction": auction, "txid": txid })).await, "낙찰자");
     as_actor(net.b());

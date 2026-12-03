@@ -533,7 +533,8 @@ document.addEventListener(
 /// **화면에 올리기 전에** 여기서 옮긴다.
 function errText(e: unknown): string {
   // 「보냈는지 모름」 표지는 화면이 알아보는 데만 쓴다 — 사람에게는 문장만.
-  return t(seedErrorMessage(String(e).trim().replace(/SENT_UNKNOWN: /g, "")));
+  // 결제 QR·비트코인 표지(PAYQR_·BTC_·NEED_PASS)도 화면이 가르는 데만 쓴다.
+  return t(seedErrorMessage(String(e).trim().replace(/SENT_UNKNOWN: /g, "").replace(/^(?:PAYQR_UNSURE|PAYQR_REJECTED|BTC_UNSURE|BTC_REJECTED|NEED_PASS): /, "")));
 }
 
 function fmtQty(n: number): string {
@@ -5302,6 +5303,7 @@ async function paintHomeSafety(): Promise<void> {
 }
 
 async function paintHome(): Promise<void> {
+  paintHomeBtc();
   void refreshOverview();
   void paintHomeSafety();
   chainInfo?.paintHome();
@@ -5387,6 +5389,25 @@ function setupNavMore() {
 /** 가게 번호 — 「기기 연결」 화면의 「가게 문서 만들기」로 이 기기에 저장한 가게 문서(rev 0)의 번호. 문서가 없거나 지금 가게 키와 다르면 null → 기기 발급 닫힘. */
 const storeDocId = async (): Promise<string | null> => { try { return await (await import("./store-doc-ui")).savedStoreId((cmd, args) => invoke(cmd, args)); } catch { return null; } };
 let salesAccount: ReturnType<typeof wireSalesAccount> | undefined;
+/** 12-03 결제 QR 화면(src/pay-qr.ts) — 처음 열 때 내려받는다. payQrWant = 홈에서 누른 쪽(만들기·읽기). */
+let payQrUi: ReturnType<typeof import("./pay-qr").mountPayQr> | undefined;
+let payQrWant: "sell" | "pay" | undefined;
+document.addEventListener("click", (ev) => {
+  const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-payqr]");
+  if (!b) return;
+  payQrWant = b.dataset.payqr === "pay" ? "pay" : "sell";
+  showPage("payqr");
+});
+/** 12-03 비트코인 지갑 화면(src/btc-wallet.ts) — 처음 열 때 내려받는다. */
+let btcUi: ReturnType<typeof import("./btc-wallet").mountBtc> | undefined;
+/** 홈 「비트코인」 줄 — 마지막으로 확인한 잔액(네트워크 없이). 열어 본 적 없으면 안내 한 줄. */
+function paintHomeBtc() {
+  const el = document.getElementById("v2-btc-d");
+  if (!el) return;
+  let raw: string | null = null;
+  try { raw = localStorage.getItem("rv-btc-last"); } catch { /* 없어도 된다 */ }
+  el.textContent = raw && /^\d+$/.test(raw) ? fmtSats(BigInt(raw), { code: "BTC" }) : t("같은 12단어로 쓰는 BTC 지갑");
+}
 let walletLink: ReturnType<typeof wireWalletLink> | undefined;
 let moneyPlaces: ReturnType<typeof wireMoneyPlaces> | undefined;
 /**
@@ -5504,6 +5525,8 @@ function showPage(id: string) {
   // 12-02 열린 장터(market)는 손님 화면이 됐다 — 장터 안 「열린 장터」에서 누구나 연다(판매자 기능과 상관없음).
   if ((id === "sales" || id === "creator" || id === "devices" || id === "bulk") && !sellerModeOn()) return;
   if (id !== currentPage) salesAccount?.hide();
+  if (id !== "btc") btcUi?.leave();
+  if (id !== "payqr") payQrUi?.leave();
   if (id !== "trade") majuMarket?.leave();
   if (id !== "trade") auctionUi?.leave();
   // 🔴 화면을 떠나면 그 화면 때문에 도는 타이머를 끈다.
@@ -5562,6 +5585,23 @@ function showPage(id: string) {
     if (currentPage === "trade") majuMarket.enter();
   }).catch(() => { /* 마주 칸은 없어도 장터는 돈다 */ });
   if (id === "chain") chainInfo?.enter();
+  if (id === "payqr") void import("./pay-qr").then(({ mountPayQr }) => {
+    payQrUi ??= mountPayQr($("payqr-host"), {
+      invoke: (cmd, args) => invoke(cmd, args), errText, openUrl: (url) => openUrl(url), active: () => currentPage === "payqr",
+      ask: (title, message) => ask(title, message, { password: true }), confirmPay, openBtcHistory: () => showPage("btc"),
+      openRvnHistory: () => $("rv-home-activity-all").click(),
+      // 낸 뒤 지갑 홈 잔액을 새로 읽는다(홈으로 돌아왔을 때 옛 숫자가 남지 않게).
+      paid: () => { void refreshOverview().catch(() => undefined); },
+    });
+    if (currentPage === "payqr") { payQrUi.enter(payQrWant); payQrWant = undefined; }
+  }).catch((e) => paintLoadFail($("payqr-host"), () => showPage("payqr"), "pay-qr", e));
+  if (id === "btc") void import("./btc-wallet").then(({ mountBtc }) => {
+    btcUi ??= mountBtc($("btc-host"), {
+      invoke: (cmd, args) => invoke(cmd, args), errText, openUrl: (url) => openUrl(url), active: () => currentPage === "btc",
+      ask: (title, message) => ask(title, message, { password: true }),
+    });
+    if (currentPage === "btc") void btcUi.enter();
+  }).catch((e) => paintLoadFail($("btc-host"), () => showPage("btc"), "btc-wallet", e));
   paintPageTiles(id);
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("on", p.id === `page-${id}`));
   document.querySelectorAll("nav a").forEach((a) =>
@@ -9325,7 +9365,7 @@ async function swapLook() {
       `<div class="card" style="margin-top:12px">
          <div class="kv"><b>${copyHtml("받는 것")}</b><span>${escapeHtml(String(r.asset))} ${fmtQty(Number(r.amount))}${copyHtml("개")}</span></div>
          <div class="kv"><b>${copyHtml("파는 사람에게")}</b><span>${fmtRvn(Number(r.price))}</span></div>
-         <div class="kv"><b>${copyHtml("개발비 1%")}</b><span>${fmtRvn(Number(r.fee || 0))}</span></div>
+         ${Number(r.fee || 0) > 0 ? `<div class="kv"><b>${copyHtml("개발비 1%")}</b><span>${fmtRvn(Number(r.fee))}</span></div>` : ""}
          <div class="kv"><b>${copyHtml("모두")}</b><span><b>${fmtRvn(Number(r.total || r.price))}</b></span></div>
          <div class="kv"><b>${copyHtml("한 개당")}</b><span>${fmtRvn(Number(r.each))}</span></div>
          <p class="meta">${copyHtml("한 거래 안에서 동시에 오갑니다. 먼저 보내지 않습니다.")}</p>
@@ -9352,7 +9392,8 @@ async function swapBuy(hex: string, info: any) {
       t("이대로 보낼까요?"),
       tf("{0} {1}개를 받고 ", info.asset, fmtQty(Number(info.amount))) +
         tf("모두 {0} RVN 을 냅니다 ", fmtRvn(Number(info.total || info.price), { code: "" })) +
-        tf("(파는 사람 {0} · 개발비 {1}). ", fmtRvn(Number(info.price), { code: "" }), fmtRvn(Number(info.fee || 0), { code: "" })) +
+        // 12-03: 수량형 자산은 개발비 0 — 「개발비 0」을 적지 않는다.
+        (Number(info.fee || 0) > 0 ? tf("(파는 사람 {0} · 개발비 {1}). ", fmtRvn(Number(info.price), { code: "" }), fmtRvn(Number(info.fee), { code: "" })) : "") +
         tf("그 밖에 공개 장부 수수료 {0} RVN. 되돌릴 수 없습니다.", dry.fee)
     );
     if (!ok) { $("sw-note").textContent = ""; return; }
@@ -21240,6 +21281,14 @@ window.addEventListener("DOMContentLoaded", async () => {
     applySellerMode();
   };
   applySellerMode();
+  // 12-03 익명 사용 통계 — 설정 「사용 통계 보내기」(기본 켬). 하루 한 번 네 칸만(src/usage-ping.ts).
+  void import("./usage-ping").then(({ usageOn, setUsageOn, startUsagePing }) => {
+    const box = $("usage-stats") as HTMLInputElement;
+    box.checked = usageOn();
+    box.onchange = () => setUsageOn(box.checked);
+    // 개발 빌드(vite dev)는 보내지 않는다 — 러스트도 디버그 빌드에서는 보내지 않는다.
+    if (!(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) startUsagePing((cmd, args) => invoke(cmd, args));
+  }).catch(() => { /* 통계는 없어도 앱은 돈다 */ });
   // 11-16 설정 「마주 시험 상품」(폰과 같은 뜻·같은 저장 이름 ravenvault.maju.test.v1).
   const majuTestBox = $("maju-test") as HTMLInputElement;
   try { majuTestBox.checked = localStorage.getItem("ravenvault.maju.test.v1") === "true"; } catch { majuTestBox.checked = false; }

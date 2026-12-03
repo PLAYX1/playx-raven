@@ -262,5 +262,11 @@ export const AUCTION_COPY: Record<string, [string, string, string]> = {
   "낙찰 시 이용료 포함 {0}": ["If you win, incl. fee {0}", "落札時 利用料込み {0}", "中标时含服务费 {0}"],
   "입찰만으로는 돈이 나가지 않아요 · 낙찰되면 이용료 1%를 더해 한 번에 맞바꿔요.": ["Bidding alone spends nothing · if you win, it is exchanged in one step with a 1% fee added.", "入札だけではお金は出ていきません · 落札すると利用料1%を加えて一度に交換します。", "仅出价不会花钱 · 中标后加上 1% 服务费一次性互换。"],
   "이용료 1% · 네트워크 수수료 · 여유 0.2 RVN 포함": ["Includes 1% fee · network fee · 0.2 RVN spare", "利用料1%・ネットワーク手数料・余裕0.2 RVN込み", "含 1% 服务费 · 网络手续费 · 0.2 RVN 余量"],
+  // 12-03 수량형 자산 이용료 0 — 이용료 말이 빠진 문구
+  "내 입찰가로 {0}": ["At your bid, {0}", "あなたの入札額で {0}", "按你的出价 {0}"],
+  "입찰만으로는 돈이 나가지 않아요 · 낙찰되면 한 번에 맞바꿔요.": ["Bidding alone spends nothing · if you win, it is exchanged in one step.", "入札だけではお金は出ていきません · 落札すると一度に交換します。", "仅出价不会花钱 · 中标后一次性互换。"],
+  "네트워크 수수료 · 여유 0.2 RVN 포함": ["Includes network fee · 0.2 RVN spare", "ネットワーク手数料・余裕0.2 RVN込み", "含网络手续费 · 0.2 RVN 余量"],
+  "이용료는 없어요. 낙찰자는 네트워크 수수료만 따로 내요.": ["No service fee. The winner only pays the network fee.", "利用料はありません。落札者はネットワーク手数料だけを払います。", "没有服务费。中标者只需另付网络手续费。"],
+  "이용료는 없어요. 판매 대금은 낙찰가 그대로 내 지갑으로 와요.": ["No service fee. You receive the full winning price in your wallet.", "利用料はありません。落札額がそのままあなたのウォレットに届きます。", "没有服务费。成交价全额进入你的钱包。"],
   "경매 목록을 읽지 못했어요. 「다시 읽기」를 눌러 주세요.": ["Could not read the auction list. Please press “Read again”.", "オークション一覧を読めませんでした。「もう一度読む」を押してください。", "无法读取拍卖列表。请点击“重新读取”。"],
 };

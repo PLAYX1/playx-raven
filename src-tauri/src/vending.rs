@@ -169,7 +169,9 @@ pub async fn fulfil_sale(
     //    화면이 금액·주소를 안 넘기면(옛 호출) 아무것도 적지 않는다.
     if let (Some(paid), Some(addr)) = (paid_rvn, order_addr.as_deref()) {
         if paid.is_finite() && paid > 0.0 && !addr.trim().is_empty() {
+            // 12-03: 수량형 자산 판매는 이용료 0(적지 않는다). 한 점(#, 1개)만 1%.
             let (rate, _) = crate::shop::fee_config();
+            let rate = crate::auction_desk::asset_trade_fee_rate(&asset, qty, rate);
             let fee = (paid * rate * 1e8).round() / 1e8;
             if fee >= crate::swap::MIN_DEV_FEE {
                 crate::devfee::accrue(addr.trim(), fee).await;

@@ -1,5 +1,8 @@
 //! Before money RPCs, persist an exclusive intent. Errors/crashes leave it blocked.
-//! Reconciliation is intentionally manual until Core transaction matching is implemented.
+//! Most lanes are reconciled by a person. Payment-QR lanes (`payqr-<ref>`, `btcpay-<ref>`) are reconciled
+//! automatically from verified facts only: `pay_qr.rs` finds the payment in the node's own wallet history
+//! (two reads ≥30s apart before declaring "not sent"), `btc.rs` asks both Esplora hosts for the txid.
+//! Anything unreadable or ambiguous stays blocked (fail closed) — see `settle_pending`.
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -55,11 +58,19 @@ struct MutationGuard(PathBuf);
 impl MutationGuard {
     fn take(dir: &Path, lane: &str) -> Result<Self, String> {
         let path = dir.join(format!("{lane}.guard"));
+        // 결제 QR 칸만: 이 표지는 파일 몇 개를 고치는 동안(밀리초)만 쥔다 — 네트워크를 기다리지 않는다.
+        // 10분 넘게 남아 있으면 앞 프로세스가 그 사이 죽은 것이다(확인: 파일 시각). 지우고 한 번만 다시 잡는다.
+        // 다른 칸은 예전대로 닫힌 채 둔다(사람이 본다).
+        if (lane.starts_with("payqr-") || lane.starts_with("btcpay-")) && stale_guard(&path) { let _ = fs::remove_file(&path); }
         let f = private_new(&path).map_err(|_| BLOCKED)?;
         f.sync_all().map_err(|_| BLOCKED)?;
         sync_parent(&path)?;
         Ok(Self(path))
     }
+}
+pub const STALE_GUARD_SECS: u64 = 600;
+fn stale_guard(path: &Path) -> bool {
+    fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > STALE_GUARD_SECS)
 }
 impl Drop for MutationGuard {
     fn drop(&mut self) {
@@ -238,5 +249,126 @@ impl ProcessLock {
 impl Drop for ProcessLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
+    }
+}
+
+fn name_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// 이 칸(lane)에 결과를 모르는 지급이 남아 있으면 (기록 내용 = id\n내용, 남은 지 얼마나). 읽기만 한다.
+/// 결제 QR(`pay_qr.rs` · `btc.rs`)은 결제마다 칸을 따로 쓴다 — 한 결제가 막혀도 다른 결제는 막지 않는다.
+pub fn pending(dir: &Path, lane: &str) -> Option<(Vec<u8>, std::time::Duration)> {
+    if !name_ok(lane) { return None; }
+    let path = dir.join(format!("{lane}.pending"));
+    let bytes = fs::read(&path).ok()?;
+    let age = fs::metadata(&path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
+    Some((bytes, age))
+}
+
+/// 결과를 모르던 지급을 **확인한 사실로** 닫는다. Some(txid) = 나갔다(영수증을 남긴다) · None = 안 나갔다(기록을 지운다).
+/// 남은 기록이 바로 이 결제(id·내용이 같다)일 때만 — 다르면 손대지 않는다.
+pub fn settle_pending(dir: &Path, lane: &str, id: &str, intent: &[u8], txid: Option<&str>) -> Result<(), String> {
+    if !name_ok(lane) || !name_ok(id) { return Err("지급 식별자 오류".into()); }
+    let _mutation = MutationGuard::take(dir, lane)?;
+    let marker = dir.join(format!("{lane}.pending"));
+    let mut expected = id.as_bytes().to_vec();
+    expected.push(b'\n');
+    expected.extend(intent);
+    if fs::read(&marker).map_err(|_| BLOCKED)? != expected { return Err(BLOCKED.into()); }
+    if let Some(txid) = txid {
+        if txid.len() != 64 || !txid.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(BLOCKED.into()); }
+        let mut bytes = txid.as_bytes().to_vec();
+        bytes.push(b'\n');
+        bytes.extend(intent);
+        atomic_write(&dir.join(format!("{lane}-{id}.done")), &bytes)?;
+    }
+    fs::remove_file(&marker).map_err(|_| BLOCKED)?;
+    sync_parent(&marker)
+}
+
+/// 이 칸·이 결제의 영수증이 있나 — 내용(intent)을 모를 때(BTC 는 거래 번호가 내용에 들어 있다).
+/// Ok(None) = 영수증 없음(파일이 없다) · Ok(Some(txid)) · Err = 읽지 못함·망가짐(부르는 쪽은 「모름」으로 닫는다).
+pub fn receipt_any(dir: &Path, lane: &str, id: &str) -> Result<Option<String>, String> {
+    if !name_ok(lane) || !name_ok(id) { return Err("지급 식별자 오류".into()); }
+    let bytes = match fs::read(dir.join(format!("{lane}-{id}.done"))) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BLOCKED.into()),
+    };
+    if bytes.len() < 65 || bytes[64] != b'\n' || !bytes[..64].iter().all(|b| b.is_ascii_hexdigit()) { return Err(BLOCKED.into()); }
+    Ok(Some(String::from_utf8(bytes[..64].to_vec()).map_err(|_| BLOCKED)?))
+}
+/// 이 결제(id)가 다른 칸(`lanes`)에 기록이 있나 — 대기 중이거나 영수증이 있으면(또는 읽지 못하면) true.
+/// 같은 결제 QR 을 BTC·RVN 두 수단으로 두 번 내지 않게 한다.
+pub fn touched(dir: &Path, lanes: &[String], id: &str) -> bool {
+    lanes.iter().any(|lane| pending(dir, lane).is_some() || dir.join(format!("{lane}.pending")).exists() || !matches!(receipt_any(dir, lane, id), Ok(None)))
+}
+
+/// 칸 이름이 `prefix` 로 시작하는 영수증들의 거래 번호(이미 어느 결제로 친 거래 — 다른 결제의 증거로 다시 쓰지 않는다).
+pub fn receipt_txids(dir: &Path, prefix: &str) -> Vec<String> {
+    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+    rd.filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(prefix) && n.ends_with(".done")))
+        .filter_map(|e| fs::read(e.path()).ok())
+        .filter(|b| b.len() >= 65 && b[64] == b'\n' && b[..64].iter().all(|c| c.is_ascii_hexdigit()))
+        .filter_map(|b| String::from_utf8(b[..64].to_vec()).ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rv-guard-{tag}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn per_payment_lanes_do_not_block_each_other_and_settle_both_ways() {
+        let d = dir("lanes");
+        let a = match begin(&d, "payqr-aaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", b"[1]").unwrap() { Begin::New(g) => g, _ => panic!() };
+        // 다른 결제는 다른 칸 — 막히지 않는다.
+        let b = match begin(&d, "payqr-bbbbbbbbbbbbbbbb", "bbbbbbbbbbbbbbbb", b"[2]").unwrap() { Begin::New(g) => g, _ => panic!() };
+        // 같은 결제는 결과를 모르는 동안 막힌다.
+        assert!(begin(&d, "payqr-aaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", b"[1]").is_err());
+        assert!(pending(&d, "payqr-aaaaaaaaaaaaaaaa").is_some());
+        // 다른 내용으로는 닫지 못한다.
+        assert!(settle_pending(&d, "payqr-aaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", b"[9]", None).is_err());
+        // 나갔다 → 영수증 · 다시 부르면 같은 거래 번호.
+        let tx = "ab".repeat(32);
+        settle_pending(&d, "payqr-aaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", b"[1]", Some(&tx)).unwrap();
+        assert!(matches!(begin(&d, "payqr-aaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", b"[1]").unwrap(), Begin::Done(t) if t == tx));
+        assert_eq!(receipt_txids(&d, "payqr-"), vec![tx.clone()]);
+        // 안 나갔다 → 기록을 지우고 다시 낼 수 있다.
+        settle_pending(&d, "payqr-bbbbbbbbbbbbbbbb", "bbbbbbbbbbbbbbbb", b"[2]", None).unwrap();
+        assert!(pending(&d, "payqr-bbbbbbbbbbbbbbbb").is_none());
+        assert!(matches!(begin(&d, "payqr-bbbbbbbbbbbbbbbb", "bbbbbbbbbbbbbbbb", b"[2]").unwrap(), Begin::New(_)));
+        drop((a, b));
+        // 내용을 몰라도 영수증을 읽는다 · 망가지면 오류(모름).
+        assert_eq!(receipt_any(&d, "payqr-aaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa").unwrap(), Some(tx.clone()));
+        assert_eq!(receipt_any(&d, "payqr-cccccccccccccccc", "cccccccccccccccc").unwrap(), None);
+        fs::write(d.join("payqr-cccccccccccccccc-cccccccccccccccc.done"), b"zz").unwrap();
+        assert!(receipt_any(&d, "payqr-cccccccccccccccc", "cccccccccccccccc").is_err());
+        // 다른 수단(칸)의 기록: 영수증·대기·망가짐 모두 「건드렸다」.
+        assert!(touched(&d, &["payqr-aaaaaaaaaaaaaaaa".into()], "aaaaaaaaaaaaaaaa"));
+        assert!(touched(&d, &["payqr-cccccccccccccccc".into()], "cccccccccccccccc"));
+        assert!(!touched(&d, &["btcpay-aaaaaaaaaaaaaaaa".into()], "aaaaaaaaaaaaaaaa"));
+        let _pend = match begin(&d, "btcpay-dddddddddddddddd", "dddddddddddddddd", b"[3]").unwrap() { Begin::New(g) => g, _ => panic!() };
+        assert!(touched(&d, &["btcpay-dddddddddddddddd".into()], "dddddddddddddddd"));
+        // 죽은 프로세스가 남긴 표지(.guard): 결제 QR 칸은 10분 넘으면 풀고, 새 것·다른 칸은 그대로 막힌다.
+        let g = d.join("payqr-eeeeeeeeeeeeeeee.guard");
+        fs::write(&g, b"").unwrap();
+        assert!(begin(&d, "payqr-eeeeeeeeeeeeeeee", "eeeeeeeeeeeeeeee", b"[5]").is_err(), "갓 생긴 표지는 그대로 막는다");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(STALE_GUARD_SECS + 5);
+        fs::File::options().write(true).open(&g).unwrap().set_modified(old).unwrap();
+        assert!(matches!(begin(&d, "payqr-eeeeeeeeeeeeeeee", "eeeeeeeeeeeeeeee", b"[5]").unwrap(), Begin::New(_)), "10분 넘은 표지는 풀린다");
+        let g2 = d.join("arcade.guard");
+        fs::write(&g2, b"").unwrap();
+        fs::File::options().write(true).open(&g2).unwrap().set_modified(old).unwrap();
+        assert!(begin(&d, "arcade", "x1", b"[6]").is_err(), "다른 칸은 사람이 본다");
+        let _ = fs::remove_dir_all(&d);
     }
 }

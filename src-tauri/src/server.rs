@@ -855,8 +855,13 @@ async fn api_claim(
     // 하는 일이다.
     //
     // 손님이 내는 값은 그대로다. 가게가 조금 덜 받는다.
+    // 12-03 대표 결정: 이 판매는 자산(토큰)이다 — 수량형이면 이용료 0, 한 점(#, 1개)만 1%.
+    let (offer_asset, offer_qty) = state.offers.lock().ok()
+        .and_then(|m| m.get(&body.id).map(|o| (o.get("asset").and_then(Value::as_str).unwrap_or("").to_string(), o.get("qty").and_then(Value::as_f64).unwrap_or(0.0))))
+        .unwrap_or_default();
     let fee_cfg = crate::shop::fee_config();
-    let split = crate::shop::split_payment(offer_rvn, fee_cfg.0, fee_cfg.1);
+    let rate = crate::auction_desk::asset_trade_fee_rate(&offer_asset, offer_qty, fee_cfg.0);
+    let split = crate::shop::split_payment(offer_rvn, rate, fee_cfg.1);
     // 🔴 **화면에 적는 것과 받는 것은 다른 일이다.** 여기는 `split` 을 만들어
     //    손님 화면에 보여 주기만 하고, 장부에 넣는 줄이 없었다. 그래서
     //    자판기·온라인 판매는 **1% 가 한 푼도 안 들어왔다** — 화면에는

@@ -221,7 +221,7 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       await page.waitForSelector('.pc-wrap .pc-box');
       const pay = await checkScreen(page, '.pc-wrap', '결제 확인');
       assert.deepEqual(pay.filled, ['약 10.002 RVN 보내기'], `${width}: 단추 금액 = 모두 보낼 금액`);
-      for (const want of ['받을 것', '값', '10 RVN', '이용료 1%(0.1 RVN) 포함 · 판매자 9.9 RVN', '송금 수수료', '0.00226 RVN', '받는 곳', '무송 베이커리', '인증 가게', SELLER, '모두 보낼 금액', '약 10.002 RVN', '보낸 RVN은 누구도 되돌릴 수 없어요.']) assert.ok(pay.text.includes(want), `${width}: 결제 확인에 「${want}」`);
+      for (const want of ['받을 것', '값', '10 RVN', '이용료 1%(0.1 RVN) 포함 · 판매자 9.9 RVN', '네트워크 수수료', '0.00226 RVN', '받는 곳', '무송 베이커리', '인증 가게', SELLER, '모두 보낼 금액', '약 10.002 RVN', '보낸 RVN은 누구도 되돌릴 수 없어요.']) assert.ok(pay.text.includes(want), `${width}: 결제 확인에 「${want}」`);
       const payLook = await page.evaluate(() => { const lines = el => { const rg = document.createRange(); rg.selectNodeContents(el); return new Set([...rg.getClientRects()].filter(x => x.width > 2).map(x => Math.round(x.top))).size; };
         const recv = document.querySelector('.pc-recv'), note = document.querySelector('.pc-row small'), g = document.querySelector('.pc-grand');
         return { recv: recv.textContent.replace(/\u00a0/g, ' '), recvLines: lines(recv), noteLines: lines(note), grandRow: g.classList.contains('pc-row') && g.firstElementChild.textContent === '모두 보낼 금액' && g.lastElementChild.textContent.replace(/\u00a0/g, ' ') === '약 10.002 RVN',
@@ -276,12 +276,15 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       const rs = await checkScreen(page, '.pc-wrap', '되팔기');
       assert.deepEqual(await page.$$eval('[data-rs]', els => els.map(e => e.dataset.rs)), ['swap', 'auction', 'shop', 'send']);
       assert.deepEqual(rs.filled, [], '고르는 시트에는 채운 단추가 없다');
-      for (const want of ['사는 분이 1%를 더 내요', '100 RVN에 팔면 99 RVN을 받아요', '이용료가 없어요']) assert.ok(rs.text.includes(want), `${width}: 되팔기에 「${want}」`);
+      // 12-03: PLAYX 는 수량형 — 어느 길이든 이용료 0. 「이용료가 없어요」는 보유 줄 옆 한 번만, 1% 말은 없다.
+      assert.ok(!rs.text.includes('1%') && !rs.text.includes('99 RVN'), `${width}: 수량형 되팔기에 1% 말이 있으면 안 된다`);
       assert.equal((rs.text.match(/이용료가 없어요/g) || []).length, 1, `${width}: 「이용료가 없어요」 한 번만`);
+      assert.equal(await page.$$eval('.rs-choice em', els => els.length), 0, `${width}: 수량형은 선택지마다 이용료 줄을 두지 않는다`);
+      assert.ok(await page.$eval('.rs-box .msg', e => e.textContent.includes('이용료가 없어요') && e.getClientRects().length === 1), `${width}: 보유 · 이용료 없음 한 줄`);
       assert.ok(rs.text.includes('PLAYX · 어떻게 팔까요?') && rs.text.includes('QR로'), `${width}: 되팔기 제목·「QR로」`);
-      const rsLook = await page.evaluate(() => ({ arrows: document.querySelectorAll('.rs-choice .rs-go').length, choices: document.querySelectorAll('.rs-choice').length, shop: getComputedStyle(document.querySelector('[data-rs="shop"] em')).color, send: getComputedStyle(document.querySelector('[data-rs="send"] em')).color }));
+      const rsLook = await page.evaluate(() => ({ arrows: document.querySelectorAll('.rs-choice .rs-go').length, choices: document.querySelectorAll('.rs-choice').length }));
       const rsEm = await page.$$eval('.rs-choice em', els => [...new Set(els.map(e => getComputedStyle(e).color + '/' + getComputedStyle(e).fontWeight))]);
-      assert.ok(rsLook.arrows === rsLook.choices && rsEm.length === 1 && +rsEm[0].split('/')[1] >= 700, `${width}: 선택지마다 › · 이용료 줄 넷 같은 회색 굵은 글씨 ${rsEm}`);
+      assert.ok(rsLook.arrows === rsLook.choices && rsEm.length === 0, `${width}: 선택지마다 › ${rsEm}`);
       await shot(page, 'resell', width);
       await page.click('[data-rs="swap"]');
       await page.waitForFunction(() => document.querySelector('#swapbox')?.open && document.querySelector('#sw-asset')?.value === 'PLAYX');

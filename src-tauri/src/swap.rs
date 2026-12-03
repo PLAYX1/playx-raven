@@ -418,8 +418,11 @@ pub async fn swap_check_at(hex: String, rate: Option<f64>) -> Result<Value, Stri
     //    줄이는 쪽(파는 사람이 99% 만 받게)으로 만들면, 우리 앱이 아닌 다른
     //    프로그램으로 사는 사람이 나타났을 때 **파는 사람만 1% 를 조용히
     //    잃는다.** 얹는 쪽은 그런 일이 없다 — 못 걷을 뿐 아무도 안 다친다.
+    //
+    // 🔴 12-03 대표 결정(법률 자문 두 곳): **수량형(대체 가능) 자산 매매에는 이용료가 없다** — 출력도 만들지 않는다
+    //    (`fee` 0 → `swap_take` 가 넣지 않는다). 한 점(이름에 #, 1개)만 1%. 체인이 말한 자산·수량으로 정한다.
     let (기본요율, fee_addr) = crate::shop::fee_config();
-    let rate = rate.unwrap_or(기본요율);
+    let rate = crate::auction_desk::asset_trade_fee_rate(&asset, amount, rate.unwrap_or(기본요율));
     let fee = (price * rate * 1e8).round() / 1e8;
 
     Ok(json!({
@@ -691,6 +694,19 @@ mod tests {
             body.contains("fee_addr") && body.contains("outs.insert(fee_addr"),
             "맞교환에 개발비 출력이 없다 — 이 거래의 1% 는 걷을 자리가 여기뿐이다"
         );
+    }
+
+    /// 🔴 12-03: 수량형 자산 맞교환은 이용료 0 — 요율을 체인이 말한 자산·수량으로 정한다(경매 요율을 넘겨도 마찬가지).
+    #[test]
+    fn 수량형_맞교환은_이용료가_없다() {
+        let src = include_str!("swap.rs");
+        let i = src.find("pub async fn swap_check_at").unwrap();
+        let body = &src[i..i + src[i..].find("pub async fn swap_take").unwrap()];
+        assert!(body.contains("asset_trade_fee_rate(&asset, amount, rate.unwrap_or("), "요율이 자산 종류를 안 본다");
+        assert_eq!(crate::auction_desk::asset_trade_fee_rate("PLAYX", 10.0, 0.01), 0.0);
+        assert_eq!(crate::auction_desk::asset_trade_fee_rate("PLAYX#A1", 1.0, 0.01), 0.01);
+        // 0 이면 swap_take 의 「0.01 RVN 이상일 때만 출력」 문이 출력을 만들지 않는다.
+        assert!(0.0 < MIN_DEV_FEE);
     }
 
     /// 파는 사람이 부른 값은 **그대로** 가야 한다. 줄이는 쪽으로 만들면,

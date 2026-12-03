@@ -136,6 +136,9 @@ mod remote_sales;
 mod sales_account;
 mod money_places;
 mod sales_sweep;
+mod btc;
+mod pay_qr;
+mod usage_ping;
 mod wallet_link;
 mod update_policy;
 mod pe_version;
@@ -587,6 +590,19 @@ pub fn run() {
             money_places::payout_set,
             sales_sweep::sales_sweep_preview,
             sales_sweep::sales_sweep_send,
+            btc::btc_status,
+            btc::btc_account_reveal,
+            btc::btc_http,
+            btc::btc_send,
+            btc::btc_pay_order,
+            pay_qr::pay_qr_rvn,
+            pay_qr::pay_qr_rvn_receipts,
+            pay_qr::pay_qr_rvn_check,
+            pay_qr::pay_qr_rvn_fee_estimate,
+            pay_qr::pay_qr_rvn_tx_fee,
+            pay_qr::pay_qr_mine,
+            btc::btc_pay_resolve,
+            usage_ping::usage_ping,
             auction_desk::auction_me,
             auction_desk::auction_open,
             auction_desk::auction_list,

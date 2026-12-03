@@ -200,6 +200,15 @@ body.v2-on-home #ravi-launcher { display:none !important; }
 #page-home .v2-phonerow-go { flex-shrink:0; }
 #page-home .v2-phonerow[data-waiting="1"] { border-color:#e8913a; color:#b85f12; font-weight:600; }
 #page-home .v2-phonerow:hover { background:rgba(127,127,127,.08); }
+/* 12-03 비트코인 한 줄(src/btc-wallet.ts) — 폰 연결 줄과 같은 결. */
+#page-home .v2-btcrow { margin-top:8px; }
+#page-home .v2-btcrow svg { color:#e8891a; }
+#page-home .v2-btcrow .v2-phonerow-txt > small { color:inherit; opacity:1; font-weight:500; }
+#page-home .v2-payqr { display:flex; align-items:center; gap:8px; margin-top:8px; min-width:0; }
+#page-home .v2-payqr > button { flex:1 1 0; min-width:0; height:auto !important; min-height:44px !important; padding:0 10px !important; border-radius:12px !important; border:1px solid var(--line, rgba(0,0,0,.1)) !important; background:transparent !important; color:inherit !important; white-space:nowrap; overflow:hidden; font-size:15px !important; font-weight:600; cursor:pointer; display:inline-flex !important; align-items:center; justify-content:center; gap:8px; }
+#page-home .v2-payqr > button svg { width:18px; height:18px; flex:none; }
+#page-home .v2-payqr > button span { overflow:hidden; text-overflow:ellipsis; }
+#page-home .v2-payqr > button:hover { background:rgba(127,127,127,.08) !important; }
 
 /* 12-02 레이아웃 관문(독일어·러시아어 긴 낱말): 카드 단추 안 제목·값이 단추 밖으로 잘려 나갔다 — 한 줄 말줄임으로 */
 main button.v2-kind b, main button.v2-kind em { max-width:100%; overflow:hidden; text-overflow:ellipsis; line-height:1.4; }

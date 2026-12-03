@@ -15,8 +15,22 @@ import { amountToAssetUnits, MAX_ASSET_UNITS } from '../wallet-offline/asset-amo
 export const PLATFORM_ADDRESS = 'RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB';
 export const AUCTION_FEE_BPS = 100;
 export const SWAP_FEE_BPS = 100;
-/** assetAmount = 한 묶음 수량 Q(자산 표시 수량, 소수 8자리 이내). 없는 옛 등록은 1(한 점). 한 묶음 전량을 한 사람이 낙찰한다. */
-export type Listing = { type: 'listing'; asset: string; description: string; startSats: number; closesAt: number; txid: string; vout: number; feeBps: 100; feeAddress: string; assetAmount?: number };
+/**
+ * 12-03 대표 결정(법률 자문 두 곳 검토) — 「허용되는 것은 켜고, 금지되는 것은 끈다」.
+ * 수량형(대체 가능) 레이븐코인 자산을 사고파는 데에는 이용료를 받지 않는다(특금법 — 가상자산 매매 중개로 볼 수 있다).
+ * 한 점짜리(이름에 '#', 수량 정확히 1)만 지금처럼 1%(회색 지대 — 그대로 둔다). 물건·서비스 결제(상점·중고)는 이 규칙과 무관하다.
+ */
+export function isUniqueLot(asset: string, amount = 1): boolean {
+  // '#' 로 시작하는 이름은 자격(Qualifier) 자산 — 한 점이 아니다(경매·판매 대상도 아니다, auctionableAsset).
+  return typeof asset === 'string' && asset.includes('#') && !asset.startsWith('#') && amount === 1;
+}
+/** 자산 거래 한 건의 이용료 요율: 한 점 = AUCTION_FEE_BPS(1%), 수량형 = 0. */
+export function assetTradeFeeBps(asset: string, amount = 1): number {
+  return isUniqueLot(asset, amount) ? AUCTION_FEE_BPS : 0;
+}
+/** feeBps — 한 점(#)은 100. 수량형은 새 등록이 0 을 적는다(옛 등록의 100 도 읽지만 정산은 늘 assetTradeFeeBps 로 — 수량형은 0).
+ * assetAmount = 한 묶음 수량 Q(자산 표시 수량, 소수 8자리 이내). 없는 옛 등록은 1(한 점). 한 묶음 전량을 한 사람이 낙찰한다. */
+export type Listing = { type: 'listing'; asset: string; description: string; startSats: number; closesAt: number; txid: string; vout: number; feeBps: 0 | 100; feeAddress: string; assetAmount?: number };
 export type Bid = { type: 'bid'; auction: string; amountSats: number; funding: { txid: string; vout: number }[]; networkFeeSats: number };
 /** lot = 「다음 분에게 넘기기」 때 새로 담은 묶음 자리. 첫 낙찰 확정에는 없다(등록 자리 그대로). */
 export type Close = { type: 'close'; auction: string; winningBid: string; offer: string; lot?: { txid: string; vout: number } };
@@ -57,7 +71,7 @@ function validateBody(body: AuctionBody) {
   if (!body || typeof body !== 'object') throw new Error('경매 코드를 다시 읽어 주세요.');
   if (body.type === 'listing') {
     validateAssetName(body.asset);
-    if (!auctionableAsset(body.asset) || (body.assetAmount !== undefined && lotAmountProblem(body.assetAmount) !== null) || (body.asset.includes('#') && lotAmount(body) !== 1) || typeof body.description !== 'string' || utf8(body.description).length > 2000 || !sats(body.startSats, 100_000_000) || !Number.isSafeInteger(body.closesAt) || body.closesAt < 1 || !ID.test(body.txid) || !Number.isInteger(body.vout) || body.vout < 0 || body.vout > 0xffffffff || body.feeBps !== AUCTION_FEE_BPS || body.feeAddress !== PLATFORM_ADDRESS) throw new Error('자산·수량·시작가·마감 시각·수수료를 확인해 주세요.');
+    if (!auctionableAsset(body.asset) || (body.assetAmount !== undefined && lotAmountProblem(body.assetAmount) !== null) || (body.asset.includes('#') && lotAmount(body) !== 1) || typeof body.description !== 'string' || utf8(body.description).length > 2000 || !sats(body.startSats, 100_000_000) || !Number.isSafeInteger(body.closesAt) || body.closesAt < 1 || !ID.test(body.txid) || !Number.isInteger(body.vout) || body.vout < 0 || body.vout > 0xffffffff || !(body.feeBps === AUCTION_FEE_BPS || (body.feeBps === 0 && !body.asset.includes('#'))) || body.feeAddress !== PLATFORM_ADDRESS) throw new Error('자산·수량·시작가·마감 시각·수수료를 확인해 주세요.');
   } else {
     if (!ID.test(body.auction)) throw new Error('같은 경매의 코드인지 확인해 주세요.');
     if (body.type === 'bid') {
@@ -88,9 +102,15 @@ export function nextBidSats(current: number): number {
   const next = BigInt(current) + step;
   if (next > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('입찰 상한입니다.'); return Number(next);
 }
-export function serviceFee(price: number, bps = AUCTION_FEE_BPS): number {
-  if (!sats(price, 100_000_000) || ![SWAP_FEE_BPS, AUCTION_FEE_BPS].includes(bps)) throw new Error('수수료 계산 금액을 확인해 주세요.');
+/** bps 를 꼭 넘긴다 — 자산 거래는 assetTradeFeeBps·listingFeeSats 로(수량형 0). 기본값 1% 를 두지 않는다. */
+export function serviceFee(price: number, bps: number): number {
+  if (!sats(price, 100_000_000) || ![0, SWAP_FEE_BPS, AUCTION_FEE_BPS].includes(bps)) throw new Error('수수료 계산 금액을 확인해 주세요.');
+  if (bps === 0) return 0;
   return Number((BigInt(price) * BigInt(bps) + 5000n) / 10000n);
+}
+/** 경매 한 건의 이용료(사토시) — 등록에 적힌 feeBps 가 아니라 자산 종류로 정한다(옛 수량형 등록의 feeBps:100 도 0). */
+export function listingFeeSats(listing: Pick<Listing, 'asset' | 'assetAmount'>, price: number): number {
+  return serviceFee(price, assetTradeFeeBps(listing.asset, lotAmount(listing)));
 }
 /** 인정되는 입찰(마감 전 접수·시작가 이상) — 높은 값 먼저, 같으면 먼저 접수. */
 function rankedBids(view: AuctionView): ReceivedEvent[] {
@@ -183,15 +203,17 @@ export function checkSellOffer(raw: string, coin: PublicCoin, seller: string, pr
   if (tx.version !== 2 || tx.locktime !== 0 || tx.inputs.length !== 1 || tx.outputs.length !== 1 || tx.inputs[0].sequence !== 0xffffffff || tx.inputs[0].txid !== coin.txid || tx.inputs[0].vout !== coin.vout || tx.outputs[0].sats !== price || hex(tx.outputs[0].script) !== hex(addressToScriptPubKey(seller)) || !verifyWireInput(tx, 0, unhex(coin.scriptPubKey), 0x83) || !sellableOne(coin)) throw new Error('자산·판매 대금·판매자 서명이 경매 조건과 다릅니다.');
   return tx;
 }
-export function completeSellOffer(options: { offer: string; asset: PublicCoin; seller: string; price: number; buyer: string; funding: PublicCoin[]; networkFee: number; reserved: ReadonlySet<string>; key: Uint8Array; feeBps?: number }) {
-  const o = options, tx = checkSellOffer(o.offer, o.asset, o.seller, o.price), fee = serviceFee(o.price, o.feeBps);
+export function completeSellOffer(options: { offer: string; asset: PublicCoin; seller: string; price: number; buyer: string; funding: PublicCoin[]; networkFee: number; reserved: ReadonlySet<string>; key: Uint8Array }) {
+  // 이용료는 자산 종류로만 정한다: 한 점(#) 1% · 수량형 0(이용료 출력 없음).
+  const o = options, tx = checkSellOffer(o.offer, o.asset, o.seller, o.price), fee = serviceFee(o.price, assetTradeFeeBps(o.asset.assetName!, 1));
   if (o.buyer !== keyAddress(o.key) || !isValidRvnAddressStrict(o.buyer) || !Number.isSafeInteger(o.networkFee) || o.networkFee < 1000) throw new Error('구매 지갑과 수수료를 확인해 주세요.');
   o.funding.forEach(validatePublicCoin); assertInputsAvailable([o.asset, ...o.funding], o.reserved);
   if (!o.funding.length || o.funding.some(c => c.assetName || c.address !== o.buyer)) throw new Error('구매자 지갑의 RVN만 사용할 수 있습니다.');
   const total = o.asset.satoshis + o.funding.reduce((n, c) => n + c.satoshis, 0), changeSats = total - o.price - fee - o.networkFee;
   if (!Number.isSafeInteger(total) || !Number.isSafeInteger(changeSats) || changeSats < 0) throw new Error('낙찰가와 수수료를 낼 RVN이 부족합니다.');
   tx.inputs.push(...o.funding.map(c => ({ ...c, script: new Uint8Array(), sequence: 0xffffffff })));
-  tx.outputs.push({ sats: 0, script: transferScript(o.buyer, o.asset.assetName!, 1) }, { sats: fee, script: addressToScriptPubKey(PLATFORM_ADDRESS) });
+  tx.outputs.push({ sats: 0, script: transferScript(o.buyer, o.asset.assetName!, 1) });
+  if (fee > 0) tx.outputs.push({ sats: fee, script: addressToScriptPubKey(PLATFORM_ADDRESS) });
   if (changeSats >= 1000) tx.outputs.push({ sats: changeSats, script: addressToScriptPubKey(o.buyer) });
   let signed = tx;
   for (let i = 0; i < o.funding.length; i++) signed = signWireInput(signed, i + 1, unhex(o.funding[i].scriptPubKey), o.key);
@@ -208,16 +230,27 @@ function auctionTemplate(o: AuctionTerms) {
   assertInputsAvailable([o.asset, ...o.funding], new Set());
   const amount = o.amount ?? 1;
   if (!sellableOne(o.asset, amount) || o.asset.address !== o.seller || o.buyer === o.seller || !isValidRvnAddressStrict(o.buyer) || !o.funding.length || o.funding.length > 50 || o.funding.some(c => c.assetName || c.address !== o.buyer) || !sats(o.networkFee, 1000) || o.networkFee > 100000000) throw new Error('낙찰자·판매자·구매 자금을 다시 확인해 주세요.');
-  const fee = serviceFee(o.price), total = o.asset.satoshis + o.funding.reduce((n, c) => n + c.satoshis, 0), remainder = total - o.price - fee - o.networkFee;
+  // 수량형 묶음은 이용료 0 — 이용료 출력 자체를 만들지 않는다. 한 점(#)만 1%.
+  const fee = serviceFee(o.price, assetTradeFeeBps(o.asset.assetName!, amount)), total = o.asset.satoshis + o.funding.reduce((n, c) => n + c.satoshis, 0), remainder = total - o.price - fee - o.networkFee;
   if (!Number.isSafeInteger(total) || !Number.isSafeInteger(remainder) || remainder < 0) throw new Error('낙찰가와 수수료를 낼 RVN이 부족합니다.');
   const changeSats = remainder >= 1000 ? remainder : 0;
   const tx: WireTransaction = { version: 2, locktime: 0, inputs: [{ ...o.asset, script: new Uint8Array(), sequence: 0xffffffff }], outputs: [
     { sats: o.price, script: addressToScriptPubKey(o.seller) },
     { sats: 0, script: transferScript(o.buyer, o.asset.assetName!, amount) },
-    { sats: fee, script: addressToScriptPubKey(PLATFORM_ADDRESS) },
+    ...(fee > 0 ? [{ sats: fee, script: addressToScriptPubKey(PLATFORM_ADDRESS) }] : []),
     ...(changeSats ? [{ sats: changeSats, script: addressToScriptPubKey(o.buyer) }] : []),
   ] };
   return { tx, feeSats: fee, changeSats, networkFee: o.networkFee + remainder - changeSats };
+}
+/** 옛 앱(12-03 전)이 수량형에도 1% 이용료 출력을 넣어 서명한 낙찰 제안 — 지금 규칙(수량형 0)으로는 받을 수 없다. */
+export class LegacyOfferError extends Error {
+  constructor() { super('판매자 앱이 옛 버전이라 수량형 자산에도 이용료 1%를 넣어 서명했어요. 판매자에게 앱 업데이트 후 낙찰 제안을 다시 보내 달라고 해 주세요.'); this.name = 'LegacyOfferError'; }
+}
+/** 옛 규칙의 모양: [판매자, 자산, 이용료 1%, 거스름(옛 계산)] — 알아보기만 하고 받지는 않는다. */
+function legacyFungibleTemplate(o: AuctionTerms, now: WireTransaction): WireTransaction {
+  const fee = serviceFee(o.price, AUCTION_FEE_BPS), total = o.asset.satoshis + o.funding.reduce((n, c) => n + c.satoshis, 0), remainder = total - o.price - fee - o.networkFee;
+  const outputs = [now.outputs[0], now.outputs[1], { sats: fee, script: addressToScriptPubKey(PLATFORM_ADDRESS) }, ...(remainder >= 1000 ? [{ sats: remainder, script: addressToScriptPubKey(o.buyer) }] : [])];
+  return { ...now, outputs };
 }
 export function makeAuctionOffer(o: AuctionTerms, key: Uint8Array): string {
   if (o.seller !== keyAddress(key)) throw new Error('판매자 지갑을 다시 열어 주세요.');
@@ -225,7 +258,9 @@ export function makeAuctionOffer(o: AuctionTerms, key: Uint8Array): string {
 }
 export function checkAuctionOffer(offer: string, o: AuctionTerms) {
   const expected = auctionTemplate(o), tx = parseWire(offer);
-  if (!verifyWireInput(tx, 0, unhex(o.asset.scriptPubKey), 0x81) || serializeWire({ ...tx, inputs: tx.inputs.map(i => ({ ...i, script: new Uint8Array() })) }) !== serializeWire(expected.tx)) throw new Error('낙찰자·대금·이용료·거스름돈이 서명된 경매 조건과 다릅니다.');
+  const bare = serializeWire({ ...tx, inputs: tx.inputs.map(i => ({ ...i, script: new Uint8Array() })) });
+  if (verifyWireInput(tx, 0, unhex(o.asset.scriptPubKey), 0x81) && bare !== serializeWire(expected.tx) && expected.feeSats === 0 && bare === serializeWire(legacyFungibleTemplate(o, expected.tx))) throw new LegacyOfferError();
+  if (!verifyWireInput(tx, 0, unhex(o.asset.scriptPubKey), 0x81) || bare !== serializeWire(expected.tx)) throw new Error('낙찰자·대금·이용료·거스름돈이 서명된 경매 조건과 다릅니다.');
   return { ...expected, tx };
 }
 export function completeAuctionOffer(offer: string, o: AuctionTerms, key: Uint8Array, reserved: ReadonlySet<string>) {
