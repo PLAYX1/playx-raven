@@ -1,5 +1,10 @@
 # 변경 기록
 
+## 0.9.70
+
+- 지갑 이사: 새 12단어 지갑을 만들고, 옛 지갑의 RVN·자산·BTC 를 암호 한 번으로 모두 옮깁니다. 받는 곳은 새 지갑으로 고정이고 이용료는 없습니다. 옮긴 것이 블록에 기록되고 옛 지갑이 빈 것을 확인한 뒤에 새 지갑으로 바꾸며, 옛 지갑 파일은 보관합니다. 영구 삭제는 옛 12단어를 넣어야 합니다.
+- Wallet move: create a new 12-word wallet and move all RVN, assets and BTC from the old one with a single password. The destination is fixed to the new wallet and there is no fee. The switch happens only after the moves are confirmed and the old wallet is empty; the old wallet file is kept. Permanent deletion requires the old 12 words.
+
 ## 0.9.69
 
 (0.9.68 태그는 출시 전 점검에서 멈춰 배포되지 않았습니다. 같은 내용을 0.9.69 로 냅니다. / 0.9.68 was never published; same contents ship as 0.9.69.)
