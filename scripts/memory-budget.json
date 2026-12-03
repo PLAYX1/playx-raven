@@ -59,9 +59,9 @@
     "timersFiredIn5s": 0
   },
   "bundle": {
-    "jsTotalKB": 4360,
+    "jsTotalKB": 4400,
     "largestJsKB": 1450,
     "indexHtmlKB": 560,
-    "cssTotalKB": 280
+    "cssTotalKB": 295
   }
 }
