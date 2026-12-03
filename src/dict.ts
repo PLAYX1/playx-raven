@@ -5909,7 +5909,7 @@ const WALLET_MOVE_STATIC_COPY: Record<string, [string, string, string]> = {
   "지갑 이사 단계": ["Wallet move steps", "ウォレット引っ越しの手順", "钱包搬家步骤"],
   "새 단어": ["New words", "新しい単語", "新助记词"],
   "옮기기": ["Move", "移す", "转移"],
-  "0 확인": ["Check 0", "0を確認", "确认归零"],
+  "비었는지 확인": ["Check it's empty", "空か確認", "确认已清空"],
   "바꾸기": ["Switch", "切り替え", "切换"],
   "만든 곳: 지갑 이사로 이 앱이 만든 새 12단어 · 앱 {0} · {1}": ["Made: new 12 words made by this app for a wallet move · app {0} · {1}", "作成元: ウォレット引っ越しでこのアプリが作った新しい12単語 · アプリ {0} · {1}", "来源：钱包搬家时本应用生成的新12个词 · 应用 {0} · {1}"],
 };

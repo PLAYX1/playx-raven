@@ -346,6 +346,8 @@ async fn call_rpc_inner(method: &str, params: Value, quick: Option<std::time::Du
 
 /// Secret-bearing local RPC. Fixed allowlist, no observer/logging/raw errors;
 /// owned JSON buffers are wiped before release. Never exposed as a Tauri command.
+/// 비밀 통로의 `getmywords` 가 「12단어 지갑이 아님」으로 거절됐다(그 밖의 오류는 전부 「판매 계정 인증 실패」).
+pub(crate) const SECRET_NOT_MNEMONIC: &str = "판매 계정 인증 실패 · 12단어 지갑 아님";
 pub(crate) async fn sales_secret_rpc(method: &str, mut params: Value) -> Result<Value, String> {
     fn wipe(v: &mut Value) {
         match v {
@@ -382,7 +384,13 @@ pub(crate) async fn sales_secret_rpc(method: &str, mut params: Value) -> Result<
         let parsed = serde_json::from_slice::<Value>(&bytes.0);
         crate::words::wipe_bytes(&mut bytes.0);
         let mut parsed = parsed.map_err(|_| "판매 계정 인증 실패")?;
-        if !parsed["error"].is_null() { wipe(&mut parsed); return Err("판매 계정 인증 실패".into()); }
+        if !parsed["error"].is_null() {
+            // 「12단어 지갑이 아님」만은 이유를 알려 준다(단어가 실릴 수 없는 오류 — 지갑 이사가 보통 통로로 다시 묻지 않게).
+            let not_mnemonic = method == "getmywords" && parsed["error"]["code"] == -4
+                && parsed["error"]["message"].as_str().is_some_and(|m| m.contains("12 words"));
+            wipe(&mut parsed);
+            return Err(if not_mnemonic { SECRET_NOT_MNEMONIC } else { "판매 계정 인증 실패" }.into());
+        }
         let result = parsed.get_mut("result").map(Value::take).ok_or("판매 계정 인증 실패")?;
         wipe(&mut parsed);
         Ok(result)

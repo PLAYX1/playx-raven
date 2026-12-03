@@ -21934,7 +21934,8 @@ async function openWalletMove() {
   if (!walletMoveUi) {
     const { wireWalletMove } = await import("./wallet-move");
     walletMoveUi = wireWalletMove({
-      invoke,
+      // 이사 화면은 줄마다 제 진행을 보인다 — 아래 「하는 중… 잠시만요」 띠가 겹쳐 뜨지 않게(네온 검토 12-03).
+      invoke: (cmd, args) => quietly(() => invoke(cmd, args)),
       changed: () => { if (currentPage === "wallet") loadWallet(); },
       openEncrypt: () => { showPage("wallet"); jumpToEl("w-enc"); },
       openRestore: () => wordsRestore.open(),

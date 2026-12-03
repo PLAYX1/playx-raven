@@ -1,6 +1,7 @@
 // 12-03 지갑 이사 — 진짜 Chrome + 운영 빌드(dist) + 합성 데스크탑 fixture + 가짜 wallet_move_* (러스트 상태 흐름 흉내).
-// 지갑 › 「지갑 이사」 → 안내 → 새 12단어 → 2·6·10번째 → 한 화면 요약(받는 곳 고정·입력란 없음) → 암호 한 번 →
-//   진행 → 0 확인(기다림 → 먼지 「못 옮김」 확인 → 0) → 3·7·11번째 → 바꾸기 → 끝(영구 삭제는 접힌 칸 · 문장 맞아야 단추).
+// 지갑 › 「지갑 이사」 → 안내 → 새 12단어 → 12개 전부 받아쓰기(붙여넣기 나눔) → 한 화면 요약(받는 곳 고정·입력란은 암호뿐) →
+//   암호 한 번 → 진행(입력칸 없음·닫기 막힘) → 비었는지 확인(줄마다 기록 기다림 → 먼지 「두고 감」 주 단추 → 0) →
+//   3·7·11번째 → 바꾸기 → 끝(단계 모두 완료 · 영구 삭제는 접힌 칸 · 문장 맞아야 단추).
 // 1440·900 과 400·820(좁은 창). 🔴 노드·지갑·네트워크에 닿지 않는다. 단어는 BIP39 공개 시험 벡터(실제 돈 아님).
 // 사진: WMOVE_SHOTS=<폴더> (없으면 임시 폴더). 미리: npm run build
 import test, { before, after } from 'node:test';
@@ -25,12 +26,13 @@ function installMove({ words }) {
   const st = window.__wm = { calls: [], stage: null, held: false, verifies: 0, dustOk: false };
   const item = (kind, name, amount, state, why = null) => ({ kind, name, amount, state, txid: state === 'sent' ? 'ab'.repeat(32) : null, why });
   let items = [];
-  const state = () => st.stage && { id: '0123456789abcdef', stage: st.stage, newRvn: 'RNewWa11etAddressXXXXXXXXXXXXXXXXX', newBtc: 'bc1qnewwalletxxxxxxxxxxxxxxxxxxxxxxxxxxx', items, noBtc: false, dustOk: st.dustOk, aside: st.stage === 'switched' ? 'wallet.dat.before-move-20261203-101010' : null, why: null, askSwitch: [3, 7, 11] };
+  const state = () => st.stage && { id: '0123456789abcdef', stage: st.stage, newRvn: 'RNewWa11etAddressXXXXXXXXXXXXXXXXX', newBtc: 'bc1qnewwalletxxxxxxxxxxxxxxxxxxxxxxxxxxx', items, noBtc: false, dustOk: st.dustOk, btcWhy: null, canPurge: true, fees: [], aside: st.stage === 'switched' ? 'wallet.dat.before-move-20261203-101010' : null, why: null, askSwitch: [3, 7, 11] };
+  const ALL = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   const handlers = {
-    wallet_move_status: () => ({ state: state(), held: st.held }),
-    wallet_move_begin: () => { st.stage = 'words'; st.held = true; return { id: '0123456789abcdef', words, ask: [2, 6, 10], stage: 'words' }; },
+    wallet_move_status: () => ({ state: state(), held: st.held, restore: null }),
+    wallet_move_begin: () => { st.stage = 'words'; st.held = true; return { id: '0123456789abcdef', words, ask: ALL, stage: 'words' }; },
     wallet_move_words: ({ answers }) => {
-      const wrong = [2, 6, 10].filter((p, i) => answers[i] !== words[p - 1]);
+      const wrong = ALL.filter((p, i) => answers[i] !== words[p - 1]);
       if (wrong.length) return { ok: false, wrong };
       st.stage = 'ready'; return { ok: true };
     },
@@ -52,8 +54,8 @@ function installMove({ words }) {
     },
     wallet_move_verify: () => {
       st.verifies++;
-      if (st.verifies === 1) return { ok: false, remaining: [], dust: [], dustOk: false, waiting: 2, open: false, state: state() };
-      if (!st.dustOk) return { ok: false, remaining: [], dust: [{ kind: 'rvn', name: 'RVN', amount: '0.00400000' }], dustOk: false, waiting: 0, open: false, state: state() };
+      if (st.verifies === 1) return { ok: false, remaining: [], dust: [], dustOk: false, waiting: 2, pending: ['PLAYX', 'RVN'], open: false, state: state() };
+      if (!st.dustOk) return { ok: false, remaining: [], dust: [{ kind: 'rvn', name: 'RVN', amount: '0.00400000' }], dustOk: false, waiting: 0, pending: [], open: false, state: state() };
       st.stage = 'verified';
       return { ok: true, remaining: [], dust: [{ kind: 'rvn', name: 'RVN', amount: '0.00400000' }], dustOk: true, waiting: 0, open: false, state: state() };
     },
@@ -65,6 +67,7 @@ function installMove({ words }) {
     },
     wallet_move_purge: ({ confirm }) => { if (confirm !== '옛 지갑을 영원히 지웁니다') throw 'x'; st.stage = 'purged'; return { purged: true, state: state() }; },
     wallet_move_cancel: () => ({ cancelled: true }),
+    encryption_state: () => ({ encrypted: false }),
     btc_status: () => ({ account: null, rules: { net: 'main' } }),
     protect_screen: () => null,
   };
@@ -155,15 +158,21 @@ for (const [w, h] of [[1440, 900], [400, 820]]) {
     await page.click('#wmv-wrote');
     await page.waitForSelector('.wmv-quiz input', { visible: true });
     assert.equal(await page.$$eval('.wmv-words', e => e.length), 0, '묻는 동안 단어는 화면에 없다');
-    // 틀리면 자리 번호만
-    for (const [i, v] of ['winner', 'zoo', 'legal'].entries()) await fill(page, `.wmv-quiz label:nth-child(${i + 1}) input`, v);
+    assert.equal(await page.$$eval('.wmv-quiz input', e => e.length), 12, '12개 전부 묻는다');
+    // 틀리면 자리 번호만(맞게 넣은 칸은 그대로)
+    for (const [i, v] of WORDS.entries()) await fill(page, `.wmv-quiz label:nth-child(${i + 1}) input`, i === 5 ? 'zoo' : i === 9 ? 'legal' : v);
     await page.click('#wmv-check');
     await page.waitForFunction(() => !document.querySelector('.wmv-say').hidden);
     const wrongMsg = await page.$eval('.wmv-say', el => el.textContent);
     assert.match(wrongMsg, /^6·10번째가 적은 단어와 달라요/);
     assert.ok(!WORDS.slice(0, 12).some(x => wrongMsg.includes(x)), '오류에 단어 없음');
     await shot(page, `wmove-3-quiz-${w}.png`);
-    for (const [i, p] of [2, 6, 10].entries()) await fill(page, `.wmv-quiz label:nth-child(${i + 1}) input`, WORDS[p - 1]);
+    assert.equal(await page.$eval('.wmv-quiz label:nth-child(1) input', el => el.value), WORDS[0], '맞게 넣은 칸은 남는다');
+    assert.deepEqual(await page.$$eval('.wmv-quiz input.bad', els => els.map(e => e.dataset.pos)), ['6', '10']);
+    // 종이에서 옮겨 적은 12단어를 첫 칸에 붙여 넣으면 칸마다 나뉜다.
+    await page.$$eval('.wmv-quiz input', els => els.forEach(e => { e.value = ''; }));
+    await page.$eval('.wmv-quiz input', (el, text) => { const dt = new DataTransfer(); dt.setData('text/plain', text); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, WORDS.map((w, i) => `${i + 1}. ${w}`).join('\n'));
+    assert.deepEqual(await page.$$eval('.wmv-quiz input', els => els.map(e => e.value)), WORDS);
     await page.click('#wmv-check');
 
     // ② 요약 — 받는 곳 고정(입력란은 암호 하나뿐) · 수수료 · 이용료 0 · 제한 자산 표시
@@ -172,27 +181,36 @@ for (const [w, h] of [[1440, 900], [400, 820]]) {
     const inputs = await page.$$eval('#wmv-body input, #wmv-body textarea', els => els.map(e => e.id || e.type));
     assert.deepEqual(inputs, ['wmv-pw'], '받는 주소 입력란 없음');
     const text = await page.$eval('#wmv-body', el => el.innerText);
-    assert.match(text, /받는 곳\s*새 지갑/); assert.match(text, /이사 이용료 0/); assert.match(text, /\$GATE[\s\S]*직접 옮겨야 해요/);
+    assert.match(text, /받는 곳\s*새 지갑/); assert.match(text, /이사 이용료 0/); assert.match(text, /\$GATE[\s\S]*발행자 조건이 있어 옛 지갑에 남겨요/);
     assert.match(text, /PLAYX!/); assert.match(text, /비트코인 지갑을 연 적이 없어요/);
     assert.doesNotMatch(text, /bc1qqsc58|PLATFORM|운영자/);
     await buttonsOk(page, '요약'); await shot(page, `wmove-4-summary-${w}.png`);
     // 틀린 암호 — 그대로 머문다
     await page.type('#wmv-pw', 'nope'); await page.click('#wmv-run');
-    await page.waitForFunction(() => /암호가 맞지 않거나/.test(document.querySelector('#wmv-body')?.textContent ?? ''));
+    await page.waitForFunction(() => /암호가 맞지 않거나/.test(document.querySelector('#wmv-body')?.textContent ?? '') && document.querySelector('#wmv-pw'));
     assert.equal(await page.$eval('#wmv-pw', el => el.value), '', '암호 칸은 비운다');
+    assert.equal(await page.$eval('#wmv-steps li.now', el => el.textContent), '옮기기', '요약에 머문다');
     await page.type('#wmv-pw', 'test-only'); await page.click('#wmv-run');
-    await page.waitForSelector('.wmv-prog li.s-sending', { visible: true, timeout: 5000 }).catch(() => null);
+    await page.waitForSelector('.wmv-prog li.s-sending', { visible: true, timeout: 5000 });
+    assert.equal(await page.$$eval('#wmv-body input', e => e.length), 0, '보내는 동안 입력칸 없음');
+    assert.equal(await page.$eval('#wmv-close', b => b.disabled), true, '보내는 동안 닫기 막힘');
+    assert.equal(await page.$('#busybar'), null, '아래 「하는 중」 띠가 겹치지 않는다');
     await shot(page, `wmove-5-progress-${w}.png`);
 
     // ③ 확인 — 기다림
     await page.waitForFunction(() => /블록에 기록되기를 기다려요/.test(document.querySelector('#wmv-body')?.textContent ?? ''), { timeout: 10000 });
-    assert.equal(await page.$eval('#wmv-steps li.now', el => el.textContent), '0 확인');
-    assert.equal(await page.$$eval('.wmv-prog li.s-sent', e => e.length), 5);
+    assert.equal(await page.$eval('#wmv-steps li.now', el => el.textContent), '비었는지 확인');
+    assert.equal(await page.$eval('.wmv-sent', el => el.open), true, '기록 기다림이 있으면 펼친다');
+    assert.equal(await page.$$eval('.wmv-sent li.s-sent-wait', e => e.length), 2, 'PLAYX·RVN 기록 기다림');
+    assert.equal(await page.$$eval('.wmv-sent li.s-sent', e => e.length), 3, '나머지 기록됨');
+    assert.match(await page.$eval('#wmv-body', el => el.innerText), /닫거나 앱을 꺼도 괜찮아요/);
     await buttonsOk(page, '기다림'); await shot(page, `wmove-6-waiting-${w}.png`);
     await page.click('#wmv-verify');
     // 먼지 — 금액을 보이고 사람이 확인
     await page.waitForSelector('#wmv-dust', { visible: true });
     assert.match(await page.$eval('.wmv-dust', el => el.innerText), /0\.004\s*RVN/);
+    assert.equal(await page.$eval('#wmv-dust', b => b.classList.contains('wmv-go')), true, '두고 감 확인이 주 단추');
+    assert.equal(await page.$('#wmv-verify'), null, '할 일 없는 「다시 확인」은 없다');
     await buttonsOk(page, '먼지'); await shot(page, `wmove-7-dust-${w}.png`);
     await page.click('#wmv-dust');
 
@@ -207,6 +225,7 @@ for (const [w, h] of [[1440, 900], [400, 820]]) {
     // 끝 — 영구 삭제는 접힌 칸, 문장 맞아야 단추
     await page.waitForSelector('#wmv-enc', { visible: true });
     assert.match(await page.$eval('#wmv-body', el => el.innerText), /새 지갑이 기본 지갑이에요/);
+    assert.equal(await page.$$eval('#wmv-steps li.did', e => e.length), 4, '단계 모두 끝');
     assert.equal(await page.$eval('.wmv-purge', el => el.open), false);
     await buttonsOk(page, '끝'); await shot(page, `wmove-9-done-${w}.png`);
     await page.click('.wmv-purge summary');
@@ -223,7 +242,7 @@ for (const [w, h] of [[1440, 900], [400, 820]]) {
     const calls = await page.evaluate(() => window.__wm.calls.map(c => c.cmd));
     assert.deepEqual(calls.filter(c => c === 'wallet_move_run').length, 2, '틀린 암호 1 + 맞는 암호 1');
     const runArgs = await page.evaluate(() => window.__wm.calls.filter(c => c.cmd === 'wallet_move_run').map(c => Object.keys(c.args)));
-    assert.deepEqual(runArgs, [['passphrase'], ['passphrase']], '화면은 받는 곳·금액을 넘기지 않는다');
+    assert.deepEqual(runArgs, [['passphrase', 'words', 'btcOk'], ['passphrase', 'words', 'btcOk']], '화면은 받는 곳·금액을 넘기지 않는다');
     assert.deepEqual(errors, []);
     await page.close();
   });

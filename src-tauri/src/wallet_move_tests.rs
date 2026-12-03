@@ -30,6 +30,10 @@ struct World {
     cut_next: Option<bool>,
     confirmations: i64,
     n: u64,
+    /// 노드가 아직 체인을 따라잡는 중.
+    syncing: bool,
+    /// 다음 자산 보내기를 노드가 분명히 거절한다.
+    refuse_transfer: bool,
 }
 struct MockNode(Mutex<World>);
 fn txid_n(n: u64) -> String {
@@ -56,7 +60,7 @@ impl Node for MockNode {
         w.calls.push(method.to_string());
         let fail = |code: Option<i64>, m: &str| Err(RpcFailure { code, message: m.to_string() });
         match method {
-            "getblockchaininfo" => Ok(json!({ "chain": "main", "blocks": 100 })),
+            "getblockchaininfo" => Ok(json!({ "chain": "main", "blocks": 100, "headers": if w.syncing { 5000 } else { 100 }, "initialblockdownload": w.syncing })),
             "getwalletinfo" => {
                 let mut v = json!({ "balance": coins(w.balance), "unconfirmed_balance": coins(w.incoming), "immature_balance": 0.0, "txcount": 3 });
                 if w.encrypted {
@@ -98,6 +102,9 @@ impl Node for MockNode {
                 } else {
                     (p[0].as_str().unwrap().to_string(), None, sats_of(&p[1]))
                 };
+                if method == "transfer" && std::mem::take(&mut w.refuse_transfer) {
+                    return fail(Some(-6), "Insufficient funds");
+                }
                 let cut = w.cut_next.take();
                 if cut == Some(false) {
                     return fail(None, "SENT_UNKNOWN: 노드가 답하지 않았어요");
@@ -151,7 +158,7 @@ impl Node for MockNode {
             }
             "getmywords" if w.unlocked => match &w.mnemonic {
                 Some(m) => Ok(json!({ "word_list": m, "passphrase": "" })),
-                None => Err("판매 계정 인증 실패".into()),
+                None => Err(crate::raven::SECRET_NOT_MNEMONIC.into()),
             },
             _ => Err("판매 계정 인증 실패".into()),
         }
@@ -266,18 +273,18 @@ async fn whole_move_once_and_never_twice() {
     }
     let rare: Vec<&&str> = list.iter().filter(|w| !matches!(**w, "asset" | "main" | "ready" | "stage" | "test")).collect();
     assert!(rare.iter().all(|w| !txt.contains(&format!("\"{w}\""))), "단어가 상태 파일에");
-    let pv = preview_with(&dir, &node).await.unwrap();
+    let pv = preview_with(&dir, &node, None).await.unwrap();
     assert_eq!(pv["assets"].as_array().unwrap().len(), 3);
     assert_eq!(pv["assets"][0]["name"], "$RESTR");
     assert_eq!(pv["assets"][0]["manual"], true);
     assert!(pv["blockers"].as_array().unwrap().is_empty());
     // 틀린 암호 — 아무것도 안 나간다.
-    let e = run_with(&dir, &node, &l, crate::sales_account::Text("nope".into())).await.unwrap_err();
+    let e = run_with(&dir, &node, &l, crate::sales_account::Text("nope".into()), None, true).await.unwrap_err();
     assert_eq!(e, PASS_SAY);
     assert_eq!(node.count("transfer") + node.count("sendtoaddress"), 0);
     assert!(l.0.lock().unwrap().casts.is_empty());
     // 맞는 암호 — 자산 → RVN → BTC.
-    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap();
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
     assert_eq!(v["stage"], "moved", "{v}");
     let st = read_state(&dir).unwrap();
     let state_of = |n: &str| st.items.iter().find(|i| i.name == n).map(|i| i.state.clone()).unwrap();
@@ -304,14 +311,18 @@ async fn whole_move_once_and_never_twice() {
     // 지갑은 다시 잠겼다.
     assert!(!node.0.lock().unwrap().unlocked);
     // 한 번 더 눌러도 두 번 나가지 않는다.
-    let before = (node.count("transfer"), node.count("sendtoaddress"), l.0.lock().unwrap().casts.len());
-    let _ = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await;
-    assert_eq!(before, (node.count("transfer"), node.count("sendtoaddress"), l.0.lock().unwrap().casts.len()));
+    let before = (node.count("transfer"), node.count("sendtoaddress"));
+    let _ = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await;
+    assert_eq!(before, (node.count("transfer"), node.count("sendtoaddress")));
+    // 아직 블록에 안 든 BTC 는 **같은 서명본**만 다시 올린다(새 서명 없음).
+    let casts = l.0.lock().unwrap().casts.clone();
+    assert_eq!(casts.len(), 2);
+    assert_eq!(casts[0], casts[1]);
     // 그만두기는 이제 안 된다.
     assert!(cancel_in(&dir).is_err());
 
     // ── 확인: 확정 전 → 기다림 · 제한 자산 남음 → 막힘 ──
-    let v = verify_with(&dir, &node, &l).await.unwrap();
+    let v = verify_with(&dir, &node, &l, None).await.unwrap();
     assert_eq!(v["ok"], false);
     assert!(v["waiting"].as_u64().unwrap() > 0);
     node.0.lock().unwrap().confirmations = 3;
@@ -322,13 +333,18 @@ async fn whole_move_once_and_never_twice() {
         let t = st.items.iter().find(|i| i.kind == "btc").unwrap().txid.clone().unwrap();
         b.confirmed.push(t);
     }
-    let v = verify_with(&dir, &node, &l).await.unwrap();
-    assert_eq!(v["ok"], false, "제한 자산이 남았다");
-    assert_eq!(v["remaining"][0]["name"], "$RESTR");
-    node.0.lock().unwrap().assets.clear();
-    let v = verify_with(&dir, &node, &l).await.unwrap();
+    let v = verify_with(&dir, &node, &l, None).await.unwrap();
+    assert_eq!(v["ok"], false, "제한 자산이 남았다 — 사람이 「두고 간다」를 확인해야");
+    assert!(v["remaining"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(v["dust"][0]["name"], "$RESTR");
+    // 판매 계정에 돈이 남아 있으면 막는다.
+    assert_eq!(verify_with(&dir, &node, &l, Some(5_000_000)).await.unwrap()["remaining"][0]["kind"], "sales");
+    dust_ok_with(&dir).unwrap();
+    let v = verify_with(&dir, &node, &l, None).await.unwrap();
     assert_eq!(v["ok"], true, "{v}");
-    assert_eq!(read_state(&dir).unwrap().stage, "verified");
+    let st = read_state(&dir).unwrap();
+    assert_eq!(st.stage, "verified");
+    assert!(st.left_assets && st.old_hd, "두고 온 자산 → 영구 삭제 막힘");
     forget_words();
 }
 
@@ -341,12 +357,12 @@ async fn cut_answer_is_resolved_from_node_history_not_resent() {
     let l = MockLedger(Mutex::new(Book::default()));
     started(&dir, &node).await;
     node.0.lock().unwrap().cut_next = Some(true);
-    let e = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap_err();
+    let e = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err();
     assert_eq!(e, UNSURE_SAY);
     assert_eq!(read_state(&dir).unwrap().items[0].state, "unsure");
     assert!(read_state(&dir).unwrap().no_btc);
     // 다시 — 노드 기록에서 찾아 닫고, 자산은 다시 보내지 않는다.
-    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap();
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
     assert_eq!(node.count("transfer"), 1);
     assert_eq!(v["items"][0]["state"], "sent");
     assert_eq!(v["items"][0]["txid"], txid_n(1));
@@ -363,9 +379,9 @@ async fn cut_and_not_sent_stays_unsure_until_proven() {
     let l = MockLedger(Mutex::new(Book::default()));
     started(&dir, &node).await;
     node.0.lock().unwrap().cut_next = Some(false);
-    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap_err(), UNSURE_SAY);
+    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err(), UNSURE_SAY);
     // 바로 다시 눌러도 — 시간이 안 지났으니 「안 나감」을 단정하지 않는다(다시 보내지 않는다).
-    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap_err(), UNSURE_SAY);
+    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err(), UNSURE_SAY);
     assert_eq!(node.count("sendtoaddress"), 1);
     assert!(node.count("secret:walletpassphrase") <= 1, "결과 모름이면 지갑을 다시 열지도 않는다");
     forget_words();
@@ -379,16 +395,29 @@ async fn ledgers_that_disagree_stop_everything_before_sending() {
     let l = ledger_with_coin();
     l.0.lock().unwrap().differ = Some(abandon_btc(0, 0));
     started(&dir, &node).await;
-    let e = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap_err();
-    assert_eq!(e, BTC_DIFFER);
-    assert_eq!(node.count("transfer") + node.count("sendtoaddress"), 0);
-    assert!(l.0.lock().unwrap().casts.is_empty());
-    assert!(!node.0.lock().unwrap().unlocked, "실패해도 잠근다");
-    // 대기열에 움직임이 있어도 보내지 않는다.
+    // BTC 장부가 어긋나도 RVN·자산은 옮긴다 — BTC 만 「아직」(급한 보안 이사가 바깥 장부에 묶이지 않게).
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
+    assert_eq!(v["btcWhy"], BTC_DIFFER);
+    assert_eq!(node.count("transfer"), 1);
+    assert!(l.0.lock().unwrap().casts.is_empty(), "BTC 는 보내지 않았다");
+    assert!(!node.0.lock().unwrap().unlocked, "늘 다시 잠근다");
+    // 0 확인은 BTC 를 훑기 전에는 통과하지 않는다.
+    node.0.lock().unwrap().confirmations = 1;
+    let vv = verify_with(&dir, &node, &l, None).await.unwrap();
+    assert_eq!(vv["ok"], false);
+    assert_eq!(vv["remaining"][0]["kind"], "btc");
+    // 대기열에 움직임이 있어도 BTC 는 보내지 않는다.
     l.0.lock().unwrap().differ = None;
     l.0.lock().unwrap().mempool.push(abandon_btc(0, 0));
-    assert!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap_err().contains("확정된 뒤"));
-    assert_eq!(node.count("transfer"), 0);
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
+    assert!(v["btcWhy"].as_str().unwrap().contains("확정된 뒤"));
+    assert!(l.0.lock().unwrap().casts.is_empty());
+    // 대기열이 비면 BTC 만 옮긴다(자산은 다시 보내지 않는다).
+    l.0.lock().unwrap().mempool.clear();
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
+    assert_eq!(v["btcWhy"], Value::Null);
+    assert_eq!(l.0.lock().unwrap().casts.len(), 1);
+    assert_eq!(node.count("transfer"), 1);
     forget_words();
 }
 
@@ -400,19 +429,19 @@ async fn rejected_btc_is_dropped_and_resigned_only_after() {
     let l = ledger_with_coin();
     l.0.lock().unwrap().cast = Some(Cast::Unsure);
     started(&dir, &node).await;
-    let e = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap_err();
+    let e = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err();
     assert_eq!(e, UNSURE_SAY);
     // 모름 → 다시 누르면 **같은 서명본**만 다시 올린다.
-    let _ = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await;
+    let _ = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await;
     let casts = l.0.lock().unwrap().casts.clone();
     assert_eq!(casts.len(), 2);
     assert_eq!(casts[0], casts[1], "같은 서명본");
     // 두 장부 모두 거절 → 서명본을 버리고 그 칸은 접는다. 다음 누름에서 새로 훑어 새로 서명한다.
     l.0.lock().unwrap().cast = Some(Cast::Rejected);
-    let _ = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await;
+    let _ = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await;
     assert_eq!(read_state(&dir).unwrap().items.iter().filter(|i| i.kind == "btc").last().unwrap().state, "failed");
     l.0.lock().unwrap().cast = Some(Cast::Sent(2));
-    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap();
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
     let btc_states: Vec<String> = read_state(&dir).unwrap().items.iter().filter(|i| i.kind == "btc").map(|i| i.state.clone()).collect();
     assert_eq!(btc_states, vec!["void", "sent"], "{v}");
     forget_words();
@@ -426,14 +455,14 @@ async fn dust_needs_a_person_to_say_cannot_move() {
     node.0.lock().unwrap().mnemonic = None;
     let l = MockLedger(Mutex::new(Book::default()));
     started(&dir, &node).await;
-    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap();
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
     assert_eq!(v["items"][0]["state"], "dust");
     assert_eq!(node.count("sendtoaddress"), 0);
-    let v = verify_with(&dir, &node, &l).await.unwrap();
+    let v = verify_with(&dir, &node, &l, None).await.unwrap();
     assert_eq!(v["ok"], false);
     assert_eq!(v["dust"][0]["amount"], "0.00400000");
     dust_ok_with(&dir).unwrap();
-    assert_eq!(verify_with(&dir, &node, &l).await.unwrap()["ok"], true);
+    assert_eq!(verify_with(&dir, &node, &l, None).await.unwrap()["ok"], true);
     forget_words();
 }
 
@@ -457,7 +486,7 @@ async fn word_check_and_cancel_before_sending() {
     assert_eq!(begin_with(&dir, &node).await.unwrap()["words"], w["words"]);
     let v = words_check_with(&dir, vec!["zoo".into(), "zoo".into(), "zoo".into()]).unwrap();
     assert_eq!(v["ok"], false);
-    assert_eq!(v["wrong"].as_array().unwrap().len(), 3);
+    assert_eq!(v["wrong"].as_array().unwrap().len(), 12, "12단어 전부 묻는다");
     assert!(!v.to_string().contains("abandon"));
     assert_eq!(cancel_in(&dir).unwrap()["cancelled"], true);
     assert!(read_state(&dir).is_none());
@@ -521,6 +550,7 @@ async fn purge_only_after_switch_with_phrase_and_empty_old_btc() {
         btc_net: "main".into(),
         btc_addrs: vec![old_btc.clone()],
         aside: Some(aside.into()),
+        old_hd: false,
         ..Default::default()
     };
     write_state(&app, &mut st).unwrap();
@@ -541,6 +571,16 @@ async fn purge_only_after_switch_with_phrase_and_empty_old_btc() {
     st.stage = "switched".into();
     write_state(&app, &mut st).unwrap();
     assert!(purge_with(&ctx, &NewWallet, &l, "지워".into()).await.is_err(), "문장 틀림");
+    assert_eq!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap_err(), PURGE_NOT_HD, "12단어 지갑이 아니면 지우지 않는다");
+    st.old_hd = true;
+    st.left_assets = true;
+    write_state(&app, &mut st).unwrap();
+    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap_err().contains("두고 온 자산"));
+    st.left_assets = false;
+    write_state(&app, &mut st).unwrap();
+    assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap_err().contains("확인하지 못했"), "옛 BTC 를 훑은 적 없음");
+    st.btc_scanned = true;
+    write_state(&app, &mut st).unwrap();
     l.0.lock().unwrap().addr.insert(old_btc.clone(), (5_000, 0, vec![]));
     assert!(purge_with(&ctx, &NewWallet, &l, PHRASE_PURGE.into()).await.unwrap_err().contains("비트코인"));
     assert!(data.join(aside).exists());
@@ -604,7 +644,9 @@ fn real_move_on_regtest() {
             self.raw(m, p).await
         }
         async fn secret(&self, m: &str, p: Value) -> Result<Value, String> {
-            self.raw(m, p).await.map_err(|_| "판매 계정 인증 실패".to_string())
+            self.raw(m, p).await.map_err(|f| {
+                if m == "getmywords" && f.code == Some(-4) && f.message.contains("12 words") { crate::raven::SECRET_NOT_MNEMONIC } else { "판매 계정 인증 실패" }.to_string()
+            })
         }
     }
     let node = Direct(rpcport, net_dir.join(".cookie"));
@@ -650,8 +692,8 @@ fn real_move_on_regtest() {
         let w = begin_with(&app, &node).await.unwrap();
         let list: Vec<String> = w["words"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
         assert_eq!(words_check_with(&app, ASK_WRITE.iter().map(|p| list[p - 1].clone()).collect()).unwrap()["ok"], true);
-        eprintln!("요약: {}", preview_with(&app, &node).await.unwrap());
-        let v = run_with(&app, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap();
+        eprintln!("요약: {}", preview_with(&app, &node, None).await.unwrap());
+        let v = run_with(&app, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
         eprintln!("옮김: {v}");
         assert_eq!(v["stage"], "moved");
         let lt = node.call("listtransactions", json!(["*", 20, 0, true])).await.unwrap();
@@ -660,20 +702,20 @@ fn real_move_on_regtest() {
         // 노드 기록에서 이 칸의 보내기를 찾을 수 있어야 「결과 모름」을 닫는다.
         let st = read_state(&app).unwrap();
         for it in &st.items {
-            let found = if it.kind == "asset" { find_asset_send(&node, &st.new_rvn, &it.name).await } else { find_send(&lt, &st.new_rvn, it, st.started) };
+            let found = if it.kind == "asset" { find_asset_send(&node, &st.new_rvn, &it.name, &[]).await } else { find_send(&lt, &st.new_rvn, it, st.started, &[]) };
             eprintln!("{} 찾음: {:?}", it.name, found);
             if it.kind == "rvn" || found.is_some() {
                 assert_eq!(found.as_deref(), it.txid.as_deref(), "{} 을 노드 기록에서 찾기", it.name);
             }
         }
         node.call("generatetoaddress", json!([2, outside])).await.unwrap();
-        let v = verify_with(&app, &node, &l).await.unwrap();
+        let v = verify_with(&app, &node, &l, None).await.unwrap();
         eprintln!("확인: {v}");
         if v["ok"] != true && !v["dust"].as_array().unwrap().is_empty() {
             dust_ok_with(&app).unwrap();
         }
         let answers: Vec<String> = ASK_SWITCH.iter().map(|p| list[p - 1].clone()).collect();
-        let s = switch_with(&ctx, &node, &l, Some(answers), None).await.unwrap();
+        let s = switch_with(&ctx, &node, &l, Some(answers), None, None).await.unwrap();
         eprintln!("바꿈: {s}");
         let st = read_state(&app).unwrap();
         assert_eq!(st.stage, "switched");
@@ -704,12 +746,131 @@ async fn asset_gone_without_txid_is_sent_not_resent() {
     let l = MockLedger(Mutex::new(Book::default()));
     started(&dir, &node).await;
     node.0.lock().unwrap().cut_next = Some(true);
-    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap_err(), UNSURE_SAY);
+    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err(), UNSURE_SAY);
     // 거스름 동전이 이미 쓰여 거래 번호를 못 찾는 경우(실제 코어에서 RVN 모두 보내기 뒤 흔하다).
     node.0.lock().unwrap().txs.clear();
-    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into())).await.unwrap();
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
     assert_eq!(v["items"][0]["state"], "sent");
     assert_eq!(v["items"][0]["txid"], Value::Null);
     assert_eq!(node.count("transfer"), 1, "다시 보내지 않는다");
     forget_words();
+}
+
+#[tokio::test]
+async fn destination_is_rederived_from_words_before_sending() {
+    let _s = SERIAL.lock().await;
+    let dir = tmp("tamper");
+    let node = MockNode::new(10 * 100_000_000, &[("EPS", 9)]);
+    node.0.lock().unwrap().mnemonic = None;
+    let l = MockLedger(Mutex::new(Book::default()));
+    let w = started(&dir, &node).await;
+    // 파일만 바꿀 수 있는 프로그램이 받는 주소를 바꿔 둔다.
+    let mut st = read_state(&dir).unwrap();
+    let real = st.new_rvn.clone();
+    st.new_rvn = "RAttackerXXXXXXXXXXXXXXXXXXXXXXXXX".into();
+    write_state(&dir, &mut st).unwrap();
+    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err(), OTHER_WORDS);
+    assert_eq!(node.count("transfer") + node.count("sendtoaddress") + node.count("secret:walletpassphrase"), 0, "암호도 열지 않는다");
+    st.new_rvn = real;
+    write_state(&dir, &mut st).unwrap();
+    // 앱을 다시 켰다(단어가 메모리에 없다) — 12단어를 넣어야 이어진다. 틀린 단어면 안 보낸다.
+    forget_words();
+    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err(), WORDS_GONE);
+    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), Some(ABANDON.into()), true).await.unwrap_err(), OTHER_WORDS);
+    let words: Vec<String> = w["words"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), Some(words.join(" ")), true).await.unwrap();
+    assert_eq!(v["stage"], "moved");
+    assert_eq!(node.count("transfer"), 1);
+    forget_words();
+}
+
+#[tokio::test]
+async fn btc_waits_for_a_person_when_not_previewed() {
+    let _s = SERIAL.lock().await;
+    let dir = tmp("btcok");
+    let node = MockNode::new(0, &[]);
+    let l = ledger_with_coin();
+    started(&dir, &node).await;
+    let v = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, false).await.unwrap();
+    assert_eq!(v["items"][0]["state"], "ready", "{v}");
+    assert!(!v["fees"].as_array().unwrap().is_empty(), "수수료를 보인다");
+    assert!(l.0.lock().unwrap().casts.is_empty(), "사람이 보기 전에는 올리지 않는다");
+    let v = btc_go_with(&dir, &l).await.unwrap();
+    assert_eq!(v["items"][0]["state"], "sent");
+    assert_eq!(l.0.lock().unwrap().casts.len(), 1);
+    // 아직 블록에 안 들었으면 이어 하기 때 같은 서명본을 다시 올린다.
+    let _ = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, false).await;
+    let casts = l.0.lock().unwrap().casts.clone();
+    assert_eq!(casts.len(), 2);
+    assert_eq!(casts[0], casts[1]);
+    forget_words();
+}
+
+#[test]
+fn stuck_switch_is_reconciled_from_restore_record() {
+    let dir = tmp("stuck");
+    let mut st = MoveState { id: "0123456789abcdef".into(), stage: "switching".into(), chain: "main".into(), new_rvn: "R".into(), new_btc: "b".into(), ..Default::default() };
+    write_state(&dir, &mut st).unwrap();
+    let rs = r#"{"v":1,"stage":"done","aside":"wallet.dat.before-move-20261203-101010","branch":"full","rescan":"now","started":1,"updated":1}"#;
+    std::fs::write(dir.join("words-restore.json"), rs).unwrap();
+    let v = status_in(&dir);
+    assert_eq!(v["state"]["stage"], "switched");
+    assert_eq!(v["state"]["aside"], "wallet.dat.before-move-20261203-101010");
+}
+
+/// 네온 검토 12-03: 자산 하나를 못 보냈으면 RVN 을 쓸어 보내지 않는다(그 자산을 다시 보낼 수수료가 남아야).
+#[tokio::test]
+async fn asset_failure_keeps_rvn_for_its_fee() {
+    let _s = SERIAL.lock().await;
+    let dir = tmp("assetfail");
+    let node = MockNode::new(50_000_000, &[("PLAYX", 500_000_000)]);
+    node.0.lock().unwrap().refuse_transfer = true;
+    let l = MockLedger(Mutex::new(Book::default()));
+    started(&dir, &node).await;
+    let e = run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err();
+    assert!(e.contains("자산 하나를 못 보냈"), "{e}");
+    assert_eq!(node.count("sendtoaddress"), 0, "RVN 은 그대로");
+    let st = read_state(&dir).unwrap();
+    assert_eq!(st.stage, "moving", "멈췄으면 「옮김」이 아니다");
+    assert!(verify_with(&dir, &node, &l, None).await.is_err() || read_state(&dir).unwrap().stage != "verified");
+    // 다시 하면 자산 → RVN 순서로 끝난다.
+    run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
+    assert_eq!(node.count("sendtoaddress"), 1);
+    assert!(node.0.lock().unwrap().assets.is_empty());
+    forget_words();
+}
+
+/// 네온 검토 12-03: 노드가 덜 따라왔거나 RVN 이 들어오는 중이면 0 이라고 말하지 않는다(암호를 다시 묻지도 않는다 — 기다림).
+#[tokio::test]
+async fn zero_check_waits_for_sync_and_incoming() {
+    let _s = SERIAL.lock().await;
+    let dir = tmp("sync");
+    let node = MockNode::new(50_000_000, &[]);
+    node.0.lock().unwrap().mnemonic = None;
+    node.0.lock().unwrap().confirmations = 3;
+    let l = MockLedger(Mutex::new(Book::default()));
+    started(&dir, &node).await;
+    run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
+    node.0.lock().unwrap().syncing = true;
+    let v = verify_with(&dir, &node, &l, None).await.unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["remaining"][0]["kind"], "check");
+    node.0.lock().unwrap().syncing = false;
+    node.0.lock().unwrap().incoming = 3_000_000;
+    let v = verify_with(&dir, &node, &l, None).await.unwrap();
+    assert_eq!(v["ok"], false);
+    assert!(v["waiting"].as_u64().unwrap() > 0);
+    assert_eq!(v["remaining"][0]["kind"], "incoming");
+    node.0.lock().unwrap().incoming = 0;
+    assert_eq!(verify_with(&dir, &node, &l, None).await.unwrap()["ok"], true);
+    forget_words();
+}
+
+/// 네온 검토 12-03: 두 번째 RVN 칸의 결과를 찾을 때 첫 칸이 이미 가진 거래를 집지 않는다.
+#[test]
+fn find_send_skips_txids_other_items_own() {
+    let it = Item { kind: "rvn".into(), name: "RVN".into(), key: "rvn-2".into(), sats: 5, ..Default::default() };
+    let list = json!([{ "category": "send", "address": "Rnew", "txid": txid_n(1), "time": now() }]);
+    assert_eq!(find_send(&list, "Rnew", &it, now(), &[]), Some(txid_n(1)));
+    assert_eq!(find_send(&list, "Rnew", &it, now(), &[txid_n(1)]), None);
 }

@@ -6560,11 +6560,11 @@ THE SOFTWARE.</pre></details>
 
     <!-- 0.4.9 복구 단어(12단어)로 지갑 되살리기 — 안내 · 단어 · 확인 · 진행 · 끝(words-restore.ts).
          🔴 첫 질문(#hello, z 9000) 위에서도 열려야 한다. 열려 있는 동안 창 캡처를 막는다. -->
-    <!-- 12-03 지갑 이사(src/wallet-move.ts · src-tauri/src/wallet_move.rs). 새 12단어 → 전부 옮기기 → 0 확인 → 바꾸기. -->
+    <!-- 12-03 지갑 이사(src/wallet-move.ts · src-tauri/src/wallet_move.rs). 새 12단어 → 전부 옮기기 → 비었는지 확인 → 바꾸기. -->
     <div id="wmv" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="wmv-title">
       <div class="sheet-box">
         <div class="sheet-head"><span id="wmv-title">지갑 이사</span><button class="ghost" id="wmv-close">닫기</button></div>
-        <ol class="wmv-steps" id="wmv-steps" aria-label="지갑 이사 단계"><li>새 단어</li><li>옮기기</li><li>0 확인</li><li>바꾸기</li></ol>
+        <ol class="wmv-steps" id="wmv-steps" aria-label="지갑 이사 단계"><li>새 단어</li><li>옮기기</li><li>비었는지 확인</li><li>바꾸기</li></ol>
         <div id="wmv-body" aria-live="polite"></div>
       </div>
     </div>

@@ -36,8 +36,9 @@ use std::path::{Path, PathBuf};
 /// 영구 삭제 때 사람이 그대로 치는 문장.
 pub const PHRASE_PURGE: &str = "옛 지갑을 영원히 지웁니다";
 const STATE_FILE: &str = "wallet-move.json";
-/// 단어를 적었는지 묻는 자리(사람이 세는 번호). 복구 단어 확인(seed-check)과 같다.
-pub const ASK_WRITE: [usize; 3] = [2, 6, 10];
+/// 단어를 적었는지 묻는 자리 — **12개 전부**(사람이 세는 번호). 보내기 전에 종이 12단어가 맞는지 다 본다
+/// (앱이 꺼지면 그 종이가 새 주소의 유일한 열쇠다 — 페이블 검토 12-03).
+pub const ASK_WRITE: [usize; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 /// 바꾸기 직전 한 번 더 묻는 자리 — 앞에서 물은 칸과 겹치지 않게.
 pub const ASK_SWITCH: [usize; 3] = [3, 7, 11];
 /// 이보다 적게 남은 RVN 은 수수료보다 작아 옮기지 못한다(노드 최소 수수료 0.01 RVN/kB).
@@ -57,6 +58,9 @@ const WORDS_GONE: &str = "새 단어가 이 컴퓨터 메모리에 없어요(앱
 const UNSURE_SAY: &str = "보냈는지 아직 확인하지 못한 것이 있어요. 새로 보내지 않고 기다려요. 잠시 뒤 「이어 하기」를 눌러 주세요.";
 const BTC_READ: &str = "비트코인 장부를 읽지 못했어요. 아무것도 보내지 않았어요. 인터넷을 확인하고 다시 눌러 주세요.";
 const BTC_DIFFER: &str = "비트코인 장부 두 곳의 답이 달라요. 아무것도 보내지 않았어요. 잠시 뒤 다시 눌러 주세요.";
+/// 0 확인 중 장부 문제(이미 보낸 뒤일 수 있다 — 「아무것도 안 보냄」이라 하지 않는다).
+const BTC_LEDGER_RETRY: &str = "비트코인 장부를 잠깐 읽지 못했어요. 1분 뒤 다시 봐요.";
+const BTC_LEDGER_LAG: &str = "비트코인 장부 두 곳이 아직 같은 답을 내지 않아요. 1분 뒤 다시 봐요.";
 const BTC_TOO_MANY: &str = "비트코인 주소를 너무 많이 써서 끝까지 찾지 못했어요. 아무것도 보내지 않았어요.";
 const BTC_FEE_CAP: &str = "비트코인 수수료가 안전 한도를 넘어요. 수수료가 내려가면 다시 눌러 주세요.";
 const BUSY_SAY: &str = "이사가 이미 진행 중이에요. 잠시만 기다려 주세요.";
@@ -85,6 +89,9 @@ pub(crate) struct Item {
     /// 고정 문장만.
     #[serde(default)]
     pub why: Option<String>,
+    /// BTC 네트워크 수수료(sat). 서명본을 만든 때 정해진다.
+    #[serde(default)]
+    pub fee: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -117,8 +124,21 @@ pub(crate) struct MoveState {
     /// 옛 지갑이 12단어 지갑이 아니라 BTC 가 없다(확인함).
     #[serde(default)]
     pub no_btc: bool,
+    /// 먼지·자동으로 못 옮기는 자산을 「두고 간다」고 사람이 확인했다.
     #[serde(default)]
     pub dust_ok: bool,
+    /// 옛 지갑이 12단어 지갑이었다(BTC·판매 계정이 그 단어에서 나온다). false 면 영구 삭제를 막는다.
+    #[serde(default)]
+    pub old_hd: bool,
+    /// 옛 BTC 주소를 두 장부로 끝까지 훑었다. 못 훑었으면 0 확인을 통과시키지 않는다.
+    #[serde(default)]
+    pub btc_scanned: bool,
+    /// BTC 준비가 막힌 이유(고정 문장). RVN·자산은 그대로 옮긴다.
+    #[serde(default)]
+    pub btc_why: Option<String>,
+    /// 자동으로 못 옮기는 자산을 옛 지갑에 두고 왔다 — 영구 삭제를 막는다.
+    #[serde(default)]
+    pub left_assets: bool,
     /// 옆에 둔 옛 지갑 파일 이름(노드 폴더 안).
     #[serde(default)]
     pub aside: Option<String>,
@@ -286,8 +306,12 @@ impl Ledger for AppLedger {
 }
 
 fn sats_of(v: &Value) -> u64 {
+    if let Some(t) = v.as_str() {
+        return t.parse::<f64>().ok().filter(|f| f.is_finite() && *f > 0.0).map(|f| (f * 1e8).round() as u64).unwrap_or(0);
+    }
     v.as_f64().filter(|f| f.is_finite() && *f > 0.0).map(|f| (f * 1e8).round() as u64).unwrap_or(0)
 }
+#[allow(dead_code)]
 fn coins(sats: u64) -> f64 {
     sats as f64 / 1e8
 }
@@ -340,7 +364,11 @@ pub(crate) async fn begin_with(app_dir: &Path, node: &impl Node) -> Result<Value
             return Err("이사가 이미 진행 중이에요. 「이어 하기」로 끝까지 가 주세요.".into());
         }
         // 같은 실행 안에서 다시 열었다 — 같은 단어를 다시 보인다(새로 만들지 않는다).
-        if matches!(st.stage.as_str(), "words" | "ready") {
+        if st.stage == "ready" && held_for(&st.id).is_some() {
+            // 받아쓰기를 이미 마쳤다 — 단어를 다시 내보내지 않는다.
+            return Ok(json!({ "id": st.id, "words": [], "ask": ASK_WRITE, "newRvn": st.new_rvn, "newBtc": st.new_btc, "stage": st.stage }));
+        }
+        if st.stage == "words" {
             if let Some(p) = held_for(&st.id) {
                 let list: Vec<String> = p.expose().split(' ').map(str::to_string).collect();
                 return Ok(json!({ "id": st.id, "words": list, "ask": ASK_WRITE, "newRvn": st.new_rvn, "newBtc": st.new_btc, "stage": st.stage }));
@@ -418,24 +446,61 @@ pub(crate) fn words_check_with(app_dir: &Path, answers: Vec<String>) -> Result<V
 
 // ── 2. 한 화면 요약 (읽기만) ─────────────────────────────────────────
 
-pub(crate) async fn preview_with(app_dir: &Path, node: &impl Node) -> Result<Value, String> {
+/// 판매 계정(같은 옛 12단어의 m/44'/175'/100') 에 남은 RVN — 앱은 `sales_sweep` 미리보기로 읽는다.
+/// None = 판매 계정을 연 적이 없거나 읽지 못함.
+pub(crate) async fn sales_left_app() -> Option<u64> {
+    let v = crate::sales_sweep::sales_sweep_preview().await.ok()?;
+    v["totalSats"].as_str()?.parse().ok()
+}
+const SALES_SAY: &str = "판매 계정에 손님이 낸 RVN이 남아 있어요. 지갑 화면 「내 돈이 있는 곳 › 판매 계정」에서 먼저 내 지갑으로 옮긴 뒤 이사해 주세요.";
+
+/// RVN 모두 보내기 수수료 어림(머리 10 + 입력 148 × n + 출력 34 바이트). 먼지 선은 이것과 0.01 RVN 중 큰 쪽 —
+/// 미리보기·계획·보내기·0 확인이 같은 선을 쓴다(네온 검토 12-03).
+async fn rvn_sweep_fee(node: &impl Node) -> u64 {
+    let per_kb = rvn_fee_per_kb(node).await;
+    let utxos = node.call("listunspent", json!([0])).await.ok().and_then(|v| v.as_array().map(Vec::len)).unwrap_or(1).max(1) as u64;
+    (10 + 148 * utxos + 34) * per_kb / 1000
+}
+async fn rvn_dust_line(node: &impl Node) -> u64 {
+    RVN_DUST_SATS.max(rvn_sweep_fee(node).await)
+}
+const SYNC_SAY: &str = "노드가 아직 블록을 따라잡는 중이에요. 다 따라잡은 뒤 다시 해 주세요(옛 지갑 잔액이 틀리게 보일 수 있어요).";
+/// 노드가 체인 끝까지 따라왔나. 덜 따라왔으면 옛 지갑이 0 으로 잘못 보일 수 있다.
+async fn node_synced(node: &impl Node) -> Result<bool, String> {
+    let c = node.call("getblockchaininfo", json!([])).await.map_err(|_| NODE_SAY.to_string())?;
+    let ibd = c["initialblockdownload"].as_bool().unwrap_or(false);
+    let blocks = c["blocks"].as_u64().unwrap_or(0);
+    let headers = c["headers"].as_u64().unwrap_or(blocks);
+    Ok(!ibd && headers <= blocks + 2)
+}
+
+pub(crate) async fn preview_with(app_dir: &Path, node: &impl Node, sales_left: Option<u64>) -> Result<Value, String> {
     let st = read_state(app_dir).ok_or("이사 기록이 없어요.")?;
     let (bal, incoming, encrypted) = wallet_money(node).await?;
     let assets = my_assets(node).await?;
     let per_kb = rvn_fee_per_kb(node).await;
-    let utxos = node.call("listunspent", json!([0])).await.ok().and_then(|v| v.as_array().map(Vec::len)).unwrap_or(1).max(1) as u64;
     let movable = assets.iter().filter(|(n, _)| !manual_asset(n)).count() as u64;
-    // 자산 보내기 한 번 ≈ 0.5 kB · RVN 모두 보내기 ≈ 머리 10 + 입력 148 × n + 출력 34 바이트.
+    // 자산 보내기 한 번 ≈ 0.5 kB.
     let asset_fee = movable * per_kb / 2;
-    let rvn_fee = (10 + 148 * utxos + 34) * per_kb / 1000;
+    let rvn_fee = if bal == 0 { 0 } else { rvn_sweep_fee(node).await };
     let after = bal.saturating_sub(asset_fee);
     let rvn_dust = after > 0 && after <= RVN_DUST_SATS.max(rvn_fee);
     let mut blockers: Vec<&str> = Vec::new();
+    if !node_synced(node).await? {
+        blockers.push(SYNC_SAY);
+    }
     if !encrypted {
         blockers.push(NEED_LOCK);
     }
     if movable > 0 && bal < asset_fee {
         blockers.push("자산을 옮길 수수료 RVN이 모자라요. RVN을 조금 받은 뒤 이사해 주세요.");
+    }
+    if sales_left.is_some_and(|s| s > 0) {
+        blockers.push(SALES_SAY);
+    }
+    // 잠가 둔 동전(경매·맞바꾸기 대기)은 노드가 쓰지 않는다 — 옮겨도 옛 지갑에 남는다.
+    if node.call("listlockunspent", json!([])).await.ok().and_then(|v| v.as_array().map(|a| !a.is_empty())).unwrap_or(false) {
+        blockers.push("경매·맞바꾸기에 잠가 둔 RVN이 있어요. 그 거래를 끝내거나 취소한 뒤 이사해 주세요.");
     }
     Ok(json!({
         "stage": st.stage,
@@ -444,6 +509,7 @@ pub(crate) async fn preview_with(app_dir: &Path, node: &impl Node) -> Result<Val
         "rvn": { "sats": bal.to_string(), "incoming": incoming.to_string(), "feeSats": rvn_fee.to_string(), "dust": rvn_dust },
         "assets": assets.iter().map(|(n, q)| json!({ "name": n, "qty": amount_text(*q), "manual": manual_asset(n) })).collect::<Vec<_>>(),
         "assetFeeSats": asset_fee.to_string(),
+        "salesSats": sales_left.map(|s| s.to_string()),
         "blockers": blockers,
         "items": st.items,
     }))
@@ -454,8 +520,8 @@ pub(crate) async fn preview_with(app_dir: &Path, node: &impl Node) -> Result<Val
 /// 노드 거래 목록에서 이 칸의 RVN 보내기를 찾는다: 받는 곳 = 새 주소 · 기록보다 뒤.
 /// 🔴 코어(4.x)의 `listtransactions` 에는 **자산 보내기가 안 나온다**(regtest 실측 — `gettransaction` 의
 /// `asset_details` 에만 있다). 자산 칸은 `find_asset_send` 로 찾는다.
-fn find_send(list: &Value, to: &str, it: &Item, since: u64) -> Option<String> {
-    list.as_array()?.iter().rev().find_map(|e| {
+fn find_send(list: &Value, to: &str, it: &Item, since: u64, used: &[String]) -> Option<String> {
+    list.as_array()?.iter().rev().filter(|e| !e["txid"].as_str().is_some_and(|t| used.iter().any(|u| u.eq_ignore_ascii_case(t)))).find_map(|e| {
         let asset = e["asset_name"].as_str().filter(|a| !a.is_empty() && *a != "RVN");
         let same_asset = if it.kind == "asset" { asset == Some(it.name.as_str()) } else { asset.is_none() };
         let t = e["time"].as_u64().unwrap_or(0);
@@ -467,12 +533,12 @@ fn find_send(list: &Value, to: &str, it: &Item, since: u64) -> Option<String> {
 
 /// 자산 보내기 찾기: 자산 보내기는 수수료 RVN 의 거스름을 지갑에 남긴다. 아직 안 쓴 동전(대기열 포함)의 거래마다
 /// `gettransaction.asset_details` 에 「이 자산 → 새 주소 · 보냄」이 있는지 본다. 못 찾으면 None.
-async fn find_asset_send(node: &impl Node, to: &str, name: &str) -> Option<String> {
+async fn find_asset_send(node: &impl Node, to: &str, name: &str, used: &[String]) -> Option<String> {
     let u = node.call("listunspent", json!([0])).await.ok()?;
     let mut seen: Vec<String> = Vec::new();
     for e in u.as_array()?.iter().take(400) {
         let Some(t) = e["txid"].as_str().filter(|t| btc::hex64(t)) else { continue };
-        if seen.iter().any(|s| s == t) {
+        if seen.iter().any(|s| s == t) || used.iter().any(|u| u.eq_ignore_ascii_case(t)) {
             continue;
         }
         seen.push(t.to_string());
@@ -510,7 +576,9 @@ async fn resolve_node_item(dir: &Path, st: &MoveState, it: &mut Item, node: &imp
     };
     let born = now().saturating_sub(age.as_secs());
     let list = node.call("listtransactions", json!(["*", 500, 0, true])).await.map_err(|_| NODE_SAY.to_string())?;
-    let found = if it.kind == "asset" { find_asset_send(node, &st.new_rvn, &it.name).await } else { find_send(&list, &st.new_rvn, it, born) };
+    // 다른 칸이 이미 영수증으로 가진 거래는 이 칸의 것이 아니다(두 번째 RVN 칸이 첫 번째 거래를 집지 않게).
+    let used: Vec<String> = st.items.iter().filter(|o| o.key != it.key).filter_map(|o| o.txid.clone()).collect();
+    let found = if it.kind == "asset" { find_asset_send(node, &st.new_rvn, &it.name, &used).await } else { find_send(&list, &st.new_rvn, it, born, &used) };
     if let Some(txid) = found {
         guard::settle_pending(dir, &lane, &st.id, &intent, Some(&txid)).map_err(|_| UNSURE_SAY.to_string())?;
         it.state = "sent".into();
@@ -529,8 +597,9 @@ async fn resolve_node_item(dir: &Path, st: &MoveState, it: &mut Item, node: &imp
         }
         true
     } else {
-        let (b, inc, _) = wallet_money(node).await?;
-        b + inc >= it.sats
+        // 들어오는 중인 돈을 더하지 않는다 — 보낸 뒤 들어온 돈이 「안 보냄」으로 보이게 하지 않는다.
+        let (b, _, _) = wallet_money(node).await?;
+        b >= it.sats
     };
     let mark = dir.join(format!("{lane}.notfound"));
     let first = std::fs::read_to_string(&mark).ok().and_then(|t| t.trim().parse::<u64>().ok()).filter(|t| *t >= born);
@@ -567,10 +636,11 @@ async fn send_node_item(dir: &Path, st: &MoveState, it: &mut Item, node: &impl N
     };
     let _ = std::fs::remove_file(dir.join(format!("{lane}.notfound")));
     let r = if it.kind == "asset" {
-        node.call("transfer", json!([it.name, coins(it.sats), st.new_rvn])).await
+        // 금액은 글자로 — 큰 수량도 소수점 아래가 깨지지 않게(코어는 숫자 글자를 받는다).
+        node.call("transfer", json!([it.name, amount_text(it.sats), st.new_rvn])).await
     } else {
         // 받는 곳에서 수수료를 뺀다(subtractfeefromamount) — 가진 RVN 이 전부 나가고 남지 않는다.
-        node.call("sendtoaddress", json!([st.new_rvn, coins(it.sats), "", "", true])).await
+        node.call("sendtoaddress", json!([st.new_rvn, amount_text(it.sats), "", "", true])).await
     };
     match r {
         Ok(v) => match txid_from(&v) {
@@ -594,6 +664,12 @@ async fn send_node_item(dir: &Path, st: &MoveState, it: &mut Item, node: &impl N
                 }
                 .into(),
             );
+        }
+        // 동전이 너무 많아 거래가 커졌다 — 코어는 거래를 만들기 전에 이 말로 거절한다(-4 이지만 만들지 않았다).
+        Err(f) if f.message.to_ascii_lowercase().contains("transaction too large") => {
+            let _ = g.abandon_unsent();
+            it.state = "failed".into();
+            it.why = Some("동전이 너무 많아 한 번에 보내지 못했어요. 보내지 않았어요.".into());
         }
         Err(_) => it.state = "unsure".into(),
     }
@@ -640,7 +716,7 @@ async fn plan_rvn_item(st: &mut MoveState, node: &impl Node) -> Result<(), Strin
         name: "RVN".into(),
         key: if n == 0 { "rvn".into() } else { format!("rvn-{}", n + 1) },
         sats: bal,
-        state: if bal <= RVN_DUST_SATS { "dust".into() } else { "todo".into() },
+        state: if bal <= rvn_dust_line(node).await { "dust".into() } else { "todo".into() },
         ..Default::default()
     });
     Ok(())
@@ -673,22 +749,9 @@ async fn node_seed(node: &impl Node) -> Result<Option<Seed>, String> {
             let checked = words::check(phrase).map_err(|_| PASS_SAY.to_string())?;
             Ok(Some(Seed(crate::identity::seed_from_words(checked.expose(), extra).ok_or(PASS_SAY)?)))
         }
-        Err(_) => {
-            // 비밀 통로는 이유를 감춘다. 「12단어 지갑이 아님」만 보통 통로로 가려 본다(단어가 실려 오면 곧바로 지운다).
-            match node.call("getmywords", json!([])).await {
-                Err(f) if f.message.contains("12 words") => Ok(None),
-                Ok(mut v) => {
-                    if let Some(Value::String(s)) = v.get_mut("word_list") {
-                        words::wipe(s);
-                    }
-                    if let Some(Value::String(s)) = v.get_mut("passphrase") {
-                        words::wipe(s);
-                    }
-                    Err(PASS_SAY.into())
-                }
-                Err(_) => Err(PASS_SAY.into()),
-            }
-        }
+        // 「12단어 지갑이 아님」은 비밀 통로가 그 이유만 알려 준다 — 보통 통로로 단어를 다시 묻지 않는다(네온 검토 12-03).
+        Err(e) if e == crate::raven::SECRET_NOT_MNEMONIC => Ok(None),
+        Err(_) => Err(PASS_SAY.into()),
     }
 }
 
@@ -878,9 +941,9 @@ fn signed_path(dir: &Path, st: &MoveState, it: &Item) -> PathBuf {
 }
 
 /// BTC 준비: 옛 단어의 주소를 훑고, 옮길 것이 있으면 서명본을 칸 옆에 보존한다(아직 올리지 않는다).
-async fn prepare_btc(dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl Ledger) -> Result<(), String> {
+async fn prepare_btc(dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl Ledger, btc_ok: bool) -> Result<(), String> {
     // 이미 서명본이 있거나 결과 모름이면 새로 서명하지 않는다.
-    if st.items.iter().any(|i| i.kind == "btc" && matches!(i.state.as_str(), "todo" | "unsure" | "sending")) {
+    if st.items.iter().any(|i| i.kind == "btc" && matches!(i.state.as_str(), "todo" | "unsure" | "sending" | "ready")) {
         return Ok(());
     }
     // 앞서 올린 BTC 가 아직 두 장부 모두에서 블록에 들지 않았으면 새로 훑지 않는다 — 그 동전이 아직 「안 쓰임」으로
@@ -893,8 +956,10 @@ async fn prepare_btc(dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl 
     let net = btc_net_of(st);
     let Some(seed) = node_seed(node).await? else {
         st.no_btc = true;
+        st.old_hd = false;
         return Ok(());
     };
+    st.old_hd = true;
     let mut addrs: [Vec<String>; 2] = [Vec::new(), Vec::new()];
     for (c, list) in addrs.iter_mut().enumerate() {
         for i in 0..BTC_DERIVE {
@@ -908,6 +973,7 @@ async fn prepare_btc(dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl 
             st.btc_addrs.push(a.clone());
         }
     }
+    st.btc_scanned = true;
     if scan.coins.is_empty() {
         if scan.pending {
             return Err("들어오거나 나가는 중인 비트코인이 있어요. 확정된 뒤(보통 10~60분) 다시 눌러 주세요. 아직 아무것도 보내지 않았어요.".into());
@@ -925,11 +991,13 @@ async fn prepare_btc(dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl 
             st.items.retain(|i| !(i.kind == "btc" && i.state == "dust"));
             st.items.push(Item { kind: "btc".into(), name: "BTC".into(), key, sats: scan.balance, state: "dust".into(), ..Default::default() });
         }
-        Sweep::Tx(tx, _, _fee, amount) => {
+        Sweep::Tx(tx, _, fee, amount) => {
             let seed = node_seed(node).await?.ok_or(PASS_SAY)?;
             let (hex_tx, txid) = sign_sweep(&seed.0, &scan.coins, &tx, net).ok_or(PASS_SAY)?;
             drop(seed);
-            let it = Item { kind: "btc".into(), name: "BTC".into(), key, sats: amount, state: "todo".into(), txid: Some(txid.clone()), ..Default::default() };
+            // 화면이 미리 금액·수수료를 보이지 못했으면(비트코인 지갑을 연 적 없음) 「준비됨」으로 두고 사람이 한 번 더 누른다.
+            let state = if btc_ok { "todo" } else { "ready" };
+            let it = Item { kind: "btc".into(), name: "BTC".into(), key, sats: amount, state: state.into(), txid: Some(txid.clone()), fee, ..Default::default() };
             let body = serde_json::to_vec(&json!({ "hex": hex_tx, "txid": txid })).unwrap_or_default();
             guard::atomic_write(&signed_path(dir, st, &it), &body).map_err(|_| "서명본을 적지 못했어요. 아무것도 보내지 않았어요.".to_string())?;
             st.items.push(it);
@@ -1001,16 +1069,61 @@ async fn send_btc_item(dir: &Path, st: &MoveState, it: &mut Item, l: &impl Ledge
     Ok(())
 }
 
+/// 앞서 올렸는데 아직 블록에 안 든 BTC — 보존한 **같은 서명본**을 다시 올린다(대기열에서 빠졌을 때). 결과는 보지 않는다.
+async fn rebroadcast_sent_btc(dir: &Path, st: &MoveState, l: &impl Ledger) {
+    for it in st.items.iter().filter(|i| i.kind == "btc" && i.state == "sent") {
+        let Some(t) = it.txid.as_deref() else { continue };
+        if btc_confirmed(l, t).await {
+            continue;
+        }
+        let signed: Option<Value> = std::fs::read(signed_path(dir, st, it)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(v) = signed {
+            if let (Some(h), Some(x)) = (v["hex"].as_str(), v["txid"].as_str()) {
+                if x == t {
+                    let _ = l.broadcast(h, x).await;
+                }
+            }
+        }
+    }
+}
+
 fn settled(st: &MoveState) -> bool {
     st.items.iter().all(|i| matches!(i.state.as_str(), "sent" | "dust" | "manual" | "void"))
 }
 
 /// 옮기기 전부: 남은 것 닫기 → 지갑 한 번 열기 → BTC 서명 준비 → 자산 → RVN → BTC 올리기 → 잠그기.
-pub(crate) async fn run_with(app_dir: &Path, node: &impl Node, l: &impl Ledger, pass: crate::sales_account::Text) -> Result<Value, String> {
+/// 🔴 받는 곳을 상태 파일에서 그대로 믿지 않는다 — 보내기 직전 **새 단어에서 주소를 다시 뽑아** 같은지 본다
+/// (파일만 바꿀 수 있는 프로그램이 주소를 바꿔 두면 암호를 넣는 순간 그쪽으로 간다 — 페이블 검토 12-03).
+/// 단어가 메모리에 없으면(앱을 다시 켬) 사람이 넣은 12단어로 같은 확인을 하고, 맞으면 다시 쥔다.
+fn check_destination(st: &MoveState, typed: Option<String>) -> Result<(), String> {
+    let phrase = match held_for(&st.id) {
+        Some(p) => p,
+        None => {
+            let mut t = typed.ok_or(WORDS_GONE)?;
+            let c = words::check(&t);
+            words::wipe(&mut t);
+            c.map_err(|p| p.message())?
+        }
+    };
+    let (rvn, b) = new_addresses(&phrase, &st.chain, btc_net_of(st)).ok_or("주소를 만들지 못했어요.")?;
+    if rvn != st.new_rvn || b != st.new_btc {
+        return Err(OTHER_WORDS.into());
+    }
+    if held_for(&st.id).is_none() {
+        if let Ok(mut g) = HELD.lock() {
+            *g = Some((st.id.clone(), phrase));
+        }
+    }
+    Ok(())
+}
+const OTHER_WORDS: &str = "넣은 단어가 이번에 만든 새 지갑의 단어와 맞지 않아요. 아무것도 보내지 않았어요.";
+
+pub(crate) async fn run_with(app_dir: &Path, node: &impl Node, l: &impl Ledger, pass: crate::sales_account::Text, typed: Option<String>, btc_ok: bool) -> Result<Value, String> {
     let mut st = read_state(app_dir).ok_or("이사 기록이 없어요.")?;
     if !matches!(st.stage.as_str(), "ready" | "moving" | "moved") {
         return Err("지금은 옮길 수 없는 단계예요.".into());
     }
+    check_destination(&st, typed)?;
     let dir = app_dir.join("payouts");
     // 0. 결과를 모르는 노드 보내기를 먼저 사실로 닫는다(읽기만 — 암호를 열기 전에).
     let mut items = std::mem::take(&mut st.items);
@@ -1035,10 +1148,11 @@ pub(crate) async fn run_with(app_dir: &Path, node: &impl Node, l: &impl Ledger, 
         let _ = node.call("walletlock", json!([])).await;
         return Err(PASS_SAY.into());
     }
-    let result = run_unlocked(app_dir, &dir, &mut st, node, l).await;
+    let result = run_unlocked(app_dir, &dir, &mut st, node, l, btc_ok).await;
     let _ = node.call("walletlock", json!([])).await;
     st.why = result.as_ref().err().cloned();
-    st.stage = if settled(&st) { "moved".into() } else { "moving".into() };
+    // 🔴 도중에 멈췄으면(아직 계획도 못 한 칸이 있을 수 있다) 「옮김」으로 넘기지 않는다(네온 검토 12-03).
+    st.stage = if result.is_ok() && settled(&st) { "moved".into() } else { "moving".into() };
     write_state(app_dir, &mut st)?;
     result?;
     if st.items.iter().any(|i| i.state == "unsure") {
@@ -1047,22 +1161,37 @@ pub(crate) async fn run_with(app_dir: &Path, node: &impl Node, l: &impl Ledger, 
     Ok(status_value(&st))
 }
 
-async fn run_unlocked(app_dir: &Path, dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl Ledger) -> Result<(), String> {
+async fn run_unlocked(app_dir: &Path, dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl Ledger, btc_ok: bool) -> Result<(), String> {
     if st.start_height.is_none() {
         let h = node.call("getblockcount", json!([])).await.map_err(|_| NODE_SAY.to_string())?.as_u64().ok_or(NODE_SAY)?;
         st.start_height = Some(h);
     }
     if st.rvn_addrs.is_empty() {
+        // 받은 주소 + 거스름 주소(묶음) — 지우기 직전 노드 주소 색인으로 다시 본다.
+        let mut all: Vec<String> = Vec::new();
         if let Ok(v) = node.call("listreceivedbyaddress", json!([0, true])).await {
-            st.rvn_addrs = v.as_array().map(|a| a.iter().filter_map(|e| e["address"].as_str().map(str::to_string)).take(2000).collect()).unwrap_or_default();
+            all.extend(v.as_array().map(|a| a.iter().filter_map(|e| e["address"].as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default());
         }
+        if let Ok(v) = node.call("listaddressgroupings", json!([])).await {
+            for g in v.as_array().into_iter().flatten() {
+                for e in g.as_array().into_iter().flatten() {
+                    if let Some(a) = e.get(0).and_then(Value::as_str) {
+                        all.push(a.to_string());
+                    }
+                }
+            }
+        }
+        all.sort();
+        all.dedup();
+        all.truncate(4000);
+        st.rvn_addrs = all;
     }
     st.stage = "moving".into();
     write_state(app_dir, st)?;
-    // 2. BTC 서명본 준비(보내기 전에 — 실패하면 아무것도 안 나간다).
-    let btc_ready = prepare_btc(dir, st, node, l).await;
+    // 2. BTC 서명본 준비(보내기 전에). 🔴 BTC 장부 문제는 RVN·자산 이사를 막지 않는다 — BTC 만 「아직」으로 두고
+    //    이유를 적는다(급한 보안 이사에서 바깥 장부 하나에 묶이지 않게). 0 확인은 BTC 를 훑기 전에는 통과하지 않는다.
+    st.btc_why = prepare_btc(dir, st, node, l, btc_ok).await.err();
     write_state(app_dir, st)?;
-    btc_ready?;
     // 3. 자산 먼저(수수료가 RVN 에서 나간다).
     plan_node_items(st, node).await?;
     write_state(app_dir, st)?;
@@ -1081,6 +1210,10 @@ async fn run_unlocked(app_dir: &Path, dir: &Path, st: &mut MoveState, node: &imp
             return Err(UNSURE_SAY.into());
         }
     }
+    // 자산 하나라도 못 보냈으면 RVN 을 쓸어 보내지 않는다 — 그 자산을 다시 보낼 수수료가 옛 지갑에 남아야 한다(네온 검토 12-03).
+    if st.items.iter().any(|i| i.kind == "asset" && matches!(i.state.as_str(), "todo" | "failed" | "unsure" | "sending")) {
+        return Err("자산 하나를 못 보냈어요. 그 자산을 옮길 수수료 때문에 RVN은 아직 옛 지갑에 두었어요. 「남은 것만 이어 하기」로 다시 해 주세요.".into());
+    }
     // 4. RVN 전부(자산 수수료를 뺀 뒤의 잔액).
     plan_rvn_item(st, node).await?;
     write_state(app_dir, st)?;
@@ -1091,7 +1224,7 @@ async fn run_unlocked(app_dir: &Path, dir: &Path, st: &mut MoveState, node: &imp
         let mut it = st.items[k].clone();
         // 보낼 때의 잔액으로 다시 맞춘다(화면 숫자·앞 계획을 믿지 않는다).
         let (bal, _, _) = wallet_money(node).await?;
-        if bal <= RVN_DUST_SATS {
+        if bal <= rvn_dust_line(node).await {
             it.sats = bal;
             it.state = "dust".into();
             st.items[k] = it;
@@ -1108,7 +1241,8 @@ async fn run_unlocked(app_dir: &Path, dir: &Path, st: &mut MoveState, node: &imp
             return Err(UNSURE_SAY.into());
         }
     }
-    // 5. BTC 올리기.
+    // 5. BTC 올리기(앞서 올렸는데 아직 블록에 안 든 것은 같은 서명본을 다시 올린다).
+    rebroadcast_sent_btc(dir, st, l).await;
     for k in 0..st.items.len() {
         if st.items[k].kind != "btc" || !matches!(st.items[k].state.as_str(), "todo" | "unsure" | "sending") {
             continue;
@@ -1119,6 +1253,28 @@ async fn run_unlocked(app_dir: &Path, dir: &Path, st: &mut MoveState, node: &imp
         write_state(app_dir, st)?;
     }
     Ok(())
+}
+
+/// 「준비됨」 BTC(금액·수수료를 사람이 본 뒤) — 보존한 서명본을 올린다. 암호가 필요 없다(이미 서명했다).
+pub(crate) async fn btc_go_with(app_dir: &Path, l: &impl Ledger) -> Result<Value, String> {
+    let mut st = read_state(app_dir).ok_or("이사 기록이 없어요.")?;
+    let dir = app_dir.join("payouts");
+    for k in 0..st.items.len() {
+        if st.items[k].kind != "btc" || st.items[k].state != "ready" {
+            continue;
+        }
+        let mut it = st.items[k].clone();
+        it.state = "todo".into();
+        send_btc_item(&dir, &st, &mut it, l).await?;
+        st.items[k] = it;
+        write_state(app_dir, &mut st)?;
+    }
+    st.stage = if settled(&st) { "moved".into() } else { "moving".into() };
+    write_state(app_dir, &mut st)?;
+    if st.items.iter().any(|i| i.state == "unsure") {
+        return Err(UNSURE_SAY.into());
+    }
+    Ok(status_value(&st))
 }
 
 // ── 4. 체인에서 0 확인 ────────────────────────────────────────────────
@@ -1151,7 +1307,7 @@ async fn btc_left(l: &impl Ledger, addrs: &[String]) -> Result<(u64, bool), &'st
     Ok((left, moving))
 }
 
-pub(crate) async fn verify_with(app_dir: &Path, node: &impl Node, l: &impl Ledger) -> Result<Value, String> {
+pub(crate) async fn verify_with(app_dir: &Path, node: &impl Node, l: &impl Ledger, sales_left: Option<u64>) -> Result<Value, String> {
     let mut st = read_state(app_dir).ok_or("이사 기록이 없어요.")?;
     if !matches!(st.stage.as_str(), "moved" | "verified" | "moving") {
         return Err("지금은 확인할 단계가 아니에요.".into());
@@ -1159,29 +1315,58 @@ pub(crate) async fn verify_with(app_dir: &Path, node: &impl Node, l: &impl Ledge
     let mut remaining: Vec<Value> = Vec::new();
     let mut dust: Vec<Value> = Vec::new();
     let mut waiting = 0u32;
+    // 기록(블록)을 기다리는 칸 — 화면이 줄마다 「기록 기다림 / 기록됨」을 가른다.
+    let mut pending: Vec<String> = Vec::new();
+    if sales_left.is_some_and(|s| s > 0) {
+        remaining.push(json!({ "kind": "sales", "name": "판매 계정", "amount": amount_text(sales_left.unwrap_or(0)) }));
+    }
+    // 노드가 덜 따라왔으면 옛 지갑이 0 으로 잘못 보일 수 있다 — 0 이라고 말하지 않는다.
+    if !node_synced(node).await? {
+        remaining.push(json!({ "kind": "check", "name": "RVN", "amount": "", "why": SYNC_SAY }));
+    }
     // RVN · 자산 — 이 노드 지갑(옛 지갑)이 체인에서 본 것.
     let (bal, incoming, _) = wallet_money(node).await?;
-    let rvn_left = bal + incoming;
-    if rvn_left > RVN_DUST_SATS || incoming > 0 {
-        remaining.push(json!({ "kind": "rvn", "name": "RVN", "amount": amount_text(rvn_left) }));
-    } else if rvn_left > 0 {
-        dust.push(json!({ "kind": "rvn", "name": "RVN", "amount": amount_text(rvn_left) }));
+    let line = rvn_dust_line(node).await;
+    if bal > line {
+        remaining.push(json!({ "kind": "rvn", "name": "RVN", "amount": amount_text(bal) }));
+    } else if bal > 0 && incoming == 0 {
+        dust.push(json!({ "kind": "rvn", "name": "RVN", "amount": amount_text(bal) }));
     }
+    // 들어오는 중인 RVN — 확정되면 그때 옮긴다. 지금 암호를 넣어도 할 일이 없으니 기다림으로 센다.
+    if incoming > 0 {
+        waiting += 1;
+        remaining.push(json!({ "kind": "incoming", "name": "RVN", "amount": amount_text(incoming), "why": "들어오는 중이에요. 확정되면 「남은 것만 이어 하기」로 옮겨요." }));
+    }
+    let mut manual_left = false;
     for (n, q) in my_assets(node).await? {
-        remaining.push(json!({ "kind": "asset", "name": n, "amount": amount_text(q), "manual": manual_asset(&n) }));
-    }
-    for it in st.items.iter().filter(|i| i.state == "sent" && i.kind != "btc") {
-        let conf = match &it.txid {
-            Some(t) => node.call("gettransaction", json!([t])).await.ok().and_then(|v| v["confirmations"].as_i64()).unwrap_or(0),
-            None => 0,
-        };
-        if conf < 1 {
-            waiting += 1;
+        if manual_asset(&n) {
+            // 받는 주소 조건이 붙은 자산 — 자동으로 못 옮긴다. 먼지처럼 사람이 「두고 간다」를 확인해야 넘어간다.
+            manual_left = true;
+            dust.push(json!({ "kind": "asset", "name": n, "amount": amount_text(q), "manual": true }));
+        } else {
+            remaining.push(json!({ "kind": "asset", "name": n, "amount": amount_text(q) }));
         }
     }
-    // BTC — 두 장부가 같은 답이어야.
-    if !st.btc_addrs.is_empty() {
-        let (left, moving) = btc_left(l, &st.btc_addrs).await.map_err(str::to_string)?;
+    // 보낸 거래가 블록에 들었나. 거래 번호를 모르는 자산 칸(자산이 지갑을 떠난 것으로 닫음)은 자산 0 이 증거다.
+    for it in st.items.iter().filter(|i| i.state == "sent" && i.kind != "btc") {
+        let Some(t) = &it.txid else { continue };
+        let conf = node.call("gettransaction", json!([t])).await.ok().and_then(|v| v["confirmations"].as_i64()).unwrap_or(0);
+        if conf < 1 {
+            waiting += 1;
+            pending.push(it.key.clone());
+        }
+    }
+    // BTC — 두 장부가 같은 답이어야. 옛 BTC 를 끝까지 훑지 못했으면(장부 문제) 0 이라고 말하지 않는다.
+    if !st.no_btc && !st.btc_scanned {
+        remaining.push(json!({ "kind": "btc", "name": "BTC", "amount": "", "why": st.btc_why.clone().unwrap_or_else(|| BTC_READ.to_string()) }));
+    }
+    let btc_read = if st.btc_addrs.is_empty() { None } else { Some(btc_left(l, &st.btc_addrs).await) };
+    if let Some(Err(e)) = &btc_read {
+        // 장부를 잠깐 못 읽었다 — 보낸 것은 그대로다. 「0」이라 하지 않고 1분 뒤 다시 본다.
+        waiting += 1;
+        remaining.push(json!({ "kind": "check", "name": "BTC", "amount": "", "why": if *e == BTC_DIFFER { BTC_LEDGER_LAG } else { BTC_LEDGER_RETRY } }));
+    }
+    if let Some(Ok((left, moving))) = btc_read {
         let dust_btc = st.items.iter().filter(|i| i.kind == "btc" && i.state == "dust").map(|i| i.sats).max().unwrap_or(0);
         if moving {
             waiting += 1;
@@ -1192,22 +1377,24 @@ pub(crate) async fn verify_with(app_dir: &Path, node: &impl Node, l: &impl Ledge
             remaining.push(json!({ "kind": "btc", "name": "BTC", "amount": amount_text(left) }));
         }
         for it in st.items.iter().filter(|i| i.kind == "btc" && i.state == "sent") {
-            if !it.txid.as_deref().is_some_and(|t| btc::hex64(t)) {
+            if !it.txid.as_deref().is_some_and(|t| btc::hex64(t)) || !btc_confirmed(l, it.txid.as_deref().unwrap_or("")).await {
                 waiting += 1;
-            } else if !btc_confirmed(l, it.txid.as_deref().unwrap_or("")).await {
-                waiting += 1;
+                pending.push(it.key.clone());
             }
         }
     }
-    let open = st.items.iter().any(|i| matches!(i.state.as_str(), "todo" | "unsure" | "sending" | "failed"));
+    let open = st.items.iter().any(|i| matches!(i.state.as_str(), "todo" | "unsure" | "sending" | "failed" | "ready"));
     let ok = remaining.is_empty() && waiting == 0 && !open && (dust.is_empty() || st.dust_ok);
     if ok {
+        st.left_assets = manual_left;
         st.stage = "verified".into();
     } else if st.stage == "verified" {
         st.stage = "moved".into();
     }
     write_state(app_dir, &mut st)?;
-    Ok(json!({ "ok": ok, "remaining": remaining, "dust": dust, "dustOk": st.dust_ok, "waiting": waiting, "open": open, "state": status_value(&st) }))
+    let keys: Vec<&str> = pending.iter().map(String::as_str).collect();
+    let pending_names: Vec<&str> = st.items.iter().filter(|i| keys.contains(&i.key.as_str())).map(|i| i.name.as_str()).collect();
+    Ok(json!({ "ok": ok, "remaining": remaining, "dust": dust, "dustOk": st.dust_ok, "waiting": waiting, "pending": pending_names, "open": open, "btcWhy": st.btc_why, "state": status_value(&st) }))
 }
 
 pub(crate) fn dust_ok_with(app_dir: &Path) -> Result<Value, String> {
@@ -1225,10 +1412,11 @@ pub(crate) async fn switch_with(
     l: &impl Ledger,
     answers: Option<Vec<String>>,
     typed: Option<String>,
+    sales_left: Option<u64>,
 ) -> Result<Value, String> {
     let app_dir = ctx.app_dir.clone();
     // 바로 앞에서 다시 본다 — 화면이 본 「0」을 믿지 않는다.
-    let v = verify_with(&app_dir, node, l).await?;
+    let v = verify_with(&app_dir, node, l, sales_left).await?;
     if v["ok"].as_bool() != Some(true) {
         return Err("옛 지갑에 아직 남은 것이 있거나 확정을 기다리는 중이에요. 확인이 끝난 뒤에 바꿀 수 있어요.".into());
     }
@@ -1296,6 +1484,8 @@ pub(crate) async fn switch_with(
 
 // ── 6. 옛 지갑 영구 삭제 (따로 · 경고 · 남은 돈 있으면 막음) ──────────────
 
+const PURGE_NOT_HD: &str = "옛 지갑은 12단어 지갑이 아니라서, 지우면 옛 주소로 들어오는 돈을 영영 찾을 수 없어요. 보관만 해요.";
+
 pub(crate) async fn purge_with(ctx: &crate::words_restore::Ctx, node: &impl Node, l: &impl Ledger, confirm: String) -> Result<Value, String> {
     let mut st = read_state(&ctx.app_dir).ok_or("이사 기록이 없어요.")?;
     if st.stage != "switched" {
@@ -1303,6 +1493,13 @@ pub(crate) async fn purge_with(ctx: &crate::words_restore::Ctx, node: &impl Node
     }
     if confirm.trim() != PHRASE_PURGE {
         return Err("확인 문장을 그대로 입력해야 지워요.".into());
+    }
+    // 12단어 지갑이 아니었으면 옛 파일이 그 돈의 유일한 열쇠다 — 지우게 두지 않는다(보관만).
+    if !st.old_hd {
+        return Err(PURGE_NOT_HD.into());
+    }
+    if st.left_assets {
+        return Err("옛 지갑에 두고 온 자산이 있어 지울 수 없어요. 보관만 해요.".into());
     }
     let aside = st.aside.clone().filter(|a| aside_ok(a)).ok_or("보관한 옛 지갑 파일을 찾지 못했어요.")?;
     let path = ctx.datadir.join(&aside);
@@ -1314,12 +1511,16 @@ pub(crate) async fn purge_with(ctx: &crate::words_restore::Ctx, node: &impl Node
     if mine["ismine"].as_bool() != Some(true) {
         return Err("지금 노드 지갑이 새 지갑이 아니에요. 지우지 않았어요.".into());
     }
+    // 옛 BTC 를 끝까지 훑은 적이 없으면 0 이라고 말할 수 없다.
+    if !st.no_btc && !st.btc_scanned {
+        return Err("옛 지갑의 비트코인을 아직 확인하지 못했어요. 지우지 않았어요.".into());
+    }
     // 옛 BTC 주소 — 두 장부가 모두 0 이어야.
     if !st.btc_addrs.is_empty() {
         let (left, moving) = btc_left(l, &st.btc_addrs).await.map_err(str::to_string)?;
         let dust_btc = st.items.iter().filter(|i| i.kind == "btc" && i.state == "dust").map(|i| i.sats).max().unwrap_or(0);
         if moving || (left > 0 && !(st.dust_ok && left <= dust_btc)) {
-            return Err("옛 지갑의 비트코인 주소에 돈이 들어와 있어요. 지우지 않았어요. 「이어 하기」로 먼저 옮겨 주세요.".into());
+            return Err("옛 지갑의 비트코인 주소에 돈이 들어와 있어요. 지우지 않았어요. 옛 12단어 종이로 비트코인 지갑을 열면 그 돈을 옮길 수 있어요.".into());
         }
     }
     // 옛 RVN 주소 — 노드에 주소 색인이 있으면 다시 본다(없으면 경고 문장이 대신한다).
@@ -1351,6 +1552,9 @@ fn status_value(st: &MoveState) -> Value {
         })).collect::<Vec<_>>(),
         "noBtc": st.no_btc,
         "dustOk": st.dust_ok,
+        "btcWhy": st.btc_why,
+        "canPurge": st.old_hd && !st.left_assets,
+        "fees": st.items.iter().filter(|i| i.kind == "btc" && i.state == "ready").map(|i| amount_text(i.fee)).collect::<Vec<_>>(),
         "aside": st.aside,
         "why": st.why,
         "askSwitch": ASK_SWITCH,
@@ -1358,7 +1562,25 @@ fn status_value(st: &MoveState) -> Value {
 }
 
 pub(crate) fn status_in(app_dir: &Path) -> Value {
-    let Some(st) = read_state(app_dir) else { return json!({ "state": null }) };
+    let Some(mut st) = read_state(app_dir) else { return json!({ "state": null }) };
+    // 바꾸기가 중간에 멈춰 「복구 단어로 되살리기」 화면에서 끝냈거나 되돌렸으면 이사 기록도 맞춘다
+    // (안 그러면 switching 에 영원히 남아 지우기·새 이사·그만두기가 전부 막힌다 — 페이블 검토 12-03).
+    if st.stage == "switching" && !crate::words_restore::rescanning() {
+        if let Some(rs) = crate::words_restore::read_state(app_dir) {
+            let ours = rs.aside.as_deref().is_some_and(aside_ok);
+            let next = match rs.stage.as_str() {
+                "done" | "rescan_wait" | "rescan_stopped" | "closed" | "restarting" if ours => Some("switched"),
+                "undone" => Some("verified"),
+                _ => None,
+            };
+            if let Some(n) = next {
+                st.stage = n.into();
+                st.aside = if n == "switched" { rs.aside.clone() } else { None };
+                st.why = None;
+                let _ = write_state(app_dir, &mut st);
+            }
+        }
+    }
     let held = held_for(&st.id).is_some();
     let restore = crate::words_restore::read_state(app_dir).map(|s| s.stage);
     json!({ "state": status_value(&st), "held": held, "restore": restore })
@@ -1403,21 +1625,29 @@ pub async fn wallet_move_words(answers: Vec<String>) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn wallet_move_preview() -> Result<Value, String> {
-    preview_with(&crate::paths::app_dir(), &AppNode).await
+    preview_with(&crate::paths::app_dir(), &AppNode, sales_left_app().await).await
 }
 
+/// `words` = 앱을 다시 켜서 단어가 메모리에 없을 때 사람이 넣은 새 12단어. `btc_ok` = 화면이 BTC 금액·수수료를 미리 보였다.
 #[tauri::command]
-pub async fn wallet_move_run(passphrase: String) -> Result<Value, String> {
+pub async fn wallet_move_run(passphrase: String, words: Option<String>, btc_ok: Option<bool>) -> Result<Value, String> {
     let pass = crate::sales_account::Text(passphrase);
     let Ok(_one) = RUN.try_lock() else { return Err(BUSY_SAY.into()) };
     crate::app_lock::unlocked_epoch().ok_or(APP_LOCKED)?;
-    run_with(&crate::paths::app_dir(), &AppNode, &AppLedger(btc::net()), pass).await
+    run_with(&crate::paths::app_dir(), &AppNode, &AppLedger(btc::net()), pass, words, btc_ok.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn wallet_move_btc_go() -> Result<Value, String> {
+    let Ok(_one) = RUN.try_lock() else { return Err(BUSY_SAY.into()) };
+    crate::app_lock::unlocked_epoch().ok_or(APP_LOCKED)?;
+    btc_go_with(&crate::paths::app_dir(), &AppLedger(btc::net())).await
 }
 
 #[tauri::command]
 pub async fn wallet_move_verify() -> Result<Value, String> {
     let Ok(_one) = RUN.try_lock() else { return Err(BUSY_SAY.into()) };
-    verify_with(&crate::paths::app_dir(), &AppNode, &AppLedger(btc::net())).await
+    verify_with(&crate::paths::app_dir(), &AppNode, &AppLedger(btc::net()), sales_left_app().await).await
 }
 
 #[tauri::command]
@@ -1429,7 +1659,7 @@ pub async fn wallet_move_dust_ok() -> Result<Value, String> {
 pub async fn wallet_move_switch(answers: Option<Vec<String>>, words: Option<String>) -> Result<Value, String> {
     let Ok(_one) = RUN.try_lock() else { return Err(BUSY_SAY.into()) };
     crate::app_lock::unlocked_epoch().ok_or(APP_LOCKED)?;
-    switch_with(&crate::words_restore::Ctx::app_ctx(), &AppNode, &AppLedger(btc::net()), answers, words).await
+    switch_with(&crate::words_restore::Ctx::app_ctx(), &AppNode, &AppLedger(btc::net()), answers, words, sales_left_app().await).await
 }
 
 #[tauri::command]

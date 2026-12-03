@@ -12,7 +12,8 @@
 .wmv-steps li.now { border-top-color: var(--brand); color: var(--text); font-weight: 600; }
 .wmv-steps li.now::before { background: var(--brand); border-color: var(--brand); color: #fff; }
 
-#wmv-body { font-size: 16px; line-height: 1.6; }
+#wmv-body { font-size: 16px; line-height: 1.6; word-break: keep-all; overflow-wrap: break-word; }
+#wmv-body code, #wmv-body b[translate="no"] { word-break: normal; overflow-wrap: anywhere; }
 .wmv-lede { margin: 0 0 14px; font-size: 16.5px; color: var(--text); }
 .wmv-h { margin: 4px 0 10px; font-size: 16px; font-weight: 700; }
 .wmv-note { margin: 10px 0; font-size: 15px; color: var(--muted); }
@@ -31,10 +32,10 @@
 
 .wmv-quiz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 0 8px; }
 .sheet-box label.wmv-cell { margin: 0; color: var(--muted); font-size: 14px; }
+#wmv input { box-sizing: border-box; padding: 0 12px; -webkit-appearance: none; appearance: none; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+#wmv input:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
 .sheet-box label.wmv-cell input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; min-height: 44px; }
 .wmv-cell input.bad { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--bg)); }
-.wmv-12 { width: 100%; box-sizing: border-box; min-height: 88px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
-  background: var(--bg); color: var(--text); font: 16px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; -webkit-text-security: disc; }
 
 /* 옮길 것 · 진행 — 이름 왼쪽, 금액 오른쪽. 같은 줄을 두 번 그리지 않는다. */
 .wmv-list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
@@ -87,5 +88,40 @@
 @media (max-width: 520px) {
   .wmv-words, .wmv-quiz { grid-template-columns: repeat(2, 1fr); }
   .wmv-steps li { font-size: 12.5px; }
+  .wmv-list li > span { max-width: 72%; }
   .wmv-go { flex: 1 1 auto; }
+}
+
+/* 12칸 받아쓰기 — 넓은 화면 4열, 좁은 화면 2열(위 미디어 쿼리). */
+.wmv-quiz.all { grid-template-columns: repeat(4, 1fr); }
+.wmv-acts .wmv-go { flex: 1 1 auto; }
+.wmv-list li.s-sent-wait .wmv-ic { color: var(--brand); }
+.wmv-list li.s-sent-wait em { color: var(--text); }
+.wmv-btcready { margin: 12px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--line)); }
+.wmv-btcready p { margin: 0 0 8px; }
+.wmv-switching { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; font-size: 15px; color: var(--muted); }
+.wmv-switching li { display: flex; align-items: center; gap: 8px; }
+.wmv-switching li::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; }
+.wmv-switching li.did { color: var(--ok); }
+.wmv-switching li.did::before { background: currentColor; }
+.wmv-switching li.now { color: var(--text); font-weight: 600; }
+.wmv-switching li.now::before { border-color: var(--brand); background: var(--brand); }
+#wmv-close:disabled { opacity: .4; cursor: not-allowed; }
+@media (max-width: 520px) { .wmv-quiz.all { grid-template-columns: repeat(2, 1fr); } }
+.wmv-sent { margin: 0 0 12px; }
+.wmv-sent summary { cursor: pointer; padding: 8px 0; color: var(--muted); font-size: 15px; }
+.wmv-sent[open] summary { margin-bottom: 6px; }
+.wmv-hint { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
+.wmv-hint[hidden] { display: none; }
+#wmv .linkbtn { min-height: 44px; }
+@media (max-width: 520px) {
+  .wmv-quiz:not(.all) { grid-template-columns: 1fr; }
+  #wmv .wmv-danger, .wmv-dust .wmv-ghost { width: 100%; }
+}
+/* 좁은 창: 지금 단계만 이름을 다 보이고, 나머지는 번호만(이름이 「비었는지…」로 잘리지 않게). */
+@media (max-width: 520px) {
+  .wmv-steps { display: flex; }
+  .wmv-steps li { flex: 1 1 0; font-size: 0; overflow: visible; }
+  .wmv-steps li.now { flex: 3.2 1 0; font-size: 13px; }
+  .wmv-steps li::before { font-size: 12px; }
 }

@@ -757,6 +757,7 @@ pub fn run() {
             wallet_move::wallet_move_words,
             wallet_move::wallet_move_preview,
             wallet_move::wallet_move_run,
+            wallet_move::wallet_move_btc_go,
             wallet_move::wallet_move_verify,
             wallet_move::wallet_move_dust_ok,
             wallet_move::wallet_move_switch,

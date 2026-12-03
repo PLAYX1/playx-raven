@@ -410,7 +410,7 @@ mod tests {
         "words_restore_preflight", "words_restore_check", "words_restore_start", "words_restore_rescan",
         "words_restore_abort", "words_restore_undo", "words_restore_close", "restore_apply", "restore_survey",
         // 지갑 이사(12-03) — 새 단어 보이기·옮기기·바꾸기·옛 지갑 지우기
-        "wallet_move_begin", "wallet_move_words", "wallet_move_run", "wallet_move_switch", "wallet_move_purge", "wallet_move_cancel", "wallet_move_dust_ok",
+        "wallet_move_begin", "wallet_move_words", "wallet_move_run", "wallet_move_btc_go", "wallet_move_switch", "wallet_move_purge", "wallet_move_cancel", "wallet_move_dust_ok",
         // 백업 내보내기
         "backup_now", "backup_zip", "backup_auto", "usb_lock_set", "recovery_card_print", "ledger_export",
         "ledger_csv",
