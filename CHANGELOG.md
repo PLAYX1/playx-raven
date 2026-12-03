@@ -1,5 +1,10 @@
 # 변경 기록
 
+## 0.9.73
+
+- 지갑 이사 화면을 독일어·스페인어·프랑스어·이탈리아어·포르투갈어·러시아어로도 보여 줍니다(174문구).
+- Wallet Move is now translated into German, Spanish, French, Italian, Portuguese and Russian (174 strings).
+
 ## 0.9.72
 
 (0.9.70·0.9.71 은 리눅스 설치 파일이 배포 크기 선에 걸려 게시되지 않았습니다. 같은 내용을 0.9.72 로 냅니다. / 0.9.70 and 0.9.71 were never published; same contents ship as 0.9.72.)
