@@ -95,6 +95,17 @@ test('이용료 — BTC 1% 값 안 · 546 미만 면제 / RVN 10 → 9.9 + 0.1 �
   assert.throws(() => P.rvnPaySplit({ rvn: { payTo: RVN, sats: 149_999 } }));
 });
 
+test('자산 주문 — 수량형 0(운영자 출력 없음) · 한 점(#) 1% · 물건·서비스 1% (러스트 pay_qr::fee_bps_for 와 같은 정의)', () => {
+  const at = (asset) => P.rvnPaySplit({ rvn: { payTo: RVN, sats: 1_000_000_000 }, ...(asset === undefined ? {} : { asset }) });
+  assert.deepEqual([at().devFee, at().bps], [10_000_000, 100]);
+  assert.deepEqual(at('PLAYX#001').outputs.length, 2);
+  for (const fungible of ['PLAYX', 'PLAYX/GOLD', '#KYC', 'PLAYX#', 'PLAYX#a#b', 'PLAYX#1!']) {
+    const r = at(fungible);
+    assert.deepEqual([r.devFee, r.toSeller, r.outputs.length, r.feeExempt, r.bps], [0, 1_000_000_000, 1, false, 0], fungible);
+  }
+  for (const [name, want] of [['PLAYX#001', true], ['PLAYX/MUSIC#B', true], ['PLAYX', false], ['#KYC', false], ['PLAYX#', false], ['PLAYX#a#b', false], ['PLAYX#1!', false]]) assert.equal(P.isUniqueAsset(name), want, name);
+});
+
 const coin = (v, i = 0) => ({ txid: id(i + 1), vout: i, value: BigInt(v), chain: 0, index: i, address: SELLER });
 test('계획 → 검산: 1..100 sat/vB · 거스름 있을 때/흡수할 때 · 출력 순서 · 바뀐 숫자 거절', () => {
   for (let rate = 1; rate <= 100; rate++) {
@@ -159,6 +170,12 @@ test('RVN 받음 — 판매자 몫과 사토시까지 같은 새 출력 · 블�
   assert.deepEqual(P.findRvnReceipt(list, 990_000_000), { state: 'pending', txid: id(1) });
   assert.deepEqual(P.findRvnReceipt([{ ...list[0], confirmations: 1 }], 990_000_000), { state: 'confirmed', txid: id(1) });
   assert.deepEqual(P.findRvnReceipt(list, 990_000_000, new Set([id(1)])), { state: 'none' });
+  // 충돌(음수 확인)은 받은 것이 아니다(러스트도 빼지만 화면도 한 번 더).
+  assert.deepEqual(P.findRvnReceipt([{ txid: id(5), confirmations: -2, sats: [990_000_000] }], 990_000_000), { state: 'none' });
+  // 같은 값 QR 둘: 앞 QR 이 잡은 확인 중 거래(claimed)는 다음 QR 이 다시 잡지 않는다.
+  const claimed = new Set();
+  const first = P.findRvnReceipt(list, 990_000_000, claimed); claimed.add(first.txid);
+  assert.deepEqual(P.findRvnReceipt(list, 990_000_000, claimed), { state: 'none' });
 });
 
 test('QR 기억 — 지갑 받기 주소와 겹치지 않음 · 만료·못 받은 주소 재사용(오래된 것부터) · 계정별 · 깨진 값', () => {
@@ -187,6 +204,18 @@ test('QR 기억 — 지갑 받기 주소와 겹치지 않음 · 만료·못 받�
   const live = { ...empty, btc: { [key]: all.map(a => ({ ...a, exp: T0 + 60_000 })) } };
   localStorage.setItem(S.PAYQR_KEY, JSON.stringify(live));
   assert.equal(pick(live), null);
+  assert.equal(S.walletReceiveIndex(XPUB, 0, at, T0, live), null, '20칸이 모두 QR 이면 받기 주소를 보이지 않는다(겹치지 않게)');
+  // 🔴 QR 은 지갑 몫 빈 자리를 늘 하나 남긴다: 18칸이 QR 이면(받기 1 + 빈 1) 더 만들지 않는다 · 17칸이면 만든다.
+  const holdN = (n) => ({ ...empty, btc: { [key]: Array.from({ length: n }, (_, i) => ({ address: at(i + 1), exp: T0 + 60_000, got: false })) } });
+  localStorage.setItem(S.PAYQR_KEY, JSON.stringify(holdN(18)));
+  assert.equal(S.walletReceiveIndex(XPUB, 0, at, T0, holdN(18)), 0);
+  assert.equal(pick(holdN(18)), null);
+  localStorage.setItem(S.PAYQR_KEY, JSON.stringify(holdN(17)));
+  assert.equal(pick(holdN(17)), at(18));
+  // 받기 자리가 QR 자리 뒤로 밀려도 QR 주소를 보이지 않는다.
+  localStorage.setItem('rv-btc-recv:' + XPUB.slice(-12), '5');
+  assert.equal(S.walletReceiveIndex(XPUB, 0, at, T0, holdN(17)), 18);
+  localStorage.removeItem('rv-btc-recv:' + XPUB.slice(-12));
   // 다른 계정의 기록은 상관없다.
   assert.equal(pick({ ...empty, btc: { ZZZZZZZZZZZZZZZZ: all } }), at(1));
   // 지켜보는 앞 QR 의 주소는 만료돼도 쥐고 있다.
@@ -203,6 +232,18 @@ test('QR 기억 — 지갑 받기 주소와 겹치지 않음 · 만료·못 받�
   const after = S.mutateStore(s => ({ ...s, paid: { ...s.paid, '0123456789abcdef': { via: 'btc', at: 1 } } }));
   assert.deepEqual(after.settled, [id(9)]);
   assert.equal(S.readStore().paid['0123456789abcdef'].via, 'btc');
+  // 돈이 걸린 잠금은 못 남기면 던진다(보내지 않는다).
+  const real = localStorage.setItem;
+  localStorage.setItem = () => { throw Error('quota'); };
+  assert.throws(() => S.mutateStoreStrict(s => ({ ...s, paid: { ...s.paid, aaaaaaaaaaaaaaaa: { via: 'rvn', at: 1 } } })), /결제 기록을 남기지 못해/);
+  localStorage.setItem = real;
+  assert.equal(S.readStore().paid.aaaaaaaaaaaaaaaa, undefined);
+  // 전달 확인 필요(unsure)·이용료 빠짐·계정·방금 쓴 조각은 저장을 오간다.
+  const kept = S.mutateStoreStrict(s => ({ ...s, paid: { ...s.paid, bbbbbbbbbbbbbbbb: { via: 'rvn', at: 2, unsure: true } }, spent: [{ o: id(3) + ':1', at: T0 }] }));
+  assert.equal(kept.paid.bbbbbbbbbbbbbbbb.unsure, true);
+  assert.equal(S.readStore().paid.bbbbbbbbbbbbbbbb.unsure, true);
+  assert.deepEqual([...S.recentlySpent(S.readStore(), T0 + 1000)], [id(3) + ':1']);
+  assert.deepEqual([...S.recentlySpent(S.readStore(), T0 + S.SPENT_KEEP_MS)], []);
 });
 
 test('비율 경고 — 지난번과 3배 넘게 다를 때만', () => {

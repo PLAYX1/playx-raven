@@ -29,17 +29,18 @@ pub const PLATFORM_ADDRESS: &str = "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB";
 /// 🔴 12-03 대표 결정(법률 자문 두 곳): **한 점(#, 1개)에만** 붙는다. 수량형(대체 가능) 자산 거래는 0 — 이용료 출력 자체가 없다.
 pub const FEE_BPS: u64 = 100;
 
-/// core `isUniqueLot` — 이름에 `#` 이 있고(맨 앞 `#` 은 자격 자산이라 아님) 수량이 정확히 1 인 한 점.
+/// 한 점 — **한 정의**(`auction::is_unique_asset`: `#` 이 맨 앞이 아니고 앞뒤가 있으며 `!` 주인 자격이 아니다) + 수량이 정확히 1.
+/// core `isUniqueLot` 과 정상 자산 이름에서 같은 답이다. 결제 QR(`pay_qr::fee_bps_for`)도 같은 `is_unique_asset` 을 본다.
 /// `units` = 자산 수량 × 10^8(1개 = 100,000,000).
 pub fn is_unique_lot(asset: &str, units: u64) -> bool {
-    asset.contains('#') && !asset.starts_with('#') && units == COIN
+    crate::auction::is_unique_asset(asset) && units == COIN
 }
 /// 자산(토큰) 거래 한 건의 이용료 요율(bps): 한 점 = 100, 수량형 = 0. 경매·맞교환·장터 글·자판기 판매가 모두 이것을 본다.
 /// 물건·서비스 결제(가게 메뉴·오락실·마주)는 이 규칙과 무관하다.
 pub fn asset_trade_fee_bps(asset: &str, units: u64) -> u64 {
     if is_unique_lot(asset, units) { FEE_BPS } else { 0 }
 }
-/// 노드가 돌려주는 소수 수량(f64) → 정수 단위(10^8). 이상한 값이면 None(→ 부르는 쪽이 수량형으로 보지 않고 1% 로 둔다).
+/// 노드가 돌려주는 소수 수량(f64) → 정수 단위(10^8). 이상한 값이면 None(→ 부르는 쪽은 한 점이 아닌 것으로 본다 = 요율 0).
 pub fn asset_units_of(amount: f64) -> Option<u64> {
     (amount.is_finite() && amount > 0.0 && amount <= 21e9).then(|| (amount * 1e8).round() as u64)
 }
@@ -1096,6 +1097,13 @@ mod tests {
         assert!(!is_unique_lot("#KYC", COIN), "맨 앞 # = 자격 자산");
         assert!(!is_unique_lot("PLAYX", COIN), "# 없는 1개도 수량형");
         assert!(!is_unique_lot("PLAYX/GOLD", 150));
+        // 한 정의: 경매의 한 점 판정과 같은 답(깨진 이름·주인 자격은 한 점이 아니다).
+        for (name, want) in [("PLAYX#A1", true), ("PLAYX/MUSIC#B", true), ("PLAYX#", false), ("PLAYX#a#b", false), ("PLAYX#A1!", false), ("#KYC", false)] {
+            assert_eq!(is_unique_lot(name, COIN), want, "{name}");
+            assert_eq!(crate::auction::is_unique_asset(name), want, "{name}");
+        }
+        // 수량을 못 읽으면 한 점이 아니다 → 요율 0(주석과 코드가 같은 말).
+        assert_eq!(asset_trade_fee_rate("PLAYX#A1", f64::NAN, 0.01), 0.0);
         assert_eq!(asset_trade_fee_bps("PLAYX", 10 * COIN), 0);
         assert_eq!(asset_trade_fee_bps("PLAYX#A1", COIN), 100);
         assert_eq!(service_fee(50 * COIN, 0), 0);

@@ -1,8 +1,11 @@
 /* 12-03 결제 QR(src/pay-qr.ts) — 1280·720·400 창 모두. 단추·제목은 한 줄(nowrap) · 단추 44px 이상 · 가로 넘침 없음. */
-#page-payqr { max-width: 860px; }
-#page-payqr .pq-pagehead { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+/* 넓은 창: 본문을 가운데(오른쪽에 큰 빈칸이 남지 않게). */
+#page-payqr { max-width: 960px; margin-inline: auto; width: 100%; box-sizing: border-box; }
+#page-payqr .pq-pagehead { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; min-width: 0; }
 #page-payqr .pq-pagehead h1 { margin: 0; font-size: 24px; white-space: nowrap; }
-#page-payqr .pq-back { min-height: 44px; white-space: nowrap; }
+/* 「‹ 내 지갑」은 글자 크기 링크 — 제목보다 커 보이지 않게(누르는 자리는 32px 확보). */
+#page-payqr .pq-back { min-height: 32px !important; height: auto !important; padding: 0 6px 0 0 !important; margin-left: -2px; border: 0 !important; background: none !important; box-shadow: none !important; color: var(--muted) !important; font-size: 14px !important; font-weight: 600; white-space: nowrap; }
+#page-payqr .pq-back:hover { color: var(--text) !important; text-decoration: underline; }
 #payqr-host { display: grid; gap: 14px; min-width: 0; }
 #payqr-host button { min-height: 44px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; }
 #payqr-host button svg { width: 18px; height: 18px; flex-shrink: 0; }
@@ -29,6 +32,8 @@
 #payqr-host .pq-kind button { min-width: 84px; padding: 0 14px; background: transparent; border: 0; color: var(--text); font-weight: 600; }
 #payqr-host .pq-kind button.on { background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 #payqr-host .pq-primary { min-height: 48px; padding: 0 22px; font-size: 16px; font-weight: 700; }
+/* 비활성 단추도 경계·글자가 보이게(투명+흐림이 겹치지 않게). */
+#payqr-host .pq-primary:disabled, #payqr-host .ghost:disabled { opacity: 1 !important; background: var(--side) !important; color: var(--muted) !important; border: 1px solid var(--line) !important; cursor: not-allowed; box-shadow: none !important; }
 #payqr-host .pq-make > .pq-primary { width: 100%; }
 #payqr-host .pq-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 #payqr-host .pq-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
@@ -36,7 +41,7 @@
 #payqr-host .pq-title { margin: 0; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; }
 #payqr-host .pq-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
 #payqr-host .pq-kindtag { font-size: 13px; color: var(--muted); white-space: nowrap; }
-#payqr-host .pq-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+#payqr-host .pq-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
 #payqr-host .pq-box { display: grid; gap: 6px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--side); min-width: 0; }
 #payqr-host .pq-box h3 { margin: 0; font-size: 13px; color: var(--muted); font-weight: 700; letter-spacing: .02em; }
 #payqr-host .pq-box hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
@@ -51,13 +56,14 @@
 #payqr-host .pq-notice.bad, #payqr-host .pq-band.bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 #payqr-host .pq-band.warn, #payqr-host .pq-notice.warn { color: #9a4f0c; background: #fff3e3; }
 #payqr-host .pq-choices { display: grid; gap: 10px; }
-#payqr-host .pq-main { display: grid !important; justify-items: start; gap: 2px; min-height: 96px; padding: 12px 18px; border: 2px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); text-align: left; }
+/* 고르기 카드는 RVN·BTC 모두 왼쪽 정렬 한 축(공통 단추 가운데 정렬을 끊는다). */
+#payqr-host .pq-main { display: grid !important; justify-content: stretch !important; justify-items: start; align-content: center; gap: 2px; min-height: 96px; padding: 12px 52px 12px 18px; border: 2px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); text-align: left; width: 100%; }
 #payqr-host .pq-main, #payqr-host .pq-minor { position: relative; }
 #payqr-host .pq-check { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent, #3b6fe0); color: #fff; flex: none; }
 #payqr-host .pq-main .pq-check { position: absolute; top: 12px; right: 14px; }
 #payqr-host .pq-check svg { width: 15px !important; height: 15px !important; }
-#payqr-host .pq-to { text-align: right; margin-top: -8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-#payqr-host .pq-backup { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#payqr-host .pq-to { text-align: right; margin-top: -8px; }
+#payqr-host .pq-to code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; color: var(--text); }
 #payqr-host .pq-main .pq-speed { font-size: 15px; font-weight: 700; }
 #payqr-host .pq-main strong { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
 #payqr-host .pq-main.on, #payqr-host .pq-minor.on, #payqr-host .pq-tier.on { border-color: var(--accent, #3b6fe0); box-shadow: inset 0 0 0 1px var(--accent, #3b6fe0); }
@@ -72,7 +78,7 @@
 #payqr-host .pq-openbtc { justify-self: start; min-height: 32px !important; }
 #payqr-host .linkish { background: none; border: 0; padding: 0 4px; color: inherit; text-decoration: underline; font-weight: 600; }
 #payqr-host .pq-tiers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-#payqr-host .pq-tier { display: grid !important; justify-items: start; gap: 2px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); min-width: 0; text-align: left; }
+#payqr-host .pq-tier { display: grid !important; justify-content: stretch !important; justify-items: start; gap: 2px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); min-width: 0; text-align: left; }
 #payqr-host .pq-tier b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 #payqr-host .pq-tier small { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #payqr-host .pq-payfor { margin: 0; text-align: right; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
@@ -82,6 +88,12 @@
 #payqr-host .pq-show { display: grid; gap: 12px; }
 #payqr-host .pq-status { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 2px 8px rgba(0,0,0,.06); }
 #payqr-host .pq-status.wait { border-color: #e8913a; background: #fff6ea; color: #7a3e08; }
+#payqr-host .pq-status.warn { border-color: #d4582b; background: #fff0ea; color: #8a2d0b; position: static; box-shadow: none; }
+#payqr-host .pq-card > .pq-status { position: static; box-shadow: none; }
+#payqr-host .pq-status.wait > svg, #payqr-host .pq-status.warn > svg { width: 24px; height: 24px; flex: none; }
+#payqr-host .pq-status > span:not(.pq-pill) { display: grid; gap: 2px; min-width: 0; }
+#payqr-host .pq-status > span b { font-size: 17px; white-space: nowrap; }
+#payqr-host .pq-status > span small { font-size: 14px; line-height: 1.5; word-break: keep-all; }
 #payqr-host .pq-status.done { background: #1f8a4c; border-color: #1f8a4c; color: #fff; gap: 12px; }
 #payqr-host .pq-status.done svg { width: 32px; height: 32px; flex: none; }
 #payqr-host .pq-status.done span { display: grid; }
@@ -91,12 +103,16 @@
 #payqr-host .pq-pill.wait { background: #ffe7c7; color: #7a3e08; }
 #payqr-host .pq-pill svg { width: 16px; height: 16px; }
 #payqr-host .pq-zero { flex-basis: 100%; font-size: 13.5px; line-height: 1.5; word-break: keep-all; }
-#payqr-host .pq-showgrid { grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 24px; }
+#payqr-host .pq-showgrid { grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 28px; }
+/* 단추 줄은 카드 전체 너비 한 줄(넓은 창·720) — 2+1 계단이 생기지 않게. 좁은 창은 한 단. */
+#payqr-host .pq-showacts { grid-column: 1 / -1; display: grid !important; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+#payqr-host .pq-big .pq-line.b { font-size: 26px; }
+#payqr-host .pq-big .pq-line.b > span { font-size: 17px; font-weight: 700; }
 #payqr-host .pq-showgrid.noqr { grid-template-columns: minmax(0, 1fr); }
 #payqr-host .pq-showinfo { display: grid; gap: 12px; min-width: 0; }
 #payqr-host .pq-qrcard { display: grid; justify-items: center; gap: 6px; }
 #payqr-host .pq-qrcard small { font-size: 13.5px; color: var(--muted); white-space: nowrap; }
-#payqr-host .pq-qr { width: 232px; height: 232px; background: #fff; padding: 8px; border-radius: 12px; box-sizing: border-box; border: 1px solid var(--line); }
+#payqr-host .pq-qr { width: clamp(240px, 28vw, 360px); height: clamp(240px, 28vw, 360px); background: #fff; padding: 10px; border-radius: 12px; box-sizing: border-box; border: 1px solid var(--line); image-rendering: pixelated; }
 #payqr-host .pq-earlier { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 #payqr-host .pq-earlier li { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; min-width: 0; }
 #payqr-host .pq-earlier li.wait { border-color: #e8913a; }
@@ -108,14 +124,30 @@
   :root:not([data-theme="light"]) #payqr-host .pq-band.warn, :root:not([data-theme="light"]) #payqr-host .pq-notice.warn { color: #ffcf96; background: #3a2610; }
   :root:not([data-theme="light"]) #payqr-host .pq-status.wait { background: #33220f; color: #ffd8a8; }
   :root:not([data-theme="light"]) #payqr-host .pq-pill.wait { background: #4a3014; color: #ffd8a8; }
+  :root:not([data-theme="light"]) #payqr-host .pq-status.warn { background: #3a1a10; color: #ffc4ad; border-color: #a2462a; }
+  :root:not([data-theme="light"]) #payqr-host .pq-band.bad, :root:not([data-theme="light"]) #payqr-host .pq-notice.bad { color: #ffb4b4; background: #3b1618; }
+  :root:not([data-theme="light"]) #payqr-host .pq-sub.bad, :root:not([data-theme="light"]) #payqr-host .pq-problem { color: #ff9e9e; }
+  :root:not([data-theme="light"]) #payqr-host .pq-minor-words small.slow { color: #ffcf96; }
 }
 :root[data-theme="dark"] #payqr-host .pq-band.warn, :root[data-theme="dark"] #payqr-host .pq-notice.warn { color: #ffcf96; background: #3a2610; }
 :root[data-theme="dark"] #payqr-host .pq-status.wait { background: #33220f; color: #ffd8a8; }
 :root[data-theme="dark"] #payqr-host .pq-pill.wait { background: #4a3014; color: #ffd8a8; }
+:root[data-theme="dark"] #payqr-host .pq-status.warn { background: #3a1a10; color: #ffc4ad; border-color: #a2462a; }
+:root[data-theme="dark"] #payqr-host .pq-band.bad, :root[data-theme="dark"] #payqr-host .pq-notice.bad { color: #ffb4b4; background: #3b1618; }
+:root[data-theme="dark"] #payqr-host .pq-sub.bad, :root[data-theme="dark"] #payqr-host .pq-problem { color: #ff9e9e; }
+:root[data-theme="dark"] #payqr-host .pq-minor-words small.slow { color: #ffcf96; }
 @media (max-width: 640px) {
-  #payqr-host .pq-card { padding: 14px; }
-  #payqr-host .pq-showgrid { grid-template-columns: minmax(0, 1fr); }
-  #payqr-host .pq-qr { width: 208px; height: 208px; }
+  #payqr-host .pq-card { padding: 14px; gap: 10px; }
+  /* 좁은 창: 상태 띠를 붙여 두지 않는다(QR 을 덮지 않게) · 단추는 한 단 · 44px. */
+  #payqr-host .pq-status { position: static; box-shadow: none; padding: 10px 12px; }
+  #payqr-host .pq-showgrid { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  #payqr-host .pq-showacts { grid-auto-flow: row; grid-auto-columns: auto; }
+  #payqr-host .pq-primary { min-height: 44px; }
+  #payqr-host .pq-qr { width: 200px; height: 200px; padding: 8px; }
+  #payqr-host .pq-show { gap: 10px; }
+  #payqr-host .pq-showgrid { gap: 8px; }
+  #payqr-host .pq-big .pq-line.b { font-size: 22px; }
+  #page-payqr .pq-pagehead { margin-bottom: 8px; }
   #payqr-host .pq-main strong { font-size: 26px; }
   #payqr-host .pq-actions { justify-content: stretch; }
   #payqr-host .pq-actions > * { flex: 1 1 auto; }

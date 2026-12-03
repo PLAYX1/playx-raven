@@ -563,22 +563,70 @@ pub fn sign_order_with_seed(seed: &[u8; 64], o: &PayOrder, p: &PayPlan, net: Net
 }
 
 /// 결제 QR 로 물건·서비스 값을 BTC 로 낸다. 화면은 이 부름 전에 결제 확인 시트를 지나야 한다(src/pay-qr.ts).
+///
+/// 🔴 같은 결제 번호(ref)는 한 번만 — 결제마다 칸(`btcpay-<ref>`)을 둔 `payout_guard` 기록을 **장부에 올리기 전에** 남긴다.
+///    두 곳 모두 분명히 거절했을 때만 기록을 지운다. 그 밖(5xx·429·닿지 못함·충돌)은 기록을 남기고
+///    {state:"unsure", txid} 로 돌려준다(오류가 아니다 — 화면은 「전달 확인 필요」를 띄우고 `btc_pay_resolve` 로 확인한다).
 #[tauri::command]
-pub async fn btc_pay_order(passphrase: String, order: PayOrder, plan: PayPlan) -> Result<Value, String> {
+pub async fn btc_pay_order(passphrase: String, order: PayOrder, plan: PayPlan, pay_ref: String) -> Result<Value, String> {
     let passphrase = Text(passphrase);
+    if !pay_ref_ok(&pay_ref) { return Err(format!("{BTC_REJECTED}{PLAN_ERROR}")); }
     let Ok(_one) = SEND.try_lock() else { return Err(BUSY.into()) };
     let epoch = crate::app_lock::unlocked_epoch().ok_or(APP_LOCKED)?;
     let n = net();
     let op = operator_address(n);
+    let dir = crate::paths::app_file("payouts");
+    let lane = format!("btcpay-{pay_ref}");
+    // 앞서 결과를 모른 채 남은 같은 결제가 있으면 새로 서명하지 않는다.
+    if crate::payout_guard::pending(&dir, &lane).is_some() { return Err(format!("{BTC_UNSURE}{SEND_UNSURE}")); }
     // 씨앗 없이 볼 수 있는 것(토큰·운영자 주소·한도·합계·수수료 범위)은 암호를 묻기 전에 본다.
     let shape = plan.change.as_ref().map(|_| { let mut s = vec![0x00, 0x14]; s.extend([0u8; 20]); s });
     check_order(&order, &plan, n, op.as_deref(), shape)?;
     let signed = with_seed(&NativeRpc, passphrase, |seed| Some(sign_order_with_seed(seed, &order, &plan, n, op.as_deref()))).await.map_err(|_| AUTH_ERROR.to_string())?;
     let (hex, txid, seller, fee_out, fee) = signed.map_err(|e| e.to_string())?;
     if !crate::app_lock::still_unlocked(epoch) { return Err(APP_LOCKED.into()); }
-    let accepted = broadcast(&hex, &txid, n).await?;
-    Ok(json!({ "txid": txid, "sellerSats": seller.to_string(), "operatorFeeSats": fee_out.to_string(), "feeSats": fee.to_string(), "accepted": accepted }))
+    let intent = pay_intent(&order, &txid);
+    let guard = match crate::payout_guard::begin(&dir, &lane, &pay_ref, &intent) {
+        Ok(crate::payout_guard::Begin::Done(t)) => return Ok(json!({ "state": "sent", "txid": t, "replayed": true })),
+        Ok(crate::payout_guard::Begin::New(g)) => g,
+        // 다른 거래로 이미 시작한 같은 결제 — 결과를 모른다.
+        Err(_) => return Err(format!("{BTC_UNSURE}{SEND_UNSURE}")),
+    };
+    let base = json!({ "txid": txid, "sellerSats": seller.to_string(), "operatorFeeSats": fee_out.to_string(), "feeSats": fee.to_string() });
+    match broadcast(&hex, &txid, n).await {
+        Cast::Sent(k) => {
+            let _ = guard.complete(&txid);
+            let mut v = base; v["state"] = json!("sent"); v["accepted"] = json!(k);
+            Ok(v)
+        }
+        Cast::Rejected => { let _ = guard.abandon_unsent(); Err(format!("{BTC_REJECTED}{SEND_FAIL}")) }
+        _ => { let mut v = base; v["state"] = json!("unsure"); Ok(v) }
+    }
 }
+fn pay_ref_ok(r: &str) -> bool { r.len() == 16 && r.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) }
+fn pay_intent(order: &PayOrder, txid: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!(["btcpay", order.pay_to, order.price_sats, txid])).unwrap_or_default()
+}
+/// 「전달 확인 필요」였던 BTC 결제가 어떻게 됐나. sent(장부가 안다) · unsent(두 곳 모두 1시간 넘게 모른다 — 다시 내도 된다) · unknown.
+#[tauri::command]
+pub async fn btc_pay_resolve(pay_ref: String) -> Result<Value, String> {
+    if !pay_ref_ok(&pay_ref) { return Err(PLAN_ERROR.into()); }
+    let dir = crate::paths::app_file("payouts");
+    let lane = format!("btcpay-{pay_ref}");
+    let Some((bytes, age)) = crate::payout_guard::pending(&dir, &lane) else { return Ok(json!({ "state": "none" })) };
+    // 기록 = ref\n["btcpay", 주소, 값, txid]
+    let intent = bytes.splitn(2, |b| *b == b'\n').nth(1).unwrap_or_default().to_vec();
+    let txid = serde_json::from_slice::<Value>(&intent).ok().and_then(|v| v[3].as_str().map(str::to_string)).filter(|t| hex64(t)).ok_or(PLAN_ERROR)?;
+    let n = net();
+    let settle = |t: Option<&str>| crate::payout_guard::settle_pending(&dir, &lane, &pay_ref, &intent, t);
+    Ok(match seen_by(&txid, n).await {
+        Some(k) if k > 0 => { settle(Some(&txid)).map_err(|_| SEND_UNSURE.to_string())?; json!({ "state": "sent", "txid": txid }) }
+        Some(_) if age.as_secs() > UNSENT_AFTER_SECS => { settle(None).map_err(|_| SEND_UNSURE.to_string())?; json!({ "state": "unsent" }) }
+        _ => json!({ "state": "unknown", "txid": txid }),
+    })
+}
+/// 두 조회 서버가 모두 이만큼 넘게 「없다」고 하면 안 나간 것으로 본다.
+const UNSENT_AFTER_SECS: u64 = 3600;
 
 // ── 저장(공개 값만) ─────────────────────────────────────────────────
 
@@ -655,33 +703,79 @@ async fn read_capped(r: reqwest::Response) -> Result<String, String> {
     if b.len() > 4_000_000 { return Err(NET_ERROR.into()); }
     String::from_utf8(b.to_vec()).map_err(|_| NET_ERROR.into())
 }
-/// 한 곳의 답: Ok(돌려준 txid) · Err(Some(거절 까닭)) = 장부가 받지 않았다 · Err(None) = 닿지 못했다(보냈는지 모름).
-pub type HostAnswer = Result<String, Option<String>>;
-/// 두 곳의 답 → 성공(받은 곳 수) · 거절(SEND_FAIL — 돈이 나가지 않았다) · 모름(SEND_UNSURE — 다시 보내지 말 것).
-/// 거절은 **두 곳 모두 거절이라고 답했을 때만**. 하나라도 닿지 못했거나 다른 txid 를 돌려주면 「모름」.
-pub fn classify(results: &[HostAnswer], txid: &str) -> Result<usize, String> {
-    let accepted = results.iter().filter(|r| matches!(r, Ok(t) if t == txid)).count();
-    if accepted > 0 { return Ok(accepted); }
-    if !results.is_empty() && results.iter().all(|r| matches!(r, Err(Some(_)))) {
-        let why = results.iter().filter_map(|r| r.as_ref().err().cloned().flatten()).find(|e| !e.is_empty()).unwrap_or_default();
-        return Err(if why.is_empty() { SEND_FAIL.to_string() } else { format!("{SEND_FAIL} ({why})") });
-    }
-    Err(SEND_UNSURE.to_string())
+/// 한 곳의 답(장부에 올리기 POST /tx).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostAnswer {
+    /// 2xx — 돌려준 거래 번호.
+    Took(String),
+    /// 400 「이미 안다·이미 블록에 있다」 — 올라간 것이다(그래도 GET /tx 로 한 번 더 본다).
+    Known,
+    /// 400 — 노드가 이 거래를 받지 않는다고 분명히 답했다(수수료 모자람·규칙 위반 등).
+    Refused,
+    /// 그 밖 전부: 닿지 못함 · 5xx · 429 · 다른 상태 · 「입력이 이미 쓰였다·충돌」(앞서 보낸 내 거래일 수 있다).
+    Unsure,
 }
-/// 두 곳에 올린다.
-async fn broadcast(hex: &str, txid: &str, n: Net) -> Result<usize, String> {
-    let c = client()?;
+/// HTTP 상태 + 본문 → 한 곳의 답.
+pub fn host_answer(status: u16, body: &str) -> HostAnswer {
+    if (200..300).contains(&status) { return HostAnswer::Took(body.trim().to_string()); }
+    if status != 400 { return HostAnswer::Unsure; }
+    let b = body.to_ascii_lowercase();
+    if ["already in block chain", "already known", "txn-already-in-mempool", "txn-already-known", "\"code\":-27"].iter().any(|k| b.contains(k)) { return HostAnswer::Known; }
+    if ["missingorspent", "missing inputs", "conflict", "\"code\":-25"].iter().any(|k| b.contains(k)) { return HostAnswer::Unsure; }
+    HostAnswer::Refused
+}
+/// 두 곳의 답을 합친 것.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cast { Sent(usize), Known, Rejected, Unsure }
+/// 받았다(한 곳이라도 같은 번호) · 이미 안다 · **두 곳 모두 분명한 거절**일 때만 거절 · 나머지는 모름(다시 보내지 않는다).
+pub fn classify(results: &[HostAnswer], txid: &str) -> Cast {
+    let took = results.iter().filter(|r| matches!(r, HostAnswer::Took(t) if t == txid)).count();
+    if took > 0 { return Cast::Sent(took); }
+    if results.iter().any(|r| matches!(r, HostAnswer::Known)) { return Cast::Known; }
+    if !results.is_empty() && results.iter().all(|r| matches!(r, HostAnswer::Refused)) { return Cast::Rejected; }
+    Cast::Unsure
+}
+/// 두 곳에 올린다. 「이미 안다」면 GET /tx/{txid}/status 로 한 곳이라도 보는지 확인한다.
+async fn broadcast(hex: &str, txid: &str, n: Net) -> Cast {
+    let Ok(c) = client() else { return Cast::Rejected };
     let sends = n.hosts().map(|base| {
         let c = c.clone(); let body = hex.to_string();
         async move {
-            let r = c.post(format!("{base}/tx")).header("content-type", "text/plain").body(body).send().await.map_err(|_| None)?;
-            let ok = r.status().is_success();
+            let Ok(r) = c.post(format!("{base}/tx")).header("content-type", "text/plain").body(body).send().await else { return HostAnswer::Unsure };
+            let status = r.status().as_u16();
             let text = read_capped(r).await.unwrap_or_default();
-            if ok { Ok(text.trim().to_string()) } else { Err(Some(text.chars().filter(|c| c.is_ascii() && !c.is_control()).take(160).collect::<String>())) }
+            host_answer(status, &text)
         }
     });
     let results: Vec<HostAnswer> = futures_util::future::join_all(sends).await;
-    classify(&results, txid)
+    match classify(&results, txid) {
+        Cast::Known => match seen_by(txid, n).await { Some(k) if k > 0 => Cast::Sent(k), _ => Cast::Unsure },
+        other => other,
+    }
+}
+/// 몇 곳이 이 거래를 아나(GET /tx/{txid}/status 200). 둘 다 「없다」(404)면 Some(0) · 하나라도 못 읽으면 None.
+async fn seen_by(txid: &str, n: Net) -> Option<usize> {
+    let c = client().ok()?;
+    let looks = n.hosts().map(|base| {
+        let c = c.clone(); let url = format!("{base}/tx/{txid}/status");
+        async move {
+            match c.get(url).send().await {
+                Ok(r) if r.status().is_success() => Some(true),
+                Ok(r) if r.status().as_u16() == 404 => Some(false),
+                _ => None,
+            }
+        }
+    });
+    let got: Vec<Option<bool>> = futures_util::future::join_all(looks).await;
+    let seen = got.iter().filter(|g| **g == Some(true)).count();
+    if seen > 0 { return Some(seen); }
+    got.iter().all(|g| g.is_some()).then_some(0)
+}
+/// 화면이 알아보는 표지(번역 전 앞머리). 지갑 보내기(btc_send)와 결제 QR(btc_pay_order) 둘 다.
+pub const BTC_UNSURE: &str = "BTC_UNSURE: ";
+pub const BTC_REJECTED: &str = "BTC_REJECTED: ";
+fn cast_error(c: &Cast) -> String {
+    match c { Cast::Rejected => format!("{BTC_REJECTED}{SEND_FAIL}"), _ => format!("{BTC_UNSURE}{SEND_UNSURE}") }
 }
 
 /// 보내기. 화면은 이 부름 전에 결제 확인 시트를 지나야 한다(src/btc-wallet.ts).
@@ -698,7 +792,7 @@ pub async fn btc_send(passphrase: String, plan: Plan) -> Result<Value, String> {
     let (hex, txid, amount, fee) = signed.map_err(|e| e.to_string())?;
     // 서명한 거래는 아직 이 컴퓨터 안에만 있다. 그사이 앱이 잠겼으면 버린다.
     if !crate::app_lock::still_unlocked(epoch) { return Err(APP_LOCKED.into()); }
-    let accepted = broadcast(&hex, &txid, n).await?;
+    let accepted = match broadcast(&hex, &txid, n).await { Cast::Sent(k) => k, other => return Err(cast_error(&other)) };
     Ok(json!({ "txid": txid, "amountSats": amount.to_string(), "feeSats": fee.to_string(), "accepted": accepted }))
 }
 
@@ -982,15 +1076,32 @@ mod tests {
 
     #[test]
     fn broadcast_rejection_vs_unsure() {
+        use HostAnswer::*;
         let t = "ab".repeat(32);
-        assert_eq!(classify(&[Ok(t.clone()), Err(None)], &t), Ok(1));
-        assert_eq!(classify(&[Ok(t.clone()), Ok(t.clone())], &t), Ok(2));
-        // 두 곳 모두 거절 → 돈이 나가지 않았다(잠금 풀고 다시 내기).
-        assert!(classify(&[Err(Some("bad-txns".into())), Err(Some(String::new()))], &t).unwrap_err().starts_with(SEND_FAIL));
-        // 하나라도 닿지 못함 · 다른 txid → 모름(다시 보내지 않는다).
-        assert_eq!(classify(&[Err(Some("x".into())), Err(None)], &t).unwrap_err(), SEND_UNSURE);
-        assert_eq!(classify(&[Err(None), Err(None)], &t).unwrap_err(), SEND_UNSURE);
-        assert_eq!(classify(&[Ok("cd".repeat(32)), Err(Some("x".into()))], &t).unwrap_err(), SEND_UNSURE);
+        assert_eq!(classify(&[Took(t.clone()), Unsure], &t), Cast::Sent(1));
+        assert_eq!(classify(&[Took(t.clone()), Took(t.clone())], &t), Cast::Sent(2));
+        // 두 곳 모두 분명한 400 거절일 때만 「돈이 나가지 않았다」(잠금을 푼다).
+        assert_eq!(classify(&[Refused, Refused], &t), Cast::Rejected);
+        // 서버 일시 장애(5xx·429)·닿지 못함·다른 번호·충돌은 모름(다시 보내지 않는다).
+        for pair in [[Refused, Unsure], [Unsure, Unsure], [Took("cd".repeat(32)), Refused]] {
+            assert_eq!(classify(&pair, &t), Cast::Unsure, "{pair:?}");
+        }
+        // 이미 안다 → 올라간 것(GET /tx 로 다시 본다).
+        assert_eq!(classify(&[Known, Refused], &t), Cast::Known);
+        // 상태 · 본문 → 한 곳의 답.
+        assert_eq!(host_answer(200, &format!("{t}\n")), Took(t.clone()));
+        for s in [500, 502, 503, 504, 429, 403, 404] { assert_eq!(host_answer(s, "sendrawtransaction RPC error"), Unsure, "{s}"); }
+        assert_eq!(host_answer(400, r#"sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met"}"#), Refused);
+        assert_eq!(host_answer(400, r#"sendrawtransaction RPC error: {"code":-27,"message":"Transaction already in block chain"}"#), Known);
+        assert_eq!(host_answer(400, r#"sendrawtransaction RPC error: {"code":-26,"message":"txn-already-known"}"#), Known);
+        assert_eq!(host_answer(400, r#"sendrawtransaction RPC error: {"code":-25,"message":"bad-txns-inputs-missingorspent"}"#), Unsure);
+        assert_eq!(host_answer(400, r#"sendrawtransaction RPC error: {"code":-26,"message":"txn-mempool-conflict"}"#), Unsure);
+        // 화면에 영어 원문을 올리지 않는다 · 표지가 붙는다.
+        assert_eq!(cast_error(&Cast::Rejected), format!("{BTC_REJECTED}{SEND_FAIL}"));
+        assert_eq!(cast_error(&Cast::Unsure), format!("{BTC_UNSURE}{SEND_UNSURE}"));
+        assert!(pay_ref_ok("0123456789abcdef") && !pay_ref_ok("0123456789ABCDEF") && !pay_ref_ok("../x"));
+        let o = PayOrder { pay_to: "bc1qx".into(), price_sats: "60000".into(), asset: None };
+        assert_ne!(pay_intent(&o, &t), pay_intent(&o, &"cd".repeat(32)));
     }
 
     #[test]

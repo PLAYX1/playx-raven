@@ -91,7 +91,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     const priceNote = fee > 0n && s.feeIncluded ? tf("이용료 1%({0}) 포함 · 판매자 {1}", rvnText(fee), rvnText(sellerShare(s))) : "";
     const approx = net === null ? rvnText(total) : btc ? rvnText(total + net) : tf("약 {0}", fmtSats(total + net, { maxFraction: 3 }));
     const grand = net === null ? tf("{0} + 송금 수수료", rvnText(total)) : approx;
-    const verb = s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : "{0} 보내기";
+    const verb = s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : s.ok === "내기" ? "{0} 내기" : "{0} 보내기";
     wrap.innerHTML =
       `<div class="askbox pc-box" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
       `<h3 id="pc-title">${esc(t(s.title || "결제 확인"))}</h3>` +
@@ -103,7 +103,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
       `<div class="pc-row pc-to"><span>${esc(t("받는 곳"))}</span><div>` +
       (name || s.payToVerified ? `<b class="pc-shop" translate="no">${esc(name || t("인증 가게"))}${name && s.payToVerified ? ` <em class="pc-badge">${esc(t("인증 가게"))}</em>` : ""}</b>` : "") +
       `<code translate="no">${esc(String(s.payTo).trim())}</code></div></div>` +
-      `<div class="pc-row pc-grand"><span>${esc(t("모두 보낼 금액"))}</span><b>${esc(grand)}</b></div>` +
+      `<div class="pc-row pc-grand"><span>${esc(t(s.ok === "내기" ? "모두 내는 금액" : "모두 보낼 금액"))}</span><b>${esc(grand)}</b></div>` +
       `<p class="pc-note">${esc(t(s.note || "판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}</p>` +
       `<p class="pc-warn">${esc(t(btc ? "보낸 BTC는 누구도 되돌릴 수 없어요." : "보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
       `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +

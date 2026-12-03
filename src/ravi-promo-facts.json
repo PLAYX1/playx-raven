@@ -6,7 +6,7 @@
     "라비 홍보 도우미로 홍보 글과 공유 이미지를 만듭니다.",
     "손님은 설치 없이 QR로 폰에서 주문합니다. 한국어·영어·일본어·중국어를 지원합니다.",
     "비수탁: 운영자는 열쇠와 복구 단어를 보관하지 않습니다.",
-    "일반 송금에는 개발비가 없습니다. 결제·판매·맞교환·경매·중고 거래에는 1% 개발비가 있으며 끄는 설정이 없습니다.",
+    "일반 송금에는 개발비가 없습니다. 결제·판매·중고 거래는 1% 개발비이고, 자산 거래(판매·맞교환·경매)는 고유 한 점(#)만 1%이고 수량형 자산 거래에는 개발비가 없습니다. 끄는 설정은 없습니다.",
     "오픈소스 MIT 라이선스입니다.",
     "RVN 값은 변동합니다. 보낸 돈은 되돌릴 수 없습니다."
   ],
@@ -17,7 +17,7 @@
     "Ravi promotion helper creates copy and share images.",
     "Customers order on their phones by QR without installation, in Korean, English, Japanese or Chinese.",
     "Non-custodial: the operator does not store keys or recovery words.",
-    "Ordinary transfers have no developer fee. Payments, sales, swaps, auctions and used goods have a 1% developer fee with no setting to disable it.",
+    "Ordinary transfers have no developer fee. Payments, sales and used goods have a 1% developer fee; asset trades (sales, swaps, auctions) are 1% only for unique (#) assets, and quantity asset trades have no developer fee. There is no setting to disable it.",
     "Open source under MIT.",
     "RVN value fluctuates. Sent money cannot be reversed."
   ],
@@ -28,7 +28,7 @@
     "ラビ宣伝ヘルパーで宣伝文と共有画像を作ります。",
     "お客様はインストールなしでQRからスマホで注文。韓国語・英語・日本語・中国語に対応します。",
     "非カストディ型：運営者は鍵と復元単語を保管しません。",
-    "通常の送金に開発者手数料はありません。決済・販売・交換・オークション・中古取引は1%で、無効にする設定はありません。",
+    "通常の送金に開発者手数料はありません。決済・販売・中古取引は1%で、資産取引（販売・交換・オークション）は固有の一点物（#）だけ1%で、数量型の資産取引に開発者手数料はありません。無効にする設定はありません。",
     "MITライセンスのオープンソースです。",
     "RVNの価値は変動します。送ったお金は取り消せません。"
   ],
@@ -39,7 +39,7 @@
     "拉比宣传助手制作文案和分享图片。",
     "顾客无需安装，通过二维码在手机点单。支持韩语、英语、日语和中文。",
     "非托管：运营方不保存密钥或助记词。",
-    "普通转账无开发费。支付、销售、交换、拍卖和二手交易收取1%开发费，无法通过设置关闭。",
+    "普通转账无开发费。支付、销售和二手交易收取1%开发费；资产交易（出售、交换、拍卖）仅唯一单件（#）资产收取1%，数量型资产交易不收开发费。无法通过设置关闭。",
     "MIT许可证开源。",
     "RVN价值会波动。已发送的资金无法撤回。"
   ]

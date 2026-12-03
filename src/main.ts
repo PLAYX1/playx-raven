@@ -528,7 +528,8 @@ document.addEventListener(
 /// **화면에 올리기 전에** 여기서 옮긴다.
 function errText(e: unknown): string {
   // 「보냈는지 모름」 표지는 화면이 알아보는 데만 쓴다 — 사람에게는 문장만.
-  return t(seedErrorMessage(String(e).trim().replace(/SENT_UNKNOWN: /g, "")));
+  // 결제 QR·비트코인 표지(PAYQR_·BTC_·NEED_PASS)도 화면이 가르는 데만 쓴다.
+  return t(seedErrorMessage(String(e).trim().replace(/SENT_UNKNOWN: /g, "").replace(/^(?:PAYQR_UNSURE|PAYQR_REJECTED|BTC_UNSURE|BTC_REJECTED|NEED_PASS): /, "")));
 }
 
 function fmtQty(n: number): string {
@@ -5583,6 +5584,9 @@ function showPage(id: string) {
     payQrUi ??= mountPayQr($("payqr-host"), {
       invoke: (cmd, args) => invoke(cmd, args), errText, openUrl: (url) => openUrl(url), active: () => currentPage === "payqr",
       ask: (title, message) => ask(title, message, { password: true }), confirmPay, openBtcHistory: () => showPage("btc"),
+      openRvnHistory: () => $("rv-home-activity-all").click(),
+      // 낸 뒤 지갑 홈 잔액을 새로 읽는다(홈으로 돌아왔을 때 옛 숫자가 남지 않게).
+      paid: () => { void refreshOverview().catch(() => undefined); },
     });
     if (currentPage === "payqr") { payQrUi.enter(payQrWant); payQrWant = undefined; }
   }).catch((e) => paintLoadFail($("payqr-host"), () => showPage("payqr"), "pay-qr", e));
@@ -21192,7 +21196,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     const box = $("usage-stats") as HTMLInputElement;
     box.checked = usageOn();
     box.onchange = () => setUsageOn(box.checked);
-    startUsagePing((cmd, args) => invoke(cmd, args));
+    // 개발 빌드(vite dev)는 보내지 않는다 — 러스트도 디버그 빌드에서는 보내지 않는다.
+    if (!(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) startUsagePing((cmd, args) => invoke(cmd, args));
   }).catch(() => { /* 통계는 없어도 앱은 돈다 */ });
   // 11-16 설정 「마주 시험 상품」(폰과 같은 뜻·같은 저장 이름 ravenvault.maju.test.v1).
   const majuTestBox = $("maju-test") as HTMLInputElement;

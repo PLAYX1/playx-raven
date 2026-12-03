@@ -25,9 +25,10 @@ export function startUsagePing(invoke: (cmd: string, args: Record<string, unknow
     const day = localDay(now());
     if (sending || !pingDue(usageOn(), store.get(USAGE_DAY_KEY), day)) return;
     sending = true;
-    // 하루 한 번 「시도」 — 실패해도 다시 보내지 않는다(게이트웨이 계약). 보내기 전에 날짜를 적는다.
-    store.set(USAGE_DAY_KEY, day);
-    try { await invoke("usage_ping", { day }); } catch { /* 조용히 넘어간다 */ } finally { sending = false; }
+    // 하루 한 번 「시도」 — 러스트가 받아 보내기를 시작하면(결과는 기다리지 않는다) 그때 오늘 날짜를 적는다.
+    // 네트워크 실패는 러스트가 삼킨다(게이트웨이 계약: 다시 보내지 않는다). 부름 자체가 거절되면(앱 잠김 등) 날짜를 적지 않고
+    // 다음 시각(한 시간 뒤)에 다시 본다 — 잠금을 푼 날도 하루 한 번은 세진다.
+    try { await invoke("usage_ping", { day }); store.set(USAGE_DAY_KEY, day); } catch { /* 다음 시각에 */ } finally { sending = false; }
   };
   // setInterval 을 두지 않는다(메모리 예산: 살아 있는 interval 수) — 한 번 본 뒤 다음 시각을 setTimeout 하나로 잡는다.
   let timer: ReturnType<typeof setTimeout> | undefined, stopped = false;

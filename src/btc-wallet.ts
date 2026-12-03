@@ -155,18 +155,25 @@ export function mountBtc(host: HTMLElement, deps: BtcDeps) {
       `</div>`;
   }
 
-  /** 받기 주소 — 결제 QR(src/pay-qr.ts)이 쥐고 있는 주소는 건너뛴다(같은 주소로 두 사람이 내면 누가 냈는지 모른다). */
-  function receiveAddress() {
-    if (!account || !status?.account) return "";
+  /**
+   * 받기 주소 — 결제 QR(src/pay-qr.ts)이 쥐고 있는 주소는 건너뛴다(같은 주소로 두 사람이 내면 누가 냈는지 모른다).
+   * 받은 적 없는 첫 자리 + 19(gap 20) 안에서만. 그 안이 모두 결제 QR 주소면 주소를 보이지 않는다(겹쳐 보이지 않게 — null).
+   */
+  function receiveSlot(): number | null {
+    if (!account || !status?.account) return null;
     const held = heldQrAddresses(status.account.xpub, Date.now());
-    let i = receiveIndex;
-    // 받은 적 없는 첫 자리 + 19 까지만 건너뛴다(그 밖은 장부를 훑지 않는다 — gap 20).
-    const top = Math.max(receiveIndex, (scan?.nextReceive ?? 0) + 19);
-    while (held.has(account.address(0, i)) && i < top) i++;
-    return account.address(0, i);
+    const next = scan?.nextReceive ?? 0, top = next + 19;
+    for (let i = Math.max(receiveIndex, next); i <= top; i++) if (!held.has(account.address(0, i))) return i;
+    for (let i = next; i <= top; i++) if (!held.has(account.address(0, i))) return i;
+    return null;
+  }
+  function receiveAddress() {
+    const i = receiveSlot();
+    return i === null || !account ? "" : account.address(0, i);
   }
   function receiveHtml() {
     const a = receiveAddress();
+    if (!a) return `<div class="btc-recv"><p class="btc-meta">${esc(t("지금은 결제 QR들이 받는 주소를 모두 쓰고 있어요. 앞 결제 QR이 끝나거나 시간이 지나면 다시 보여 드려요."))}</p></div>`;
     return `<div class="btc-recv">` +
       `<img class="btc-qr" id="btc-qr" width="196" height="196" alt="${esc(t("받는 주소 QR 코드"))}" />` +
       `<div class="btc-recv-body">` +
@@ -348,9 +355,13 @@ export function mountBtc(host: HTMLElement, deps: BtcDeps) {
         break;
       }
       case "new": {
-        const top = (scan?.nextReceive ?? 0) + BTC_GAP_LIMIT - 1;
-        if (receiveIndex >= top) { notice = { text: tf("아직 받지 않은 주소가 {0}개예요. 먼저 받은 뒤에 새 주소를 만들 수 있어요.", String(BTC_GAP_LIMIT)), tone: "" }; paint(); break; }
-        receiveIndex++; store.set(idxKey(), String(receiveIndex));
+        // 다음 빈 자리 — 결제 QR 이 쥔 주소는 건너뛴다(gap 20 안에서만).
+        const top = (scan?.nextReceive ?? 0) + BTC_GAP_LIMIT - 1, cur = receiveSlot();
+        const held = status?.account ? heldQrAddresses(status.account.xpub, Date.now()) : new Set<string>();
+        let i = (cur ?? receiveIndex) + 1;
+        while (account && i <= top && held.has(account.address(0, i))) i++;
+        if (i > top) { notice = { text: tf("아직 받지 않은 주소가 {0}개예요. 먼저 받은 뒤에 새 주소를 만들 수 있어요.", String(BTC_GAP_LIMIT)), tone: "" }; paint(); break; }
+        receiveIndex = i; store.set(idxKey(), String(receiveIndex));
         notice = { text: t("새 주소를 만들었어요. 예전 주소로 받아도 그대로 들어와요."), tone: "ok" }; paint();
         break;
       }

@@ -4120,7 +4120,7 @@
               <!-- 12-03 대표 「Btc 있는게 좋은듯해」: 같은 12단어의 비트코인 지갑 입구 한 줄. 받기·보내기는 들어간 화면에만(같은 단추 두 번 금지). -->
               <button type="button" class="v2-phonerow v2-btcrow" id="v2-btc" data-goto="btc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.5 7.5h3.6a2.2 2.2 0 0 1 0 4.4H9.5zM9.5 11.9h4.1a2.3 2.3 0 0 1 0 4.6H9.5zM9.5 7.5v9M11 6v1.5M11 16.5V18"/></svg><span class="v2-phonerow-txt"><span>비트코인</span><small id="v2-btc-d">같은 12단어로 쓰는 BTC 지갑</small></span><span class="v2-phonerow-go" aria-hidden="true">›</span></button>
               <!-- 12-03 결제 QR(물건·서비스 값) — 「QR로 받기」(판매자) · 「QR로 내기」(손님). 지갑 홈에 바로(비트코인 안에만 두지 않는다). -->
-              <div class="v2-payqr" role="group" aria-label="결제 QR"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM14 20.5h2M20.5 14v2"/></svg><button type="button" id="v2-payqr-make" data-payqr="sell">QR로 받기</button><button type="button" id="v2-payqr-read" data-payqr="pay">QR로 내기</button></div>
+              <div class="v2-payqr" role="group" aria-label="결제 QR"><button type="button" id="v2-payqr-make" data-payqr="sell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM14 20.5h2M20.5 14v2"/></svg><span>QR로 받기</span></button><button type="button" id="v2-payqr-read" data-payqr="pay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M4 12h16"/></svg><span>QR로 내기</span></button></div>
             </div>
           </div>
           <div class="v2-today">
@@ -6071,8 +6071,8 @@
                   <b>손님이 더 내는 것이 아니라</b>, 받으신 금액에서 나뉩니다.
                 </p>
                 <!-- 🔴 세 곳 다 같은 거래 안에서 나간다: 가게 주문 shop.rs · 맞교환 swap.rs · 중고 = 폰 지갑이 서명할 때(「이 물건 사기」를 눌렀을 때만). -->
-                <div class="kv"><b>붙는 곳</b><span>가게 결제 · 벤딩머신 · 자산 맞교환 · 중고 물건 사기</span></div>
-                <div class="kv"><b>안 붙는 곳</b><span>채굴 · 그냥 보내기 · 자산 발행</span></div>
+                <div class="kv"><b>붙는 곳</b><span>가게 결제 · 벤딩머신 · 결제 QR · 중고 물건 사기 · 고유 한 점(#) 거래</span></div>
+                <div class="kv"><b>안 붙는 곳</b><span>채굴 · 그냥 보내기 · 자산 발행 · 수량형 자산 거래</span></div>
                 <div class="kv"><b>가는 자리</b><span><code class="addr" id="fee-addr">읽는 중…</code></span></div>
                 <!-- 🔴 「개발비 내기 / 안 내기」 스위치는 없앴다(2026-08-23 대표님 지시). -->
                 <div class="feebox" id="fee-owedbox" style="display:none">
@@ -6082,7 +6082,7 @@
                   <div class="meta" id="fee-sendsay"></div>
                 </div>
                 <details class="sx-more"><summary>자세히</summary>
-                  <p class="meta">자산 판매·맞교환·경매 낙찰까지 모든 결제에 1%가 개발비입니다. 사람 사이 송금에는 개발비가 없습니다.</p>
+                  <p class="meta">가게 결제·물건 결제 QR·중고 물건은 1%가 개발비입니다. 자산 거래(판매·맞교환·경매)는 고유 한 점(#)만 1%이고 수량형 자산은 0%입니다. 사람 사이 송금에는 개발비가 없습니다.</p>
                   <p class="meta">
                     <b>끄는 설정은 없습니다.</b> 대신 공개 장부에서 직접 대조하실 수 있고,
                     소스가 전부 공개돼 있습니다. 카드 수수료(2~3%)와 달리

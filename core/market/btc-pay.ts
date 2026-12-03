@@ -146,19 +146,32 @@ export function ratioLooksOff(previous: number | null | undefined, rvnSats: numb
 // ───────────── RVN 나누기(중고 거래 used/deal.ts 와 같은 규칙) ─────────────
 
 export const RVN_MIN_PRICE_SATS = Number(PRODUCT_DUST_ATOMS);
-export type RvnPaySplit = { total: number; toSeller: number; devFee: number; feeExempt: boolean; outputs: { address: string; sats: number }[] };
-/** 값 안에서 1%(내림 · 상한 500 RVN · 0.01 RVN 미만이면 면제). 판매자 주소가 운영자 주소면 출력 하나로. */
-export function rvnPaySplit(r: Pick<PayRequest, 'rvn'>): RvnPaySplit {
+export type RvnPaySplit = { total: number; toSeller: number; devFee: number; feeExempt: boolean; bps: number; outputs: { address: string; sats: number }[] };
+/**
+ * 한 점(고유) 자산 — 러스트 auction::is_unique_asset 과 같은 한 정의: `#` 이 맨 앞이 아니고 앞뒤가 있으며(`#` 하나), `!` 주인 자격이 아니다.
+ * 결제 QR 은 수량을 싣지 않는다 — 한 점은 늘 1개다.
+ */
+export function isUniqueAsset(name: string): boolean {
+  const n = name.trim();
+  if (!n || n.endsWith('!')) return false;
+  const i = n.indexOf('#');
+  return i > 0 && i < n.length - 1 && n.indexOf('#', i + 1) < 0;
+}
+/** 이 주문의 이용료 요율(bps) — 12-03 대표 결정: 물건·서비스 1% · 자산을 건네면 한 점만 1%, 수량형 자산은 0(이용료 출력 없음). 러스트 pay_qr::fee_bps_for 와 같다. */
+export function rvnPayFeeBps(asset?: string): number { return asset !== undefined && !isUniqueAsset(asset) ? 0 : BTC_PAY_FEE_BPS; }
+/** 값 안에서 요율만큼(내림 · 상한 500 RVN · 0.01 RVN 미만이면 면제). 판매자 주소가 운영자 주소면 출력 하나로. */
+export function rvnPaySplit(r: Pick<PayRequest, 'rvn' | 'asset'>): RvnPaySplit {
   if (!r.rvn) throw new Error('이 결제 QR은 RVN을 받지 않아요.');
   const { payTo, sats } = r.rvn;
   if (!payTo.startsWith('R') || !isValidRvnAddressStrict(payTo)) throw new Error('판매자 받을 주소(R로 시작)를 확인해 주세요.');
   if (!Number.isSafeInteger(sats) || sats < RVN_MIN_PRICE_SATS) throw new Error(`가격이 너무 작아요. 최소 ${RVN_MIN_PRICE_SATS / 1e8} RVN 이상이어야 보낼 수 있어요.`);
-  const devFee = Number(feeAmount(BigInt(sats), BTC_PAY_FEE_BPS).actualAtoms);
+  const bps = rvnPayFeeBps(r.asset);
+  const devFee = bps ? Number(feeAmount(BigInt(sats), bps).actualAtoms) : 0;
   const toSeller = sats - devFee;
   const outputs = payTo === PLATFORM_ADDRESS || devFee === 0
     ? [{ address: payTo, sats: payTo === PLATFORM_ADDRESS ? sats : toSeller }]
     : [{ address: payTo, sats: toSeller }, { address: PLATFORM_ADDRESS, sats: devFee }];
-  return { total: sats, toSeller, devFee, feeExempt: devFee === 0, outputs };
+  return { total: sats, toSeller, devFee, feeExempt: devFee === 0 && bps > 0, bps, outputs };
 }
 export const RVN_FEE_EXEMPT_BELOW = Number(MIN_FEE_OUTPUT_ATOMS);
 
@@ -323,9 +336,9 @@ export async function watchBtcReceipt(get: Get, p: { address: string; minSats: n
 
 /** 내 노드가 준 RVN 받은 거래(러스트 pay_qr_rvn_receipts). */
 export type RvnSeen = { txid: string; confirmations: number; sats: number[] };
-/** 판매자 몫과 사토시까지 같은 새 출력만. 블록에 들어갔으면 confirmed. */
+/** 판매자 몫과 사토시까지 같은 새 출력만(ignore = 기준선 · 정산한 거래 · 이번 확인에서 앞 QR 이 이미 잡은 거래 — 확인 중인 것까지). 블록에 들어갔으면 confirmed. */
 export function findRvnReceipt(txs: readonly RvnSeen[], toSellerSats: number, ignore: ReadonlySet<string> = new Set()): { state: 'none' } | { state: 'pending' | 'confirmed'; txid: string } {
-  const hits = txs.filter(t => !ignore.has(t.txid) && t.sats.includes(toSellerSats));
+  const hits = txs.filter(t => !ignore.has(t.txid) && t.confirmations >= 0 && t.sats.includes(toSellerSats));
   const pick = hits.find(t => t.confirmations > 0) ?? hits[0];
   return pick ? { state: pick.confirmations > 0 ? 'confirmed' : 'pending', txid: pick.txid } : { state: 'none' };
 }

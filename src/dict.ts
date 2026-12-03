@@ -704,8 +704,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "hours",
     "저장하고 올리기":
       "Save and publish",
-    "자산 판매·맞교환·경매 낙찰까지 모든 결제에 1%가 개발비입니다. 사람 사이 송금에는 개발비가 없습니다.":
-      "Asset sales, swaps and won auctions all carry the same 1% developer fee. Sending to people carries no developer fee.",
+    "가게 결제·물건 결제 QR·중고 물건은 1%가 개발비입니다. 자산 거래(판매·맞교환·경매)는 고유 한 점(#)만 1%이고 수량형 자산은 0%입니다. 사람 사이 송금에는 개발비가 없습니다.":
+      "Shop payments, payment QRs for goods and services, and used goods carry a 1% developer fee. Asset trades (sales, swaps, auctions) carry 1% only for unique one-of-a-kind (#) assets; quantity assets are 0%. Sending to people carries no developer fee.",
     "라비에게 시키세요":
       "Tell Ravi what to do",
     "예: 수료증 120장 만들어 줘":
@@ -2539,8 +2539,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "時間",
     "저장하고 올리기":
       "保存して公開",
-    "자산 판매·맞교환·경매 낙찰까지 모든 결제에 1%가 개발비입니다. 사람 사이 송금에는 개발비가 없습니다.":
-      "資産販売・交換・オークション落札まで、すべての決済に1%の開発費がかかります。人への送金に開発費はかかりません。",
+    "가게 결제·물건 결제 QR·중고 물건은 1%가 개발비입니다. 자산 거래(판매·맞교환·경매)는 고유 한 점(#)만 1%이고 수량형 자산은 0%입니다. 사람 사이 송금에는 개발비가 없습니다.":
+      "店舗決済・商品やサービスの支払いQR・中古品には1%の開発費がかかります。資産取引（販売・交換・オークション）は固有の一点物（#）だけ1%で、数量型の資産は0%です。人への送金に開発費はかかりません。",
     "라비에게 시키세요":
       "ラビに任せる",
     "예: 수료증 120장 만들어 줘":
@@ -4374,8 +4374,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "小时",
     "저장하고 올리기":
       "保存并发布",
-    "자산 판매·맞교환·경매 낙찰까지 모든 결제에 1%가 개발비입니다. 사람 사이 송금에는 개발비가 없습니다.":
-      "资产出售、交换和拍卖成交，所有付款都收取1%开发费。向他人转账不收开发费。",
+    "가게 결제·물건 결제 QR·중고 물건은 1%가 개발비입니다. 자산 거래(판매·맞교환·경매)는 고유 한 점(#)만 1%이고 수량형 자산은 0%입니다. 사람 사이 송금에는 개발비가 없습니다.":
+      "店铺付款、商品和服务付款码及二手商品收取1%开发费。资产交易（出售、交换、拍卖）仅对唯一单件（#）资产收取1%，数量型资产为0%。向他人转账不收开发费。",
     "라비에게 시키세요":
       "交给拉比",
     "예: 수료증 120장 만들어 줘":
