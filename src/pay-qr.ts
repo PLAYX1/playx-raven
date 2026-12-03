@@ -671,7 +671,8 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
       const res = await deps.invoke<{ txid: string; state?: "sent" | "unsure" }>("btc_pay_order", { passphrase: pass, payRef: r.ref, ...orderForSigner(order, p) });
       const unsure = res.state === "unsure";
       const used = p.inputs.map((u) => ({ o: `${u.txid}:${u.vout}`, at: now(), ref: r.ref }));
-      save((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: "btc", at: now(), txid: res.txid, ...(unsure ? { unsure: true } : {}) } }, spent: [...s.spent.filter((x) => !(x.reuse && x.ref === r.ref)), ...used].slice(-200) }));
+      save((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: "btc", at: now(), txid: res.txid, ...(unsure ? { unsure: true } : {}) } }, // 「다시 쓸 조각」(앞 서명들)은 이 결제가 장부에 올라간 것이 확인될 때(sent)만 거둔다 — 모름이면 모두 남긴다.
+        spent: [...s.spent.filter((x) => unsure || !(x.reuse && x.ref === r.ref)), ...used].slice(-200) }));
       sent = { via: "btc", txid: res.txid, paySats: p.buyerPaysSats, feeSats: p.networkFeeSats, ...(unsure ? { unsure: true } : {}) }; say(""); page = "sent";
       deps.paid?.();
       void loadBtc(true);
