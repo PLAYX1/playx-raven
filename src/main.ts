@@ -21187,6 +21187,13 @@ window.addEventListener("DOMContentLoaded", async () => {
     applySellerMode();
   };
   applySellerMode();
+  // 12-03 익명 사용 통계 — 설정 「사용 통계 보내기」(기본 켬). 하루 한 번 네 칸만(src/usage-ping.ts).
+  void import("./usage-ping").then(({ usageOn, setUsageOn, startUsagePing }) => {
+    const box = $("usage-stats") as HTMLInputElement;
+    box.checked = usageOn();
+    box.onchange = () => setUsageOn(box.checked);
+    startUsagePing((cmd, args) => invoke(cmd, args));
+  }).catch(() => { /* 통계는 없어도 앱은 돈다 */ });
   // 11-16 설정 「마주 시험 상품」(폰과 같은 뜻·같은 저장 이름 ravenvault.maju.test.v1).
   const majuTestBox = $("maju-test") as HTMLInputElement;
   try { majuTestBox.checked = localStorage.getItem("ravenvault.maju.test.v1") === "true"; } catch { majuTestBox.checked = false; }

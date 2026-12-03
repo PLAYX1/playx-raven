@@ -124,4 +124,7 @@ export const PAY_QR_COPY: Record<string, [string, string, string]> = {
   "비트코인 내역 열기": ["Open Bitcoin history", "ビットコイン履歴を開く", "打开比特币记录"],
   "결제 확인": ["Confirm payment", "支払いの確認", "确认付款"],
   "내기": ["Pay", "支払う", "付款"],
+  // 익명 사용 통계(src/usage-ping.ts · 설정)
+  "사용 통계 보내기": ["Send usage statistics", "利用統計を送る", "发送使用统计"],
+  "켜진 날과 기기 종류만 세요. 주소·이름은 보내지 않아요.": ["Counts only the days the app is on and the device type. No addresses or names are sent.", "起動した日と端末の種類だけを数えます。アドレスや名前は送りません。", "只统计开启的日期和设备类型。不发送地址或名字。"],
 };

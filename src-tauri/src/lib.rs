@@ -138,6 +138,7 @@ mod money_places;
 mod sales_sweep;
 mod btc;
 mod pay_qr;
+mod usage_ping;
 mod wallet_link;
 mod update_policy;
 mod pe_version;
@@ -595,6 +596,7 @@ pub fn run() {
             btc::btc_pay_order,
             pay_qr::pay_qr_rvn,
             pay_qr::pay_qr_rvn_receipts,
+            usage_ping::usage_ping,
             auction_desk::auction_me,
             auction_desk::auction_open,
             auction_desk::auction_list,
