@@ -826,14 +826,18 @@ fn stuck_switch_is_reconciled_from_restore_record() {
     let mut st = MoveState { id: "0123456789abcdef".into(), stage: "switching".into(), chain: "main".into(), new_rvn: "R".into(), new_btc: "b".into(), ..Default::default() };
     write_state(&dir, &mut st).unwrap();
     for stage in ["rescan_stopped", "rescan_wait", "restarting", "rescanning"] {
-        let rs = format!(r#"{{"v":1,"stage":"{stage}","aside":"wallet.dat.before-move-20261203-101010","branch":"full","rescan":"now","started":1,"updated":1}}"#);
+        let rs = format!(r#"{{"v":1,"stage":"{stage}","first":"R","aside":"wallet.dat.before-move-20261203-101010","branch":"full","rescan":"now","started":1,"updated":1}}"#);
         std::fs::write(dir.join("words-restore.json"), rs).unwrap();
         assert_eq!(status_in(&dir)["state"]["stage"], "switching", "{stage}");
     }
     let dir = tmp("stuck");
     let mut st = MoveState { id: "0123456789abcdef".into(), stage: "switching".into(), chain: "main".into(), new_rvn: "R".into(), new_btc: "b".into(), ..Default::default() };
     write_state(&dir, &mut st).unwrap();
-    let rs = r#"{"v":1,"stage":"done","aside":"wallet.dat.before-move-20261203-101010","branch":"full","rescan":"now","started":1,"updated":1}"#;
+    // 지난 이사의 되살리기 기록(첫 주소가 다르다)은 이번 것으로 읽지 않는다(페이블 3차 검토 12-03).
+    let old = r#"{"v":1,"stage":"done","first":"Rold","aside":"wallet.dat.before-move-20261101-101010","branch":"full","rescan":"now","started":1,"updated":1}"#;
+    std::fs::write(dir.join("words-restore.json"), old).unwrap();
+    assert_eq!(status_in(&dir)["state"]["stage"], "switching");
+    let rs = r#"{"v":1,"stage":"done","first":"R","aside":"wallet.dat.before-move-20261203-101010","branch":"full","rescan":"now","started":1,"updated":1}"#;
     std::fs::write(dir.join("words-restore.json"), rs).unwrap();
     let v = status_in(&dir);
     assert_eq!(v["state"]["stage"], "switched");
@@ -853,7 +857,7 @@ async fn asset_failure_keeps_rvn_for_its_fee() {
     assert!(e.contains("자산 하나를 못 보냈"), "{e}");
     assert_eq!(node.count("sendtoaddress"), 0, "RVN 은 그대로");
     let st = read_state(&dir).unwrap();
-    assert_eq!(st.stage, "moving", "멈췄으면 「옮김」이 아니다");
+    assert_eq!(st.stage, "ready", "멈췄으면 「옮김」이 아니다 — 나간 것이 없으니 요약으로");
     assert!(verify_with(&dir, &node, &l, None).await.is_err() || read_state(&dir).unwrap().stage != "verified");
     // 다시 하면 자산 → RVN 순서로 끝난다.
     run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap();
@@ -966,4 +970,21 @@ fn amounts_are_read_digit_by_digit() {
     assert_eq!(sats_of(&json!("21000000000")), 2_100_000_000_000_000_000);
     assert_eq!(sats_of(&json!(1e-8)), 1);
     assert_eq!(sats_of(&json!(null)), 0);
+}
+
+/// 페이블 4차 검토 12-03: 아무것도 안 나간 채 멈추면 요약으로 돌아가고 그만둘 수 있다.
+#[tokio::test]
+async fn stop_before_anything_left_can_be_cancelled() {
+    let _s = SERIAL.lock().await;
+    let dir = tmp("stopcancel");
+    let node = MockNode::new(50_000_000, &[("PLAYX", 500_000_000)]);
+    node.0.lock().unwrap().refuse_transfer = true;
+    let l = MockLedger(Mutex::new(Book::default()));
+    started(&dir, &node).await;
+    assert!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.is_err());
+    let st = read_state(&dir).unwrap();
+    assert_eq!(st.stage, "ready", "나간 것이 없으면 요약으로");
+    assert_eq!(cancel_in(&dir).unwrap()["cancelled"], true);
+    assert!(read_state(&dir).is_none());
+    forget_words();
 }

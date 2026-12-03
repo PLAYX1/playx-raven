@@ -188,6 +188,12 @@ export const WALLET_MOVE_COPY: Record<string, [string, string, string]> = {
   "비트코인 금액을 확인해 주세요": ["Please check the bitcoin amount", "ビットコインの金額を確認してください", "请确认比特币金额"],
   "보낸 거래가 블록에 기록되기를 기다려요. 보통 몇 분이에요. 1분마다 다시 봐요.": ["Waiting for the sent transactions to be recorded in a block. Usually a few minutes. Checking every minute.", "送った取引がブロックに記録されるのを待っています。普通は数分です。1分ごとに確認します。", "正在等待已发送的交易被记入区块。通常几分钟。每分钟检查一次。"],
   "다른 새 지갑으로 다시 이사하기": ["Move again to another new wallet", "別の新しいウォレットにもう一度引っ越す", "再次搬到另一个新钱包"],
+  "이어 찾기 화면 열기": ["Open the continue-finding screen", "続けて探す画面を開く", "打开继续查找页面"],
+  "연 적 없음 — 옮길 때 찾아서 보여 드려요": ["Not opened yet — found and shown when moving", "未使用 — 移すときに探してお見せします", "尚未打开——转移时查找并显示"],
+  "장부를 못 읽음 — 옮길 때 다시 찾아요": ["Ledger unreadable — checked again when moving", "台帳を読めません — 移すときにもう一度探します", "无法读取账本——转移时再查"],
+  "옛 지갑이 비트코인 주소를 너무 많이 써서 이 앱으로는 비트코인을 다 찾을 수 없어요. 아무것도 보내지 않았어요. 이사를 그만두고, 비트코인은 옛 12단어로 다른 비트코인 지갑에서 옮겨 주세요.": ["The old wallet used too many bitcoin addresses for this app to find all its bitcoin. Nothing was sent. Cancel the move and move the bitcoin with the old 12 words in another bitcoin wallet.", "古いウォレットがビットコインアドレスを使いすぎていて、このアプリではすべて見つけられません。何も送っていません。引っ越しをやめ、ビットコインは古い12単語で別のビットコインウォレットから移してください。", "旧钱包用过的比特币地址太多，本应用无法全部找到。没有发送任何东西。请取消搬家，用旧的12个词在其他比特币钱包中转移比特币。"],
+  "단어·옛 지갑 다시 확인하는 중": ["Re-checking the words and old wallet", "単語と古いウォレットを再確認中", "正在重新确认助记词和旧钱包"],
+  "옛 지갑에 추가 암호가 걸려 있어 12단어만으로는 확인할 수 없어요. 지우지 않고 보관만 해요.": ["The old wallet had an extra passphrase, so it can't be confirmed with the 12 words alone. It is kept, not deleted.", "古いウォレットに追加のパスワードがあるため、12単語だけでは確認できません。削除せず保管だけします。", "旧钱包设置了额外密码，仅凭12个词无法确认。不删除，只保留。"],
 };
 
 for (const [source, values] of Object.entries(WALLET_MOVE_COPY)) {

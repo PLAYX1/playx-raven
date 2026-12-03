@@ -130,5 +130,5 @@
   .wmv-steps li::before { font-size: 12px; }
 }
 .wmv-dd-note { display: block; font-size: 13px; color: var(--muted); }
-.wmv-list li.manual b, .wmv-list li.manual > span { opacity: .72; }
+.wmv-list li.manual b, .wmv-list li.manual > span { color: var(--muted); }
 .wmv-quiz[hidden] { display: none; }

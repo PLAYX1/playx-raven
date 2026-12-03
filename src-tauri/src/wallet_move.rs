@@ -62,6 +62,7 @@ const BTC_DIFFER: &str = "비트코인 장부 두 곳의 답이 달라요. 아�
 const BTC_LEDGER_RETRY: &str = "비트코인 장부를 잠깐 읽지 못했어요. 1분 뒤 다시 봐요.";
 const BTC_LEDGER_LAG: &str = "비트코인 장부 두 곳이 아직 같은 답을 내지 않아요. 1분 뒤 다시 봐요.";
 const OLD_WORDS_SAY: &str = "옛 12단어가 옛 지갑과 맞지 않아요. 옛 단어 종이를 보고 다시 넣어 주세요. 옛 지갑에 추가 암호를 걸었었다면 지울 수 없어요(보관만).";
+const BTC_TOO_MANY_STOP: &str = "옛 지갑이 비트코인 주소를 너무 많이 써서 이 앱으로는 비트코인을 다 찾을 수 없어요. 아무것도 보내지 않았어요. 이사를 그만두고, 비트코인은 옛 12단어로 다른 비트코인 지갑에서 옮겨 주세요.";
 const BTC_TOO_MANY: &str = "비트코인 주소를 너무 많이 써서 끝까지 찾지 못했어요. 아무것도 보내지 않았어요.";
 const BTC_FEE_CAP: &str = "비트코인 수수료가 안전 한도를 넘어요. 수수료가 내려가면 다시 눌러 주세요.";
 const BUSY_SAY: &str = "이사가 이미 진행 중이에요. 잠시만 기다려 주세요.";
@@ -384,7 +385,7 @@ pub(crate) async fn begin_with(app_dir: &Path, node: &impl Node) -> Result<Value
     }
     if let Some(st) = read_state(app_dir) {
         let finished = matches!(st.stage.as_str(), "switched" | "purged" | "closed");
-        if !finished && (!matches!(st.stage.as_str(), "words" | "ready") || st.items.iter().any(|i| i.state != "todo")) {
+        if !finished && (!matches!(st.stage.as_str(), "words" | "ready") || went_out(&st)) {
             return Err("이사가 이미 진행 중이에요. 「이어 하기」로 끝까지 가 주세요.".into());
         }
         // 같은 실행 안에서 다시 열었다 — 같은 단어를 다시 보인다(새로 만들지 않는다).
@@ -796,7 +797,8 @@ async fn plan_rvn_item(st: &mut MoveState, node: &impl Node) -> Result<(), Strin
 }
 
 /// 지갑이 열린 동안 노드에서 단어 → 씨앗. Ok(None) = 12단어 지갑이 아니다(BTC 없음).
-async fn node_seed(node: &impl Node) -> Result<Option<Seed>, String> {
+/// 옛 씨앗 + 추가 암호(bip39 passphrase)를 걸었었나.
+async fn node_seed(node: &impl Node) -> Result<Option<(Seed, bool)>, String> {
     match node.secret("getmywords", json!([])).await {
         Ok(v) => {
             struct Clear(Value);
@@ -820,7 +822,7 @@ async fn node_seed(node: &impl Node) -> Result<Option<Seed>, String> {
                 return Err(PASS_SAY.into());
             }
             let checked = words::check(phrase).map_err(|_| PASS_SAY.to_string())?;
-            Ok(Some(Seed(crate::identity::seed_from_words(checked.expose(), extra).ok_or(PASS_SAY)?)))
+            Ok(Some((Seed(crate::identity::seed_from_words(checked.expose(), extra).ok_or(PASS_SAY)?), !extra.is_empty())))
         }
         // 「12단어 지갑이 아님」은 비밀 통로가 그 이유만 알려 준다 — 보통 통로로 단어를 다시 묻지 않는다(네온 검토 12-03).
         Err(e) if e == crate::raven::SECRET_NOT_MNEMONIC => Ok(None),
@@ -1027,13 +1029,14 @@ async fn prepare_btc(dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl 
         }
     }
     let net = btc_net_of(st);
-    let Some(seed) = node_seed(node).await? else {
+    let Some((seed, has_extra)) = node_seed(node).await? else {
         st.no_btc = true;
         st.old_hd = false;
         return Ok(());
     };
     st.old_hd = true;
-    st.old_rvn0 = words::address_at(&seed.0, 0, 0, rvn_version(&st.chain));
+    // 추가 암호를 걸었던 지갑은 12단어만으로 옛 주소를 다시 못 만든다 — 영구 삭제 확인을 할 수 없으니 보관만(네온 3차 검토).
+    st.old_rvn0 = if has_extra { None } else { words::address_at(&seed.0, 0, 0, rvn_version(&st.chain)) };
     let mut addrs: [Vec<String>; 2] = [Vec::new(), Vec::new()];
     for (c, list) in addrs.iter_mut().enumerate() {
         for i in 0..BTC_DERIVE {
@@ -1066,7 +1069,7 @@ async fn prepare_btc(dir: &Path, st: &mut MoveState, node: &impl Node, l: &impl 
             st.items.push(Item { kind: "btc".into(), name: "BTC".into(), key, sats: scan.balance, state: "dust".into(), ..Default::default() });
         }
         Sweep::Tx(tx, _, fee, amount) => {
-            let seed = node_seed(node).await?.ok_or(PASS_SAY)?;
+            let (seed, _) = node_seed(node).await?.ok_or(PASS_SAY)?;
             let (hex_tx, txid) = sign_sweep(&seed.0, &scan.coins, &tx, net).ok_or(PASS_SAY)?;
             drop(seed);
             // 화면이 미리 금액·수수료를 보이지 못했으면(비트코인 지갑을 연 적 없음) 「준비됨」으로 두고 사람이 한 번 더 누른다.
@@ -1161,6 +1164,10 @@ async fn rebroadcast_sent_btc(dir: &Path, st: &MoveState, l: &impl Ledger) {
     }
 }
 
+/// 노드·장부로 나간(또는 나갔을 수 있는) 칸이 있나.
+fn went_out(st: &MoveState) -> bool {
+    st.items.iter().any(|i| matches!(i.state.as_str(), "sent" | "unsure" | "sending"))
+}
 /// 다 끝났나: 모든 칸이 끝 상태이고, BTC 를 못 옮긴 이유가 남아 있지 않다.
 fn settled(st: &MoveState) -> bool {
     st.btc_why.is_none() && st.items.iter().all(|i| matches!(i.state.as_str(), "sent" | "dust" | "manual" | "void"))
@@ -1234,7 +1241,14 @@ pub(crate) async fn run_with(app_dir: &Path, node: &impl Node, l: &impl Ledger, 
     let _ = node.call("walletlock", json!([])).await;
     st.why = result.as_ref().err().cloned();
     // 🔴 도중에 멈췄으면(아직 계획도 못 한 칸이 있을 수 있다) 「옮김」으로 넘기지 않는다(네온 검토 12-03).
-    st.stage = if result.is_ok() && settled(&st) { "moved".into() } else { "moving".into() };
+    // 아무것도 안 나간 채 멈췄으면 요약(ready)으로 되돌린다 — 그만두기·다시 하기가 열려 있게(페이블 4차 검토 12-03).
+    st.stage = if result.is_ok() && settled(&st) {
+        "moved".into()
+    } else if result.is_err() && !went_out(&st) {
+        "ready".into()
+    } else {
+        "moving".into()
+    };
     write_state(app_dir, &mut st)?;
     result?;
     if st.items.iter().any(|i| i.state == "unsure") {
@@ -1273,6 +1287,12 @@ async fn run_unlocked(app_dir: &Path, dir: &Path, st: &mut MoveState, node: &imp
     // 2. BTC 서명본 준비(보내기 전에). 🔴 BTC 장부 문제는 RVN·자산 이사를 막지 않는다 — BTC 만 「아직」으로 두고
     //    이유를 적는다(급한 보안 이사에서 바깥 장부 하나에 묶이지 않게). 0 확인은 BTC 를 훑기 전에는 통과하지 않는다.
     st.btc_why = prepare_btc(dir, st, node, l, btc_ok).await.err();
+    // 다시 해도 풀리지 않는 BTC 문제(주소를 너무 많이 씀 · 옛 씨앗을 못 읽음)면 아무것도 보내기 전에 멈춘다 —
+    // RVN·자산만 건너가고 0 확인에서 영영 막히지 않게(네온 3차 검토 12-03).
+    if st.btc_why.as_deref().is_some_and(|w| w == BTC_TOO_MANY || w == PASS_SAY) && !st.items.iter().any(|i| i.state == "sent") {
+        let why = st.btc_why.clone().unwrap_or_default();
+        return Err(if why == BTC_TOO_MANY { BTC_TOO_MANY_STOP.to_string() } else { why });
+    }
     write_state(app_dir, st)?;
     // 3. 자산 먼저(수수료가 RVN 에서 나간다).
     plan_node_items(st, node).await?;
@@ -1527,12 +1547,7 @@ pub(crate) async fn switch_with(
     sales_left: impl Into<Sales>,
 ) -> Result<Value, String> {
     let app_dir = ctx.app_dir.clone();
-    // 바로 앞에서 다시 본다 — 화면이 본 「0」을 믿지 않는다.
-    let v = verify_with(&app_dir, node, l, sales_left).await?;
-    if v["ok"].as_bool() != Some(true) {
-        return Err("옛 지갑에 아직 남은 것이 있거나 확정을 기다리는 중이에요. 확인이 끝난 뒤에 바꿀 수 있어요.".into());
-    }
-    let mut st = read_state(&app_dir).ok_or("이사 기록이 없어요.")?;
+    let st = read_state(&app_dir).ok_or("이사 기록이 없어요.")?;
     let phrase = match (held_for(&st.id), typed) {
         (Some(p), _) => {
             let mut a = answers.unwrap_or_default();
@@ -1555,6 +1570,12 @@ pub(crate) async fn switch_with(
         }
         (None, None) => return Err(WORDS_GONE.into()),
     };
+    // 단어가 맞은 뒤에 바로 앞에서 다시 본다 — 화면이 본 「0」을 믿지 않는다.
+    let v = verify_with(&app_dir, node, l, sales_left).await?;
+    if v["ok"].as_bool() != Some(true) {
+        return Err("옛 지갑에 아직 남은 것이 있거나 확정을 기다리는 중이에요. 확인이 끝난 뒤에 바꿀 수 있어요.".into());
+    }
+    let mut st = read_state(&app_dir).ok_or("이사 기록이 없어요.")?;
     if !crate::words_restore::try_busy() {
         return Err("복구 단어 되살리기가 진행 중이에요.".into());
     }
@@ -1574,7 +1595,8 @@ pub(crate) async fn switch_with(
     let r = crate::words_restore::run_flow(ctx, phrase, crate::words_restore::Secret::new(String::new()), opts).await;
     crate::words_restore::release_busy();
     let mut st = read_state(&app_dir).ok_or("이사 기록이 없어요.")?;
-    let rs = crate::words_restore::read_state(&app_dir);
+    // 이번 이사의 되살리기 기록만 믿는다 — 지난 이사 기록이 남아 있을 수 있다(되살리기 기록의 첫 주소 = 새 지갑 첫 주소).
+    let rs = crate::words_restore::read_state(&app_dir).filter(|s| s.first.as_deref() == Some(st.new_rvn.as_str()));
     match r {
         Ok(_) => {
             forget_words();
@@ -1686,6 +1708,10 @@ fn status_value(st: &MoveState) -> Value {
         "dustOk": st.dust_ok,
         "btcWhy": st.btc_why,
         "canPurge": st.old_hd && !st.left_assets && st.old_rvn0.is_some(),
+        // 지울 수 없는 까닭: notHd(12단어 지갑 아님) · left(두고 온 자산) · extra(추가 암호 지갑).
+        "purgeWhy": if !st.old_hd { Some("notHd") } else if st.left_assets { Some("left") } else if st.old_rvn0.is_none() { Some("extra") } else { None },
+        // 「두고 간다」고 확인한 것(0 확인에서 본 먼지·조건 자산) — 끝 화면에 한 줄씩.
+        "left": st.dust_acked.iter().filter_map(|k| { let mut p = k.splitn(3, ':'); Some(json!({ "kind": p.next()?, "name": p.next()?, "amount": p.next()? })) }).collect::<Vec<_>>(),
         "fees": st.items.iter().filter(|i| i.kind == "btc" && i.state == "ready").map(|i| amount_text(i.fee)).collect::<Vec<_>>(),
         "aside": st.aside,
         "why": st.why,
@@ -1701,7 +1727,7 @@ pub(crate) fn status_in(app_dir: &Path) -> Value {
     // (안 그러면 switching 에 영원히 남아 지우기·새 이사·그만두기가 전부 막힌다 — 페이블 검토 12-03).
     // 바꾸기가 도는 동안에는 고쳐 쓰지 않는다. 옮긴 돈 찾기가 끝난 것(done · 결과가 있는 closed)만 「바꿈」이다.
     if st.stage == "switching" && !crate::words_restore::rescanning() && !crate::words_restore::busy() {
-        if let Some(rs) = crate::words_restore::read_state(app_dir) {
+        if let Some(rs) = crate::words_restore::read_state(app_dir).filter(|s| s.first.as_deref() == Some(st.new_rvn.as_str())) {
             let ours = rs.aside.as_deref().is_some_and(aside_ok);
             let found = rs.stage == "done" || (rs.stage == "closed" && rs.result.is_some());
             let next = match rs.stage.as_str() {
@@ -1721,7 +1747,8 @@ pub(crate) fn status_in(app_dir: &Path) -> Value {
         }
     }
     let held = held_for(&st.id).is_some();
-    let restore = crate::words_restore::read_state(app_dir).map(|s| s.stage);
+    // 이번 이사의 되살리기 기록만(지난 기록의 단계가 바꾸는 화면에 비치지 않게).
+    let restore = crate::words_restore::read_state(app_dir).filter(|s| s.first.as_deref() == Some(st.new_rvn.as_str())).map(|s| s.stage);
     json!({ "state": status_value(&st), "held": held, "restore": restore })
 }
 
@@ -1733,7 +1760,8 @@ pub(crate) fn cancel_in(app_dir: &Path) -> Result<Value, String> {
         forget_words();
         return Ok(json!({ "closed": true }));
     }
-    if st.items.iter().any(|i| i.state != "todo") || !matches!(st.stage.as_str(), "words" | "ready" | "closed") {
+    // 나간(또는 나갔을 수 있는) 칸이 하나도 없으면 그만둘 수 있다(멈춘 moving 포함).
+    if went_out(&st) || !matches!(st.stage.as_str(), "words" | "ready" | "moving" | "closed") {
         return Err("이미 새 지갑 주소로 옮긴 것이 있어 그만둘 수 없어요. 「이어 하기」로 끝까지 가 주세요. 옮긴 돈은 새 12단어로 찾을 수 있어요.".into());
     }
     let _ = std::fs::remove_file(state_path(app_dir));

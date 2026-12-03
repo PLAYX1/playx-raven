@@ -37,10 +37,13 @@ export type WalletMoveDeps = {
 /** 러스트 `PHRASE_PURGE` 와 같다. */
 export const PHRASE_PURGE = "옛 지갑을 영원히 지웁니다";
 const NEED_LOCK = "WMOVE_NEED_LOCK: ";
+/** 러스트 `RESCAN_LEFT` 와 같다 — 새 지갑으로 바뀌었고 옮긴 돈 찾기만 남음. */
+const RESCAN_LEFT_KO = "새 지갑으로 바꿨지만 옮긴 돈 찾기가 덜 끝났어요. 「복구 단어로 되살리기」 화면에서 「옛 거래 찾기」로 이어 찾아 주세요. 끝나야 이사가 끝나요.";
 const STEP_OF: Record<string, number> = { words: 0, ready: 1, moving: 1, moved: 2, verified: 3, switching: 3, switched: 4, purged: 4 };
 const ALL12 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 /** 되살리기 흐름의 단계(words_restore.rs) — 바꾸는 동안 보인다. */
 const SWITCH_STAGES: [string, string][] = [
+  ["checking", "단어·옛 지갑 다시 확인하는 중"],
   ["stopping", "노드 멈추는 중"],
   ["set_aside", "옛 지갑 파일 보관하는 중"],
   ["creating", "새 지갑 만드는 중"],
@@ -85,7 +88,7 @@ const STATE_ICON: Record<string, string> = { todo: ICON.dot, sending: ICON.wait,
 type Item = { kind: string; key?: string; name: string; amount: string; state: string; txid?: string | null; why?: string | null };
 type MoveState = {
   id: string; stage: string; newRvn: string; newBtc: string; items: Item[]; noBtc: boolean; dustOk: boolean;
-  btcWhy: string | null; canPurge: boolean; fees: string[]; aside: string | null; why: string | null; askSwitch: number[];
+  btcWhy: string | null; canPurge: boolean; purgeWhy?: string | null; left?: { kind: string; name: string; amount: string }[]; fees: string[]; aside: string | null; why: string | null; askSwitch: number[];
 };
 type Status = { state: MoveState | null; held?: boolean; restore?: string | null };
 
@@ -280,7 +283,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
     btcAmt = btcFee = "";
     try {
       const s = await deps.invoke<any>("btc_status");
-      if (!s?.account?.xpub) { btcLine = t("비트코인 지갑을 연 적이 없어요. 옮길 때 찾아서 금액·수수료를 보여 드린 뒤 옮겨요."); return; }
+      if (!s?.account?.xpub) { btcLine = t("연 적 없음 — 옮길 때 찾아서 보여 드려요"); return; }
       const net = s.rules?.net === "test" ? "test" : "main";
       const acct = accountFromXpub(s.account.xpub, net);
       const get: Get = (h, path) => deps.invoke<string>("btc_http", { host: h, path });
@@ -295,7 +298,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
       btcFee = sats(fee, "BTC");
       btcLine = "";
     } catch {
-      btcLine = t("비트코인 장부를 읽지 못했어요. 옮길 때 찾아서 금액·수수료를 보여 드린 뒤 옮겨요.");
+      btcLine = t("장부를 못 읽음 — 옮길 때 다시 찾아요");
     }
   }
   async function summary(msg = "") {
@@ -574,7 +577,9 @@ export function wireWalletMove(deps: WalletMoveDeps) {
       lockBtn(b, t("바꾸는 중…"));
       // 바꾸는 동안 입력칸·지난 안내를 치우고 진행 단계만(단어가 틀리면 되돌린다).
       const quizBox = body?.querySelector<HTMLElement>(".wmv-quiz");
+      const lede = body?.querySelector<HTMLElement>(".wmv-lede");
       if (quizBox) quizBox.hidden = true;
+      if (lede) lede.hidden = true;
       say("");
       switchingLive();
       try {
@@ -584,6 +589,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
           // 넣은 칸은 그대로 두고 틀린 칸만 표시한다.
           body?.querySelector(".wmv-switching")?.remove();
           if (quizBox) quizBox.hidden = false;
+          if (lede) lede.hidden = false;
           unlockBtn(b);
           if (r.wrong) markWrong(r.wrong);
           say(r.wrong ? wrongSay(r.wrong) : t("이 단어는 이번에 만든 새 지갑의 단어가 아니에요."));
@@ -597,8 +603,11 @@ export function wireWalletMove(deps: WalletMoveDeps) {
         stopTimers();
         await refresh();
         if (st?.stage === "switching") return stuck(t(errText(e)));
+        // 바로 앞 0 재확인에서 남은 것이 생겼다 — 확인 단계로 돌아가 보여 준다.
+        if (st?.stage === "moved" || st?.stage === "moving") return void check();
         body?.querySelector(".wmv-switching")?.remove();
         if (quizBox) quizBox.hidden = false;
+        if (lede) lede.hidden = false;
         unlockBtn(b);
         say(t(errText(e)));
       } finally {
@@ -617,7 +626,7 @@ export function wireWalletMove(deps: WalletMoveDeps) {
       if (box) box.outerHTML = list;
       else body?.querySelector(".wmv-acts")?.insertAdjacentHTML("beforebegin", list);
     };
-    draw("stopping");
+    draw("checking");
     stopTimers();
     // 전에 했던 되살리기 기록이 남아 있을 수 있다 — 처음 본 값과 달라진 뒤부터 그린다.
     let first: string | null | undefined;
@@ -632,10 +641,14 @@ export function wireWalletMove(deps: WalletMoveDeps) {
   }
   function stuck(msg: string) {
     void protectScreen(false);
+    // 이미 새 지갑으로 바뀌고 옮긴 돈 찾기만 남았으면 「이어 찾기」 하나만 말한다(되돌리면 빈 옛 지갑이 돌아온다).
+    const findOnly = st?.why === RESCAN_LEFT_KO || msg === t(RESCAN_LEFT_KO);
     paint(
       `<p class="wmv-say warn">${esc(msg)}</p>` +
-        `<p class="wmv-lede">${esc(t("바꾸기가 중간에 멈췄어요. 옛 지갑은 보관돼 있어요. 「복구 단어로 되살리기」에서 새 12단어로 이어 하거나 옛 지갑으로 되돌릴 수 있어요."))}</p>` +
-        goBtn("wmv-restore", t("되살리기 화면 열기")),
+        (findOnly
+          ? ""
+          : `<p class="wmv-lede">${esc(t("바꾸기가 중간에 멈췄어요. 옛 지갑은 보관돼 있어요. 「복구 단어로 되살리기」에서 새 12단어로 이어 하거나 옛 지갑으로 되돌릴 수 있어요."))}</p>`) +
+        goBtn("wmv-restore", t(findOnly ? "이어 찾기 화면 열기" : "되살리기 화면 열기")),
       3,
     );
     on("#wmv-restore", () => { close(); deps.openRestore(); });
@@ -646,7 +659,8 @@ export function wireWalletMove(deps: WalletMoveDeps) {
     void protectScreen(false);
     const purged = st?.stage === "purged";
     const moved = (st?.items ?? []).filter((i) => i.state === "sent");
-    const left = (st?.items ?? []).filter((i) => i.state === "manual" || i.state === "dust");
+    // 두고 온 것: 0 확인에서 「두고 간다」고 확인한 목록(없으면 칸 상태로).
+    const left = st?.left?.length ? st.left : (st?.items ?? []).filter((i) => i.state === "manual" || i.state === "dust");
     // 새 지갑에 암호가 걸렸나(모르면 묻지 않은 것으로 — 경고를 띄우지 않고 닫기만).
     const enc = await deps.invoke<any>("encryption_state").catch(() => null);
     const needLock = enc?.encrypted === false;
@@ -658,11 +672,11 @@ export function wireWalletMove(deps: WalletMoveDeps) {
         (left.length
           ? `<h3 class="wmv-h">${esc(t("옛 지갑에 두고 온 것"))}</h3><ul class="wmv-list">${left.map((i) => `<li><b translate="no">${esc(i.name)}</b><span>${amt(i.amount, codeOf(i))}<small>${esc(t("옛 지갑 파일(보관)이나 옛 12단어로 꺼낼 수 있어요"))}</small></span></li>`).join("")}</ul>`
           : "") +
-        `<p class="wmv-note">${esc(t("지갑 화면 숫자는 노드가 옮긴 돈을 다 찾은 뒤(몇 분) 맞춰져요."))}</p>` +
         `<dl class="wmv-kv"><div><dt>${esc(t("옛 지갑 파일"))}</dt><dd>${esc(purged ? t("지웠어요") : t("보관했어요"))}</dd></div></dl>` +
         (needLock
           ? `<p class="wmv-note warn">${esc(t("새 지갑에는 아직 지갑 암호가 없어요. 지금 걸어 주세요."))}</p>${goBtn("wmv-enc", t("새 지갑에 암호 걸기"), " data-focus")}`
           : goBtn("wmv-done", t("닫기"), " data-focus")) +
+        `<div class="wmv-sub"><button type="button" class="linkbtn" id="wmv-again-move">${esc(t("다른 새 지갑으로 다시 이사하기"))}</button></div>` +
         (purged
           ? ""
           : st?.canPurge
@@ -674,15 +688,24 @@ export function wireWalletMove(deps: WalletMoveDeps) {
               `<p class="wmv-hint" id="wmv-phrase-hint">${esc(t("문장이 똑같아지면 단추가 켜져요(띄어쓰기까지)."))}</p>` +
               sayHtml +
               `<div class="wmv-acts"><button type="button" class="wmv-danger" id="wmv-purge" disabled>${esc(t("영원히 지우기"))}</button></div></details>`
-            : `<p class="wmv-note">${esc(t(st?.noBtc ? "옛 지갑은 12단어 지갑이 아니라서, 지우면 옛 주소로 들어오는 돈을 영영 찾을 수 없어요. 보관만 해요." : "옛 지갑에 두고 온 자산이 있어 지울 수 없어요. 보관만 해요."))}</p>`) +
-        (purged || !st?.canPurge ? `<div class="wmv-sub"><button type="button" class="linkbtn" id="wmv-again-move">${esc(t("다른 새 지갑으로 다시 이사하기"))}</button></div>` : ""),
+            : `<p class="wmv-note">${esc(t(
+                st?.purgeWhy === "extra"
+                  ? "옛 지갑에 추가 암호가 걸려 있어 12단어만으로는 확인할 수 없어요. 지우지 않고 보관만 해요."
+                  : st?.purgeWhy === "left"
+                    ? "옛 지갑에 두고 온 자산이 있어 지울 수 없어요. 보관만 해요."
+                    : "옛 지갑은 12단어 지갑이 아니라서, 지우면 옛 주소로 들어오는 돈을 영영 찾을 수 없어요. 보관만 해요.",
+              ))}</p>`) +
+        "",
       4,
     );
     on("#wmv-enc", () => { close(); deps.openEncrypt(); });
     on("#wmv-done", () => close());
     on("#wmv-again-move", () => intro());
     body?.querySelector<HTMLDetailsElement>(".wmv-purge")?.addEventListener("toggle", (e) => {
-      if ((e.target as HTMLDetailsElement).open) body?.querySelector(".wmv-purge")?.scrollIntoView({ block: "start", behavior: "auto" });
+      const opened = (e.target as HTMLDetailsElement).open;
+      // 옛 12단어를 받는 칸이 열려 있는 동안 창 캡처를 막는다.
+      void protectScreen(opened);
+      if (opened) body?.querySelector(".wmv-purge")?.scrollIntoView({ block: "start", behavior: "auto" });
     });
     wireCells();
     // 고쳐 넣기 시작하면 지난 안내를 지운다.

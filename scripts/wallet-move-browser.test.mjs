@@ -26,7 +26,7 @@ function installMove({ words }) {
   const st = window.__wm = { calls: [], stage: null, held: false, verifies: 0, dustOk: false };
   const item = (kind, name, amount, state, why = null) => ({ kind, name, amount, state, txid: state === 'sent' ? 'ab'.repeat(32) : null, why });
   let items = [];
-  const state = () => st.stage && { id: '0123456789abcdef', stage: st.stage, newRvn: 'RNewWa11etAddressXXXXXXXXXXXXXXXXX', newBtc: 'bc1qnewwalletxxxxxxxxxxxxxxxxxxxxxxxxxxx', items, noBtc: false, dustOk: st.dustOk, btcWhy: null, canPurge: true, fees: [], aside: st.stage === 'switched' ? 'wallet.dat.before-move-20261203-101010' : null, why: null, askSwitch: [3, 7, 11] };
+  const state = () => st.stage && { id: '0123456789abcdef', stage: st.stage, newRvn: 'RNewWa11etAddressXXXXXXXXXXXXXXXXX', newBtc: 'bc1qnewwalletxxxxxxxxxxxxxxxxxxxxxxxxxxx', items, noBtc: false, dustOk: st.dustOk, btcWhy: null, canPurge: true, fees: [], left: st.dustOk ? [{ kind: 'rvn', name: 'RVN', amount: '0.00400000' }] : [], aside: st.stage === 'switched' ? 'wallet.dat.before-move-20261203-101010' : null, why: null, askSwitch: [3, 7, 11] };
   const ALL = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   const OLD = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'.split(' ');
   const handlers = {
@@ -189,7 +189,7 @@ for (const [w, h] of [[1440, 900], [400, 820]]) {
     assert.deepEqual(inputs, ['wmv-pw'], '받는 주소 입력란 없음');
     const text = await page.$eval('#wmv-body', el => el.innerText);
     assert.match(text, /받는 곳\s*새 지갑/); assert.match(text, /이사 이용료 0/); assert.match(text, /\$GATE[\s\S]*발행자 조건이 있어 옛 지갑에 남겨요/);
-    assert.match(text, /PLAYX!/); assert.match(text, /비트코인 지갑을 연 적이 없어요/);
+    assert.match(text, /PLAYX!/); assert.match(text, /연 적 없음/);
     assert.doesNotMatch(text, /bc1qqsc58|PLATFORM|운영자/);
     await buttonsOk(page, '요약'); await shot(page, `wmove-4-summary-${w}.png`);
     // 틀린 암호 — 그대로 머문다
@@ -237,7 +237,7 @@ for (const [w, h] of [[1440, 900], [400, 820]]) {
     await buttonsOk(page, '끝'); await shot(page, `wmove-9-done-${w}.png`);
     await page.click('.wmv-purge summary');
     assert.equal(await page.$eval('#wmv-purge', b => b.disabled), true);
-    assert.equal(await page.$('#wmv-again-move'), null, '지울 수 있는 동안 「다시 이사하기」는 숨긴다');
+    assert.ok(await page.$eval('#wmv-again-move', b => b.closest('.wmv-purge') === null), '「다시 이사하기」는 빨간 단추 칸 밖');
     const OLD = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'.split(' ');
     // 옛 12단어가 틀리면 지우지 않는다.
     for (let i = 0; i < 12; i++) await fill(page, `.wmv-purge .wmv-quiz label:nth-child(${i + 1}) input`, i === 11 ? 'abandon' : OLD[i]);
