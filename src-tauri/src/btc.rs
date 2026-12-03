@@ -439,9 +439,9 @@ fn pubkey_of(k: &[u8; 32]) -> Option<[u8; 33]> {
 // 화면(core/market/btc-pay.ts)은 입력·거스름·수수료만 넘기고, **출력은 여기서 주문으로부터 다시 만든다** —
 // 판매자 몫·이용료를 화면 숫자로 받지 않는다.
 
-/// 🔴 운영자 BTC 이용료 주소 — 대표가 정할 때까지 자리표시(일부러 비트코인 주소가 아니다). 이대로면 BTC 결제는 서명하지 않는다.
-/// 화면(core/market/btc-pay.ts `PLATFORM_BTC_ADDRESS`)과 같이 바꾼다. 주소를 지어내거나 씨앗에서 끌어내지 않는다.
-pub const PLATFORM_BTC_ADDRESS: &str = "TODO-OWNER-SETS-BC1Q-FEE-ADDRESS";
+/// 🔴 운영자 BTC 이용료 주소 — 12-03 대표가 정한 메인넷 P2WPKH. 맞는 주소가 아니면 BTC 결제는 서명하지 않는다.
+/// 화면(core/market/btc-pay.ts `PLATFORM_BTC_ADDRESS`)과 같아야 한다. 주소를 지어내거나 씨앗에서 끌어내지 않는다.
+pub const PLATFORM_BTC_ADDRESS: &str = "bc1qqsc58exv8mghyytn74y06393ycvhgnr6x9q27h";
 /// 값 안에서 1%.
 pub const PAY_FEE_BPS: u64 = 100;
 const NO_OPERATOR: &str = "비트코인 결제는 아직 준비 중이에요. 운영자 비트코인 주소가 정해지면 열려요. 지금은 RVN으로 내 주세요.";
@@ -1075,10 +1075,13 @@ mod tests {
     fn order_refuses_without_operator_token_and_over_limit() {
         let seed = seed_of(ABANDON);
         let p = plan_like_ui(&seed, 50_000, 80_000, 2);
-        // 출시판 상수는 자리표시 → 운영자 주소 없음 → 서명하지 않는다.
-        assert_eq!(operator_address(Net::Main), None, "🔴 자리표시는 주소가 아니다");
+        // 출시판 상수 = 대표가 정한 메인넷 P2WPKH. 시험넷에서는 주소가 아니다.
+        assert_eq!(operator_address(Net::Main).as_deref(), Some("bc1qqsc58exv8mghyytn74y06393ycvhgnr6x9q27h"));
+        assert_eq!(operator_address(Net::Test), None, "메인넷 주소는 시험넷 운영자 주소가 아니다");
+        // 운영자 주소 없음·틀림(주입) → 서명하지 않는다.
         assert_eq!(sign_order_with_seed(&seed, &order(50_000), &p, Net::Main, None).unwrap_err(), NO_OPERATOR);
-        assert_eq!(sign_order_with_seed(&seed, &order(50_000), &p, Net::Main, Some(PLATFORM_BTC_ADDRESS)).unwrap_err(), NO_OPERATOR);
+        assert_eq!(sign_order_with_seed(&seed, &order(50_000), &p, Net::Main, Some("TODO-OWNER-SETS-BC1Q-FEE-ADDRESS")).unwrap_err(), NO_OPERATOR);
+        assert_eq!(sign_order_with_seed(&seed, &order(50_000), &p, Net::Test, Some(PLATFORM_BTC_ADDRESS)).unwrap_err(), NO_OPERATOR, "넷이 다르면 없음");
         assert_eq!(sign_order_with_seed(&seed, &order(50_000), &p, Net::Main, Some("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0")).unwrap_err(), NO_OPERATOR, "P2WPKH 만");
         let mut tok = order(50_000); tok.asset = Some("PLAYX#A1".into());
         assert_eq!(check_order(&tok, &p, Net::Main, Some(OP), None).unwrap_err(), TOKEN_ORDER, "토큰 주문은 BTC 로 받지 않는다");

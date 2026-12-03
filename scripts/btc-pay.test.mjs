@@ -29,12 +29,17 @@ const RVN = 'RXissueAssetXXXXXXXXXXXXXXXXXhhZGt';
 const T0 = 1_796_000_000_000;
 const id = n => n.toString(16).padStart(2, '0').repeat(32);
 
-test('🔴 운영자 BTC 주소는 자리표시 — 코어가 BTC 결제를 만들지도 계획하지도 않는다', () => {
-  assert.equal(P.PLATFORM_BTC_ADDRESS, 'TODO-OWNER-SETS-BC1Q-FEE-ADDRESS');
-  assert.equal(P.btcPayReady('main'), false);
-  assert.equal(P.btcPayReady('main', null), false);
-  assert.throws(() => P.makePayRequest({ kind: 'goods', title: '커피', btc: { payTo: SELLER, sats: 50_000 } }, { now: T0 }), e => e.problem === 'no-operator-address');
-  assert.throws(() => P.planBtcOrderPayment({ order: { payTo: SELLER, priceSats: 50_000 }, net: 'main', utxos: [], feeRate: 2, changeIndex: 0 }), e => e.problem === 'no-operator-address');
+test('🔴 운영자 BTC 주소 = 대표가 정한 메인넷 P2WPKH · 없거나 틀리면(주입) BTC 결제를 만들지도 계획하지도 않는다', () => {
+  assert.equal(P.PLATFORM_BTC_ADDRESS, 'bc1qqsc58exv8mghyytn74y06393ycvhgnr6x9q27h');
+  assert.equal(P.btcPayReady('main'), true, '출시판은 상수로 열린다');
+  assert.equal(P.btcPayReady('main', null), true, 'null → 상수');
+  assert.equal(P.operatorBtcAddress('main').address, 'bc1qqsc58exv8mghyytn74y06393ycvhgnr6x9q27h');
+  assert.equal(P.btcPayReady('test'), false, '메인넷 주소는 시험넷에서 안 열린다');
+  const NONE = 'TODO-OWNER-SETS-BC1Q-FEE-ADDRESS'; // 주입: 주소가 아닌 값
+  const TAPROOT = 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0'; // 주입: P2WPKH 아님
+  for (const bad of [NONE, TAPROOT, '']) assert.equal(P.btcPayReady('main', bad), false, bad);
+  assert.throws(() => P.makePayRequest({ kind: 'goods', title: '커피', btc: { payTo: SELLER, sats: 50_000 } }, { now: T0, operator: NONE }), e => e.problem === 'no-operator-address');
+  assert.throws(() => P.planBtcOrderPayment({ order: { payTo: SELLER, priceSats: 50_000 }, net: 'main', utxos: [], feeRate: 2, changeIndex: 0, operator: NONE }), e => e.problem === 'no-operator-address');
   // RVN 만이면 운영자 BTC 주소와 상관없다.
   assert.ok(P.makePayRequest({ kind: 'goods', title: '커피', rvn: { payTo: RVN, sats: 1_000_000_000 } }, { now: T0 }).rvn);
 });

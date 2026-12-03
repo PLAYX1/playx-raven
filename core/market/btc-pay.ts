@@ -35,10 +35,10 @@ import {
 import { both, parseTxs, type Get } from '../btc/esplora';
 
 /**
- * 운영자(레이븐볼트) BTC 이용료 주소. 🔴 TODO(대표): 대표가 직접 정한 bc1q… 주소로 바꾼다(러스트 btc.rs `PLATFORM_BTC_ADDRESS` 도 같이).
- * 지금 값은 일부러 비트코인 주소가 아니다 — 이대로면 BTC 결제는 만들어지지 않는다.
+ * 운영자(레이븐볼트) BTC 이용료 주소 — 12-03 대표가 정한 메인넷 P2WPKH(bc1q…). 폰·웹 정본(ravenvault core/market/btc-pay.ts)과
+ * 러스트 btc.rs `PLATFORM_BTC_ADDRESS` 와 같아야 한다. 틀린 값이면 BTC 결제는 닫힌다(BtcPayError 'no-operator-address').
  */
-export const PLATFORM_BTC_ADDRESS = 'TODO-OWNER-SETS-BC1Q-FEE-ADDRESS';
+export const PLATFORM_BTC_ADDRESS = 'bc1qqsc58exv8mghyytn74y06393ycvhgnr6x9q27h';
 export const BTC_PAY_FEE_BPS = 100;
 export const BTC_FEE_DUST_SATS = 546;
 export const PAY_QR_PREFIX = 'ravenvault://pay?v=1&d=';
@@ -194,7 +194,7 @@ export function btcFeeSplit(priceSats: number): BtcFeeSplit {
   const feeSats = raw >= BTC_FEE_DUST_SATS ? raw : 0;
   return { buyerPaysSats: priceSats, sellerGetsSats: priceSats - feeSats, feeSats, feeWaived: feeSats === 0 };
 }
-/** 운영자 BTC 주소. 자리표시면 던진다. operator 는 러스트 btc_status 가 알려 준 값(출시판은 늘 null → 자리표시). */
+/** 운영자 BTC 주소. 맞는 P2WPKH 가 아니면 던진다. operator 는 러스트 btc_status 가 알려 준 값(null → 상수). */
 export function operatorBtcAddress(net: BtcNet, operator: string | null | undefined = PLATFORM_BTC_ADDRESS): { address: string; script: Uint8Array } {
   const c = checkBtcAddress(operator ?? PLATFORM_BTC_ADDRESS, net);
   if (!c.ok || c.kind !== 'p2wpkh' || c.address !== (operator ?? PLATFORM_BTC_ADDRESS).toLowerCase()) throw new BtcPayError('no-operator-address');

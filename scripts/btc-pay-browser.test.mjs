@@ -347,7 +347,7 @@ for (const theme of ['light', 'dark']) for (const [w, h] of [[1280, 820], [720, 
 for (const w of [1280, 400]) {
   test(`${w}px 가장자리: 운영자 주소 없음 · 토큰 주문 · 한도 넘는 QR · 만료 · BTC만+지갑 안 엶 · RVN 결제`, async () => {
     // 운영자 주소 없음 → 판매자 BTC 칸 「준비 중」 · 손님 BTC 고르기 잠김.
-    let { page, errors } = await openPage(w, 820, { operator: null });
+    let { page, errors } = await openPage(w, 820, { operator: 'TODO-OWNER-SETS-BC1Q-FEE-ADDRESS' }); // 주입: 운영자 주소 아님
     await page.click('#v2-payqr-make');
     await page.waitForSelector('.pq-chip', { visible: true, timeout: 15000 });
     assert.equal(await text(page, '.pq-chip'), '준비 중');
