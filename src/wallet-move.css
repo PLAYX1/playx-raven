@@ -1,0 +1,91 @@
+/* 지갑 이사(src/wallet-move.ts) — 민감 화면: 윗줄 경고색 띠(복구 단어·되살리기와 같은 결). 버튼 글자는 한 줄. */
+#wmv.sheet { z-index: 9500; }
+#wmv .sheet-box { width: min(600px, 100%); box-shadow: inset 0 4px 0 var(--warn); }
+#wmv .sheet-head button { white-space: nowrap; flex: none; }
+
+.wmv-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; list-style: none; margin: 0 0 18px; padding: 0; counter-reset: wmv; }
+.wmv-steps li { counter-increment: wmv; display: flex; align-items: center; gap: 6px; min-width: 0; padding-top: 8px; border-top: 3px solid var(--line);
+  font-size: 14px; color: var(--faint, var(--muted)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wmv-steps li::before { content: counter(wmv); flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  border: 1.5px solid currentColor; font-size: 12px; font-weight: 700; }
+.wmv-steps li.did { border-top-color: var(--ok); color: var(--ok); }
+.wmv-steps li.now { border-top-color: var(--brand); color: var(--text); font-weight: 600; }
+.wmv-steps li.now::before { background: var(--brand); border-color: var(--brand); color: #fff; }
+
+#wmv-body { font-size: 16px; line-height: 1.6; }
+.wmv-lede { margin: 0 0 14px; font-size: 16.5px; color: var(--text); }
+.wmv-h { margin: 4px 0 10px; font-size: 16px; font-weight: 700; }
+.wmv-note { margin: 10px 0; font-size: 15px; color: var(--muted); }
+.wmv-note.warn, .wmv-note.wait { padding: 10px 14px; border-radius: 10px; color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line)); background: color-mix(in srgb, var(--warn) 8%, var(--bg)); }
+.wmv-how { margin: 0 0 12px; padding-left: 22px; }
+.wmv-how li { margin: 6px 0; }
+.wmv-how li::marker { color: var(--brand); font-weight: 700; }
+
+/* 새 단어 — 크게, 번호와 함께, 끌어 고르기 막음(복사를 권하지 않는다). */
+.wmv-words { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; counter-reset: w;
+  user-select: none; -webkit-user-select: none; }
+.wmv-words li { counter-increment: w; display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 17px; font-weight: 600; }
+.wmv-words li::before { content: counter(w); min-width: 18px; text-align: right; font-size: 13px; font-weight: 500; color: var(--muted); }
+
+.wmv-quiz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 0 8px; }
+.sheet-box label.wmv-cell { margin: 0; color: var(--muted); font-size: 14px; }
+.sheet-box label.wmv-cell input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; min-height: 44px; }
+.wmv-cell input.bad { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--bg)); }
+.wmv-12 { width: 100%; box-sizing: border-box; min-height: 88px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font: 16px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; -webkit-text-security: disc; }
+
+/* 옮길 것 · 진행 — 이름 왼쪽, 금액 오른쪽. 같은 줄을 두 번 그리지 않는다. */
+.wmv-list { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.wmv-list li { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-top: 1px solid var(--line); }
+.wmv-list li:first-child { border-top: 0; }
+.wmv-list li b { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.wmv-list li > span { flex: none; display: flex; flex-direction: column; align-items: flex-end; text-align: right; font-variant-numeric: tabular-nums; max-width: 62%; }
+.wmv-list li small { font-size: 13px; color: var(--muted); }
+.wmv-list li em { font-style: normal; font-size: 13.5px; color: var(--muted); }
+.wmv-list li.manual small, .wmv-list li.s-failed small, .wmv-list li.s-manual small { color: var(--warn); }
+.wmv-list li.soft > span { max-width: 75%; }
+.wmv-ic { flex: none; width: 20px; height: 20px; color: var(--muted); }
+.wmv-ic svg { width: 20px; height: 20px; display: block; }
+.wmv-list li.s-sent .wmv-ic, .wmv-list li.s-sent em { color: var(--ok); }
+.wmv-list li.s-sending .wmv-ic svg, .wmv-list li.s-unsure .wmv-ic svg { animation: wmv-spin 1.6s linear infinite; }
+.wmv-list li.s-failed .wmv-ic, .wmv-list li.s-manual .wmv-ic, .wmv-list li.s-dust .wmv-ic { color: var(--warn); }
+@keyframes wmv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wmv-list li .wmv-ic svg { animation: none !important; } }
+
+.wmv-kv { margin: 0 0 14px; display: grid; gap: 6px; }
+.wmv-kv > div { display: flex; gap: 12px; justify-content: space-between; font-size: 15px; }
+.wmv-kv dt { color: var(--muted); flex: none; }
+.wmv-kv dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.wmv-kv code { font-size: 14px; }
+
+.sheet-box label.wmv-pass { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+.sheet-box label.wmv-pass input { min-height: 46px; font-size: 16px; }
+.wmv-say { margin: 10px 0 0; padding: 10px 14px; border-radius: 10px; font-size: 15px; line-height: 1.5;
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line)); background: color-mix(in srgb, var(--warn) 9%, var(--bg)); color: var(--text); }
+.wmv-say.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); background: color-mix(in srgb, var(--ok) 7%, var(--bg)); }
+.wmv-say[hidden] { display: none; }
+.wmv-ok { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); background: color-mix(in srgb, var(--ok) 8%, var(--bg)); }
+.wmv-ok svg { flex: none; width: 22px; height: 22px; color: var(--ok); }
+
+.wmv-acts { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.wmv-acts button, .wmv-dust button, .wmv-sub button { white-space: nowrap; }
+.wmv-go { min-height: 48px; padding: 0 22px; font-size: 16px; font-weight: 700; border-radius: 12px; }
+.wmv-go:disabled { opacity: .55; cursor: default; }
+#wmv .wmv-ghost { min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--panel); border: 1.5px solid var(--line); color: var(--text); font-weight: 600; }
+#wmv .wmv-danger { min-height: 46px; padding: 0 20px; border-radius: 12px; font-size: 16px; font-weight: 700; background: var(--danger, #b32b22); color: #fff; border: 0; }
+#wmv .wmv-danger:disabled { opacity: .45; cursor: default; }
+.wmv-sub { margin-top: 14px; text-align: center; }
+.wmv-dust { margin: 10px 0; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--line); }
+.wmv-dust p { margin: 0 0 8px; font-size: 15px; }
+.wmv-purge { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+.wmv-purge summary { cursor: pointer; color: var(--muted); font-size: 15px; }
+.wmv-purge p { font-size: 15px; color: var(--text); }
+
+@media (max-width: 520px) {
+  .wmv-words, .wmv-quiz { grid-template-columns: repeat(2, 1fr); }
+  .wmv-steps li { font-size: 12.5px; }
+  .wmv-go { flex: 1 1 auto; }
+}

@@ -5903,6 +5903,19 @@ const SALES_SWEEP_COPY: Record<string, [string, string, string]> = {
 for (const [source, values] of Object.entries(SALES_SWEEP_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
+// 12-03 지갑 이사 — 처음부터 보이는 글자만 여기(단추·시트 제목·단계·만든 곳 한 줄). 나머지는 화면을 열 때 src/wallet-move-copy.ts.
+const WALLET_MOVE_STATIC_COPY: Record<string, [string, string, string]> = {
+  "지갑 이사": ["Move wallet", "ウォレットの引っ越し", "钱包搬家"],
+  "지갑 이사 단계": ["Wallet move steps", "ウォレット引っ越しの手順", "钱包搬家步骤"],
+  "새 단어": ["New words", "新しい単語", "新助记词"],
+  "옮기기": ["Move", "移す", "转移"],
+  "0 확인": ["Check 0", "0を確認", "确认归零"],
+  "바꾸기": ["Switch", "切り替え", "切换"],
+  "만든 곳: 지갑 이사로 이 앱이 만든 새 12단어 · 앱 {0} · {1}": ["Made: new 12 words made by this app for a wallet move · app {0} · {1}", "作成元: ウォレット引っ越しでこのアプリが作った新しい12単語 · アプリ {0} · {1}", "来源：钱包搬家时本应用生成的新12个词 · 应用 {0} · {1}"],
+};
+for (const [source, values] of Object.entries(WALLET_MOVE_STATIC_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
 // 12-03 결제 QR(src/pay-qr-copy.ts) — 이미 있는 낱말은 그대로.
 for (const [source, values] of Object.entries(PAY_QR_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });

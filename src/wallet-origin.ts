@@ -11,5 +11,6 @@ export function walletOriginLine(b: WalletBirth | null): string {
   const date = b.createdAt ? new Date(b.createdAt).toLocaleDateString() : "";
   if (b.origin === "created") return b.nodeVersion ? tf("만든 곳: 이 컴퓨터 노드 v{0} · 앱 {1} · {2}", b.nodeVersion, app, date) : tf("만든 곳: 이 컴퓨터 노드 · 앱 {0} · {1}", app, date);
   if (b.origin === "imported") return tf("만든 곳: 복구 단어로 되살림 · 앱 {0} · {1}", app, date);
+  if (b.origin === "moved") return tf("만든 곳: 지갑 이사로 이 앱이 만든 새 12단어 · 앱 {0} · {1}", app, date);
   return t("만든 곳: 기록 없음 · 이 기능 전부터 있던 지갑");
 }

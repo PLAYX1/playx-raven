@@ -4627,6 +4627,7 @@
             <button type="button" class="ghost" id="w-go-txs">최근 거래</button>
             <button type="button" class="ghost" id="w-go-whose">주소 확인</button>
             <button type="button" class="ghost" id="w-restore-words">12단어로 되살리기</button>
+            <button type="button" class="ghost" id="w-move">지갑 이사</button>
             <button type="button" class="ghost" id="w-refresh">새로고침</button>
           </div>
           <!-- 11-30 「내 돈이 있는 곳」 — 같은 12단어의 다른 칸(판매 계정)에 든 돈이 지갑 탭에서 안 보였다(라비+ 결제 → 「보냄」만).
@@ -6559,6 +6560,15 @@ THE SOFTWARE.</pre></details>
 
     <!-- 0.4.9 복구 단어(12단어)로 지갑 되살리기 — 안내 · 단어 · 확인 · 진행 · 끝(words-restore.ts).
          🔴 첫 질문(#hello, z 9000) 위에서도 열려야 한다. 열려 있는 동안 창 캡처를 막는다. -->
+    <!-- 12-03 지갑 이사(src/wallet-move.ts · src-tauri/src/wallet_move.rs). 새 12단어 → 전부 옮기기 → 0 확인 → 바꾸기. -->
+    <div id="wmv" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="wmv-title">
+      <div class="sheet-box">
+        <div class="sheet-head"><span id="wmv-title">지갑 이사</span><button class="ghost" id="wmv-close">닫기</button></div>
+        <ol class="wmv-steps" id="wmv-steps" aria-label="지갑 이사 단계"><li>새 단어</li><li>옮기기</li><li>0 확인</li><li>바꾸기</li></ol>
+        <div id="wmv-body" aria-live="polite"></div>
+      </div>
+    </div>
+
     <div id="wrs" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="wrs-title">
       <div class="sheet-box">
         <div class="sheet-head"><span id="wrs-title">복구 단어로 지갑 되살리기</span><button class="ghost" id="wrs-close">닫기</button></div>

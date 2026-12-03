@@ -20741,6 +20741,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // 0.4.9 복구 단어(12단어)로 되살리기 — 입구 셋: 첫 질문 · 지갑 화면 · 「이 컴퓨터 › 백업」.
   $("rs-words").addEventListener("click", () => wordsRestore.open());
   $("w-restore-words").addEventListener("click", () => wordsRestore.open());
+  $("w-move").addEventListener("click", () => openWalletMove());
   $("hello-restore-words").addEventListener("click", () => wordsRestore.open());
   $("hello-restore-file").addEventListener("click", () => {
     // 첫 질문은 그대로 남는다(다음 실행에서 다시 묻는다). 지금은 되돌리기 칸으로 데려간다.
@@ -21927,6 +21928,21 @@ const seedCheck = wireSeedCheck({
 });
 const walletNotes = { invoke, mode: () => modeNow, openSeedCheck: () => seedCheck.open() };
 /** 복구 단어로 지갑 되살리기(0.4.9). 여는 곳은 첫 질문 · 지갑 화면 · 「이 컴퓨터 › 백업」. */
+/** 12-03 지갑 이사(src/wallet-move.ts) — 처음 누를 때 내려받는다. */
+let walletMoveUi: ReturnType<typeof import("./wallet-move").wireWalletMove> | undefined;
+async function openWalletMove() {
+  if (!walletMoveUi) {
+    const { wireWalletMove } = await import("./wallet-move");
+    walletMoveUi = wireWalletMove({
+      invoke,
+      changed: () => { if (currentPage === "wallet") loadWallet(); },
+      openEncrypt: () => { showPage("wallet"); jumpToEl("w-enc"); },
+      openRestore: () => wordsRestore.open(),
+    });
+  }
+  await walletMoveUi.open();
+}
+
 const wordsRestore = wireWordsRestore({
   invoke,
   mode: () => modeNow,

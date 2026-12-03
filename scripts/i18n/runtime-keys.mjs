@@ -5,7 +5,7 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export async function runtimeDict() {
   const built = await build({
-    stdin: { contents: `export {DICT} from './src/dict.ts'; import './src/ravi-emotion-copy.ts';`, resolveDir: root, sourcefile: 'entry.ts', loader: 'ts' },
+    stdin: { contents: `export {DICT} from './src/dict.ts'; import './src/ravi-emotion-copy.ts'; import './src/wallet-move-copy.ts';`, resolveDir: root, sourcefile: 'entry.ts', loader: 'ts' },
     bundle: true, write: false, platform: 'node', format: 'esm', logLevel: 'silent',
   });
   const mod = await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].text).toString('base64'));
