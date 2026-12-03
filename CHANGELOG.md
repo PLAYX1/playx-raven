@@ -1,5 +1,18 @@
 # 변경 기록
 
+## 0.9.68
+
+- 결제 QR: 물건·서비스 값을 QR 하나로 받고 냅니다. RVN 이 기본이고 BTC 도 받을 수 있습니다(BTC 는 느리다고 표시). 판매자 값 안에서 1% 이용료가 나갑니다.
+- BTC 지갑: 같은 12단어로 비트코인을 보관·받기·보내기 합니다.
+- 수량형 자산 거래 이용료를 0 으로 바꿨습니다. 고유 자산(#)만 1% 입니다.
+- 라비: 대화를 요약하고, 함께 읽고 토론해 답을 정합니다. 자동 전송은 없습니다.
+- 익명 사용 통계: 플랫폼·버전·날짜만 셉니다. 개인 정보·주소는 보내지 않습니다.
+- Pay QR: receive and pay for goods and services with one QR. RVN first, BTC also accepted (marked as slower). A 1% fee is taken from within the seller's price.
+- BTC wallet: hold, receive and send Bitcoin with the same 12 words.
+- Fungible asset trades are now fee-free; only unique (#) assets carry 1%.
+- Ravi: summarizes chats and helps you decide a reply together. Nothing is sent automatically.
+- Anonymous usage stats: only platform, version and day are counted. No personal data or addresses.
+
 ## 0.9.67
 
 - 경매: 데스크탑에서도 경매 목록·상세·입찰·추월 알림·결제·올리기·내리기·회수를 합니다. 묶음 담기가 늘 「자리를 찾지 못했어요」로 멈추던 것을 고쳤습니다.
