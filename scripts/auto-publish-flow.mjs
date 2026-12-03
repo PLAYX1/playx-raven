@@ -15,7 +15,9 @@ import { validatePublishedManifest, TARGET_INSTALLERS, InvalidRelease } from './
 export const STATEMENT_DAYS = 30; // same lifetime run-091-intel.sh has always used
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 // GitHub 은 파일 하나가 100MiB(104,857,600바이트)를 넘으면 푸시를 거부한다. 그보다 아래의 여유선.
-const MAX_BYTES = 99_000_000;
+// 12-03 0.9.70: 리눅스 AppImage 가 99,154,424 바이트가 되어 99,000,000 선에 걸렸다(0.9.69 는 98,937,336).
+//   진짜 한계(100MiB)까지 약 0.86MB 를 남기고 104,000,000 으로 올린다. 다음에 또 닿으면 리눅스 묶음을 줄여야 한다.
+const MAX_BYTES = 104_000_000;
 const cmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); return x.reduce((o, n, i) => o || Math.sign(n - y[i]), 0); };
 
 /** Version and highest statement sequence in the currently published latest.json (null when none). */
@@ -55,7 +57,7 @@ export async function checkCandidate(source, version, targets = ALL_RELEASE_TARG
   if (missing.length) throw new Error(`Release candidate is incomplete; nothing will be published. Missing: ${missing.join(', ')}`);
   for (const name of files) {
     const info = await stat(path.join(source, name));
-    if (!info.isFile() || info.size < 1 || info.size >= MAX_BYTES) throw new Error(`Release file is empty or at/over the 99MB limit: ${name}`);
+    if (!info.isFile() || info.size < 1 || info.size >= MAX_BYTES) throw new Error(`Release file is empty or at/over the 104MB limit: ${name}`);
   }
   return prefix;
 }
@@ -99,7 +101,7 @@ export async function verifyLocalPub(pub, version, targets = ALL_RELEASE_TARGETS
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new InvalidRelease('Latest and immutable release manifests disagree');
   for (const name of await readdir(path.join(pub, `v${version}`))) {
     const info = await stat(path.join(pub, `v${version}`, name));
-    if (info.size >= MAX_BYTES) throw new Error(`Publish file at/over the 99MB limit: ${name}`);
+    if (info.size >= MAX_BYTES) throw new Error(`Publish file at/over the 104MB limit: ${name}`);
   }
   return a;
 }
