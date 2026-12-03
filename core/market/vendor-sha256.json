@@ -1,5 +1,5 @@
 {
- "core/market/auction.ts": "10474b5537d68fca0ef78882ab7f5552999c7f3d96efc4fc2e58b4e60c674fba",
+ "core/market/auction.ts": "c62b1c56ad498f24b955417ce27085077982e47eb594e570dd80201b7351d573",
  "core/market/alerts.ts": "4bb14867843d7368c9456485e468b13beb8c856968dccc5ecd772072b2b35f07",
  "core/wallet-offline/asset-amount.ts": "2f71f27f2110b449a54ade10e4c22ad9ce074dee5106554f7f02cc9e25797c79",
  "core/wallet-offline/asset-name.ts": "dc53d6c0b1bcd7540c57b3747d80a3021af1d253fe125721029d20b361bc62e7",

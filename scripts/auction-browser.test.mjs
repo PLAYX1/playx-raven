@@ -141,7 +141,9 @@ test('경매 화면 v6 — 400·720·1280', async () => {
       r = await checkScreen(page, `상세 ${width}`); assert.deepEqual(r.filled, ['56 RVN 입찰하기']);
       assert.ok(!r.text.includes('돈과 자산이 한 번에 맞바꿔져요. 한쪽만'), '안심 문구는 한 줄만');
       assert.match(r.text, /판매자 지갑 · /); assert.match(r.text, /(오늘|내일) (새벽|오전|오후|저녁) \d+시( \d+분)? 마감/); assert.ok(!/밤 \d+시/.test(r.text), '자정 지난 시각에 「밤」 금지');
-      assert.match(r.text, /입찰만으로는 돈이 나가지 않아요 · 낙찰되면 이용료 1%를 더해 한 번에 맞바꿔요\./);
+      // 12-03: PLAYX 는 수량형 — 이용료 0, 「이용료」 말 자체가 없다(한 점 # 만 1%).
+      assert.match(r.text, /입찰만으로는 돈이 나가지 않아요 · 낙찰되면 한 번에 맞바꿔요\./);
+      assert.ok(!r.text.includes('이용료'), '수량형 경매 상세에 「이용료」가 보이면 안 된다');
       assert.ok(!r.text.includes('이용료 1%가 더해져요'), '단추 위 안내는 없앴다');
       assert.equal(await page.$eval('#au-host .au-other', e => getComputedStyle(e).borderRadius), await page.$eval('#au-host .au-main', e => getComputedStyle(e).borderRadius), '곡률이 주 단추와 같다');
       assert.equal(await page.$eval('#au-host .au-other', e => Math.round(e.getBoundingClientRect().height)), 48, '「다른 금액으로」 48px');
@@ -152,8 +154,7 @@ test('경매 화면 v6 — 400·720·1280', async () => {
       assert.equal(await page.$eval('#au-bid', e => e.value), '56', '다음 최소 입찰(53 + 올림 5% = 3)');
       await page.click('#au-host [data-au-add="3"]');
       assert.equal(await page.$eval('#au-host .au-main', e => e.textContent.trim()), '59 RVN 입찰하기', '단추 금액이 입력을 따라간다');
-      assert.match(await page.$eval('#au-bid-calc', e => e.textContent), /^내 입찰가로 개당 약 0\.059 RVN · 낙찰 시 이용료 포함 약 59\.59 RVN$/);
-      assert.equal(await page.$eval('#au-bid-calc b', e => e.textContent), '약 59.59 RVN');
+      assert.match(await page.$eval('#au-bid-calc', e => e.textContent), /^내 입찰가로 개당 약 0\.059 RVN$/, '수량형: 개당 값만(이용료 포함 합계 없음)');
       assert.equal(await page.$eval('#au-host [data-au-x="bid-close"]', e => [e.textContent.trim(), !!e.closest('.au-chips')].join()), '닫기,false', '닫기는 칩과 떨어진 글자 링크');
       assert.ok(!(await page.$eval('#au-host', e => e.innerText)).includes('취소'), '「취소」 말 금지');
       await checkScreen(page, `입찰 금액 ${width}`);
@@ -169,10 +170,10 @@ test('경매 화면 v6 — 400·720·1280', async () => {
       await page.click('#au-host .au-main'); await page.waitForFunction(() => document.querySelector('#au-host')?.innerText.includes('입찰에 쓸 RVN을 따로 담아 둘게요'));
       r = await checkScreen(page, `담기 ${width}`); assert.equal(r.filled.length, 1); assert.match(r.filled[0], /^약 [\d.]+ RVN 담기$/);
       assert.ok(!r.text.includes('맞바꿔져요'), '담기 화면에는 안심 문구를 두지 않는다');
-      assert.match(r.text, /이번에 담을 금액/); assert.deepEqual(await page.$$eval('#au-host .au-kvnote .au-nb', els => els.map(e => e.textContent)), ['이용료 1%', '네트워크 수수료', '여유 0.2 RVN 포함']); assert.ok(!(await page.$eval('#au-host .au-kvnote', e => e.textContent)).includes('·'), '각주에 가운뎃점 없음'); assert.equal(await page.$eval("#au-host .au-sub2", e => getComputedStyle(e).fontSize), "15px"); assert.match(r.text, /내 지갑 잔액/);
+      assert.match(r.text, /이번에 담을 금액/); assert.deepEqual(await page.$$eval('#au-host .au-kvnote .au-nb', els => els.map(e => e.textContent)), ['네트워크 수수료', '여유 0.2 RVN 포함']); assert.ok(!(await page.$eval('#au-host .au-kvnote', e => e.textContent)).includes('·'), '각주에 가운뎃점 없음'); assert.equal(await page.$eval("#au-host .au-sub2", e => getComputedStyle(e).fontSize), "15px"); assert.match(r.text, /내 지갑 잔액/);
       assert.match(r.text, /내 지갑 안에서만 옮겨요\. 보통 1~2분 걸리고, 끝나면 자동으로 이어져요\./);
       assert.ok(!r.text.includes('필요한 금액') && !r.text.includes('따로 담아 둔 금액'), '바깥은 세 줄만');
-      assert.match(await page.$eval('#au-host .au-more', e => e.textContent), /필요한 금액약 56\.57 RVN.*모자란 금액.*여유0\.2 RVN/, '필요·모자란·여유는 내역 안');
+      assert.match(await page.$eval('#au-host .au-more', e => e.textContent), /필요한 금액약 56\.01 RVN입찰가56 RVN예상 네트워크 수수료[\d.]+ RVN모자란 금액.*여유0\.2 RVN/, '필요·모자란·여유는 내역 안 · 수량형은 이용료 줄 없음');
       assert.ok(await page.$eval('#au-host .au-plan', e => e.getBoundingClientRect().right <= e.parentElement.getBoundingClientRect().right), '안내가 칸 안에');
       await shot(page, 'fund', width);
       if (all) {
@@ -206,6 +207,20 @@ test('경매 화면 v6 — 400·720·1280', async () => {
       }
       assert.ok(!(await page.evaluate(() => window.__CALLS.some(([c]) => ['auction_sign', 'auction_offer', 'auction_pay', 'auction_lot', 'auction_fund', 'auction_publish'].includes(c)))), '보기만 했는데 서명·보내기를 불렀다');
       assert.deepEqual(errors, []);
+      await page.close();
+      // 12-03: 한 점(#) 경매는 그대로 이용료 1% — 상세 안내·입찰 계산에 1% 가 보인다.
+      page = await browser.newPage(); await page.setViewport({ width, height: 860 });
+      await open(page, fixtureRows(), { assets: ASSETS });
+      await goTrade(page);
+      await page.waitForSelector('#au-host .au-card', { timeout: 15000 });
+      await page.click('#au-host [data-au-all]'); await page.waitForSelector('#au-host .au-grid [data-au-open]');
+      await page.$$eval('#au-host .au-grid [data-au-open]', els => els.find(e => e.textContent.includes('PLAYX#LIVE001')).click());
+      await page.waitForSelector('#au-host .au-page');
+      r = await checkScreen(page, `한 점 상세 ${width}`);
+      assert.match(r.text, /입찰만으로는 돈이 나가지 않아요 · 낙찰되면 이용료 1%를 더해 한 번에 맞바꿔요\./, '한 점은 1% 안내');
+      await page.click('#au-host [data-au-x="bid-open"]'); await page.waitForSelector('#au-bid');
+      assert.match(await page.$eval('#au-bid-calc', e => e.textContent), /^낙찰 시 이용료 포함 약 20\.2 RVN$/, '한 점: 시작가 20 + 1%');
+      if (width === 1280) await shot(page, 'detail-unique', width);
       await page.close();
       if (!all) continue;
       // 빈 상태 — 카드 한 칸

@@ -398,7 +398,9 @@ pub async fn auto_fulfil(
                 //    가게 컴퓨터의 지갑을 24시간 풀어 두는 것보다 며칠 늦게
                 //    받는 편이 낫다. `accrue` 는 주소로 중복을 막으므로
                 //    다음 주기에 또 돌아도 두 번 적히지 않는다.
+                // 12-03: 수량형 자산 자판기 판매는 이용료 0. 한 점(#, 1개)만 1%.
                 let (rate, _fee_addr) = crate::shop::fee_config();
+                let rate = crate::auction_desk::asset_trade_fee_rate(&offer.asset, offer.qty, rate);
                 let fee = ((offer.rvn * rate) * 1e8).round() / 1e8;
                 if fee > 0.0 {
                     // 손님이 우리 지갑으로 냈다면 그 거래에 이미 개발비 출력이 있다.

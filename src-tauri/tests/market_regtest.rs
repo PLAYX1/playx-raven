@@ -20,7 +20,7 @@
 //!
 //! 1. 파는 쪽: swap_make_lot → (채굴) → swap_offer → market_publish_listing(30402 서명·릴레이 저장)
 //! 2. 사는 쪽: 둘러보기 체인 확인 통과 → swap_take_listing 미리보기(안 보냄) → 방송 → 채굴 →
-//!    산 사람이 자산 1개, 판 사람 pay 주소에 정확히 값, 개발비 1% 출력
+//!    산 사람이 자산 1개, 판 사람 pay 주소에 정확히 값, 개발비 출력 없음(12-03 수량형 이용료 0)
 //! 3. 위조: 값·pay·동전을 고친 글(다시 서명) → 한국어 이유로 거절 · 서명 깨진 글 거절 · 팔린 뒤 확인 실패
 //! 4. 내리기: market_cancel_listing 이 그 동전을 새 내 주소로 옮김 → 옛 반쪽은 완성 불가
 //! 5. 암호화 지갑: 내리기에 암호 필요 · 틀린 암호 거절 · 끝나면 다시 잠김
@@ -370,9 +370,10 @@ async fn market_listing_end_to_end_on_regtest() {
     assert_eq!(sats(vout[0]["value"].as_f64().unwrap()), sats(price), "0번 출력 = 값");
     assert_eq!(vout[0]["scriptPubKey"]["addresses"][0], pay.as_str(), "0번 출력 = pay 주소");
     let fee_out: Vec<&Value> = vout.iter().filter(|o| o["scriptPubKey"]["addresses"][0] == fee_addr.as_str()).collect();
-    assert_eq!(fee_out.len(), 1, "개발비 출력 하나");
-    assert_eq!(sats(fee_out[0]["value"].as_f64().unwrap()), sats(price * 0.01), "개발비 1%");
-    println!("  미리보기: 출력 {} 개 · 0번 {} RVN → {pay} · 개발비 {} RVN", vout.len(), vout[0]["value"], fee_out[0]["value"]);
+    // 12-03: RVTESTGAME 은 수량형(# 없음) — 이용료 0 · 개발비 출력 없음.
+    assert_eq!(fee_out.len(), 0, "수량형 자산 거래에 개발비 출력이 있으면 안 된다");
+    assert_eq!(pre["check"]["fee"].as_f64(), Some(0.0));
+    println!("  미리보기: 출력 {} 개 · 0번 {} RVN → {pay} · 개발비 없음(수량형)", vout.len(), vout[0]["value"]);
     assert!(!net.a.cli(&["gettxout", &lot_txid, &lot_vout.to_string()]).is_null(), "미리보기는 안 보냈어야 한다");
 
     let seller_recv_before = net.a.cli(&["getreceivedbyaddress", &pay, "0"]).as_f64().unwrap();
@@ -385,11 +386,11 @@ async fn market_listing_end_to_end_on_regtest() {
     assert_eq!(asset_balance(&net.b, ASSET), 1.0, "산 사람이 자산 1개");
     let seller_recv = net.a.cli(&["getreceivedbyaddress", &pay, "1"]).as_f64().unwrap();
     assert_eq!(sats(seller_recv - seller_recv_before), sats(price), "판 사람이 정확히 값을 받음");
-    assert_eq!(sats(net.a.cli(&["getreceivedbyaddress", &fee_addr, "1"]).as_f64().unwrap()), sats(price * 0.01), "개발비 주소 1%");
+    assert_eq!(sats(net.a.cli(&["getreceivedbyaddress", &fee_addr, "1"]).as_f64().unwrap()), 0, "수량형 — 개발비 주소에 들어온 것 없음");
     let raw = net.b.cli(&["gettransaction", &buy_txid])["hex"].as_str().unwrap().to_string();
     let bdec = net.b.cli(&["decoderawtransaction", &raw]);
     assert_eq!(bdec["vin"][0]["txid"], lot_txid.as_str());
-    println!("  ✔ 산 사람 {ASSET}=1 · 판 사람 +{seller_recv} RVN · 개발비 +{} RVN", price * 0.01);
+    println!("  ✔ 산 사람 {ASSET}=1 · 판 사람 +{seller_recv} RVN · 개발비 없음(수량형)");
     assert_eq!(asset_balance(&net.a, ASSET), 9.0);
 
     // ═══ 3b. 팔린 뒤 ═══════════════════════════════════════════════════

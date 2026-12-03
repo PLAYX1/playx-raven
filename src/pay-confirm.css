@@ -67,3 +67,5 @@
 .pc-row > b small { white-space: nowrap; }
 .rs-choice em, .rs-choice em.rs-free { color: var(--muted) !important; font-weight: 700; }
 .pc-box .msg, .pc-box p, .seedleak-box .msg { text-wrap: pretty; }
+/* 12-03 수량형 자산 되팔기: 이용료 없음은 보유 줄 옆 한 번만(선택지마다 되풀이하지 않는다). */
+.rs-free { color: var(--ok); font-weight: 600; white-space: nowrap; }

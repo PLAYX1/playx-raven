@@ -59,6 +59,8 @@ function makeVectors() {
   sign({ type: 'close', auction: listing.id, winningBid: bid.id, offer: '02000000' + '01' + 'c1'.repeat(32) + '00000000' + '00' + 'ffffffff' + '01' + '00e1f50500000000' + '00' + '00000000', lot: { txid: 'c2'.repeat(32), vout: 0 } }, 1, 1_796_200_000_000, 7);
   sign({ type: 'cancel', auction: listing.id }, 1, 1_796_200_000_001, 8);
   sign({ type: 'settlement', auction: listing.id, txid: 'd1'.repeat(32) }, 2, 1_796_200_000_002, 9);
+  // 12-03: 새 수량형 등록은 feeBps 0 — 데스크탑(러스트 body_ok)도 같은 글을 받아야 한다.
+  sign({ type: 'listing', asset: 'PLAYX', description: '이용료 없는 묶음', startSats: 100_000_000, closesAt: 1_796_100_000_000, txid: 'a4'.repeat(32), vout: 0, feeBps: 0, feeAddress: au.PLATFORM_ADDRESS, assetAmount: 2 }, 1, 1_796_083_200_003, 10);
 
   const templates = [];
   for (const [name, amount, price, fund, fee] of [['PLAYX', 1000, 5_000_000_000, 6_000_000_000, 400_000], ['PLAYX#A1', 1, 100_000_000, 101_400_500, 400_000], ['PLAYX/GOLD', 0.5, 123_456_789, 130_000_000, 1_000]]) {
@@ -83,7 +85,8 @@ if (process.argv.includes('--write-vectors')) {
   test('core 파일은 폰·웹 원본과 바이트가 같다', () => {
     const pinned = JSON.parse(readFileSync(PINNED, 'utf8'));
     for (const p of VENDORED) assert.equal(sha(p), pinned[p], `${p} 가 고정값과 다르다 — 원본에서 다시 복사하고 --write-vectors`);
-    const origin = process.env.RV_WALLET_CHECKOUT || `${homedir()}/wt-rv-rel-1201`;
+    // 12-03 수량형 이용료 0(isUniqueLot·assetTradeFeeBps)은 폰·웹 claude/rv-btc-pay 에 있다 — 그 작업 트리와 비교한다.
+    const origin = process.env.RV_WALLET_CHECKOUT || `${homedir()}/wt-rv-btc-pay`;
     if (!existsSync(`${origin}/core/market/auction.ts`)) { console.log(`SKIP 원본 비교: ${origin} 없음`); return; }
     for (const p of VENDORED) assert.equal(sha(p), sha(`${origin}/${p}`), `${p} 가 원본(${origin})과 다르다`);
   });
@@ -118,9 +121,38 @@ if (process.argv.includes('--write-vectors')) {
     const v = makeVectors(), strip = ({ _key, ...e }) => e;
     let rows = []; for (const e of v.events.filter(e => e.body.type === 'listing')) rows = au.applyAuctionEvent(rows, strip(e), 1_796_083_300_000);
     const live = view.liveRow(rows, 1_796_090_000_000);
-    assert.equal(live.length, 3);
+    assert.equal(live.length, 4);
     assert.ok(live.every((s, i) => i === 0 || live[i - 1].closesAt <= s.closesAt));
     assert.deepEqual(view.liveRow(rows, 1_796_200_000_000), [], '마감 뒤에는 줄이 비어야 한다(줄째 숨김)');
     assert.equal(view.summarize(au.auctionViews(rows)[0]).amount, 0.5);
+  });
+  test('12-03 수량형 자산 = 이용료 0 · 출력 없음 / 한 점(#) = 1%', () => {
+    const v = makeVectors();
+    const feeHex = hex(sc.addressToScriptPubKey(au.PLATFORM_ADDRESS));
+    for (const t of v.templates) {
+      const parsed = tx.parseWire(t.unsigned), name = t.asset.assetName, unique = au.isUniqueLot(name, t.amountUnits / 1e8);
+      const feeOuts = parsed.outputs.filter(o => hex(o.script) === feeHex);
+      if (unique) { assert.equal(t.feeSats, au.serviceFee(t.price, 100)); assert.equal(feeOuts.length, 1); assert.equal(feeOuts[0].sats, t.feeSats); }
+      else { assert.equal(t.feeSats, 0, name); assert.equal(feeOuts.length, 0, `${name}: 이용료 출력이 없어야 한다`); }
+    }
+    assert.equal(au.assetTradeFeeBps('PLAYX#A1', 1), 100);
+    assert.equal(au.assetTradeFeeBps('PLAYX', 1), 0);
+    assert.equal(au.assetTradeFeeBps('#KYC', 1), 0, '자격 자산');
+    assert.equal(au.listingFeeSats({ asset: 'PLAYX', assetAmount: 1000 }, 5_000_000_000), 0, '옛 수량형 등록(feeBps 100)도 정산은 0');
+  });
+  test('12-03 등록: 수량형 feeBps 0 받음 · 한 점 feeBps 0 거절 · 옛 수량형 feeBps 100 받음', () => {
+    const base = { type: 'listing', description: '', startSats: 100_000_000, closesAt: 1_796_100_000_000, txid: 'a5'.repeat(32), vout: 0, feeAddress: au.PLATFORM_ADDRESS };
+    assert.doesNotThrow(() => au.signAuction({ ...base, asset: 'PLAYX', feeBps: 0, assetAmount: 3 }, key(1), 1));
+    assert.doesNotThrow(() => au.signAuction({ ...base, asset: 'PLAYX', feeBps: 100, assetAmount: 3 }, key(1), 1));
+    assert.throws(() => au.signAuction({ ...base, asset: 'PLAYX#A1', feeBps: 0 }, key(1), 1));
+  });
+  test('12-03 옛 앱이 수량형에 1% 를 넣어 서명한 낙찰 제안은 LegacyOfferError(돈 안 나감)', () => {
+    const asset = assetCoin(seller, 'PLAYX', 1000), funding = [rvnCoin(buyer, 6_000_000_000, 7)];
+    const terms = { asset, seller, price: 5_000_000_000, buyer, funding, networkFee: 400_000, amount: 1000 };
+    const now = tx.parseWire(au.makeAuctionOffer(terms, key(1)));
+    const fee = au.serviceFee(terms.price, 100), total = funding[0].satoshis, rem = total - terms.price - fee - terms.networkFee;
+    const old = { ...now, inputs: now.inputs.map(i => ({ ...i, script: new Uint8Array() })), outputs: [now.outputs[0], now.outputs[1], { sats: fee, script: sc.addressToScriptPubKey(au.PLATFORM_ADDRESS) }, { sats: rem, script: sc.addressToScriptPubKey(buyer) }] };
+    const signed = tx.signWireInput(old, 0, Uint8Array.from(Buffer.from(asset.scriptPubKey, 'hex')), key(1), 0x81);
+    assert.throws(() => au.checkAuctionOffer(tx.serializeWire(signed), terms), e => e.name === 'LegacyOfferError');
   });
 }

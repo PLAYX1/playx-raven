@@ -16,6 +16,8 @@
 import "./listing-market.css";
 import { t, copyHtml, setCopyText } from "./i18n";
 import { fmtRvn } from "./amount-ui";
+/** core/market/auction.ts `isUniqueLot` 과 같은 규칙(무거운 core 를 끌어오지 않으려고 한 줄로) — 이름에 #(맨 앞 아님) · 1개. */
+const isUniqueLot = (asset: string, amount = 1): boolean => asset.includes("#") && !asset.startsWith("#") && amount === 1;
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -139,7 +141,8 @@ function cardHtml(l: ListingView, deps: ListingDeps, mode: "browse" | "mine" | "
     `<h3 translate="no">${esc(l.title)}</h3>` +
     (l.summary ? `<p class="lm-sum" translate="no">${esc(l.summary)}</p>` : "") +
     `<p class="lm-asset"><span translate="no">${esc(l.asset)}</span> · ${esc(deps.fmtQty(l.amount))}${copyHtml("개")}</p>` +
-    `<p class="lm-price"><b>${esc(fmtRvn(l.priceRvn))}</b> <span class="meta">${copyHtml("개발비 1% 별도")}</span></p>`;
+    // 12-03: 개발비 1% 는 한 점(#, 1개)만. 수량형 자산 글에는 그 말을 적지 않는다.
+    `<p class="lm-price"><b>${esc(fmtRvn(l.priceRvn))}</b>${isUniqueLot(l.asset, l.amount) ? ` <span class="meta">${copyHtml("개발비 1% 별도")}</span>` : ""}</p>`;
   const why = off || mineBad
     ? `<p class="lm-why"><b>${copyHtml("살 수 없어요")}</b>${l.check.reason ? ` — ${esc(t(l.check.reason))}` : ""}</p>`
     : "";
@@ -183,7 +186,7 @@ async function buyFlow(l: ListingView, step: HTMLElement, deps: ListingDeps, onD
     `<h4>${copyHtml("사기 전에 확인해 주세요")}</h4>` +
     row("받는 것", `<span translate="no">${esc(asset)}</span> ${esc(deps.fmtQty(amount))}${copyHtml("개")}`) +
     row("파는 사람에게", esc(fmtRvn(price))) +
-    (dev !== null ? row("개발비 1%", esc(fmtRvn(dev))) : "") +
+    (dev !== null && dev > 0 ? row("개발비 1%", esc(fmtRvn(dev))) : "") +
     (net !== null ? row("공개 장부 수수료", esc(fmtRvn(net))) : "") +
     (total !== null ? row("모두", esc(fmtRvn(total)), true) : "") +
     `<p class="meta">${copyHtml("한 거래 안에서 동시에 오갑니다. 먼저 보내지 않습니다.")}</p>` +

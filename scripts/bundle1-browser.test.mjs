@@ -276,12 +276,15 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       const rs = await checkScreen(page, '.pc-wrap', '되팔기');
       assert.deepEqual(await page.$$eval('[data-rs]', els => els.map(e => e.dataset.rs)), ['swap', 'auction', 'shop', 'send']);
       assert.deepEqual(rs.filled, [], '고르는 시트에는 채운 단추가 없다');
-      for (const want of ['사는 분이 1%를 더 내요', '100 RVN에 팔면 99 RVN을 받아요', '이용료가 없어요']) assert.ok(rs.text.includes(want), `${width}: 되팔기에 「${want}」`);
+      // 12-03: PLAYX 는 수량형 — 어느 길이든 이용료 0. 「이용료가 없어요」는 보유 줄 옆 한 번만, 1% 말은 없다.
+      assert.ok(!rs.text.includes('1%') && !rs.text.includes('99 RVN'), `${width}: 수량형 되팔기에 1% 말이 있으면 안 된다`);
       assert.equal((rs.text.match(/이용료가 없어요/g) || []).length, 1, `${width}: 「이용료가 없어요」 한 번만`);
+      assert.equal(await page.$$eval('.rs-choice em', els => els.length), 0, `${width}: 수량형은 선택지마다 이용료 줄을 두지 않는다`);
+      assert.ok(await page.$eval('.rs-box .msg', e => e.textContent.includes('이용료가 없어요') && e.getClientRects().length === 1), `${width}: 보유 · 이용료 없음 한 줄`);
       assert.ok(rs.text.includes('PLAYX · 어떻게 팔까요?') && rs.text.includes('QR로'), `${width}: 되팔기 제목·「QR로」`);
-      const rsLook = await page.evaluate(() => ({ arrows: document.querySelectorAll('.rs-choice .rs-go').length, choices: document.querySelectorAll('.rs-choice').length, shop: getComputedStyle(document.querySelector('[data-rs="shop"] em')).color, send: getComputedStyle(document.querySelector('[data-rs="send"] em')).color }));
+      const rsLook = await page.evaluate(() => ({ arrows: document.querySelectorAll('.rs-choice .rs-go').length, choices: document.querySelectorAll('.rs-choice').length }));
       const rsEm = await page.$$eval('.rs-choice em', els => [...new Set(els.map(e => getComputedStyle(e).color + '/' + getComputedStyle(e).fontWeight))]);
-      assert.ok(rsLook.arrows === rsLook.choices && rsEm.length === 1 && +rsEm[0].split('/')[1] >= 700, `${width}: 선택지마다 › · 이용료 줄 넷 같은 회색 굵은 글씨 ${rsEm}`);
+      assert.ok(rsLook.arrows === rsLook.choices && rsEm.length === 0, `${width}: 선택지마다 › ${rsEm}`);
       await shot(page, 'resell', width);
       await page.click('[data-rs="swap"]');
       await page.waitForFunction(() => document.querySelector('#swapbox')?.open && document.querySelector('#sw-asset')?.value === 'PLAYX');

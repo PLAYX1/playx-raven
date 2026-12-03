@@ -1,11 +1,12 @@
 /*
  * 경매 — 데스크탑(12-01, 대표 「데스크탑은 모든 기능이 다 되어야지」). 폰·웹 phone/screens/Auctions.tsx 와 같은 흐름·같은 약속.
  *
- * · 목록은 공개 연결(ravenvault.ex.erci.se/api/auctions?v=2)에서 러스트가 받아 오고, 여기서 core/market/auction.ts(폰 원본 바이트 그대로)로
+ * · 목록은 공개 연결(ravenvault.ex.erci.se/api/auctions?v=3)에서 러스트가 받아 오고, 여기서 core/market/auction.ts(폰 원본 바이트 그대로)로
  *   한 줄씩 서명 확인하며 다시 계산한다 — 서버 판정을 믿지 않고 같은 규칙으로 다시 센다.
  * · 한 묶음 Q개 전량을 한 사람이 낙찰한다(한 점 # 은 Q=1). 등록엔 정확히 Q개만 든 자리가 필요 → 없으면 「묶음 따로 담기」(내 경매 주소로 Q개) 먼저,
  *   확정 뒤 등록. 같은 자리는 두 번 쓰지 않는다(core 가 막는다).
- * · 정산 = 판매자 선서명 + 낙찰자 완성. 결제 기한은 낙찰 확정부터 24시간, 넘기면 판매자가 다음 분에게 새 묶음으로 넘긴다. 이용료 1%.
+ * · 정산 = 판매자 선서명 + 낙찰자 완성. 결제 기한은 낙찰 확정부터 24시간, 넘기면 판매자가 다음 분에게 새 묶음으로 넘긴다.
+ *   이용료: 한 점(#, 1개)만 1% · 수량형 자산은 0(이용료 출력 없음, 12-03 대표 결정).
  * · 시간은 서버 시각 기준(목록 serverTime 과 이 컴퓨터 시계의 차이).
  * · 🔴 열쇠·단어는 이 화면에 오지 않는다. 지갑 암호를 받아 러스트(auction_desk.rs)에 넘기고, 러스트가 서명한 글·제안을
  *   보내기 전에 여기서 core 로 한 번 더 확인한다(verifyAuction · checkAuctionOffer).
@@ -15,7 +16,7 @@ import "./auction-ui.css";
 import { t, tf, copyHtml, lang } from "./i18n";
 import {
   applyAuctionEvent, auctionViews, auctionableAsset, checkAuctionOffer, currentWinner, lotAmount, lotAmountProblem, lotOutpoint, nextInLine,
-  payDeadline, serviceFee, usedOutpoints, verifyAuction, winner, AUCTION_FEE_BPS, PLATFORM_ADDRESS,
+  payDeadline, usedOutpoints, verifyAuction, winner, assetTradeFeeBps, isUniqueLot, listingFeeSats, AUCTION_FEE_BPS, PLATFORM_ADDRESS,
   type AuctionBody, type AuctionEvent, type AuctionView, type Bid, type Close, type Listing, type ReceivedEvent,
 } from "../core/market/auction";
 import { computeAlerts, newAlerts, markSeen, encodeSeen, decodeSeen, alertParts, auctionTodoCount, type MarketAlert } from "../core/market/alerts";
@@ -219,7 +220,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       if (!me) { const p = await pass("경매에 쓸 지갑을 열어요"); if (!p) return; }
       const free = reservations(v.listing.event.id);
       const mine = (await coins(me!)).filter((c) => !c.assetName && !free.has(op(c))).sort((a, b) => b.satoshis - a.satoshis);
-      const fee = serviceFee(amountSats), want = amountSats + fee;
+      // 12-03 대표 결정: 수량형 자산은 이용료 0(출력 없음) — 한 점(#)만 1%. 등록에 적힌 feeBps 가 아니라 자산 종류로 정한다.
+      const fee = listingFeeSats(v.listing.event.body as Listing, amountSats), want = amountSats + fee;
       let networkFeeSats = estimateP2pkhFee(2, 4) + 300_000, funding: PublicCoin[] = [];
       for (let i = 0; i <= mine.length; i++) {
         funding = []; let have = 0;
@@ -353,7 +355,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       if (!asset || asset.assetName !== listing.asset) throw new Error(t("이미 사용된 자산 제안입니다. 다시 조회해 주세요."));
       const b = payer.event.body as Bid, funding = await fundingFor(payer);
       const checked = checkAuctionOffer(offer.offer, { asset, seller: v.listing.event.address, price: b.amountSats, buyer: me!, funding, networkFee: b.networkFeeSats, amount });
-      purchase = { view: v, asset, funding, price: b.amountSats, networkFee: checked.networkFee, total: b.amountSats + serviceFee(b.amountSats) + checked.networkFee, amount };
+      purchase = { view: v, asset, funding, price: b.amountSats, networkFee: checked.networkFee, total: b.amountSats + listingFeeSats(listing, b.amountSats) + checked.networkFee, amount };
     });
   }
   async function buy() {
@@ -361,7 +363,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     await run(async () => {
       const payer = currentWinner(pp.view)!, b = payer.event.body as Bid, offer = (pp.view.close!.event.body as Close).offer;
       const lotName = (pp.view.listing.event.body as Listing).asset;
-      if (deps.confirmPay && !(await deps.confirmPay({ receive: pp.amount === 1 ? lotName : `${lotName} × ${pp.amount}`, priceAtoms: pp.price, feeAtoms: serviceFee(pp.price), feeIncluded: false, payTo: pp.view.listing.event.address, networkFeeAtoms: pp.networkFee, ok: "결제하기" }))) return;
+      if (deps.confirmPay && !(await deps.confirmPay({ receive: pp.amount === 1 ? lotName : `${lotName} × ${pp.amount}`, priceAtoms: pp.price, feeAtoms: listingFeeSats(pp.view.listing.event.body as Listing, pp.price), feeIncluded: false, payTo: pp.view.listing.event.address, networkFeeAtoms: pp.networkFee, ok: "결제하기" }))) return;
       const p = await pass("결제 거래에 서명해요"); if (!p) return;
       const r = await deps.invoke<{ txid: string }>("auction_pay", { passphrase: p, offer, terms: {
         asset: { txid: pp.asset.txid, vout: pp.asset.vout }, seller: pp.view.listing.event.address, price: pp.price, buyer: me,
@@ -424,7 +426,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     await run(async () => {
       const p = await pass("경매 등록에 서명해요"); if (!p) return;
       // 마감은 올리는 순간(서버 시각)부터 고른 기간 — 확인 칸을 오래 열어 둬도 기간이 줄지 않는다.
-      const body: Listing = { type: "listing", asset: r.asset, description: r.description, startSats: r.startSats, closesAt: serverNow() + r.days * 86_400_000, txid: r.at.txid, vout: r.at.vout, feeBps: AUCTION_FEE_BPS, feeAddress: PLATFORM_ADDRESS, ...(isUnique(r.asset) ? {} : { assetAmount: r.amount }) };
+      const body: Listing = { type: "listing", asset: r.asset, description: r.description, startSats: r.startSats, closesAt: serverNow() + r.days * 86_400_000, txid: r.at.txid, vout: r.at.vout, feeBps: assetTradeFeeBps(r.asset, r.amount) ? AUCTION_FEE_BPS : 0, feeAddress: PLATFORM_ADDRESS, ...(isUnique(r.asset) ? {} : { assetAmount: r.amount }) };
       const ok = await signAndPublish(p, body);
       if (r.lot) write(KEY.lots, lots().filter((l) => op(l) !== op(r.lot!)));
       listingReview = null; chosen = null;
@@ -547,6 +549,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     const iPay = !!v.close && !v.settlement && !v.cancel && !!me && payer?.event.address === me;
     const iTop = !v.close && !!top && !!me && top.event.address === me;
     const left = timeLeft(s.closesAt - now), per = perUnitText(s.priceSats, s.amount);
+    // 12-03: 수량형 자산은 이용료 0 — 「이용료 1%」 줄·문구를 아예 보이지 않는다(한 점 # 만).
+    const feeOf = (price: number) => listingFeeSats(listing, price), charged = assetTradeFeeBps(listing.asset, lotAmount(listing)) > 0;
     const passDraft = lots().find((l) => l.kind === "pass" && l.auction === s.id);
     const canBid = !ended && !mine && !v.close && !v.cancel && !v.settlement;
     if (canBid && !bidAmount) bidAmount = satsToInput(s.nextSats ?? s.priceSats);
@@ -556,7 +560,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     /** 「내 입찰가로 개당 약 0.059 RVN · 낙찰 시 이용료 포함 <b>약 59.59 RVN</b>」(HTML — 금액만 굵게). */
     const bidCalc = (n: number | null) => {
       if (n === null) return "";
-      const per = perUnitText(n, s.amount), total = `<b>${esc(rvn2(n + serviceFee(n)))}</b>`;
+      const per = perUnitText(n, s.amount), total = `<b>${esc(rvn2(n + feeOf(n)))}</b>`;
+      if (!charged) return per ? esc(tf("내 입찰가로 {0}", "\u0001")).replace("\u0001", esc(per)) : "";
       const text = per ? tf("내 입찰가로 {0} · 낙찰 시 이용료 포함 {1}", "\u0001", "\u0002") : tf("낙찰 시 이용료 포함 {0}", "\u0002");
       return esc(text).replace("\u0001", esc(per ?? "")).replace("\u0002", total);
     };
@@ -586,14 +591,14 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     const row = (label: string, value: string, strong = false) => `<div class="au-kv${strong ? " strong" : ""}"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
     const bigPrice = v.close ? tf("낙찰가 {0}", rvnText(s.priceSats)) : priceLine(s);
     // 안심 문구는 단추 아래 한 줄만(담기 칸에는 두지 않는다).
-    const calm = fundNeed || fundWait ? "" : canBid ? t("입찰만으로는 돈이 나가지 않아요 · 낙찰되면 이용료 1%를 더해 한 번에 맞바꿔요.") : !v.cancel && !v.settlement && !closeReview ? t("돈과 자산이 한 번에 맞바꿔져요. 한쪽만 가는 일은 없어요.") : "";
+    const calm = fundNeed || fundWait ? "" : canBid ? t(charged ? "입찰만으로는 돈이 나가지 않아요 · 낙찰되면 이용료 1%를 더해 한 번에 맞바꿔요." : "입찰만으로는 돈이 나가지 않아요 · 낙찰되면 한 번에 맞바꿔요.") : !v.cancel && !v.settlement && !closeReview ? t("돈과 자산이 한 번에 맞바꿔져요. 한쪽만 가는 일은 없어요.") : "";
     const fundBox = fundNeed ? (() => {
       const f = fundNeed, move = fundMove(f), short = Math.max(0, f.need - f.have), lacks = f.wallet !== null && f.wallet * 1e8 < move;
       return `<div class="au-box"><h4>${copyHtml("입찰에 쓸 RVN을 따로 담아 둘게요")}</h4>` +
         row(t("입찰가"), rvnText(f.amountSats)) +
-        `<div class="au-kv strong"><span>${esc(t("이번에 담을 금액"))}</span><b>${esc(rvn2(move))}</b></div><p class="au-kvnote">${t("이용료 1% · 네트워크 수수료 · 여유 0.2 RVN 포함").split(" · ").map((x) => `<span class="au-nb">${esc(x)}</span>`).join("")}</p>` +
+        `<div class="au-kv strong"><span>${esc(t("이번에 담을 금액"))}</span><b>${esc(rvn2(move))}</b></div><p class="au-kvnote">${t(charged ? "이용료 1% · 네트워크 수수료 · 여유 0.2 RVN 포함" : "네트워크 수수료 · 여유 0.2 RVN 포함").split(" · ").map((x) => `<span class="au-nb">${esc(x)}</span>`).join("")}</p>` +
         (f.wallet !== null ? `<div class="au-kv au-sub2"><span>${esc(t("내 지갑 잔액"))}</span><b>${esc(rvn2(Math.round(f.wallet * 1e8)))}</b></div>` : "") +
-        `<div class="au-morewrap"><details class="au-more"><summary>${copyHtml("금액 내역")}</summary>${row(t("필요한 금액"), rvn2(f.need))}${row(t("입찰가"), rvnText(f.amountSats))}${row(t("이용료 1%"), rvnText(f.fee))}${row(t("예상 네트워크 수수료"), rvnText(f.netFee))}` +
+        `<div class="au-morewrap"><details class="au-more"><summary>${copyHtml("금액 내역")}</summary>${row(t("필요한 금액"), rvn2(f.need))}${row(t("입찰가"), rvnText(f.amountSats))}${f.fee ? row(t("이용료 1%"), rvnText(f.fee)) : ""}${row(t("예상 네트워크 수수료"), rvnText(f.netFee))}` +
         `${f.have > 0 ? row(t("따로 담아 둔 금액"), rvn2(f.have)) : ""}${row(t("모자란 금액"), rvn2(short))}${row(t("여유"), "0.2 RVN")}</details></div>` +
         `<p class="au-plan">${copyHtml("내 지갑 안에서만 옮겨요. 보통 1~2분 걸리고, 끝나면 자동으로 이어져요.")}</p>` +
         (lacks ? `<p class="danger">${copyHtml("지갑 잔액이 모자라요. RVN을 먼저 받아 주세요.")}</p>` : "") +
@@ -616,8 +621,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
           `<p class="meta au-calc" id="au-bid-calc">${bidCalc(typed)}</p>` : "") +
       fundBox +
       (fundWait ? `<div class="au-box au-progress" role="status"><span class="au-spin" aria-hidden="true"></span><b>${copyHtml("담는 중 · 보통 1~2분")}</b><span class="meta">${copyHtml("끝나면 바로 입찰 확인으로 넘어가요.")}</span></div>` : "") +
-      (bidReview ? `<div class="au-box"><h4>${copyHtml("입찰 비용 확인")}</h4>${row(t("입찰가"), rvnText(bidReview.amountSats))}${row(t("이용료 1%"), rvnText(serviceFee(bidReview.amountSats)))}${row(t("예상 네트워크 수수료"), rvnText(bidReview.networkFeeSats))}${row(t("낙찰되면 모두"), rvnText(bidReview.amountSats + serviceFee(bidReview.amountSats) + bidReview.networkFeeSats), true)}<p class="meta">${copyHtml("입찰에 쓸 RVN은 다른 송금에 쓰이지 않게 잡아 둬요. 더 높은 입찰이 들어오거나 경매가 끝나면 풀려요.")}</p><button type="button" class="ghost" data-au-x="bid-cancel">${copyHtml("그만두기")}</button></div>` : "") +
-      (purchase && purchase.view.listing.event.id === s.id ? `<div class="au-box"><h4>${copyHtml("결제 전 확인")}</h4><p class="meta">${esc(lotLong(s.asset, purchase.amount))}</p>${row(t("낙찰가"), rvnText(purchase.price))}${row(t("이용료 1%"), rvnText(serviceFee(purchase.price)))}${row(t("네트워크 수수료"), rvnText(purchase.networkFee))}${row(t("모두"), rvnText(purchase.total), true)}<button type="button" class="ghost" data-au-x="pay-cancel">${copyHtml("그만두기")}</button></div>` : "") +
+      (bidReview ? `<div class="au-box"><h4>${copyHtml("입찰 비용 확인")}</h4>${row(t("입찰가"), rvnText(bidReview.amountSats))}${charged ? row(t("이용료 1%"), rvnText(feeOf(bidReview.amountSats))) : ""}${row(t("예상 네트워크 수수료"), rvnText(bidReview.networkFeeSats))}${row(t("낙찰되면 모두"), rvnText(bidReview.amountSats + feeOf(bidReview.amountSats) + bidReview.networkFeeSats), true)}<p class="meta">${copyHtml("입찰에 쓸 RVN은 다른 송금에 쓰이지 않게 잡아 둬요. 더 높은 입찰이 들어오거나 경매가 끝나면 풀려요.")}</p><button type="button" class="ghost" data-au-x="bid-cancel">${copyHtml("그만두기")}</button></div>` : "") +
+      (purchase && purchase.view.listing.event.id === s.id ? `<div class="au-box"><h4>${copyHtml("결제 전 확인")}</h4><p class="meta">${esc(lotLong(s.asset, purchase.amount))}</p>${row(t("낙찰가"), rvnText(purchase.price))}${charged ? row(t("이용료 1%"), rvnText(feeOf(purchase.price))) : ""}${row(t("네트워크 수수료"), rvnText(purchase.networkFee))}${row(t("모두"), rvnText(purchase.total), true)}<button type="button" class="ghost" data-au-x="pay-cancel">${copyHtml("그만두기")}</button></div>` : "") +
       (closeReview && top ? `<div class="au-box"><h4>${copyHtml("낙찰 확정")}</h4><p class="meta">${esc(lotLong(s.asset, s.amount))}</p>${row(t("판매 대금"), rvnText((top.event.body as Bid).amountSats), true)}<p class="meta">${copyHtml("확정하면 낙찰자가 24시간 안에 결제할 수 있어요.")}</p><button type="button" class="ghost" data-au-x="close-cancel">${copyHtml("그만두기")}</button></div>` : "") +
       (passDraft && !ready[op(passDraft)] ? `<p class="meta au-wait">${copyHtml("묶음 준비 중")}</p>` : "") +
       noticeHtml() +
@@ -681,7 +686,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     return amountToAssetUnits(a) > amountToAssetUnits(chosen.total) ? t("가진 수량보다 많아요.") : "";
   };
   const priceProblem = () => { const v = rvnToSats(price); return v === null || v < 100_000_000; };
-  const priceHelp = () => !price.trim() ? t("시작가를 정하면 다음으로 넘어갈 수 있어요.") : priceProblem() ? t("시작가는 1 RVN 이상으로 정해 주세요.") : t("낙찰자가 이용료 1%를 더 내요.");
+  const priceHelp = () => !price.trim() ? t("시작가를 정하면 다음으로 넘어갈 수 있어요.") : priceProblem() ? t("시작가는 1 RVN 이상으로 정해 주세요.") : chosen && isUniqueLot(chosen.name, 1) ? t("낙찰자가 이용료 1%를 더 내요.") : t("이용료는 없어요. 낙찰자는 네트워크 수수료만 따로 내요.");
   function paintSell(step: "pick" | "terms") {
     focus(true);
     // 실제 흐름: 1 자산 고르기 → 2 조건 → 3 확인(수량을 따로 묶어야 하면 확인 앞에서 묶기 — 필요 없으면 건너뛴다).
@@ -691,7 +696,7 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
       const r = listingReview;
       host.innerHTML = head + `<div class="au-box"><h4>${copyHtml("올리기 전 확인")}</h4><p translate="no"><b>${esc(r.asset)}</b></p><p class="meta">${esc(lotLong(r.asset, r.amount))}</p>` +
         `<div class="au-kv"><span>${esc(t("시작가"))}</span><b>${esc(rvnText(r.startSats))}</b></div><div class="au-kv"><span>${esc(t("기간"))}</span><b>${esc(tf("{0}일", r.days))}</b></div>` +
-        `<p class="meta">${copyHtml("낙찰자는 낙찰가에 이용료 1%를 더해 내요. 판매 대금은 낙찰가 그대로 내 지갑으로 와요.")}</p></div>` + noticeHtml() +
+        `<p class="meta">${copyHtml(assetTradeFeeBps(r.asset, r.amount) ? "낙찰자는 낙찰가에 이용료 1%를 더해 내요. 판매 대금은 낙찰가 그대로 내 지갑으로 와요." : "이용료는 없어요. 판매 대금은 낙찰가 그대로 내 지갑으로 와요.")}</p></div>` + noticeHtml() +
         `<div class="au-acts"><button type="button" class="au-main" data-au-s="publish" ${busy ? "disabled" : ""}>${copyHtml(busy ? "처리 중…" : "인증하고 올리기")}</button><button type="button" class="ghost" data-au-s="review-cancel">${copyHtml("그만두기")}</button></div>`;
     } else if (bundle) {
       const b = bundle;

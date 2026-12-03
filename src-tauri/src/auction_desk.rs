@@ -26,7 +26,29 @@ pub const ORIGIN: &str = "https://ravenvault.ex.erci.se";
 /// 수수료 받는 곳 — core/market/auction.ts `PLATFORM_ADDRESS` · arcade.rs 와 같은 주소.
 pub const PLATFORM_ADDRESS: &str = "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB";
 /// 이용료 1% (core `AUCTION_FEE_BPS`). `auction::SETTLE_FEE_RATE` 와 같아야 한다(시험이 묶는다).
+/// 🔴 12-03 대표 결정(법률 자문 두 곳): **한 점(#, 1개)에만** 붙는다. 수량형(대체 가능) 자산 거래는 0 — 이용료 출력 자체가 없다.
 pub const FEE_BPS: u64 = 100;
+
+/// core `isUniqueLot` — 이름에 `#` 이 있고(맨 앞 `#` 은 자격 자산이라 아님) 수량이 정확히 1 인 한 점.
+/// `units` = 자산 수량 × 10^8(1개 = 100,000,000).
+pub fn is_unique_lot(asset: &str, units: u64) -> bool {
+    asset.contains('#') && !asset.starts_with('#') && units == COIN
+}
+/// 자산(토큰) 거래 한 건의 이용료 요율(bps): 한 점 = 100, 수량형 = 0. 경매·맞교환·장터 글·자판기 판매가 모두 이것을 본다.
+/// 물건·서비스 결제(가게 메뉴·오락실·마주)는 이 규칙과 무관하다.
+pub fn asset_trade_fee_bps(asset: &str, units: u64) -> u64 {
+    if is_unique_lot(asset, units) { FEE_BPS } else { 0 }
+}
+/// 노드가 돌려주는 소수 수량(f64) → 정수 단위(10^8). 이상한 값이면 None(→ 부르는 쪽이 수량형으로 보지 않고 1% 로 둔다).
+pub fn asset_units_of(amount: f64) -> Option<u64> {
+    (amount.is_finite() && amount > 0.0 && amount <= 21e9).then(|| (amount * 1e8).round() as u64)
+}
+/// f64 수량을 받는 길(맞교환·장터 글·자판기)에서 쓰는 요율: 한 점이면 `unique_rate`, 아니면 0.
+/// 수량을 못 읽으면 한 점으로 보지 않는다(→ 0) — 한 점은 늘 정확히 1개라 읽지 못할 일이 없다.
+pub fn asset_trade_fee_rate(asset: &str, amount: f64, unique_rate: f64) -> f64 {
+    let units = asset_units_of(amount).unwrap_or(0);
+    if asset_trade_fee_bps(asset, units) > 0 { unique_rate } else { 0.0 }
+}
 /// 경매 이름이 되는 주소의 길(폰 `session.path` 기본값과 같다).
 const PATH0: &str = "m/44'/175'/0'/0/0";
 const ME_FILE: &str = "auction-me.json";
@@ -202,7 +224,9 @@ fn body_ok(body: &Value) -> Result<(), String> {
     if kind == "listing" {
         let asset = o.get("asset").and_then(Value::as_str).unwrap_or_default();
         if !crate::auction::is_auctionable_asset(asset)
-            || o.get("feeBps").and_then(Value::as_u64) != Some(FEE_BPS)
+            // 한 점(#)은 100 만. 수량형은 새 등록이 0 을 적는다(옛 등록의 100 도 받지만 정산은 늘 0).
+            || !matches!(o.get("feeBps").and_then(Value::as_u64), Some(FEE_BPS) | Some(0))
+            || (o.get("feeBps").and_then(Value::as_u64) == Some(0) && asset.contains('#'))
             || o.get("feeAddress").and_then(Value::as_str) != Some(PLATFORM_ADDRESS)
             || o.get("startSats").and_then(Value::as_u64).is_none_or(|s| s < COIN)
         {
@@ -429,9 +453,10 @@ fn sighash_of(script: &[u8]) -> Option<u8> {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Coin { pub txid: String, pub vout: u32, pub address: String, pub sats: u64, pub asset: Option<(String, u64)>, pub confirmations: u64 }
 
-/// core `serviceFee` — 사토시 반올림.
-pub(crate) fn service_fee(price: u64) -> u64 {
-    (price * FEE_BPS + 5_000) / 10_000
+/// core `serviceFee(price, bps)` — 사토시 반올림. bps 0 이면 0(출력 없음).
+pub(crate) fn service_fee(price: u64, bps: u64) -> u64 {
+    if bps == 0 { return 0; }
+    (price * bps + 5_000) / 10_000
 }
 
 /// 경매 정산 거래의 모양(core `auctionTemplate` 그대로). 판매자가 0번 입력에 ALL|ANYONECANPAY 로 서명하면
@@ -462,7 +487,8 @@ pub(crate) fn template(t: &Terms) -> Result<(Tx, u64, u64), String> {
             return Err(wrong());
         }
     }
-    let fee = service_fee(t.price);
+    // 등록에 적힌 feeBps 가 아니라 자산 종류로 정한다(core `assetTradeFeeBps`) — 옛 수량형 등록(feeBps 100)도 0.
+    let fee = service_fee(t.price, asset_trade_fee_bps(&name, units));
     let total = t.funding.iter().try_fold(t.asset.sats, |n, c| n.checked_add(c.sats)).ok_or_else(wrong)?;
     let remainder = total
         .checked_sub(t.price)
@@ -473,8 +499,11 @@ pub(crate) fn template(t: &Terms) -> Result<(Tx, u64, u64), String> {
     let mut outputs = vec![
         TxOut { sats: t.price, script: p2pkh(&t.seller)? },
         TxOut { sats: 0, script: transfer_script(&t.buyer, &name, units)? },
-        TxOut { sats: fee, script: p2pkh(PLATFORM_ADDRESS)? },
     ];
+    // 수량형 묶음은 이용료 출력을 만들지 않는다. 한 점(#)만 1%.
+    if fee > 0 {
+        outputs.push(TxOut { sats: fee, script: p2pkh(PLATFORM_ADDRESS)? });
+    }
     if change > 0 {
         outputs.push(TxOut { sats: change, script: p2pkh(&t.buyer)? });
     }
@@ -484,11 +513,29 @@ pub(crate) fn template(t: &Terms) -> Result<(Tx, u64, u64), String> {
 
 /// 판매자 제안이 이 조건과 **글자 하나까지** 같은지(서명 글자는 빼고). 낙찰자 쪽이 붙이기 전에 본다.
 pub(crate) fn offer_matches(offer: &Tx, t: &Terms) -> Result<(), String> {
-    let (expected, _, _) = template(t)?;
-    if offer.inputs.len() != 1 || stripped(offer) != expected || sighash_of(&offer.inputs[0].script) != Some(0x81) {
+    let (expected, fee, _) = template(t)?;
+    let bare = stripped(offer);
+    if offer.inputs.len() == 1 && sighash_of(&offer.inputs[0].script) == Some(0x81) && bare != expected && fee == 0 && bare == legacy_fungible_template(t, &expected)? {
+        return Err(LEGACY_OFFER.into());
+    }
+    if offer.inputs.len() != 1 || bare != expected || sighash_of(&offer.inputs[0].script) != Some(0x81) {
         return Err("낙찰자·대금·이용료·거스름돈이 서명된 경매 조건과 달라요.".into());
     }
     Ok(())
+}
+
+/// core `LegacyOfferError` 문구 — 옛 앱(12-03 전)이 수량형에도 1% 를 넣어 서명한 낙찰 제안. 알아보기만 하고 받지 않는다.
+pub(crate) const LEGACY_OFFER: &str = "판매자 앱이 옛 버전이라 수량형 자산에도 이용료 1%를 넣어 서명했어요. 판매자에게 앱 업데이트 후 낙찰 제안을 다시 보내 달라고 해 주세요.";
+
+/// core `legacyFungibleTemplate` — 옛 규칙의 모양 [판매자, 자산, 이용료 1%, 거스름(옛 계산)].
+fn legacy_fungible_template(t: &Terms, now: &Tx) -> Result<Tx, String> {
+    let fee = service_fee(t.price, FEE_BPS);
+    let total = t.funding.iter().try_fold(t.asset.sats, |n, c| n.checked_add(c.sats)).unwrap_or(0);
+    let mut outputs = vec![now.outputs[0].clone(), now.outputs[1].clone(), TxOut { sats: fee, script: p2pkh(PLATFORM_ADDRESS)? }];
+    if let Some(rem) = total.checked_sub(t.price).and_then(|n| n.checked_sub(fee)).and_then(|n| n.checked_sub(t.network_fee)) {
+        if rem >= 1_000 { outputs.push(TxOut { sats: rem, script: p2pkh(&t.buyer)? }); }
+    }
+    Ok(Tx { outputs, ..now.clone() })
 }
 
 // ── 노드·파일 ──────────────────────────────────────────────────────────────
@@ -630,7 +677,8 @@ pub async fn auction_open(passphrase: String) -> Result<Value, String> {
 /// 경매 목록(서버 글자 그대로 — 화면이 core 로 다시 계산·검증한다). ?v=2 = 수량 경매를 아는 판.
 #[tauri::command]
 pub async fn auction_list() -> Result<String, String> {
-    get_text("/api/auctions?v=2", MAX_LIST).await
+    // ?v=3 = 수량형 이용료 0 을 아는 앱(12-03). v=2 로 부르면 서버가 feeBps 0 수량형 경매를 빼고 준다.
+    get_text("/api/auctions?v=3", MAX_LIST).await
 }
 
 /// 서명한 경매 글을 창구에 전한다. 화면이 core `verifyAuction` 으로 확인한 그 글자 그대로.
@@ -954,8 +1002,16 @@ mod tests {
     #[test]
     fn listing_must_carry_the_one_percent_and_our_fee_address() {
         let ok = json!({"type":"listing","asset":"PLAYX","description":"","startSats":100_000_000u64,"closesAt":1u64,"txid":"a".repeat(64),"vout":0,"feeBps":100,"feeAddress":PLATFORM_ADDRESS,"assetAmount":10});
-        assert!(body_ok(&ok).is_ok());
-        for (k, v) in [("feeBps", json!(0)), ("feeAddress", json!(addr(9))), ("asset", json!("PLAYX!")), ("startSats", json!(99_999_999u64))] {
+        assert!(body_ok(&ok).is_ok(), "옛 수량형 등록(feeBps 100)도 읽는다");
+        let mut zero = ok.clone();
+        zero["feeBps"] = json!(0);
+        assert!(body_ok(&zero).is_ok(), "새 수량형 등록은 feeBps 0");
+        let unique = json!({"type":"listing","asset":"PLAYX#A1","description":"","startSats":100_000_000u64,"closesAt":1u64,"txid":"a".repeat(64),"vout":0,"feeBps":100,"feeAddress":PLATFORM_ADDRESS});
+        assert!(body_ok(&unique).is_ok());
+        let mut unique0 = unique.clone();
+        unique0["feeBps"] = json!(0);
+        assert!(body_ok(&unique0).is_err(), "한 점(#)에 0 은 거절");
+        for (k, v) in [("feeBps", json!(50)), ("feeAddress", json!(addr(9))), ("asset", json!("PLAYX!")), ("startSats", json!(99_999_999u64))] {
             let mut b = ok.clone();
             b[k] = v;
             assert!(body_ok(&b).is_err(), "{k}");
@@ -1004,15 +1060,64 @@ mod tests {
                 funding: vec![coin(2, &addr(2), 60 * COIN, None)], network_fee: 400_000, amount_units: 1000 * COIN }
     }
 
+    fn unique_terms() -> Terms {
+        Terms { asset: coin(1, &addr(1), 0, Some(("PLAYX#A1", COIN))), amount_units: COIN, ..terms() }
+    }
+
+    /// 12-03: 수량형 묶음 = 이용료 0 · 이용료 출력 없음. 판매자 직접 · Q개 전량 낙찰자 · 나머지는 거스름.
     #[test]
-    fn the_seller_is_paid_directly_and_the_fee_is_one_percent() {
+    fn a_fungible_lot_has_no_fee_output() {
         let (tx, fee, change) = template(&terms()).unwrap();
+        assert_eq!(fee, 0);
+        assert_eq!(tx.outputs.len(), 3, "[판매자, 자산, 거스름] — 이용료 출력 없음");
         assert_eq!(tx.outputs[0], TxOut { sats: 50 * COIN, script: p2pkh(&addr(1)).unwrap() }, "0번 출력 = 판매자 직접");
         assert_eq!(tx.outputs[1].script, transfer_script(&addr(2), "PLAYX", 1000 * COIN).unwrap(), "Q개 전량이 낙찰자에게");
+        assert_eq!(tx.outputs[2], TxOut { sats: change, script: p2pkh(&addr(2)).unwrap() });
+        assert_eq!(change, 60 * COIN - 50 * COIN - 400_000);
+        assert!(!tx.outputs.iter().any(|o| o.script == p2pkh(PLATFORM_ADDRESS).unwrap()));
+    }
+
+    /// 한 점(#, 1개)은 그대로 1%.
+    #[test]
+    fn the_seller_is_paid_directly_and_a_unique_lot_pays_one_percent() {
+        let (tx, fee, change) = template(&unique_terms()).unwrap();
+        assert_eq!(tx.outputs[0], TxOut { sats: 50 * COIN, script: p2pkh(&addr(1)).unwrap() }, "0번 출력 = 판매자 직접");
+        assert_eq!(tx.outputs[1].script, transfer_script(&addr(2), "PLAYX#A1", COIN).unwrap());
         assert_eq!(tx.outputs[2], TxOut { sats: fee, script: p2pkh(PLATFORM_ADDRESS).unwrap() });
         assert_eq!(fee, 50_000_000, "50 RVN 의 1% = 0.5 RVN");
         assert_eq!(change, 60 * COIN - 50 * COIN - fee - 400_000);
         assert!((FEE_BPS as f64 / 10_000.0 - crate::auction::SETTLE_FEE_RATE).abs() < 1e-12, "화면 요율과 체인 요율이 다르다");
+    }
+
+    #[test]
+    fn unique_lot_rule_matches_core() {
+        assert!(is_unique_lot("PLAYX#A1", COIN));
+        assert!(!is_unique_lot("PLAYX#A1", 2 * COIN), "수량 1 이 아니면 한 점이 아니다");
+        assert!(!is_unique_lot("#KYC", COIN), "맨 앞 # = 자격 자산");
+        assert!(!is_unique_lot("PLAYX", COIN), "# 없는 1개도 수량형");
+        assert!(!is_unique_lot("PLAYX/GOLD", 150));
+        assert_eq!(asset_trade_fee_bps("PLAYX", 10 * COIN), 0);
+        assert_eq!(asset_trade_fee_bps("PLAYX#A1", COIN), 100);
+        assert_eq!(service_fee(50 * COIN, 0), 0);
+        assert_eq!(asset_trade_fee_rate("PLAYX", 3.0, 0.01), 0.0);
+        assert_eq!(asset_trade_fee_rate("PLAYX#A1", 1.0, 0.01), 0.01);
+        assert_eq!(asset_trade_fee_rate("PLAYX#A1", f64::NAN, 0.01), 0.0);
+    }
+
+    /// 옛 앱(12-03 전)이 수량형에도 1% 를 넣어 서명한 제안 — 알아보고 「판매자 앱 업데이트」를 알린다. 돈은 안 나간다.
+    #[test]
+    fn a_legacy_fungible_offer_is_recognised_and_refused() {
+        let t = terms();
+        let (now, _, _) = template(&t).unwrap();
+        let mut old = legacy_fungible_template(&t, &now).unwrap();
+        assert_eq!(old.outputs.len(), 4);
+        old.inputs[0].script = { let mut s = vec![71u8]; s.extend(std::iter::repeat_n(1u8, 70)); s.push(0x81); s.push(33); s.extend([2u8; 33]); s };
+        assert_eq!(offer_matches(&old, &t).unwrap_err(), LEGACY_OFFER);
+        // 한 점은 옛 모양 = 지금 모양(1%) — 그대로 받는다.
+        let u = unique_terms();
+        let (mut tx, _, _) = template(&u).unwrap();
+        tx.inputs[0].script = old.inputs[0].script.clone();
+        offer_matches(&tx, &u).unwrap();
     }
 
     #[test]

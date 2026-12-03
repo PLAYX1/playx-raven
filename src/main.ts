@@ -9254,7 +9254,7 @@ async function swapLook() {
       `<div class="card" style="margin-top:12px">
          <div class="kv"><b>${copyHtml("받는 것")}</b><span>${escapeHtml(String(r.asset))} ${fmtQty(Number(r.amount))}${copyHtml("개")}</span></div>
          <div class="kv"><b>${copyHtml("파는 사람에게")}</b><span>${fmtRvn(Number(r.price))}</span></div>
-         <div class="kv"><b>${copyHtml("개발비 1%")}</b><span>${fmtRvn(Number(r.fee || 0))}</span></div>
+         ${Number(r.fee || 0) > 0 ? `<div class="kv"><b>${copyHtml("개발비 1%")}</b><span>${fmtRvn(Number(r.fee))}</span></div>` : ""}
          <div class="kv"><b>${copyHtml("모두")}</b><span><b>${fmtRvn(Number(r.total || r.price))}</b></span></div>
          <div class="kv"><b>${copyHtml("한 개당")}</b><span>${fmtRvn(Number(r.each))}</span></div>
          <p class="meta">${copyHtml("한 거래 안에서 동시에 오갑니다. 먼저 보내지 않습니다.")}</p>
@@ -9281,7 +9281,8 @@ async function swapBuy(hex: string, info: any) {
       t("이대로 보낼까요?"),
       tf("{0} {1}개를 받고 ", info.asset, fmtQty(Number(info.amount))) +
         tf("모두 {0} RVN 을 냅니다 ", fmtRvn(Number(info.total || info.price), { code: "" })) +
-        tf("(파는 사람 {0} · 개발비 {1}). ", fmtRvn(Number(info.price), { code: "" }), fmtRvn(Number(info.fee || 0), { code: "" })) +
+        // 12-03: 수량형 자산은 개발비 0 — 「개발비 0」을 적지 않는다.
+        (Number(info.fee || 0) > 0 ? tf("(파는 사람 {0} · 개발비 {1}). ", fmtRvn(Number(info.price), { code: "" }), fmtRvn(Number(info.fee), { code: "" })) : "") +
         tf("그 밖에 공개 장부 수수료 {0} RVN. 되돌릴 수 없습니다.", dry.fee)
     );
     if (!ok) { $("sw-note").textContent = ""; return; }

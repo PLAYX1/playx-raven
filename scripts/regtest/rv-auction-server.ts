@@ -54,7 +54,7 @@ const handle = createHandler({ store: memoryStore(), look, clock, log: (...a: un
 Deno.serve({ port: Number(port), hostname: '127.0.0.1', onListen: () => console.log('ready') }, async (req) => {
   const u = new URL(req.url);
   if (u.pathname === '/__advance') { offset += Number(u.searchParams.get('ms') || 0); return new Response(JSON.stringify({ offset, now: clock() })); }
-  // 데스크탑이 부르는 공개 창구 모양(/api/auctions?v=2 · /api/auctions/event) → 함수 모양(/functions/v1/rv-auction[/event]).
+  // 데스크탑이 부르는 공개 창구 모양(/api/auctions?v=3 · /api/auctions/event) → 함수 모양(/functions/v1/rv-auction[/event]).
   if (u.pathname === '/api/auctions' || u.pathname === '/api/auctions/event') {
     const tail = u.pathname.endsWith('/event') ? '/event' : '';
     const nu = new URL(`http://127.0.0.1:${port}/functions/v1/rv-auction${tail}${u.search}`);
