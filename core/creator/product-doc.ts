@@ -26,7 +26,7 @@ import {
  *   · media 항목(§38): 옛 CID 문자열 그대로 받고, 새 항목은 { sha256:<재인코딩 결과 바이트 해시> } (+ 선택 cid = 같은 다이제스트의 CIDv1-raw 표기만).
  *     옛 항목만 있는 문서의 서명 바이트·상품 ID 는 바뀌지 않는다. 표기 규칙은 media-ref.ts 한 곳.
  *   · price 는 RVN 이 아니라 atoms(1 RVN = 1e8) 정수 문자열이다 — 부동소수로 금액을 다루지 않는다.
- *   · feeBps = 판매자가 이 문서로 동의한 수수료 최대 요율. 실제 요율은 min(feeBps, 서명된 수수료 일정의 그 높이 요율)(productFee).
+ *   · feeBps = 판매자가 이 문서로 동의한 수수료 최대 요율. 실제 요율은 서명된 수수료 일정의 그 높이 요율(productFee) — feeBps 가 일정보다 낮아도 요율은 낮아지지 않는다.
  *     🔶 해석: 설계의 「상품 문서 값과 일정 중 낮은 값」을 「문서의 동의 요율 칸」으로 읽었다 — 대표 확인 필요.
  *   · feeSchedule = 판매자가 서명할 때 본 수수료 일정(rv-fee-track)의 **앞부분** 해시. 일정은 덧붙이기만 하므로 이후 판도 이 앞부분으로 시작해야 한다(trackExtends).
  *   · 상품 ID = 최초 선언(rev 0, id·prev 가 null)의 본문 해시(sig 제외) — 서명 바이트가 바뀌어도 ID 는 같다.
@@ -159,13 +159,16 @@ export function validateProductDoc(raw: unknown): ProductDoc {
 
 /* ── 서명 확인 ─────────────────────────────────────────────────────── */
 
-/** 65바이트 복구형 서명에서 서명한 공개키(서명 머리 바이트가 정한 압축 여부 그대로)를 hex 로. 안 되면 null. */
+/** 65바이트 복구형 서명에서 서명한 공개키(서명 머리 바이트가 정한 압축 여부 그대로)를 hex 로. 안 되거나 높은 S 면 null. */
 export function recoverMessagePublicKey(message: string, signatureBase64: string): string | null {
   try {
     const sig = base64Decode(signatureBase64);
     if (sig.length !== 65 || sig[0] < 27 || sig[0] > 34) return null;
     const recovery = (sig[0] - 27) & 3, compressed = sig[0] >= 31;
-    const point = secp256k1.Signature.fromCompact(sig.subarray(1)).addRecoveryBit(recovery).recoverPublicKey(messageHash(message));
+    const parsed = secp256k1.Signature.fromCompact(sig.subarray(1));
+    // 낮은 S 만 받는다 — (r, n-s) 변형 서명으로 같은 문서가 두 바이트열이 되는 것을 막는다(투표·기기 증서와 같은 규칙, 이 함수가 그 한 곳).
+    if (parsed.hasHighS()) return null;
+    const point = parsed.addRecoveryBit(recovery).recoverPublicKey(messageHash(message));
     return hex(point.toRawBytes(compressed));
   } catch { return null; }
 }
@@ -389,7 +392,7 @@ export function orderFee(unitPriceAtoms: bigint, bps: number, line: OrderLine = 
 }
 
 export type ProductFee = {
-  /** 실제 적용 요율 = min(문서 feeBps, 일정 요율). */
+  /** 실제 적용 요율 = 서명된 일정 요율(문서 feeBps 는 동의 표시일 뿐 요율을 낮추지 않는다). */
   bps: number; docBps: number; scheduleBps: number;
   /** 주문 줄(§29 ②): 단가·수량·배송비·총액(수수료 전). 수수료는 총액 기준. */
   unitPriceAtoms: string; qty: number; shippingAtoms: string; totalAtoms: string;
@@ -399,13 +402,16 @@ export type ProductFee = {
   feeAtoms: string; sellerAtoms: string; capped: boolean; exempt: boolean;
   /** 영수증 표시값(rateBps = bps). */ receipt: FeeReceipt;
 };
-export type ProductFeeOpts = { capAtoms?: bigint; minOutputAtoms?: bigint } & OrderLine;
+/** bps = 일정 요율을 더 낮추는 적용 요율(활성 단계·종류 천장 등, 일정 요율 이하만). 문서 feeBps 가 아니다. */
+export type ProductFeeOpts = { capAtoms?: bigint; minOutputAtoms?: bigint; bps?: number } & OrderLine;
 
 /** 일정 요율이 정해진 뒤의 공통 마무리(v1·v2 일정 모두 이 함수를 지난다). 금액 기준 = 주문 총액(orderFee). */
 export function productFeeAt(doc: ProductBody, scheduleBps: number, opts: ProductFeeOpts = {}): ProductFee {
   const price = BigInt(doc.price);
   if (price < PRODUCT_DUST_ATOMS) fail('price-too-small');
-  const bps = Math.min(doc.feeBps, scheduleBps);
+  // 감사 M3: 요율은 서명된 일정으로만 정해진다 — 문서 feeBps(판매자 선언)는 요율을 낮추지 못한다(0 선언으로 수수료 0 불가).
+  const bps = opts.bps ?? scheduleBps;
+  if (!int(bps, 0, MARKET_FEE_BPS_CEILING) || bps > scheduleBps) fail('product-fee', 'bps');
   const { amounts: o, fee: a } = orderFee(price, bps, { qty: opts.qty, shippingAtoms: opts.shippingAtoms }, opts);
   const seller = o.totalAtoms - a.actualAtoms;
   if (seller < PRODUCT_DUST_ATOMS) fail('price-too-small');
@@ -515,16 +521,16 @@ export type ProductOutput = { role: 'seller' | 'fee' | 'memo'; address: string |
 /**
  * 결제 분할표(메모 제외) = 판매자(payTo) → (수수료 > 0 일 때만) 수수료(코드 고정 주소). 주문 원문 split 칸과 출력이 같은 값에서 나온다.
  * 판매자 주소는 문서 payTo 에서만, 수수료 주소는 코드(MARKET_FEE_ADDRESS)에서만 온다(인자로 받지 않는다).
- * 수수료 정보(fee)는 이 문서·그 요율로 **다시 계산한 값과 같아야** 한다(feeAtoms 0 등으로 고친 견적 거절). 요율은 문서 feeBps·일정 요율을 넘을 수 없다.
+ * 수수료 정보(fee)는 이 문서·그 요율로 **다시 계산한 값과 같아야** 한다(feeAtoms 0 등으로 고친 견적 거절). 요율은 일정 요율을 넘을 수 없다.
  */
 export function productSplitRows(v: VerifiedProduct, fee: ProductFee): OrderSplitRow[] {
   if (v.doc.payTo === MARKET_FEE_ADDRESS) fail('product-pay-to', 'fee-address');
   if (!plain(fee) || fee.unitPriceAtoms !== v.doc.price) fail('product-fee', 'order');
-  if (!int(fee.bps, 0, MARKET_FEE_BPS_CEILING) || !int(fee.scheduleBps, 0, MARKET_FEE_BPS_CEILING) || fee.bps > v.doc.feeBps || fee.bps > fee.scheduleBps) fail('product-fee', 'bps');
+  if (!int(fee.bps, 0, MARKET_FEE_BPS_CEILING) || !int(fee.scheduleBps, 0, MARKET_FEE_BPS_CEILING) || fee.bps > fee.scheduleBps) fail('product-fee', 'bps');
   let again: ProductFee | null = null;
   try {
     if (!/^(0|[1-9]\d{0,17})$/.test(fee.shippingAtoms)) throw 0;
-    again = productFeeAt({ ...v.doc, feeBps: fee.bps }, fee.scheduleBps, { qty: fee.qty, shippingAtoms: BigInt(fee.shippingAtoms) });
+    again = productFeeAt(v.doc, fee.scheduleBps, { bps: fee.bps, qty: fee.qty, shippingAtoms: BigInt(fee.shippingAtoms) });
   } catch { again = null; }
   const pick = (f: ProductFee) => [f.bps, f.unitPriceAtoms, f.qty, f.shippingAtoms, f.totalAtoms, f.rawFeeAtoms, f.computedAtoms, f.feeAtoms, f.sellerAtoms, f.capped, f.exempt,
     f.receipt?.rateBps, f.receipt?.computedAtoms, f.receipt?.exempt, f.receipt?.actualAtoms].join('|');

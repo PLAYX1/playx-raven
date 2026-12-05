@@ -7035,7 +7035,7 @@ mod lan_mount_in_phone_router {
         assert_eq!(send("GET", format!("/lock/grant/{t}/{l}"), String::new()).await, StatusCode::NOT_FOUND);
         std::fs::write(crate::paths::app_file("auto-deliver.json"), r#"{"on":true}"#).unwrap();
         assert_eq!(send("POST", "/lock/request".into(), "not a request".into()).await, StatusCode::BAD_REQUEST);
-        assert_eq!(send("POST", "/lock/request".into(), format!("RVLQ1.{}", "a".repeat(5000))).await, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(send("POST", "/lock/request".into(), format!("RVLQ1.{}", "a".repeat(crate::auto_deliver::MAX_REQUEST_BYTES + 10))).await, StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(send("POST", "/lock/request".into(), "RVLQ1.abcdefghijklmnopqrstuvwxyz".into()).await, StatusCode::OK);
         super::TEST_NOT_SHOP.with(|c| c.set(false));
     }

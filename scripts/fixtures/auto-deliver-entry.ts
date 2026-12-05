@@ -15,3 +15,15 @@ export { encodeBase58Check, decodeBase58Check } from '../../core/wallet-offline/
 export const addressOf = (key: Uint8Array): string => addressOfPublicKey(secp256k1.getPublicKey(key, true));
 export const x25519Pub = (priv: Uint8Array) => x25519.getPublicKey(priv);
 export * from '../../core/creator/auto-deliver-nostr';
+export * from '../../core/creator/auto-deliver-goods';
+export * from '../../core/creator/auto-deliver-product';
+export { buildLockSection, newProductKey } from '../../core/creator/lock';
+export { encodeOrderMemo, encodeProductDoc, feeTrackHash, orderHash, productIdOf, sellerAddressOf, signProductDocForTest, zeroFeeTrack } from '../../core/creator/product-doc';
+export { attachProductLock, encodeProductLockRequest, productLockAsset, verifyProductLock } from '../../core/creator/product-lock';
+export { productShareSplit, shareSplitOrder, shareSplitOutputs } from '../../core/product-ext/split';
+export { signLinkProductKey } from '../../core/wallet-link/link';
+export { packLinkMessage } from '../../core/wallet-link/transport';
+export { publicKeyOf } from '../../core/talk/event';
+export const compressedPubHex = (key: Uint8Array): string => Array.from(secp256k1.getPublicKey(key, true), b => b.toString(16).padStart(2, '0')).join('');
+export * from '../../core/creator/keepers';
+export { fetchSellerFile, linkDeliverEntry, openLinkSong, checkLinkDeliver } from '../../core/creator/auto-deliver-link';

@@ -29,9 +29,24 @@ pub(crate) fn set_serving(now_set: &HashSet<String>, complete: bool) {
     }
 }
 
-/// 바깥 요청 `/ipfs/<root>[/…]` 의 root 가 내 게임 CID 인가.
+/// 12-06 「노래는 어디에 저장되어 있어?」 — 판매 창구(auto_deliver)가 붙잡아 내주는 **잠긴 파일**(RV-LOCK 암호문) CID.
+/// 내 곡·내 상품 암호문 + (켰을 때만) 함께 보관하는 남의 암호문. 열쇠는 여기 없다 — 받는 사람은 sha256 으로 다시 본다.
+static FILES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+pub(crate) fn set_files(now_set: &HashSet<String>) {
+    if let Ok(mut g) = FILES.lock() { *g = Some(now_set.iter().filter(|c| crate::arcade::cid_ok(c)).cloned().collect()); }
+}
+pub(crate) fn served_files() -> Vec<String> {
+    let mut v: Vec<String> = FILES.lock().ok().and_then(|g| g.clone()).unwrap_or_default().into_iter().collect();
+    v.sort();
+    v
+}
+fn serves_file(root: &str) -> bool {
+    FILES.lock().ok().and_then(|g| g.as_ref().map(|s| s.contains(root))).unwrap_or(false)
+}
+
+/// 바깥 요청 `/ipfs/<root>[/…]` 의 root 가 내 게임 CID 이거나 판매 창구가 붙잡은 잠긴 파일인가.
 pub fn serves(root: &str) -> bool {
-    crate::arcade::cid_ok(root) && SERVING.lock().ok().and_then(|g| g.as_ref().map(|s| s.contains(root))).unwrap_or(false)
+    crate::arcade::cid_ok(root) && (SERVING.lock().ok().and_then(|g| g.as_ref().map(|s| s.contains(root))).unwrap_or(false) || serves_file(root))
 }
 /// 11-28 「아무 RVN 지갑으로 한 판」: 내가 내주는 **문서** CID → (한 판 값 atoms, 제목). 30분 바퀴가 내 서명 문서에서 다시 채운다.
 /// 청구서(arcade_invoice)는 여기 있는 CID·값만 쓴다 — 요청이 값을 정하지 못한다.
@@ -102,8 +117,8 @@ pub(crate) fn set_probe_docs(docs: &HashSet<String>, complete: bool) {
 
 /// 시험해 볼 내 게임 문서 CID 하나(지금도 내주는 것만).
 fn probe_cid() -> Option<String> {
-    let docs = PROBE_DOCS.lock().ok()?.as_ref()?.clone();
-    docs.into_iter().filter(|c| serves(c)).min()
+    let docs = PROBE_DOCS.lock().ok().and_then(|g| g.clone()).unwrap_or_default();
+    docs.into_iter().filter(|c| serves(c)).min().or_else(|| served_files().into_iter().next())
 }
 
 /// 알림에 적을 이 컴퓨터의 바깥 주소 — 후보 중 실제로 닿는 첫 곳. 없으면 None(그때는 gw 를 적지 않는다 · 다시 싸지도 않는다).
@@ -148,6 +163,18 @@ pub(crate) async fn reannounce(events: &[Value], my_pk: &str, origin: &str) -> u
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn 잠긴_파일_목록에_든_cid_만_내준다() {
+        let _g = SERVING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let a = "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG";
+        let b = "QmT78zSuBmuS4z925WZfrqQ1qHaJ56DQaTfyMUF7F8ff5o";
+        set_serving_for_test(&[]);
+        set_files(&[a.to_string(), "../etc".to_string()].into_iter().collect());
+        assert!(serves(a) && !serves(b) && !serves("../etc"));
+        assert_eq!(served_files(), vec![a.to_string()]);
+        set_files(&Default::default());
+        assert!(!serves(a));
+    }
     use super::*;
 
     #[test]

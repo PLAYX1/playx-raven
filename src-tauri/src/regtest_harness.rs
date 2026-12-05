@@ -173,3 +173,6 @@ pub fn ad_door_pub() -> Result<String, String> {
     let sk = crate::arcade_listing::nostr_key()?;
     crate::wallet_link::pubkey_of(&sk)
 }
+pub fn wl_process_gift(desk_sk: &str, gift: &Value) -> Result<(), String> {
+    crate::wallet_link::harness::process_gift(desk_sk, gift)
+}

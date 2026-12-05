@@ -339,3 +339,25 @@ export function verifyLinkSold(s: Signed<LinkSold>, desktopKey: string, linkIdHe
   if (!soldShapeOk(b) || b.linkId !== linkIdHere || !verify('sold', s, desktopKey)) throw new Error('link-sold');
   return { ...b };
 }
+
+/**
+ * 폰 → 데스크탑 「이 상품을 내 컴퓨터 판매 창구에 맡겨요」(폰 연결 키 서명, 꼬리표 'pkey'). 12-06 자고 있어도 팔기(core/creator/auto-deliver-product.ts).
+ *  · doc = 서명된 상품 문서 정본 JSON(공개 정보 — 컴퓨터가 서명·상품 ID 를 다시 본다) · key = 그 상품의 열쇠 K(hex 64)
+ *  · 겉봉(NIP-17) 안이라 연결된 내 컴퓨터만 연다. 돈 권한은 없다 — 컴퓨터는 결제가 맞을 때 손님에게 열람 열쇠 글만 내준다.
+ * 옛 데스크탑은 모르는 꼬리표를 조용히 버린다.
+ */
+export type LinkProductKey = { v: 1; linkId: string; productId: string; doc: string; key: string; at: number };
+export const LINK_PKEY_DOC_MAX = 16_384;
+function pkeyShapeOk(b: LinkProductKey | undefined): b is LinkProductKey {
+  return !!b && typeof b === 'object' && keysAre(b, ['v', 'linkId', 'productId', 'doc', 'key', 'at']) && b.v === 1 && HEX64.test(b.linkId)
+    && HEX64.test(b.productId) && HEX64.test(b.key) && typeof b.doc === 'string' && b.doc.length > 0 && b.doc.length <= LINK_PKEY_DOC_MAX && int(b.at, 1);
+}
+export function signLinkProductKey(body: LinkProductKey, phoneSecret: Uint8Array): Signed<LinkProductKey> {
+  if (!pkeyShapeOk(body)) throw new Error('link-pkey');
+  return sign('pkey', body, phoneSecret);
+}
+export function verifyLinkProductKey(s: Signed<LinkProductKey>, phoneKey: string, linkIdHere: string): LinkProductKey {
+  const b = s?.body;
+  if (!pkeyShapeOk(b) || b.linkId !== linkIdHere || !verify('pkey', s, phoneKey)) throw new Error('link-pkey');
+  return { ...b };
+}

@@ -340,7 +340,7 @@ pub(crate) fn unwrap(my: &[u8; 32], gift: &Value) -> Option<(String, String)> {
     if !hex64(&to) || rumor.get("id")?.as_str()? != event_id(&from, at, 14, tags, content) { return None; }
     let me = pubkey_of(my).ok()?;
     if to != me && from != me { return None; }
-    Some((from, content.chars().take(8000).collect()))
+    Some((from, content.chars().take(60_000).collect()))
 }
 fn pack(my: &[u8; 32], to: &str, t: &str, s: &Value) -> Result<Value, String> {
     wrap_for(my, to, &json!({"rvwl1": t, "s": s}).to_string(), now_ms() / 1000)
@@ -349,7 +349,7 @@ fn open(my: &[u8; 32], gift: &Value) -> Option<(String, String, Value)> {
     let (from, text) = unwrap(my, gift)?;
     let v: Value = serde_json::from_str(&text).ok()?;
     let t = v.get("rvwl1")?.as_str()?;
-    if !["accept", "request", "result", "revoke", "sell", "unsell"].contains(&t) || !v.get("s")?.is_object() { return None; }
+    if !["accept", "request", "result", "revoke", "sell", "unsell", "pkey"].contains(&t) || !v.get("s")?.is_object() { return None; }
     Some((from, t.into(), v["s"].clone()))
 }
 
@@ -689,6 +689,16 @@ fn process(dir: &Path, sk: &[u8; 32], gifts: &[Value], now: i64, session: Option
                         out.push((link.phone_key.clone(), "result", res));
                     }
                     _ => {}
+                }
+            }
+            "pkey" => {
+                // 12-06 자고 있어도 팔기: 연결된 내 폰이 맡긴 상품(문서 + 상품 열쇠). 끊긴 연결·남의 열쇠·서명 틀림은 버린다. 돈 권한 없음.
+                let Some(b) = msg.get("body") else { continue };
+                let Some(lid) = b.get("linkId").and_then(Value::as_str) else { continue };
+                if !s.links.iter().any(|l| l.link_id == lid && l.phone_key == from && !l.revoked) || !verify_body("pkey", &msg, &from) { continue; }
+                let ok_shape = b.as_object().is_some_and(|o| o.len() == 6) && b["v"] == 1 && b["at"].as_i64().is_some_and(|a| a >= 1);
+                if let (true, Some(pid), Some(doc), Some(k)) = (ok_shape, b["productId"].as_str(), b["doc"].as_str(), b["key"].as_str()) {
+                    let _ = crate::auto_deliver::accept_product(pid, doc, k, lid);
                 }
             }
             "sell" => sell::on_sell(&mut s, sk, &msg, &from, now, &mut out)?,
@@ -1170,6 +1180,10 @@ pub(crate) mod harness {
         let desk = sk_of(desk_sk)?;
         let gift = pack(&sk_of(phone_sk)?, &pubkey_of(&desk)?, t, s)?;
         process(&dir(), &desk, &[gift], now_ms(), None).map(|_| ())
+    }
+    /// 바깥(폰 TS)에서 만든 겉봉 하나를 받은 쪽지로 처리한다(12-06 'pkey' 상호 운용 시험).
+    pub fn process_gift(desk_sk: &str, gift: &Value) -> Result<(), String> {
+        process(&dir(), &sk_of(desk_sk)?, std::slice::from_ref(gift), now_ms(), None).map(|_| ())
     }
     pub async fn tick(desk_sk: &str) -> Result<Value, String> {
         let desk = sk_of(desk_sk)?;

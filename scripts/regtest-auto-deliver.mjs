@@ -153,7 +153,11 @@ try {
   /* ── 판매자 상품 두 개(20 RVN · 12,000 RVN) ── */
   const secrets = new Map();
   const invoke = async (cmd, a) => {
-    if (cmd === 'lock_secret_get') return { hex: secrets.get(a.name) ?? null };
+    if (cmd === 'lock_secret_get') {
+      // 폰이 맡긴 상품 열쇠(p.<상품 ID>)는 러스트(auto_deliver::accept_product)가 앱 폴더 lock-keys/ 에 둔 파일을 그대로 읽는다(lockkey.rs 와 같은 자리).
+      if (a.name.startsWith('p.')) { const f = join(store, 'lock-keys', `${a.name}.key`); return { hex: existsSync(f) ? readFileSync(f, 'utf8').trim() : null }; }
+      return { hex: secrets.get(a.name) ?? null };
+    }
     if (cmd === 'lock_secret_put') { secrets.set(a.name, a.hex); return { ok: true }; }
     throw new Error('unexpected ' + cmd);
   };
@@ -161,15 +165,16 @@ try {
   const SONG = Uint8Array.from({ length: 150_000 }, (_, i) => (i * 29 + 11) & 255); SONG.set([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 0xff, 0xfb]);
   const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82]);
   const pin = new core.MockPinAdapter();
-  async function product(asset, price) {
+  async function product(asset, price, receiving = RECEIVING) {
     const prep = await ui.lockedInputFor(invoke, { type: 'music', asset, title: asset, description: '', priceAtoms: String(price),
       files: [{ path: 'song.mp3', bytes: SONG, mime: 'audio/mpeg' }, { path: 'cover.png', bytes: PNG, mime: 'image/png', role: 'cover' }],
-      creatorAddress: RECEIVING, receivingAddress: RECEIVING, details: { previewFile: null, previewStartMs: null, previewEndMs: null }, now: new Date() });
+      creatorAddress: RECEIVING, receivingAddress: receiving, details: { previewFile: null, previewStartMs: null, previewEndMs: null }, now: new Date() });
     const r = await core.legacyManifestForTest(prep.input, pin, async (_a, m) => core.signMessageForTest(m, sellerKey));
     return { asset, price, manifest: r.manifest, bytes: r.manifestBytes, cid: 'Qm' + createHash('sha256').update(asset).digest('hex').replace(/[0OIl]/g, 'x').slice(0, 44) };
   }
   const A = await product('RV.M.NIGHT_SONG', 20n * RVN), B = await product('RV.M.BIG_SONG', 12_000n * RVN);
-  const MINE = [A, B].map(p => ({ asset: p.asset, title: p.asset, manifestCid: p.cid }));
+  const SOLD = [A, B];
+  const MINE = SOLD.map(p => ({ asset: p.asset, title: p.asset, manifestCid: p.cid }));
   step('seller listed two locked songs', { a: { price: '20 RVN', need: core.deliveryConfirmations(A.price) }, b: { price: '12000 RVN', need: core.deliveryConfirmations(B.price) } });
 
   /* ── 구매자: 새 시험 키 → 같은 hash160 regtest 주소로 자금 · 노드 지갑에 키를 넣어 서명만 맡긴다 ── */
@@ -205,7 +210,8 @@ try {
   writeFileSync(inFile, JSON.stringify({ items: [] }));
   const notifies = [], notes = [];
   const fileStore = (failAfter = Infinity) => { let saves = 0; return {
-    async load() { return { on: true, queue: existsSync(qFile) ? readFileSync(qFile, 'utf8') : null, inbox: JSON.parse(readFileSync(inFile, 'utf8')).items }; },
+    async load() { const pf = join(store, 'auto-deliver-products.json');
+      return { on: true, queue: existsSync(qFile) ? readFileSync(qFile, 'utf8') : null, inbox: JSON.parse(readFileSync(inFile, 'utf8')).items, products: existsSync(pf) ? JSON.parse(readFileSync(pf, 'utf8')).products : [] }; },
     async save(q) { if (saves++ >= failAfter) throw new Error('전원이 꺼졌다(시험)'); writeFileSync(qFile + '.tmp', JSON.stringify(q)); (await import('node:fs')).renameSync(qFile + '.tmp', qFile); },
     async drop(ids) { const items = JSON.parse(readFileSync(inFile, 'utf8')).items.filter(x => !ids.includes(x.id)); writeFileSync(inFile, JSON.stringify({ items })); },
     async note(l) { notes.push(l); }, async notify(s) { notifies.push(s); return 1; },
@@ -220,7 +226,7 @@ try {
     return { txid, confirmations: tx.confirmations ?? 0, blockHeight: null, inputAddresses, outputs: tx.vout.map(o => ({ atoms: String(atomsOf(o.value)), scriptHex: o.scriptPubKey.hex })) };
   }
   const clock = { t: Date.now() };
-  const engine = (failAfter) => ad.autoDeliverEngine({ invoke, store: fileStore(failAfter), fetch: async cid => [A, B].find(p => p.cid === cid)?.bytes ?? null, mine: () => MINE, txInfo, now: () => clock.t });
+  const engine = (failAfter) => ad.autoDeliverEngine({ invoke, store: fileStore(failAfter), fetch: async cid => SOLD.find(p => p.cid === cid)?.bytes ?? null, mine: () => MINE, txInfo, now: () => clock.t });
   const order = b => JSON.parse(readFileSync(qFile, 'utf8')).orders.find(o => o.txid === b.txid && o.lockPub === b.lock.pub);
   const later = () => { clock.t += 61_000; };
 
@@ -283,7 +289,7 @@ try {
   writeFileSync(join(store, 'shopkey.json'), JSON.stringify({ sk: randomBytes(32).toString('hex') }));   // 이 실행에서 만든 시험 가게 열쇠(출력하지 않는다)
   // 🔴 비동기로 부른다 — 릴레이가 이 프로세스 안에 있어서, 동기 호출로 기다리면 릴레이가 답을 못 한다.
   const execFileP = (await import('node:util')).promisify((await import('node:child_process')).execFile);
-  const door = async cmd => JSON.parse((await execFileP(AD_DOOR, [cmd], { env: { ...process.env, PLAYX_RAVEN_HOME: store, RV_HARNESS_RELAY: RELAY }, encoding: 'utf8', timeout: 60_000 })).stdout.trim().split('\n').pop());
+  const door = async (cmd, ...rest) => JSON.parse((await execFileP(AD_DOOR, [cmd, ...rest], { env: { ...process.env, PLAYX_RAVEN_HOME: store, RV_HARNESS_RELAY: RELAY }, encoding: 'utf8', timeout: 60_000 })).stdout.trim().split('\n').pop());
   const SELLER_PUB = (await door('pub')).pub;
   check(/^[a-f0-9]{64}$/.test(SELLER_PUB), 'door pub');
   let deskOn = true;
@@ -361,6 +367,151 @@ try {
   check(st.every(e => core.openDeliverStatus(stranger, SELLER_PUB, e, { txid: b7.txid, lockPub: b7.lock.pub }) === null), '⑩ stranger cannot open');
   check(new Set(st.map(e => e.tags.find(t => t[0] === 'd')[1])).size === st.length && st.length === 4, `⑩ one status per order: ${st.length}`);
   step('⑩ status events: one per order (replaceable) · a stranger key opens none', { statusEvents: st.length, wraps: wraps() });
+
+  /* ── ⑪⑫ X 판매 /m/ 물건 결제 QR 길: 곡 받는 주소(곡마다 다름) + 운영자 1% · 메모 없음 → 판매 창구가 알아봄 → Nostr 열쇠 ── */
+  const recvC = core.addressOf(randomBytes(32));
+  const C = await product('RV.M.LINK_SONG', 40n * RVN, recvC);
+  SOLD.push(C); MINE.push({ asset: C.asset, title: C.asset, manifestCid: C.cid });
+  async function payGoods(p, opts = {}) {
+    // 웹 지갑 물건 결제 QR 과 같은 두 출력(core goodsSplit = btc-pay rvnPaySplit — core 시험이 산식을 맞춰 본다) + 거스름. 메모·자산 칸 없음.
+    const key = randomBytes(32), payer = core.addressOf(key), payerRt = toRegtest(payer);
+    await rpc('importprivkey', [wif(key), '', false]);
+    const price = BigInt(p.manifest.price.atoms), { toSeller, devFee } = core.goodsSplit(price);
+    const ftx = await rpc('sendtoaddress', [payerRt, Number(rvnStr(price + RVN))]); await mine(1);
+    const vout = (await rpc('getrawtransaction', [ftx, true])).vout.find(o => o.scriptPubKey?.addresses?.[0] === payerRt);
+    const outs = { [toRegtest(p.manifest.creator.receivingAddress)]: Number(rvnStr(opts.noFee ? price : toSeller)) };
+    if (!opts.noFee && devFee > 0n) outs[FEE_RT] = Number(rvnStr(devFee));
+    outs[payerRt] = Number(rvnStr(RVN - 1_000_000n));
+    const signed = await rpc('signrawtransaction', [await rpc('createrawtransaction', [[{ txid: ftx, vout: vout.n }], outs])]);
+    check(signed.complete, 'goods tx signed');
+    return { p, txid: await rpc('sendrawtransaction', [signed.hex]), key };
+  }
+  deskOn = true;
+  const g1 = await payGoods(C);
+  const o11 = await core.prepareDeliverOrder({ asset: C.asset, txid: g1.txid, sellerPub: SELLER_PUB, sign: async m => core.signMessageForTest(m, g1.key) });
+  const seen11 = [];
+  const p11 = core.requestAndAwaitGrant(o11, { relay: buyerRelay, pollMs: 200, onState: s => seen11.push(s.stage) });
+  await wait(300); await deskRound(); await mine(1); await deskRound();
+  const r11 = await Promise.race([p11, wait(15_000).then(() => { throw new Error('⑪ 시간 끝'); })]);
+  const K11 = core.openLockGrant({ grantText: r11.grant, manifest: C.manifest, txid: g1.txid, lockPriv: o11.lockPriv });
+  const f11 = C.manifest.lock.files[0], c11 = pin.stored.get(f11.cid);
+  const song11 = await core.decryptToMemory({ key: K11, asset: C.asset, file: f11, read: async (o, n) => c11.slice(o, o + n) });
+  check(Buffer.from(song11).equals(Buffer.from(SONG)), '⑪ song decrypts');
+  const fee11 = core.goodsSplit(BigInt(C.manifest.price.atoms)).devFee;
+  step('⑪ X-sell goods QR payment (song payTo 99% + operator 1%, no memo) → desktop recognises → Nostr grant → buyer unlocks', { tx: short(g1.txid), price: '40 RVN', fee: rvnStr(fee11), stages: [...new Set(seen11)] });
+  const g2 = await payGoods(C, { noFee: true });
+  const o12 = await core.prepareDeliverOrder({ asset: C.asset, txid: g2.txid, sellerPub: SELLER_PUB, sign: async m => core.signMessageForTest(m, g2.key) });
+  const p12 = core.requestAndAwaitGrant(o12, { relay: buyerRelay, pollMs: 200 }).then(() => 'granted', err => err.code ?? String(err.message));
+  await wait(300); await mine(1); await deskRound(); await deskRound();
+  const r12 = await Promise.race([p12, wait(10_000).then(() => 'timeout')]);
+  check(r12 === 'fee-missing', `⑫ refused: ${r12}`);
+  step('⑫ goods payment with everything to the song address and no 1% output → 「못 줌」(fee-missing)', { tx: short(g2.txid), code: r12 });
+
+  /* ── ⑬ 폰에서 올린 상품 문서 곡(RVPQ1): 폰이 컴퓨터에 맡김('pkey' · 러스트가 받음) → 손님 결제(주문 메모 + 1%) → Nostr 열쇠 ── */
+  const PHONE_SK = randomBytes(32).toString('hex'), DESK_SK = randomBytes(32).toString('hex');
+  const linked = await door('link', DESK_SK, PHONE_SK);
+  const phoneSellerKey = randomBytes(32), phonePub = core.compressedPubHex(phoneSellerKey);
+  const draft = { v: 1, kind: 'music', seller: phonePub, payTo: core.sellerAddressOf(phonePub), title: '폰에서 올린 곡', price: String(30n * RVN), media: [], feeBps: 100,
+    feeSchedule: core.feeTrackHash(core.zeroFeeTrack(1)), rev: 0, id: null, prev: null };
+  const pid = core.productIdOf(draft), passet = core.productLockAsset(pid), PK = core.newProductKey();
+  const psealed = core.sealLockedFile({ key: PK, asset: passet, path: 'song.mp3', bytes: SONG });
+  const PCID = 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG';
+  const pdoc = core.signProductDocForTest(core.attachProductLock(draft, core.buildLockSection({ asset: passet, key: PK, files: [{ path: 'song.mp3', plainSize: psealed.plainSize, plainSha256: psealed.plainSha256, cid: PCID }] })), phoneSellerKey);
+  const pv = core.verifyProductLock(core.encodeProductDoc(pdoc));
+  const pkey = core.signLinkProductKey({ v: 1, linkId: linked.linkId, productId: pid, doc: JSON.stringify(pdoc), key: Buffer.from(PK).toString('hex'), at: Date.now() }, unhex(PHONE_SK));
+  const giftFile = join(dir, 'pkey-gift.json');
+  writeFileSync(giftFile, JSON.stringify(core.packLinkMessage(unhex(PHONE_SK), linked.desk, { t: 'pkey', s: pkey })));
+  await door('gift', DESK_SK, giftFile);
+  const handed = JSON.parse(readFileSync(join(store, 'auto-deliver-products.json'), 'utf8')).products;
+  check(handed.length === 1 && handed[0].productId === pid && existsSync(join(store, 'lock-keys', `p.${pid}.key`)), '⑬ desktop stored the phone product + key');
+  const bkey = randomBytes(32), bpayer = core.addressOf(bkey), bpayerRt = toRegtest(bpayer);
+  await rpc('importprivkey', [wif(bkey), '', false]);
+  const split = core.productShareSplit(pv, { feeBps: 100, sharer: null, buyer: bpayer });
+  const porder = core.shareSplitOrder(pv, split, { buyerKeyHash: createHash('sha256').update('bk13').digest('hex'), nonce: randomBytes(16).toString('hex') });
+  const pouts = core.shareSplitOutputs(pv, split, porder, core.encodeOrderMemo(core.orderHash(porder)));
+  const ftx13 = await rpc('sendtoaddress', [bpayerRt, Number(rvnStr(31n * RVN))]); await mine(1);
+  const v13 = (await rpc('getrawtransaction', [ftx13, true])).vout.find(o => o.scriptPubKey?.addresses?.[0] === bpayerRt);
+  const outs13 = {};
+  let spent = 0n;
+  for (const o of pouts) {
+    if (o.address) { outs13[toRegtest(o.address)] = Number(rvnStr(BigInt(o.atoms))); spent += BigInt(o.atoms); }
+    else outs13.data = o.scriptHex.slice(4);   // 6a <길이> <메모>
+  }
+  outs13[bpayerRt] = Number(rvnStr(31n * RVN - spent - 1_000_000n));
+  const s13 = await rpc('signrawtransaction', [await rpc('createrawtransaction', [[{ txid: ftx13, vout: v13.n }], outs13])]);
+  const tx13 = await rpc('sendrawtransaction', [s13.hex]);
+  const kp13 = core.newLockKeypair();
+  const req13 = core.encodeProductLockRequest(await core.createLockRequest({ asset: passet, txid: tx13, lockPub: kp13.pub, at: Math.floor(Date.now() / 1000), sign: async m => core.signMessageForTest(m, bkey) }), porder);
+  const p13 = core.requestAndAwaitGrant({ sellerPub: SELLER_PUB, txid: tx13, lockPub: kp13.pub, requestText: req13, orderSecret: core.newOrderSecret() }, { relay: buyerRelay, pollMs: 200 });
+  await wait(300); await deskRound(); await mine(1); await deskRound();
+  const r13 = await Promise.race([p13, wait(15_000).then(() => { throw new Error('⑬ 시간 끝'); })]);
+  const K13 = core.openLockGrant({ grantText: r13.grant, manifest: pv.holder, txid: tx13, lockPriv: kp13.priv });
+  const song13 = await core.decryptToMemory({ key: K13, asset: passet, file: pv.holder.lock.files[0], read: async (o, n) => psealed.cipher.slice(o, o + n) });
+  check(Buffer.from(song13).equals(Buffer.from(SONG)), '⑬ song decrypts');
+  step('⑬ phone-listed product (RVPQ1): phone hands doc+key to desktop (pkey, Rust) → buyer pays order memo + 1% → Nostr grant → unlock', { tx: short(tx13), product: short(pid), reqChars: req13.length });
+
+  /* ── ⑭⑮ 보관 컴퓨터: 판매자 컴퓨터가 꺼져 있어도 ─ 지정 보관 컴퓨터(키오스크)가 잠긴 파일을 내주고, 「보관+자동 전달」 내 컴퓨터가 열쇠 글을 낸다 ── */
+  const http = await import('node:http');
+  // 게이트웨이 = 데스크탑 server.rs 와 같은 규칙: /ipfs/<cid> 중 붙잡아 내주는 CID 만 200(arcade_gw::serves) · 나머지 404 · 꺼지면 연결 거절.
+  async function gateway(served) {
+    const srv = http.createServer((q, r) => { const m = /^\/ipfs\/([A-Za-z0-9]+)$/.exec(q.url ?? ''); const b = m && served.get(m[1]); if (!b) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': 'application/octet-stream' }); r.end(Buffer.from(b)); });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r)); return { srv, port: srv.address().port };
+  }
+  const D2 = randomBytes(32), DOOR2 = core.publicKeyOf(D2);           // 판매자 컴퓨터 A 의 창구 열쇠(시험용)
+  const MAC_B = randomBytes(32), KIOSK = randomBytes(32), HELPER = randomBytes(32);
+  const cidC = C.manifest.lock.files[0].cid, cipherC = pin.stored.get(cidC);
+  const deliverC = core.linkDeliverEntry({ asset: C.asset, lock: C.manifest.lock, cipher: cipherC, door: DOOR2 });
+  const kioskGw = await gateway(new Map([[cidC, cipherC]])), helperGw = await gateway(new Map([[cidC, cipherC]])), sellerGw = await gateway(new Map([[cidC, cipherC]]));
+  const hostPort = { 'https://seller.example': sellerGw.port, 'https://kiosk.example': kioskGw.port, 'https://helper.example': helperGw.port };
+  await new Promise(r => sellerGw.srv.close(r));                       // 판매자 컴퓨터 A 꺼짐
+  const list14 = core.buildKeeperList({ seller: DOOR2, linkedDesks: new Set([core.publicKeyOf(MAC_B), core.publicKeyOf(KIOSK)]), confirmDeliver: true, at: Math.floor(Date.now() / 1000),
+    entries: [{ pub: core.publicKeyOf(MAC_B), role: 'deliver', label: '집 맥' }, { pub: core.publicKeyOf(KIOSK), role: 'keep', label: 'N100' }] });
+  await buyerRelay.publish(core.signKeeperList(D2, list14));
+  const nowS = Math.floor(Date.now() / 1000);
+  for (const [sk, role, gw, cids] of [[KIOSK, 'keep', 'https://kiosk.example'], [MAC_B, 'deliver', null], [HELPER, 'help', 'https://helper.example', [cidC]]])
+    await buyerRelay.publish(core.signKeeperBeat(sk, { v: 1, seller: DOOR2, role, gw, kept: 1, bytes: cipherC.length, delivered: 0, at: nowS, cids }));
+  // A 가 꺼지기 전에 내 맥(B)에 건넨 꾸러미(창구 열쇠 + 곡 열쇠 — B 열쇠로 잠금)
+  const bundle = core.sealDeliverBundle(D2, list14, core.publicKeyOf(MAC_B), { [`s.${C.asset}`]: secrets.get(`s.${C.asset}`) }, nowS);
+  await buyerRelay.publish(bundle);
+  // 손님: 물건 결제 QR 로 C 를 산다 → 창구(DOOR2)로 요청
+  const g14 = await payGoods(C);
+  const o14 = await core.prepareDeliverOrder({ asset: C.asset, txid: g14.txid, sellerPub: DOOR2, sign: async m => core.signMessageForTest(m, g14.key) });
+  const p14 = core.requestAndAwaitGrant(o14, { relay: buyerRelay, pollMs: 200 });
+  await wait(300); await mine(1);
+  // 내 맥 B: 릴레이에서 지정 글·꾸러미를 읽고 → 요청을 열어 → 판정 → 같은 창구 열쇠로 상태 글
+  const evs = (await buyerRelay.query([{ kinds: [core.KEEPER_LIST_KIND, core.KEEPER_BUNDLE_KIND, 1059] }])).events;
+  const listB = core.latestKeeperList(evs, DOOR2);
+  const got = evs.filter(e => e.kind === core.KEEPER_BUNDLE_KIND).map(e => core.openDeliverBundle(MAC_B, e, listB)).find(Boolean);
+  check(!!got && core.openDeliverBundle(KIOSK, bundle, listB) === null, '⑮ only my deliver-role machine opens the bundle');
+  const doorB = unhex(got.door), KB = unhex(got.keys[`s.${C.asset}`]);
+  let deliveredB = 0;
+  for (const w of evs.filter(e => e.kind === 1059)) {
+    const req = core.openDeliverRequest(doorB, w); if (!req) continue;
+    const r = core.decodeLockRequest?.(req.text) ?? null; if (r && r.txid !== g14.txid) continue;
+    const v = core.processLockRequest({ requestText: req.text, manifest: C.manifest, key: KB, tx: await txInfo(g14.txid), ledger: core.ledgerOfQueue(core.EMPTY_AUTO_QUEUE), now: Math.floor(Date.now() / 1000),
+      verifyPayment: core.manifestSalePayment({ manifest: C.manifest, gameIndexes: [], goodsOk: true }), minConfirmations: core.deliveryConfirmations(C.manifest.price.atoms) });
+    if (!v.ok) continue;
+    await buyerRelay.publish(core.sealDeliverStatus(doorB, req.from, { s: 'delivered', txid: g14.txid, lockPub: o14.lockPub, at: Math.floor(Date.now() / 1000), grant: v.grant }));
+    deliveredB++;
+  }
+  check(deliveredB === 1, `⑮ machine B delivered ${deliveredB}`);
+  const r14 = await Promise.race([p14, wait(15_000).then(() => { throw new Error('⑭ 시간 끝'); })]);
+  // 손님: 받을 곳 순서(판매자 → 지정 → 돕기) → 판매자 꺼짐 → 키오스크에서 받기 → sha256 → 열기 → 보관함
+  const beats = (await buyerRelay.query([{ kinds: [core.KEEPER_BEAT_KIND], '#p': [DOOR2] }])).events.map(core.readKeeperBeat).filter(Boolean);
+  const gws = core.buyerGateways({ sellerGw: 'https://seller.example', list: core.latestKeeperList((await buyerRelay.query([{ kinds: [core.KEEPER_LIST_KIND], authors: [DOOR2] }])).events, DOOR2), beats, cid: cidC, now: Math.floor(Date.now() / 1000) });
+  const tried = [];
+  const viaLocal = async url => { const o = Object.keys(hostPort).find(h => url.startsWith(h)); tried.push(o); const res = await fetch(url.replace(o, `http://127.0.0.1:${hostPort[o]}`)); return { status: res.status, bytes: async () => new Uint8Array(await res.arrayBuffer()) }; };
+  const song14 = await core.openLinkSong({ deliver: deliverC, grant: r14.grant, txid: g14.txid, lockPriv: o14.lockPriv, fetchBytes: file => core.fetchSellerFile({ file, gateways: gws, fetch: viaLocal }) });
+  check(Buffer.from(song14).equals(Buffer.from(SONG)), '⑭ song decrypts from keeper copy');
+  const out14 = join(library, `${C.asset}-${short(g14.txid)}-keeper.mp3`); writeFileSync(out14, song14);
+  // 키오스크도 꺼짐 → 돕기 컴퓨터
+  await new Promise(r => kioskGw.srv.close(r)); tried.length = 0;
+  const again = await core.fetchSellerFile({ file: deliverC.file, gateways: gws, fetch: viaLocal });
+  check(again.length === cipherC.length && tried.at(-1) === 'https://helper.example', `⑭ helper served after kiosk off: ${tried}`);
+  await new Promise(r => helperGw.srv.close(r));
+  const line = core.keeperSummaryLine(core.keeperSummary(listB, beats, Math.floor(Date.now() / 1000)), Math.floor(Date.now() / 1000));
+  step('⑭ seller desktop off → designated keeper (kiosk) serves the locked file over the gateway path → sha256 → unlock → Library; kiosk off → opt-in helper serves', { tx: short(g14.txid), order: gws, cid: short(cidC), saved: out14.split('/').slice(-2).join('/'), phoneLine: line });
+  step('⑮ own-machine keeper (보관+자동 전달): opens bundle (door + song key) sealed to it → judges goods payment → grant under the same door → buyer unlocks', { tx: short(g14.txid), delivered: deliveredB, kioskOpensBundle: false });
   result = { ok: true, steps };
 } catch (err) {
   result = { ok: false, error: String(err?.message ?? err).slice(0, 300), steps };

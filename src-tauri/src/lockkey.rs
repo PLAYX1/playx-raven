@@ -103,6 +103,11 @@ pub fn parse_payload(plain: &[u8]) -> Result<(String, String), String> {
     Ok((asset, key))
 }
 
+/// 12-06 폰이 맡긴 상품 문서 곡의 상품 열쇠(`p.<상품 ID>`). 덮어쓰지 않는다(같은 값이면 그대로, 다르면 EXISTS).
+pub(crate) fn put_product_key(product_id: &str, hex: &str) -> Result<bool, String> {
+    put_in(&store_dir(), &format!("p.{product_id}"), hex)
+}
+
 #[tauri::command(async)]
 pub fn lock_secret_put(name: String, hex: String) -> Result<Value, String> {
     let created = put_in(&store_dir(), &name, &hex)?;

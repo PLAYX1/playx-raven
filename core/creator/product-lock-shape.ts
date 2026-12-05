@@ -15,6 +15,7 @@ import { downloadDaysProblem, songFormatProblem, type SongFormat } from './downl
  * 파일마다 선택 칸 cipher = { urls:[판매자 https 1~3], sha256:<암호문 해시>, size:<암호문 바이트> }(결정문 §38, 2026-10-14) — 플랫폼이 암호문을 보관하지 않고
  *   판매자 위치를 서명 범위 안에 적는다. size 는 평문 크기로 정해지는 RV-LOCK 암호문 크기와 **정확히** 같아야 한다(평문 200MB 상한 그대로).
  *   칸이 없으면 예전 모양 그대로(서명 바이트·상품 ID 불변). 상품 ID 는 lock 칸을 뺀 본문 해시라 cipher 를 넣어도 ID 는 같다.
+ *   cipher 안 선택 칸 ipfs = { cid, gateways? }(2026-10-15 레인 U, media-ref.ts) — 있으면 urls 는 0~3. 없으면 예전 바이트 그대로.
  * 선택 칸(2026-10-14 대표 결정, download-terms.ts): lock.downloadDays = 구매 후 다시 받기 기간(일, 최소~최대 정수),
  *   lock.files[].format = 파일 형식(소문자 열거). 둘 다 서명 범위 안이고, 없으면 예전 모양·바이트·ID 그대로.
  */

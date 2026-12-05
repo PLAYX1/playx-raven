@@ -32,6 +32,7 @@
  * 🔴 열쇠는 **공백을 고르게 편 한 줄**이어야 한다. 원본 HTML 에서 줄바꿈으로
  *    쪼개진 문장도 찾을 때 한 줄로 펴서 비교하기 때문이다.
  */
+import { AUTO_DELIVER_COPY } from "./auto-deliver-copy";
 import { DESKTOP_COPY, PROMO_COPY, SETTINGS_TALK_090_COPY, TALK_RAVI_DISCUSS_COPY } from "./desktop-copy";
 import { CREATE_COPY } from "./create-copy";
 import { CERT_COPY } from "./cert-copy";
@@ -5930,5 +5931,9 @@ for (const [source, values] of Object.entries(BUNDLE1_COPY)) {
 }
 // 12-02 v3 열린 장터(src/open-market-copy.ts) — open-market.ts 의 모든 글 · #page-market 고정 글.
 for (const [source, values] of Object.entries(OPEN_MARKET_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-06 자고 있어도 팔기 판매 창구 카드(src/auto-deliver-copy.ts) — 이미 있는 낱말은 그대로.
+for (const [source, values] of Object.entries(AUTO_DELIVER_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }

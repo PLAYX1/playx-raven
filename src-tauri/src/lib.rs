@@ -713,6 +713,7 @@ pub fn run() {
             auto_deliver::auto_deliver_inbox_drop,
             auto_deliver::auto_deliver_note,
             auto_deliver::auto_deliver_notify,
+            auto_deliver::auto_deliver_serve,
             lockkey::lock_cid_range,
             lockbox::backup_pass_set,
             lockbox::backup_pass_state,

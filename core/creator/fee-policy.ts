@@ -252,7 +252,7 @@ export type FeeQuote = {
   appliedBps: number; fee: ProductFee;
   /** 일정만 보면(개시 규칙·종류 상한 전) 지금 요율. */
   trackBps: number;
-  /** 공개된 다음 요율(문서 feeBps·종류 상한 적용 후)과 그 적용 높이(모르면 null). 없으면 null. */
+  /** 공개된 다음 요율(종류 상한 적용 후)과 그 적용 높이(모르면 null). 없으면 null. */
   scheduledBps: number | null; scheduledFromHeight: number | null;
   /** 예정 요율로 계산한 이 주문(총액)의 실제 수수료(내림·상한·면제선 적용, atoms). */
   scheduledFeeAtoms: string | null;
@@ -266,7 +266,7 @@ export type FeeQuote = {
 /**
  * 구매 시점 수수료 + 영수증 + 예고 표시값. height = 구매 시 팁 + 1, 기록 판정 시 포함 블록. activation = feeActivation 결과.
  * 적용 요율 = 일정이 **서명 확인된 것**(verifyFeeTrackV2 가 돌려준 객체, isVerifiedFeeTrackV2)이고 activation 이 'active' 일 때만
- *   min(문서 feeBps, 종류 일정 요율, 종류 후보 상한, activation.appliedBps), 아니면 0. 검증 안 된 일정이면 예정 요율도 보여 주지 않는다('unverified-track').
+ *   min(종류 일정 요율, 종류 후보 상한, activation.appliedBps) — 문서 feeBps 는 쓰지 않는다(판매자가 0 으로 선언해도 같다), 아니면 0. 검증 안 된 일정이면 예정 요율도 보여 주지 않는다('unverified-track').
  * order = 수량(기본 1)·수령 방식. 배송비는 **서명된 문서의 배송 줄**(docShippingAtoms, 분할 productShareSplit 과 같은 규칙)에서 읽는다(GAP-4) —
  *   호출자가 shippingAtoms 를 함께 넘기면 문서 값과 같아야 하고, 다르면 'order-shipping: shipping-mismatch' 로 거절(화면 견적 ≠ 실제 출력 방지).
  * 수수료·예정 수수료·영수증 모두 주문 총액 기준(공유 분할 computeShareSplit 과 같은 orderFee 경로).
@@ -282,9 +282,9 @@ export function quoteFee(p: { doc: ProductBody; track: FeeTrackV2; height: numbe
   const line = { qty: p.order?.qty, shippingAtoms };
   const base = productFeeV2({ doc: p.doc, track: p.track, height: p.height, ...line });
   const trackBps = base.scheduleBps;
-  // 적용 요율 = min(문서 feeBps, 종류 적용 요율) — 종류 규칙은 kindAppliedBps 한 곳(매장 견적과 같은 함수).
-  const appliedBps = Math.min(p.doc.feeBps, kindAppliedBps({ kind: feeKind, track: p.track, height: p.height, activation: p.activation }));
-  const fee = appliedBps === base.bps ? base : productFeeV2({ doc: { ...p.doc, feeBps: appliedBps }, track: p.track, height: p.height, ...line });
+  // 적용 요율 = 종류 적용 요율 — 종류 규칙은 kindAppliedBps 한 곳(매장 견적과 같은 함수). 문서 feeBps(판매자 선언)는 요율을 낮추지 못한다(감사 M3).
+  const appliedBps = (kindAppliedBps({ kind: feeKind, track: p.track, height: p.height, activation: p.activation }));
+  const fee = appliedBps === base.bps ? base : productFeeV2({ doc: p.doc, track: p.track, height: p.height, bps: appliedBps, ...line });
   const total = BigInt(fee.totalAtoms);
 
   // 공개 예정: 개시 전이면 개시 높이(모르면 지금)의 일정 요율, 개시 뒤면 일정의 다음 변경.
@@ -300,7 +300,7 @@ export function quoteFee(p: { doc: ProductBody; track: FeeTrackV2; height: numbe
   }
   let scheduledBps: number | null = null, scheduledFromHeight: number | null = null, scheduledFeeAtoms: string | null = null;
   if (sched) {
-    const b = Math.min(p.doc.feeBps, sched.bps, ceiling);
+    const b = Math.min(sched.bps, ceiling);
     if (b !== appliedBps) {
       scheduledBps = b; scheduledFromHeight = sched.height;
       scheduledFeeAtoms = String(feeAmount(total, b).actualAtoms);
@@ -312,9 +312,9 @@ export function quoteFee(p: { doc: ProductBody; track: FeeTrackV2; height: numbe
     if (feeKind === null) waiveReason = 'unknown-kind';
     else if (isClosedFeeKind(feeKind)) waiveReason = 'closed-kind';
     else if (!verified) waiveReason = 'unverified-track';
-    else if (!open && Math.min(p.doc.feeBps, ceiling, scheduledBps ?? 0) > 0) waiveReason = p.activation.phase as 'pre-launch-window' | 'postponed' | 'notice';
+    else if (!open && Math.min(ceiling, scheduledBps ?? 0) > 0) waiveReason = p.activation.phase as 'pre-launch-window' | 'postponed' | 'notice';
     else if (fee.exempt) waiveReason = 'below-min-output';
-    else if (ceiling < Math.min(p.doc.feeBps, trackBps)) waiveReason = 'kind-ceiling';
+    else if (ceiling < trackBps) waiveReason = 'kind-ceiling';
     else waiveReason = 'zero-rate';
   }
 
@@ -328,7 +328,7 @@ export function quoteFee(p: { doc: ProductBody; track: FeeTrackV2; height: numbe
 
 /**
  * 종류 하나의 지금 적용 요율(bps) — 상품 문서 없이 종류만으로 정하는 경로(매장 견적 'pos', core/shop-order/quote.ts).
- * quoteFee 의 적용 요율과 같은 규칙(문서 feeBps 상한만 없다): 서명 확인된 일정(isVerifiedFeeTrackV2)이고 activation 'active' 일 때만
+ * quoteFee 의 적용 요율과 같은 규칙: 서명 확인된 일정(isVerifiedFeeTrackV2)이고 activation 'active' 일 때만
  * min(종류 일정 요율, 종류 후보 상한, activation.appliedBps), 아니면 0. 모르는 종류(null)·닫힌 구역 = 0.
  */
 export function kindAppliedBps(p: { kind: FeeKind | null; track: FeeTrackV2 | null; height: number; activation: FeeActivation | null }): number {

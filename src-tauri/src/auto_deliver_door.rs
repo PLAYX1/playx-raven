@@ -71,6 +71,23 @@ pub fn open_request(sk: &[u8; 32], gift: &Value) -> Option<(String, String)> {
     Some((from, q))
 }
 
+/// 12-06 「내 컴퓨터 여러 대가 함께 자동 전달」: 같은 창구 열쇠를 쓰는 다른 내 컴퓨터가 이 주문을 이미 「전달됨」으로 올렸는가.
+/// 상태 글은 (창구 공개키, d) 로 덮어쓰는 글이라, 늦은 컴퓨터가 「기다리는 중」을 올리면 전달됨을 덮는다 — 그래서 먼저 본다.
+/// 내 글이면 손님 열쇠와의 대화 열쇠로 내가 다시 열 수 있다. 전달됨이면 그 열쇠 글.
+pub fn peer_delivered(sk: &[u8; 32], buyer: &str, d: &str, events: &[Value]) -> Option<String> {
+    let me = crate::wallet_link::pubkey_of(sk).ok()?;
+    let ck = crate::wallet_link::conv_key(sk, buyer)?;
+    for e in events {
+        if e["kind"].as_i64() != Some(DELIVER_STATUS_KIND) || e["pubkey"].as_str() != Some(me.as_str()) { continue; }
+        let tags = e["tags"].as_array().cloned().unwrap_or_default();
+        if !tags.iter().any(|t| t[0].as_str() == Some("d") && t[1].as_str() == Some(d)) { continue; }
+        let Some(plain) = e["content"].as_str().and_then(|c| crate::wallet_link::nip44_decrypt(c, &ck)) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&plain) else { continue };
+        if v["s"].as_str() == Some("delivered") { if let Some(g) = v["grant"].as_str() { return Some(g.to_string()); } }
+    }
+    None
+}
+
 /* ── 문 기록(auto-deliver-door.json) ─────────────────────────────────── */
 
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -125,10 +142,7 @@ fn save(d: &Door) -> Result<(), String> {
 
 /// 요청 글 안의 (txid, lockPub). 서명은 보지 않는다(판정은 엔진이 한다).
 pub fn request_ref(text: &str) -> Option<(String, String)> {
-    use base64::Engine;
-    let b = text.trim().strip_prefix("RVLQ1.")?;
-    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b.trim_end_matches('=')).ok()?;
-    let v: Value = serde_json::from_slice(&raw).ok()?;
+    let v = crate::auto_deliver::request_inner(text)?;
     let (t, l) = (v["txid"].as_str()?, v["lockPub"].as_str()?);
     (hex64(t) && hex64(l)).then(|| (t.to_string(), l.to_string()))
 }
@@ -214,6 +228,12 @@ async fn push_with(sk: &[u8; 32], door: &mut Door) -> usize {
     let Some(queue) = std::fs::read(path(QUEUE)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return 0 };
     let mut n = 0;
     for (key, buyer, d, s, conf, j, at) in plan_push(&queue, door, now()) {
+        // 다른 내 컴퓨터가 이미 전달했으면 「기다리는 중·못 줌」으로 덮지 않는다(정확히 한 번 보이게).
+        if s != "delivered" {
+            if let Ok(evs) = crate::nostrpub::nostr_query_tag(vec![DELIVER_STATUS_KIND], "d".into(), vec![d.clone()], 10).await {
+                if peer_delivered(sk, &buyer, &d, &evs).is_some() { door.pushed.insert(key, ("delivered".into(), conf, at)); continue; }
+            }
+        }
         let Ok(ev) = seal_status(sk, &buyer, &d, &j, at, crate::wallet_link::random32()) else { continue };
         if crate::nostrpub::nostr_publish(ev).await.is_ok() {
             door.pushed.insert(key, (s, conf, at));
@@ -319,6 +339,24 @@ mod tests {
         assert_eq!(Door::from_value(&door.to_value()), door);
     }
 
+    #[test]
+    fn 다른_내_컴퓨터가_전달한_주문은_덮지_않는다() {
+        let sk = key("0101010101010101010101010101010101010101010101010101010101010101");
+        let buyer_sk = key("0202020202020202020202020202020202020202020202020202020202020202");
+        let buyer = crate::wallet_link::pubkey_of(&buyer_sk).unwrap();
+        let (txid, lp) = ("ab".repeat(32), "02".to_string() + &"cd".repeat(32));
+        let d = deliver_d(&txid, &lp);
+        let w = status_json("waiting", &txid, &lp, 1_800_000_000, &json!({"conf":0,"need":1})).unwrap();
+        let ev_w = seal_status(&sk, &buyer, &d, &w, 1_800_000_000, [7; 32]).unwrap();
+        assert_eq!(peer_delivered(&sk, &buyer, &d, &[ev_w.clone()]), None);
+        let g = status_json("delivered", &txid, &lp, 1_800_000_001, &json!({"grant":"RVLG1.x"})).unwrap();
+        let ev_g = seal_status(&sk, &buyer, &d, &g, 1_800_000_001, [8; 32]).unwrap();
+        assert_eq!(peer_delivered(&sk, &buyer, &d, &[ev_w.clone(), ev_g.clone()]).as_deref(), Some("RVLG1.x"));
+        // 남의 창구 열쇠로 쓴 글·다른 주문 d 는 보지 않는다
+        let other = seal_status(&buyer_sk, &crate::wallet_link::pubkey_of(&sk).unwrap(), &d, &g, 1_800_000_001, [9; 32]).unwrap();
+        assert_eq!(peer_delivered(&sk, &buyer, &d, &[other]), None);
+        assert_eq!(peer_delivered(&sk, &buyer, &deliver_d(&txid, &("03".to_string() + &"cd".repeat(32))), &[ev_g]), None);
+    }
     #[test]
     fn 돈과_지갑_열쇠를_쓰지_않는다() {
         let src = include_str!("auto_deliver_door.rs");

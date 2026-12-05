@@ -3,7 +3,7 @@ import { checkEvent, HEX64, publicKeyOf, signEvent, type NostrEvent } from '../t
 import { KIND_WRAP, unwrap, wrapFor } from '../talk/nip17';
 import type { PublishResult, TalkFilter } from '../talk/relay';
 import { sha256Hex, utf8 } from './bytes';
-import { decodeLockGrant } from './lock';
+import { createLockRequest, decodeLockGrant, newLockKeypair, type Rng } from './lock';
 
 /*
  * 「자고 있어도 팔기」 운반 — Nostr 가 기본 길, HTTP 문(/lock/request · /lock/grant)은 같은 집 안(LAN)용. (12-06)
@@ -35,7 +35,8 @@ export const DELIVER_REPUBLISH_SEC = 6 * 3600;
 export const DELIVER_WRAP_SKEW_SEC = 2 * 86_400;
 /** 판매자 창구가 켜져 있으면 기다리는 주문의 상태를 이 간격으로 새로 올린다 — 손님은 새 소식이 offlineAfterMs(3분) 없으면 「잠시 꺼져 있어요」. */
 export const DELIVER_WAITING_REPUBLISH_SEC = 120;
-export const DELIVER_REQUEST_MAX = 4096;
+/** 요청 글 최대 길이 — 상품 문서 곡(RVPQ1 = 요청 + 주문 원문)까지. 데스크탑 auto_deliver.rs MAX_REQUEST_BYTES 와 같다. */
+export const DELIVER_REQUEST_MAX = 6000;
 
 export type DeliverStatus =
   | { v: 1; s: 'waiting'; txid: string; lockPub: string; at: number; conf: number; need: number }
@@ -223,4 +224,18 @@ export async function requestAndAwaitGrant(order: BuyerOrder, d: BuyerDeps): Pro
     else if (now() - Math.max(sentAt, heardAt) >= offlineAfter) say({ stage: 'seller-offline' });
     if (now() - sentAt >= resendMs && now() - heardAt >= resendMs) { await send(); sentAt = now(); }
   }
+}
+
+/* ── 결제 직후 손님 쪽 준비(X 판매 /m/ 웹 지갑 · 폰 공용) ───────────────── */
+
+/**
+ * 결제(txid)를 보낸 직후 한 번: 열람 열쇠쌍 + 결제한 주소의 서명으로 열람 요청(RVLQ1) + 주문 일회용 Nostr 열쇠.
+ * 🔴 돌려받은 lockPriv·orderSecret 은 requestAndAwaitGrant 전에 보관한다(앱을 닫았다 열어도 같은 값으로 이어 받는다 — 새로 만들면 판매자 한도를 쓴다).
+ * asset = 그 곡의 잠금 이름(판매자 매니페스트 자산) · sellerPub = 판매자 창구 공개키(곡 목록 deliver.door) · sign = 결제한 주소로 메시지 서명.
+ */
+export async function prepareDeliverOrder(p: { asset: string; txid: string; sellerPub: string; sign: (message: string) => Promise<string>; nowSec?: number; rng?: Rng; lanOrigin?: string }): Promise<BuyerOrder & { lockPriv: Uint8Array }> {
+  if (!HEX64.test(p.sellerPub) || !HEX64.test(p.txid) || !p.asset) throw new Error('order');
+  const kp = newLockKeypair(p.rng);
+  const requestText = await createLockRequest({ asset: p.asset, txid: p.txid, lockPub: kp.pub, at: p.nowSec ?? Math.floor(Date.now() / 1000), sign: p.sign });
+  return { sellerPub: p.sellerPub, txid: p.txid, lockPub: kp.pub, requestText, orderSecret: newOrderSecret(p.rng), lockPriv: kp.priv, ...(p.lanOrigin ? { lanOrigin: p.lanOrigin } : {}) };
 }

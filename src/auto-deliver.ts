@@ -2,9 +2,12 @@ import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '..
 import { verifyManifest, type CreatorManifest } from '../core/creator/manifest';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
 import {
-  applyAutoStep, autoReasonText, autoSalePayment, autoSummary, autoSummaryLine, deliveryConfirmations, dueAutoOrders, enqueueAutoRequest,
+  applyAutoStep, autoReasonText, autoSummary, autoSummaryLine, deliveryConfirmations, dueAutoOrders, enqueueAutoRequest,
   ledgerOfQueue, ownerFeeAtoms, pruneAutoQueue, readAutoQueue, type AutoOrder, type AutoQueue, type AutoStep, type AutoSummary,
 } from '../core/creator/auto-deliver';
+import { manifestSalePayment } from '../core/creator/auto-deliver-goods';
+import { isProductAsset, judgeProductAuto, productIdOfAsset, readDeskProducts, type DeskProduct } from '../core/creator/auto-deliver-product';
+import type { VerifiedProductLock } from '../core/creator/product-lock';
 
 /*
  * 「자고 있어도 팔기」 — 판매자 컴퓨터 판매 창구의 화면 쪽 엔진(12-05 페이블 판정 3번).
@@ -25,7 +28,8 @@ export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Pro
 export type MineItem = { asset: string; title: string; manifestCid: string };
 export type InboxItem = { id: string; text: string; at: number };
 export type AutoStore = {
-  load(): Promise<{ on: boolean; queue: string | null; inbox: InboxItem[] }>;
+  /** products = 폰이 맡긴 상품 문서 글(12-06 · wallet-link 'pkey'). 옛 저장소는 없을 수 있다. */
+  load(): Promise<{ on: boolean; queue: string | null; inbox: InboxItem[]; products?: DeskProduct[] }>;
   save(queue: AutoQueue): Promise<void>;
   drop(ids: string[]): Promise<void>;
   note(line: Record<string, unknown>): Promise<void>;
@@ -36,6 +40,8 @@ export type AutoDeps = {
   /** 상품 정보(매니페스트) 바이트 — 이 컴퓨터 IPFS. */
   fetch: (cid: string) => Promise<Uint8Array | null>;
   mine: () => MineItem[];
+  /** 함께 보관하는 남의·내 다른 컴퓨터 암호문 CID(켰을 때만 · 상한 안). 없으면 내 것만. */
+  keeping?: () => Promise<string[]>;
   verifiedIndex?: (asset: string) => number | null;
   /** 결제 거래 읽기. 기본 = lock_tx_info(Rust). null = 못 찾음. */
   txInfo?: (txid: string) => Promise<LockTx | null>;
@@ -58,6 +64,7 @@ export const AUTO_COPY = {
   limits: '열쇠를 받은 사람이 파일을 남에게 주는 것은 기술로 막을 수 없어요. 한 번 보낸 열쇠는 거둘 수 없어요.',
   login: '컴퓨터를 켜면 레이븐볼트도 켜기',
   off: '판매 창구 꺼짐',
+  relay: '인터넷 손님과는 공개 릴레이로만 주고받아요 — 이 컴퓨터는 바깥에서 들어오는 문을 열지 않아요. 곡 링크로 산 결제는 곡마다 다른 받는 주소로 알아보고, 폰에서 올린 곡은 폰이 맡기면 함께 팔아요.',
 } as const;
 
 export type AutoStatus = {
@@ -67,12 +74,17 @@ export type AutoStatus = {
 
 const minutesAgo = (ms: number) => Math.max(0, Math.round(ms / 60_000));
 /** 「판매 창구 켜짐 · 마지막 확인 1분 전」 */
-export function statusLine(s: Pick<AutoStatus, 'on' | 'locked' | 'lastCheck'>, now: number): string {
-  if (!s.on) return AUTO_COPY.off;
-  if (s.locked) return '판매 창구 쉬는 중(앱 잠김)';
-  if (!s.lastCheck) return '판매 창구 켜짐 · 아직 확인 전';
+/** 사전 틀 + 값(번역은 i18n tf 가 한다 — 값이 섞인 문장도 네 나라 말로). */
+export function statusParts(s: Pick<AutoStatus, 'on' | 'locked' | 'lastCheck'>, now: number): [string, ...number[]] {
+  if (!s.on) return [AUTO_COPY.off];
+  if (s.locked) return ['판매 창구 쉬는 중(앱 잠김)'];
+  if (!s.lastCheck) return ['판매 창구 켜짐 · 아직 확인 전'];
   const m = minutesAgo(now - s.lastCheck);
-  return `판매 창구 켜짐 · 마지막 확인 ${m < 1 ? '방금' : m < 60 ? `${m}분 전` : `${Math.round(m / 60)}시간 전`}`;
+  return m < 1 ? ['판매 창구 켜짐 · 마지막 확인 방금'] : m < 60 ? ['판매 창구 켜짐 · 마지막 확인 {0}분 전', m] : ['판매 창구 켜짐 · 마지막 확인 {0}시간 전', Math.round(m / 60)];
+}
+export function statusLine(s: Pick<AutoStatus, 'on' | 'locked' | 'lastCheck'>, now: number): string {
+  const [k, ...v] = statusParts(s, now);
+  return k.replace(/\{(\d+)\}/g, (_, i) => String(v[Number(i)]));
 }
 
 const isLockErr = (e: unknown) => /잠겨|locked/i.test(String((e as Error)?.message ?? e));
@@ -81,8 +93,8 @@ const unhex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], h => parseInt
 export function invokeStore(invoke: Invoke): AutoStore {
   return {
     async load() {
-      const r = await invoke<{ on?: boolean; queue?: string | null; inbox?: InboxItem[] }>('auto_deliver_state');
-      return { on: !!r?.on, queue: typeof r?.queue === 'string' ? r.queue : null, inbox: Array.isArray(r?.inbox) ? r.inbox : [] };
+      const r = await invoke<{ on?: boolean; queue?: string | null; inbox?: InboxItem[]; products?: DeskProduct[] }>('auto_deliver_state');
+      return { on: !!r?.on, queue: typeof r?.queue === 'string' ? r.queue : null, inbox: Array.isArray(r?.inbox) ? r.inbox : [], products: Array.isArray(r?.products) ? r.products : [] };
     },
     async save(q) { await invoke('auto_deliver_store', { queue: JSON.stringify(q) }); },
     async drop(ids) { if (ids.length) await invoke('auto_deliver_inbox_drop', { ids }); },
@@ -110,12 +122,24 @@ export function autoDeliverEngine(d: AutoDeps) {
   const store = d.store ?? invokeStore(d.invoke);
   const txInfo = d.txInfo ?? invokeTxInfo(d.invoke);
   const productKey = d.productKey ?? (async (asset: string) => {
-    const r = await d.invoke<{ hex?: string | null }>('lock_secret_get', { name: `s.${asset}` });
+    // 매니페스트 곡 = s.<자산> · 폰이 맡긴 상품 문서 곡 = p.<상품 ID>(Rust auto_deliver::accept_product 가 둔 것)
+    const r = await d.invoke<{ hex?: string | null }>('lock_secret_get', { name: isProductAsset(asset) ? `p.${productIdOfAsset(asset)}` : `s.${asset}` });
     return r?.hex ? unhex(r.hex) : null;
   });
   let running = false;
   let locked = false;
   let last: { sig: string; at: number } = { sig: '', at: 0 };
+  // 12-06 잠긴 파일 보관·내주기: 내 곡·상품 암호문 CID(+ 함께 보관 목록)를 이 컴퓨터 IPFS 에 붙잡고 판매자 게이트웨이로 내준다.
+  let served = { sig: '', at: 0 };
+  async function serveFiles(): Promise<void> {
+    const cids = new Set<string>();
+    for (const it of d.mine()) { const m = await manifestOf(it); for (const f of m?.lock?.files ?? []) if (f.cid) cids.add(f.cid); }
+    for (const p of products.values()) for (const f of p.holder.lock?.files ?? []) if (f.cid) cids.add(f.cid);
+    for (const c of (await d.keeping?.()) ?? []) cids.add(c);
+    const list = [...cids].sort(), sig = list.join(',');
+    if (sig === served.sig && now() - served.at < 30 * 60_000) return;
+    try { await d.invoke('auto_deliver_serve', { cids: list }); served = { sig, at: now() }; } catch { /* 다음 바퀴 */ }
+  }
   let view: AutoStatus = { on: false, locked: false, lastCheck: 0, waiting: 0, summary: autoSummary(readAutoQueue(null), 0), recent: [] };
 
   const manifests = new Map<string, CreatorManifest>();
@@ -126,8 +150,33 @@ export function autoDeliverEngine(d: AutoDeps) {
     try { const m = verifyManifest(bytes, { expectedAsset: item.asset }).manifest; manifests.set(item.asset, m); return m; } catch { return null; }
   }
 
+  /** 이 곡의 받는 주소를 내 다른 곡이 쓰지 않나(못 읽은 곡이 있으면 false — 안전한 쪽). */
+  async function payToUnique(m: CreatorManifest): Promise<boolean> {
+    let same = 0;
+    for (const it of d.mine()) {
+      const other = await manifestOf(it);
+      if (!other) return false;
+      if (other.creator.receivingAddress === m.creator.receivingAddress) same++;
+    }
+    return same === 1;
+  }
+  let products = new Map<string, VerifiedProductLock>();
+  /** 폰이 맡긴 상품 문서 곡(RVPQ1): 서명된 상품 문서 · 이용료 1% · 확인 수 1/6(core judgeProductAuto). */
+  async function judgeProduct(o: AutoOrder, q: AutoQueue): Promise<AutoStep> {
+    const product = products.get(productIdOfAsset(o.asset));
+    if (!product) return { kind: 'refuse', code: 'not-mine' };
+    let key: Uint8Array | null;
+    try { key = await productKey(o.asset); } catch (e) { if (isLockErr(e)) { locked = true; return { kind: 'fault', code: 'app-locked' }; } return { kind: 'fault', code: 'key-read' }; }
+    if (!key) return { kind: 'seller-fix', code: 'key-missing' };
+    try {
+      let tx: LockTx | null;
+      try { tx = await txInfo(o.txid); } catch (e) { if (isLockErr(e)) { locked = true; return { kind: 'fault', code: 'app-locked' }; } return { kind: 'fault', code: 'node' }; }
+      return judgeProductAuto({ order: o, product, key, tx, ledger: ledgerOfQueue(q), now: Math.floor(now() / 1000), rng: d.rng });
+    } finally { key.fill(0); }
+  }
   /** 한 주문을 한 번 본다(열쇠는 여기서만 꺼내고 끝나면 지운다). */
   async function judge(o: AutoOrder, q: AutoQueue): Promise<AutoStep> {
+    if (isProductAsset(o.asset)) return judgeProduct(o, q);
     const item = d.mine().find(m => m.asset === o.asset);
     if (!item) return { kind: 'refuse', code: 'not-mine' };
     const m = await manifestOf(item);
@@ -144,7 +193,8 @@ export function autoDeliverEngine(d: AutoDeps) {
       const idx = [OPEN_MARKET_GAME_INDEX, ...(vi != null ? [vi] : [])];
       const need = deliveryConfirmations(m.price.atoms);
       const verdict = processLockRequest({ requestText: o.request, manifest: m, key, tx, ledger: ledgerOfQueue(q), now: Math.floor(now() / 1000), minConfirmations: need, rng: d.rng,
-        verifyPayment: autoSalePayment({ manifest: m, gameIndexes: idx, feeScriptHex: d.feeScriptHex }) });
+        // 12-06 X 판매 /m/: 물건 결제 QR(곡 받는 주소 값−1% · 운영자 1%)도 결제로 본다 — 받는 주소가 내 곡 중 이 곡 하나뿐일 때만.
+        verifyPayment: manifestSalePayment({ manifest: m, gameIndexes: idx, feeScriptHex: d.feeScriptHex, goodsOk: await payToUnique(m) }) });
       const fee = ownerFeeAtoms(m.price.atoms);
       return { kind: 'judged', verdict, need, tx, meta: { title: item.title, priceAtoms: m.price.atoms, sellerAtoms: String(BigInt(m.price.atoms) - fee) } };
     } finally { key.fill(0); }
@@ -177,6 +227,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       let st: Awaited<ReturnType<AutoStore['load']>>;
       try { st = await store.load(); } catch (e) { locked = isLockErr(e); view = { ...view, locked }; return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
       locked = false;
+      products = readDeskProducts(st.products ?? []);
       let q = readAutoQueue(st.queue);
       if (!st.on) { paint(q, false); return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
       // ① 받은 요청 → 대기열(먼저 저장한 뒤에 받은 함에서 지운다 — 그 사이에 꺼져도 같은 주문이라 두 번 안 생긴다).
@@ -189,6 +240,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       q = { ...q, lastCheck: now() };
       await store.save(q);
       await store.drop(moved);
+      await serveFiles();
       // ② 볼 차례인 주문
       for (const o of dueAutoOrders(q, now())) {
         let step: AutoStep;
@@ -218,6 +270,8 @@ export type AutoUiDeps = AutoDeps & {
   /** Rust 가 60초마다·요청이 들어오면 보내는 깨우기(auto-deliver-tick). 없으면 화면 타이머만. */
   listen?: (event: string, cb: () => void) => Promise<unknown>;
   doc?: Document;
+  /** 값이 섞인 상태 줄 번역(i18n tf). 없으면 한국어. */
+  tf?: (source: string, ...values: unknown[]) => string;
 };
 const byId = <T extends HTMLElement = HTMLElement>(doc: Document, id: string) => doc.getElementById(id) as T | null;
 
@@ -230,7 +284,7 @@ export function wireAutoDeliver(deps: AutoUiDeps) {
   function paint() {
     const s = engine.status();
     if (sw) sw.checked = s.on;
-    const line = byId(doc, 'ad-status'); if (line) { line.textContent = statusLine(s, now()); line.dataset.state = !s.on ? 'off' : s.locked ? 'locked' : 'on'; }
+    const line = byId(doc, 'ad-status'); if (line) { line.textContent = deps.tf ? deps.tf(...statusParts(s, now())) : statusLine(s, now()); line.dataset.state = !s.on ? 'off' : s.locked ? 'locked' : 'on'; }
     const sum = byId(doc, 'ad-summary'); if (sum) sum.textContent = s.on ? `지난 24시간 · ${autoSummaryLine(s.summary)}` : '';
     const lockNote = byId(doc, 'ad-locked'); if (lockNote) lockNote.hidden = !(s.on && s.locked);
     const list = byId(doc, 'ad-recent');

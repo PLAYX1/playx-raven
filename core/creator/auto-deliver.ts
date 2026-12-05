@@ -4,6 +4,7 @@ import { sha256Hex, utf8 } from './bytes';
 import { MARKET_FEE_ADDRESS } from './fee-schedule';
 import { decodeLockRequest, type LedgerEntry, type LockLedger, type LockTx, type PaymentVerifier, type RequestVerdict } from './lock';
 import { p2pkhScriptHex, sellerSharePayment } from './lock-payment';
+import { decodeProductLockRequest } from './product-lock';
 import type { CreatorManifest } from './manifest';
 
 /*
@@ -152,7 +153,8 @@ export const ledgerOfQueue = (q: AutoQueue): LockLedger => ({ list: (asset, txid
 export type EnqueueResult = { queue: AutoQueue; id: string | null; added: boolean };
 /** 받은 열람 요청 글을 대기열에 넣는다(모양만 본다 — 서명·결제 판정은 처리할 때). 같은 주문은 한 번. 기다리는 것이 너무 많으면 넣지 않는다. */
 export function enqueueAutoRequest(q: AutoQueue, text: string, now: number): EnqueueResult {
-  const r = decodeLockRequest(text);
+  // 12-06: 매니페스트 곡(RVLQ1) + 폰에서 올린 상품 문서 곡·물건(RVPQ1 = RVLQ1 + 주문 원문). 둘 다 (잠금 이름, txid, 열람 공개키)로 한 주문.
+  const r = decodeLockRequest(text) ?? decodeProductLockRequest(text)?.request ?? null;
   if (!r) return { queue: q, id: null, added: false };
   const id = autoOrderId(r.asset, r.txid, r.lockPub);
   if (q.orders.some(o => o.id === id)) return { queue: q, id, added: false };

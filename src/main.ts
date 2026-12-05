@@ -21263,7 +21263,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,
     pickFile: async () => { const f = await pickFile({ title: "열쇠 파일(.pxlock)을 고르세요", multiple: false, directory: false, filters: [{ name: "RavenVault lock key", extensions: ["pxlock"] }] }).catch(() => null); return typeof f === "string" ? f : null; } });
   // 12-05 「자고 있어도 팔기」 판매 창구 — 앱이 켜져 있는 동안(창을 닫아도) Rust 가 60초마다 깨운다. 켜기 전에는 상태만 읽는다.
-  wireAutoDeliver({ invoke: (cmd, args) => invoke(cmd, args), fetch: (cid) => lockSource.fetch(cid),
+  wireAutoDeliver({ tf, invoke: (cmd, args) => invoke(cmd, args), fetch: (cid) => lockSource.fetch(cid),
     mine: () => { try { const a = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"); return Array.isArray(a) ? a : []; } catch { return []; } },
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,
     listen: (ev, cb) => listen(ev, () => cb()) });

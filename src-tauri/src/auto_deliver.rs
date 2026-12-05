@@ -34,7 +34,8 @@ const QUEUE: &str = "auto-deliver-queue.json";
 const INBOX: &str = "auto-deliver-inbox.json";
 const LOG: &str = "auto-deliver.log";
 /// 열람 요청 글 한 장의 상한(core lock.ts 요청 글은 1KB 남짓).
-pub(crate) const MAX_REQUEST_BYTES: usize = 4096;
+/// 요청 글 최대 길이 — 상품 문서 곡(RVPQ1 = 요청 + 주문 원문)까지. core auto-deliver-nostr DELIVER_REQUEST_MAX 와 같다.
+pub(crate) const MAX_REQUEST_BYTES: usize = 6000;
 /// 아직 처리 안 한 받은 요청의 상한(넘치면 503 — 판매자 화면이 처리하면 다시 받는다).
 pub(crate) const INBOX_MAX: usize = 500;
 /// 한 손님(IP)이 한 시간에 보낼 수 있는 요청 수.
@@ -75,11 +76,22 @@ fn set_on(on: bool) -> Result<bool, String> {
 
 /* ── 받은 요청(문 → 화면) ─────────────────────────────────────────────── */
 
-/// 열람 요청 글 모양(RVLQ1. + base64url). 판정(서명·결제)은 화면 쪽 TS 가 한다.
+/// 열람 요청 글 모양(RVLQ1. 매니페스트 곡 · RVPQ1. 폰에서 올린 상품 문서 곡(12-06) + base64url). 판정(서명·결제)은 화면 쪽 TS 가 한다.
 pub(crate) fn request_shape_ok(text: &str) -> bool {
     let t = text.trim();
-    t.len() <= MAX_REQUEST_BYTES && t.len() > 20 && t.starts_with("RVLQ1.")
-        && t["RVLQ1.".len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    t.len() <= MAX_REQUEST_BYTES && t.len() > 20 && (t.starts_with("RVLQ1.") || t.starts_with("RVPQ1."))
+        && t[6..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+/// 요청 글 → 안쪽 RVLQ1 JSON(RVPQ1 이면 감싼 글의 request 칸을 한 번 더 푼다). 서명은 보지 않는다.
+pub(crate) fn request_inner(text: &str) -> Option<Value> {
+    use base64::Engine;
+    let dec = |b: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b.trim_end_matches('=')).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+    let t = text.trim();
+    if let Some(b) = t.strip_prefix("RVPQ1.") {
+        let outer = dec(b)?;
+        return dec(outer["request"].as_str()?.trim().strip_prefix("RVLQ1.")?);
+    }
+    dec(t.strip_prefix("RVLQ1.")?)
 }
 fn request_id(text: &str) -> String { hex::encode(Sha256::digest(text.trim().as_bytes())) }
 
@@ -145,12 +157,32 @@ pub(crate) fn grant_status(txid: &str, lock_pub: &str) -> Result<Value, (u16, &'
 
 /// 요청 글 안의 txid·lockPub 를 본다(서명은 보지 않는다 — 상태 표시용).
 pub(crate) fn request_mentions(text: &str, txid: &str, lock_pub: &str) -> bool {
-    use base64::Engine;
-    let Some(b) = text.trim().strip_prefix("RVLQ1.") else { return false };
-    let Ok(raw) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b.trim_end_matches('=')) else { return false };
-    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return false };
-    v["txid"] == txid && v["lockPub"] == lock_pub
+    request_inner(text).is_some_and(|v| v["txid"] == txid && v["lockPub"] == lock_pub)
 }
+
+/* ── 폰이 맡긴 상품(12-06 · wallet-link 'pkey') ────────────────────────── */
+
+const PRODUCTS: &str = "auto-deliver-products.json";
+const PRODUCTS_MAX: usize = 500;
+/// 폰이 맡긴 상품 하나를 받는다: 상품 문서 글(공개)은 목록 파일에, 상품 열쇠 K 는 열쇠 폴더(`p.<상품 ID>`, 덮어쓰지 않음)에.
+/// 서명·상품 ID 확인은 화면 엔진(core readDeskProducts)이 쓸 때마다 다시 한다. 같은 상품에 다른 열쇠가 오면 거절(EXISTS).
+pub(crate) fn accept_product(product_id: &str, doc: &str, key_hex: &str, link_id: &str) -> Result<bool, String> {
+    if !hex64(product_id) || !hex64(key_hex) || doc.is_empty() || doc.len() > 16_384 || serde_json::from_str::<Value>(doc).map(|v| !v.is_object()).unwrap_or(true) {
+        return Err("상품 모양이 올바르지 않아요.".into());
+    }
+    crate::lockkey::put_product_key(product_id, key_hex)?;
+    let _g = GATE.lock().map_err(|_| "x")?;
+    let mut list = read_json(PRODUCTS).and_then(|v| v["products"].as_array().cloned()).unwrap_or_default();
+    let fresh = !list.iter().any(|p| p["productId"] == product_id && p["doc"] == doc);
+    list.retain(|p| p["productId"] != product_id);
+    list.push(json!({ "productId": product_id, "doc": doc, "at": now_ms(), "linkId": link_id }));
+    if list.len() > PRODUCTS_MAX { let cut = list.len() - PRODUCTS_MAX; list.drain(..cut); }
+    write_json(PRODUCTS, &json!({ "products": list }))?;
+    drop(_g);
+    append_log(&json!({ "at": now_ms(), "kind": "product", "id": &product_id[..16] }));
+    Ok(fresh)
+}
+fn products() -> Vec<Value> { read_json(PRODUCTS).and_then(|v| v["products"].as_array().cloned()).unwrap_or_default() }
 
 /* ── 기록 ────────────────────────────────────────────────────────────── */
 
@@ -196,7 +228,8 @@ pub fn start(app: tauri::AppHandle) {
 pub fn auto_deliver_state() -> Result<Value, String> {
     let queue = std::fs::read_to_string(path(QUEUE)).ok();
     // doorPub = 손님이 Nostr 로 요청을 보낼 내 창구 공개키(곡 링크·판매자 상태판에 싣는 그것). 가게 열쇠가 없으면 null(만들지 않는다).
-    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40), "doorPub": crate::auto_deliver_door::door_pub() }))
+    // products = 폰이 맡긴 상품 문서 글(공개 정보 · 열쇠는 없다).
+    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40), "doorPub": crate::auto_deliver_door::door_pub(), "products": products() }))
 }
 
 /// 켜기·끄기. 켜면 컴퓨터를 깨워 두고(awake), 끄면 놓는다.
@@ -252,6 +285,23 @@ pub fn auto_deliver_note(line: Value) -> Result<(), String> {
     append_log(&l);
     Ok(())
 }
+
+/// 12-06 잠긴 파일 보관·내주기: 판매 창구가 바퀴마다 「지금 붙잡아 내줄 암호문 CID」 전체를 넘긴다
+/// (내 곡·내 상품 암호문 + 켰을 때만 함께 보관하는 것). 이 컴퓨터 IPFS 에 붙잡고(pin, 이미 있으면 그대로),
+/// 판매자 게이트웨이(/ipfs/<cid>)가 그 CID 만 내준다. 목록에서 빠진 것은 내주기만 멈춘다(지우기는 사람이 고른다).
+/// 돌려주는 값 = { serving, pinned, failed }.
+#[tauri::command]
+pub async fn auto_deliver_serve(cids: Vec<String>) -> Result<Value, String> {
+    if cids.len() > FILES_MAX { return Err("너무 많아요.".into()); }
+    let set: std::collections::HashSet<String> = cids.into_iter().filter(|c| crate::arcade::cid_ok(c)).collect();
+    let (mut pinned, mut failed) = (0usize, 0usize);
+    for c in &set {
+        match crate::ipfs::pin_add(c.clone()).await { Ok(_) => pinned += 1, Err(_) => failed += 1 }
+    }
+    crate::arcade_gw::set_files(&set);
+    Ok(serde_json::json!({ "serving": set.len(), "pinned": pinned, "failed": failed }))
+}
+pub(crate) const FILES_MAX: usize = 2000;
 
 /// 「팔렸어요」 요약을 연결한 폰마다 서명해 보낼 곳에 둔다. 돌려주는 값 = 보낼 폰 수.
 #[tauri::command]
@@ -358,6 +408,18 @@ mod tests {
         assert!(log_tail(10).iter().any(|l| l["kind"] == "delivered"));
         set_on(false).unwrap();
         assert!(!is_on());
+    }
+
+    #[test]
+    fn 상품_문서_곡_요청도_모양과_txid_공개키를_읽는다() {
+        use base64::Engine;
+        let inner = req(&"ab".repeat(32), &"cd".repeat(32));
+        let outer = format!("RVPQ1.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({ "v": 1, "request": inner, "order": {} })).unwrap()));
+        assert!(request_shape_ok(&outer));
+        assert!(request_mentions(&outer, &"ab".repeat(32), &"cd".repeat(32)));
+        assert!(!request_mentions(&outer, &"ab".repeat(32), &"ef".repeat(32)));
+        assert!(!request_shape_ok("RVXQ1.abcdefghijklmnopqrstuvwxyz"));
+        assert!(!request_shape_ok(&format!("RVPQ1.{}", "a".repeat(MAX_REQUEST_BYTES))));
     }
 
     #[test]

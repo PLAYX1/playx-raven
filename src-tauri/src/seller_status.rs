@@ -142,7 +142,8 @@ pub(crate) fn shape(e: &Value) -> Result<(), String> {
 /// 지금 이 컴퓨터의 신호 재료. 내줄 게임이 없으면 None(올리지 않는다).
 async fn gather(at: i64) -> Option<Beat> {
     let games = crate::arcade_gw::served_docs();
-    if games.is_empty() { return None; }
+    // 12-06: 게임이 없어도 잠긴 곡·상품 파일을 내주면 gw 를 알린다(손님이 /ipfs/<cid> 로 받는 길).
+    if games.is_empty() && crate::arcade_gw::served_files().is_empty() { return None; }
     let sh: Value = std::fs::read_to_string(crate::paths::app_file("shop.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
     let name = sh.get("name").and_then(Value::as_str).and_then(clean_name);
     // 가게(POS)가 있는 컴퓨터만 — 「지금 닫기」를 눌러 두었으면 false.
