@@ -116,9 +116,13 @@ fn wake() {
         let _ = app.emit(LISTEN_EVENT, json!({ "at": now() }));
     }
 }
-/// 지켜볼 물음(순수): 내 창구로 온 겉봉, 지금 이후만.
-pub fn live_req(door_pub: &str, since: i64) -> String {
-    json!(["REQ", "ls", { "kinds": [1059], "#p": [door_pub], "since": since - WRAP_SKEW_SEC, "limit": 0 }]).to_string()
+/// 지켜볼 물음(순수): 내 창구로 온 겉봉. 처음 붙을 때는 지금 이후만(limit 0 — 꺼져 있던 동안 쌓인 옛 요청은 60초 바퀴가 본다).
+/// 끊겼다 **다시** 붙을 때는 최근 겉봉 RECONNECT_BACKLOG 개도 받는다 — 끊긴 몇 초 사이에 온 요청을 놓치지 않게
+/// (겉봉 시각은 이틀까지 앞당겨져 시각으로 거를 수 없다 · 이미 본 것·답한 것은 seen·done 이 거른다). 12-06 실제 릴레이 시험에서 찾음.
+pub const RECONNECT_BACKLOG: u32 = 50;
+pub fn live_req(door_pub: &str, since: i64) -> String { live_req_with(door_pub, since, 0) }
+pub fn live_req_with(door_pub: &str, since: i64, limit: u32) -> String {
+    json!(["REQ", "ls", { "kinds": [1059], "#p": [door_pub], "since": since - WRAP_SKEW_SEC, "limit": limit }]).to_string()
 }
 /// 바깥 릴레이 — regtest 시험 묶음에서는 시험 릴레이 한 곳만(공개 릴레이에 붙지 않는다).
 fn live_relays() -> Vec<String> {
@@ -136,16 +140,33 @@ pub fn start(app: tauri::AppHandle) {
     });
 }
 async fn watch(url: String, seen: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>) {
+    let key = || { let sk = crate::arcade_listing::nostr_key().ok()?; let me = crate::wallet_link::pubkey_of(&sk).ok()?; Some((sk, me)) };
+    watch_with(url, seen, is_on, key, |sk, e| { let _ = take(sk, e); }, |_| {}).await
+}
+/// 구독 한 곳(시험이 같은 길을 쓴다): 켜져 있으면 붙고, 끊기면 3초 → 2배씩 → 최대 120초 뒤 다시. 꺼지면 10초 안에 그만.
+/// note = 시험 기록(붙음·끊김). 앱에서는 아무것도 안 한다.
+pub(crate) async fn watch_with(
+    url: String,
+    seen: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>,
+    on: impl Fn() -> bool,
+    key: impl Fn() -> Option<([u8; 32], String)>,
+    deliver: impl Fn(&[u8; 32], &Value),
+    note: impl Fn(&str),
+) {
     use crate::relay_pool::Incoming;
     use std::time::Duration;
     let mut wait = Duration::from_secs(3);
+    let mut was_up = false;
     loop {
-        if !is_on() { tokio::time::sleep(Duration::from_secs(10)).await; continue; }
-        let Ok(sk) = crate::arcade_listing::nostr_key() else { tokio::time::sleep(Duration::from_secs(30)).await; continue };
-        let Ok(me) = crate::wallet_link::pubkey_of(&sk) else { tokio::time::sleep(Duration::from_secs(30)).await; continue };
+        if !on() { was_up = false; tokio::time::sleep(Duration::from_secs(10)).await; continue; }
+        let Some((sk, me)) = key() else { tokio::time::sleep(Duration::from_secs(30)).await; continue };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        if let Ok(mut sub) = crate::relay_pool::subscribe(&url, &live_req(&me, now()), deadline).await {
+        let req = live_req_with(&me, now(), if was_up { RECONNECT_BACKLOG } else { 0 });
+        if let Ok(mut sub) = crate::relay_pool::subscribe(&url, &req, deadline).await {
+            was_up = true;
             wait = Duration::from_secs(3);
+            let mut why_down = String::new();
+            note("up");
             loop {
                 tokio::select! {
                     m = sub.rx.recv() => match m {
@@ -158,14 +179,18 @@ async fn watch(url: String, seen: std::sync::Arc<Mutex<std::collections::VecDequ
                                 while s.len() > 2048 { s.pop_front(); }
                             }
                             if !crate::relay::verify(&e) { continue; }
-                            let _ = take(&sk, &e);
+                            deliver(&sk, &e);
                         }
                         Some(Incoming::Eose) => {}
-                        _ => break,
+                        Some(Incoming::Closed(why)) | Some(Incoming::Gone(why)) => { why_down = why; break; }
+                        None => break,
                     },
-                    _ = tokio::time::sleep(Duration::from_secs(10)) => { if !is_on() { break; } }
+                    _ = tokio::time::sleep(Duration::from_secs(10)) => { if !on() { break; } }
                 }
             }
+            note(&format!("down {}", why_down.replace(' ', "_")));
+        } else {
+            note("fail");
         }
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(Duration::from_secs(120));
@@ -289,6 +314,8 @@ mod tests {
         let req: Value = serde_json::from_str(&live_req(&me, 1_800_000_000)).unwrap();
         assert_eq!(req[0], "REQ");
         assert_eq!(req[2], json!({ "kinds": [1059], "#p": [me], "since": 1_800_000_000 - WRAP_SKEW_SEC, "limit": 0 }), "지금 이후 · 겉봉 시각 이틀 앞당김");
+        let again: Value = serde_json::from_str(&live_req_with(&me, 1_800_000_000, RECONNECT_BACKLOG)).unwrap();
+        assert_eq!(again[2]["limit"], 50, "다시 붙을 때는 끊긴 사이 겉봉까지");
         let (mut items, mut done) = (Vec::new(), Vec::new());
         let it = |n: u8| json!({ "id": format!("{n:064x}"), "from": "cd".repeat(32) });
         assert!(take_item(&mut items, &done, it(1), 10));
@@ -321,5 +348,32 @@ mod tests {
         for bad in ["sendtoaddress", "sendrawtransaction", "sendmany", "signrawtransaction", "call_rpc", "walletpassphrase", "lock_secret", "signmessage"] {
             assert!(!body.contains(bad), "{bad}");
         }
+    }
+
+    /// 실제 공개 릴레이 오래 붙여 두기(손으로만: scripts/listen-soak.mjs 가 부른다 — 시험 열쇠는 그 스크립트가 만들어 환경 변수로만 준다).
+    /// 앱과 같은 watch_with · relay_pool 길로 구독하고, 받은 듣기 요청과 붙음·끊김을 한 줄씩 찍는다. 중간에 한 번 일부러 끊는다.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn 실제_릴레이_오래_붙여_두기() {
+        let Ok(hexsk) = std::env::var("RV_SOAK_DOOR_SK") else { return };
+        let sk: [u8; 32] = hex::decode(hexsk.trim()).unwrap().try_into().unwrap();
+        let me = crate::wallet_link::pubkey_of(&sk).unwrap();
+        let minutes: u64 = std::env::var("RV_SOAK_MIN").ok().and_then(|m| m.parse().ok()).unwrap_or(30);
+        let kill_at: u64 = std::env::var("RV_SOAK_KILL_MIN").ok().and_then(|m| m.parse().ok()).unwrap_or(minutes / 2);
+        let ms = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        let seen = std::sync::Arc::new(Mutex::new(std::collections::VecDeque::<String>::new()));
+        let relays: Vec<String> = crate::nostrpub::outside_relays();
+        println!("SOAK start {} door={me} relays={}", ms(), relays.join(","));
+        for url in relays.clone() {
+            let (u1, u2) = (url.clone(), url.clone());
+            let me2 = me.clone();
+            tokio::spawn(watch_with(url, seen.clone(), || true, move || Some((sk, me2.clone())),
+                move |k, e| { if let Some(v) = open_listen(k, e) { println!("SOAK recv {} {} {}", ms(), v["lp"].as_str().unwrap_or(""), u1); } },
+                move |what| { let (w, why) = what.split_once(' ').unwrap_or((what, "")); println!("SOAK {w} {} {u2} {why}", ms()) }));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(kill_at * 60)).await;
+        for url in &relays { println!("SOAK kill {} {url} {}", ms(), crate::relay_pool::kill_for_test(url)); }
+        tokio::time::sleep(std::time::Duration::from_secs((minutes - kill_at) * 60)).await;
+        println!("SOAK end {}", ms());
     }
 }

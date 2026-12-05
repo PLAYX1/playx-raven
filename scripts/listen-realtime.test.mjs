@@ -1,4 +1,5 @@
-// 라비+ 듣기 — 첫 요청이 폰의 8초(core LISTEN_WAIT_MS) 안에 허가를 받는가 + 이 컴퓨터에서 올린 곡도 듣기 사본 대상.
+// 라비+ 듣기 — 사본은 요청 온 곡만 그날 첫 요청 때 만든다. 8MB 곡도 첫 요청 → 허가 1~3초 안 · 폰의 8초(core LISTEN_WAIT_MS) 안.
+// + 이 컴퓨터에서 올린 곡도 대상 · 하루 상한 · 날이 바뀌면 지움.
 // node, 네트워크 없음, 시험 키만. 가짜 Rust(invoke) · 메모리 IPFS · 메모리 릴레이(Rust 실시간 구독 흉내: 겉봉이 오면 곧바로 받은 칸 + listen-tick).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +30,7 @@ const cpub = k => hex(secp256k1.getPublicKey(k, true));
 const draft = { v: 1, kind: 'music', seller: cpub(sellerKey), payTo: c.sellerAddressOf(cpub(sellerKey)), title: '실시간 시험 곡', price: String(20n * 100_000_000n), media: [], feeBps: 100,
   feeSchedule: c.feeTrackHash(c.zeroFeeTrack(4_000_000)), rev: 0, id: null, prev: null };
 const productId = c.productIdOf(draft), asset = c.productLockAsset(productId);
-const K = c.newProductKey(counter(3)), SONG = counter(5)(200_000);
+const K = c.newProductKey(counter(3)), SONG = counter(5)(8 * 1024 * 1024);   // 실제 곡 크기(8MB) — 진짜 암호
 const sealed = c.sealLockedFile({ key: K, asset, path: 'song.mp3', bytes: SONG, rng: counter(8) });
 const SONG_CID = 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG';
 const lock = c.buildLockSection({ asset, key: K, files: [{ path: 'song.mp3', plainSize: sealed.plainSize, plainSha256: sealed.plainSha256, cid: SONG_CID }] });
@@ -55,7 +56,7 @@ const MINE = [{ asset: DESK_ASSET, title: '데스크탑에서 올린 곡', manif
 const door = key('rt-door'), doorPub = c.publicKeyOf(door), listener = key('rt-listener'), listenerPub = c.publicKeyOf(listener), issuer = key('rt-issuer-test-only');
 const goodPass = c.makeRaviPlusPass(issuer, listenerPub, NOW + 86_400, NOW - 60);
 
-function rig({ publishDelay = 0, mine = [] } = {}) {
+function rig({ publishDelay = 0, mine = [], copiesPerDay, now, jsonInvoke = false } = {}) {
   const ipfs = new Map([[SONG_CID, sealed.cipher], [MANIFEST_CID, pub.manifestBytes], ...pin.stored]);
   const published = [], state = { on: true, inbox: [] };
   let uploads = 0, onPublish = null;
@@ -67,9 +68,10 @@ function rig({ publishDelay = 0, mine = [] } = {}) {
     if (cmd === 'listen_inbox_drop') { state.inbox = state.inbox.filter(x => !a.ids.includes(x.id)); return a.ids.length; }
     throw new Error('unexpected ' + cmd);
   };
-  const eng = lg.listenEngine({ invoke, issuers: [c.publicKeyOf(issuer)], rng: counter(21), mine: () => mine,
+  const eng = lg.listenEngine({ invoke, issuers: [c.publicKeyOf(issuer)], rng: counter(21), mine: () => mine, copiesPerDay, now,
     fetch: async cid => ipfs.get(cid) ?? null,
-    upload: async (_n, bytes) => { uploads++; const cid = 'Qm' + createHash('sha256').update(bytes).digest('hex').slice(0, 44).replace(/[0-9]/g, 'z'); ipfs.set(cid, Uint8Array.from(bytes)); return cid; } });
+    upload: async (_n, bytes) => { uploads++; if (jsonInvoke) bytes = Uint8Array.from(JSON.parse(JSON.stringify({ file: { name: _n, bytes: Array.from(bytes) } })).file.bytes);   // 실제 ipfs_add_file 은 tauri invoke JSON 배열로 넘긴다 — 그 비용까지
+    const cid = 'Qm' + createHash('sha256').update(bytes).digest('hex').slice(0, 44).replace(/[0-9]/g, 'z'); ipfs.set(cid, Uint8Array.from(bytes)); return cid; } });
   return { eng, ipfs, published, state, uploads: () => uploads, set onPublish(f) { onPublish = f; } };
 }
 function request(n, pid = productId) {
@@ -86,24 +88,28 @@ async function openCopy(r, p, lp, pid) {
   return c.decryptToMemory({ key: Ks, asset: h.asset, file: h.file, read: async (o, n) => cipher.slice(o, o + n) });
 }
 
-test('미리 만들기: 켜져 있으면 사본을 먼저 만들고, 요청이 오면 판단 + 올리기만(빠름)', async () => {
-  const r = rig();
-  assert.equal(await r.eng.prepare(), 1);
-  assert.equal(await r.eng.prepare(), 0, '같은 날 다시 안 만듦');
+test('첫 요청에 그 곡만 만든다(8MB · 진짜 암호): 요청 → 허가 1~3초 안 · 같은 날 두 번째는 다시 안 만듦', async () => {
+  const r = rig({ mine: MINE, jsonInvoke: true });
+  assert.equal(r.eng.status().copies, 0, '켜 두기만 해서는 아무 사본도 안 만듦');
   const a = request(1);
   r.state.inbox.push(a.item);
   const t0 = performance.now();
   assert.deepEqual(await r.eng.tick(), { ran: true, published: 1 });
   const ms = performance.now() - t0;
-  console.log(`# 요청 → 허가 올리기(미리 만든 사본): ${ms.toFixed(1)}ms`);
-  assert.ok(ms < 1000, `${ms}ms`);
-  assert.equal(r.uploads(), 1, '답할 때 사본을 다시 만들지 않음');
+  console.log(`# 첫 요청(사본 없음, 8MB · invoke JSON 비용 포함, IPFS 쓰기·읽기 제외) → 허가 올리기: ${ms.toFixed(0)}ms`);
+  assert.ok(ms < 3000, `${ms}ms`);
+  assert.equal(r.uploads(), 1); assert.equal(r.eng.status().copies, 1, '요청 온 곡 하나만(데스크탑 곡은 안 만듦)');
   assert.equal(hex(await openCopy(r, r.published[0], a.lp, productId)), hex(SONG));
+  const b = request(2);
+  r.state.inbox.push(b.item);
+  const t1 = performance.now();
+  await r.eng.tick();
+  console.log(`# 같은 날 두 번째 요청 → 허가: ${(performance.now() - t1).toFixed(1)}ms`);
+  assert.equal(r.uploads(), 1, '같은 날 다시 안 만듦');
 });
 
-test('도는 중에 온 요청(listen-tick)은 끝난 뒤 곧바로 한 번 더 — 60초를 기다리지 않는다', async () => {
+test('만드는 중에 같은 곡 요청이 또 오면(listen-tick) 하나를 같이 쓴다 · 겹쳐 돌지 않는다', async () => {
   const r = rig({ publishDelay: 150 });
-  await r.eng.prepare();
   const a = request(2), b = request(3);
   r.state.inbox.push(a.item);
   const first = r.eng.tick();
@@ -112,29 +118,55 @@ test('도는 중에 온 요청(listen-tick)은 끝난 뒤 곧바로 한 번 더 
   assert.deepEqual(await r.eng.tick(), { ran: false, published: 0 }, '겹쳐 돌지 않음');
   assert.deepEqual(await first, { ran: true, published: 2 });
   assert.deepEqual(r.published.map(p => p.lockPub), [a.lp.pub, b.lp.pub]);
+  assert.equal(r.uploads(), 1, '같은 곡 사본 하나');
 });
 
-test('데스크탑에서 올린 곡(매니페스트 · s.<자산> 열쇠)도 듣기 사본 — 상품 ID = 지갑 songOrderProductId 규칙', async () => {
+test('이용권이 틀리면 사본을 만들지 않고 거절 · 하루 상한을 넘으면 「붐빔」 · 날이 바뀌면 지우고 새 요청 때 새로', async () => {
+  const r = rig({ mine: MINE, copiesPerDay: 1 });
+  const fake = c.makeRaviPlusPass(key('not-issuer'), listenerPub, NOW + 86_400, NOW - 60);
+  const lp0 = c.newLockKeypair(() => key('rt-lock-fake'));
+  r.state.inbox.push({ id: 'f'.repeat(64), from: listenerPub, p: productId, pass: fake, lp: lp0.pub });
+  await r.eng.tick();
+  assert.equal(JSON.parse(r.published[0].json).code, 'not-plus'); assert.equal(r.uploads(), 0, '이용권이 틀리면 안 만듦');
+  const pid = lg.listenProductId(DESK_ASSET);
+  r.state.inbox.push(request(10).item, request(11, pid).item);
+  await r.eng.tick();
+  assert.deepEqual(r.published.slice(1).map(p => JSON.parse(p.json).s + ':' + (JSON.parse(p.json).code ?? '')), ['listen:', 'refused:busy'], '상한 1 → 둘째 곡은 붐빔');
+  assert.equal(r.uploads(), 1);
+  // 다음 날
+  let t = Date.now();
+  const next = rig({ now: () => t });
+  next.state.inbox.push(request(12).item);
+  await next.eng.tick();
+  assert.equal(next.eng.status().copies, 1);
+  t += 86_400_000;
+  next.state.inbox.length = 0;
+  await next.eng.tick();
+  assert.equal(next.eng.status().copies, 0, '날이 바뀌면 사본 열쇠를 지운다');
+});
+
+test('데스크탑에서 올린 곡(매니페스트 · s.<자산> 열쇠)도 요청이 오면 듣기 사본 — 상품 ID = 지갑 songOrderProductId 규칙', async () => {
   const pid = createHash('sha256').update(`rv-song-link:1\n${DESK_ASSET}`).digest('hex');
   assert.equal(lg.listenProductId(DESK_ASSET), pid);
   assert.equal(lg.listenProductId('RVP1:' + 'd'.repeat(64)), 'd'.repeat(64));
   assert.equal(lg.listenProductId('e'.repeat(64)), 'e'.repeat(64));
   assert.notEqual(lg.listenProductId('RV.M.A'), lg.listenProductId('RV.M.B'));
   const r = rig({ mine: MINE });
-  assert.equal(await r.eng.prepare(), 2, '폰이 맡긴 상품 + 데스크탑 곡');
   const a = request(4, pid);
   r.state.inbox.push(a.item);
   await r.eng.tick();
   assert.equal(JSON.parse(r.published[0].json).s, 'listen');
   assert.equal(hex(await openCopy(r, r.published[0], a.lp, pid)), hex(DESK_SONG), '듣기 사본 = 데스크탑 곡 원본');
-  // 매니페스트를 못 읽거나 자산이 다르면 대상 아님(거절 = 미리듣기)
+  // 자산 이름이 매니페스트와 다르면 대상 아님(거절 = 미리듣기)
   const bad = rig({ mine: [{ asset: 'RV.M.OTHER', manifestCid: MANIFEST_CID }] });
-  assert.equal(await bad.eng.prepare(), 1, '자산 이름이 매니페스트와 다르면 빼기');
+  const b = request(5, lg.listenProductId('RV.M.OTHER'));
+  bad.state.inbox.push(b.item);
+  await bad.eng.tick();
+  assert.equal(JSON.parse(bad.published[0].json).s, 'refused');
 });
 
-test('끝까지(core requestListen ↔ 엔진): 실시간 받기면 폰의 8초 안에 허가', async () => {
+test('끝까지(core requestListen ↔ 엔진, 사본 없는 첫 요청): 실시간 받기면 폰의 8초 안에 허가', async () => {
   const r = rig();
-  await r.eng.prepare();   // 스위치를 켤 때 미리 만든다
   const events = [];
   const relay = {
     async publish(ev) {
@@ -157,7 +189,7 @@ test('끝까지(core requestListen ↔ 엔진): 실시간 받기면 폰의 8초 
   const t0 = Date.now();
   const out = await c.requestListen({ listenerSecret: listener, doorPub, productId, pass: goodPass, lockPub: lp.pub, relay });
   const ms = Date.now() - t0;
-  console.log(`# 폰 요청 → 허가 받음(끝까지): ${ms}ms (한도 ${c.LISTEN_WAIT_MS}ms)`);
+  console.log(`# 폰 요청 → 허가 받음(끝까지 · 사본 없는 첫 요청 8MB): ${ms}ms (한도 ${c.LISTEN_WAIT_MS}ms)`);
   assert.equal(out.kind, 'listen');
   assert.ok(ms < c.LISTEN_WAIT_MS, `${ms}ms`);
   const { key: Ks, copy } = c.openListenKey({ status: out.status, lockPriv: lp.priv, nowSec: Math.floor(Date.now() / 1000) });

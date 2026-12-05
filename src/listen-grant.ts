@@ -18,7 +18,9 @@ import { isProductAsset, productIdOfAsset, readDeskProducts, type DeskProduct } 
  *
  * 12-06 이어서 — 첫 요청이 폰의 8초 안에 답을 받게:
  *   · Rust listen_door 가 듣기 요청 겉봉을 실시간 구독으로 받자마자 `listen-tick` 을 보낸다 → 여기서는 듣기 단계(tick)만 돈다(겹치면 한 번 더).
- *   · 켜져 있는 동안 그날 사본을 **미리** 만든다(켤 때 · 60초 바퀴 · UTC 자정 직후) → 답하기 = decideListen + 올리기 한 번.
+ *   · 사본은 **요청 온 곡만** 그날 첫 요청 때 만든다(이용권을 먼저 본다 — 아니면 만들지 않음) → 그날(UTC) 메모리에 두고 다음 날 지운다.
+ *     같은 곡에 동시에 온 요청은 한 번 만든 것을 같이 쓴다. 하루 상한 LISTEN_COPIES_PER_DAY 곡 — 넘으면 「붐빔」(손님은 미리듣기).
+ *     곡이 많아도 듣지 않는 곡은 만들지 않는다(12-06 대표 요청). 8MB 곡 기준 첫 요청 → 허가 1~3초 안(시험이 잰다).
  *   · 데스크탑에서 올린 곡(매니페스트 곡 · 열쇠 s.<자산>)도 대상. 상품 ID = 지갑 songOrderProductId 와 같은 규칙(listenProductId).
  *
  * 구매 열쇠 K 는 손님에게 가지 않는다(core listen-grant 머리말). 돈은 보내지 않는다(보내기·서명 명령 없음 — 시험이 본다).
@@ -41,7 +43,11 @@ export type ListenDeps = {
   /** 라비+ 이용권 발급 열쇠(시험만 바꾼다). 기본 = core RAVI_PLUS_PASS_ISSUERS. */
   issuers?: readonly string[];
   now?: () => number; rng?: Rng;
+  /** 하루 사본 상한(시험만 바꾼다). 기본 LISTEN_COPIES_PER_DAY. */
+  copiesPerDay?: number;
 };
+/** 하루에 만드는 듣기 사본 상한(곡 수). 사본 하나 = 곡 하나 크기의 암호문(이 컴퓨터 IPFS) + 메모리 열쇠. */
+export const LISTEN_COPIES_PER_DAY = 50;
 
 /** 화면 문구 한 곳(시험이 금지어를 찾는다). */
 export const LISTEN_COPY_TEXT = {
@@ -83,9 +89,10 @@ export function listenEngine(d: ListenDeps) {
     return r?.hex ? unhex(r.hex) : null;
   });
   const copies = new Map<string, { copy: ListenCopy; key: Uint8Array }>();
+  const copiesCap = d.copiesPerDay ?? LISTEN_COPIES_PER_DAY;
   const building = new Map<string, Promise<boolean>>();
   const manifests = new Map<string, { cid: string; file: LockFile } | null>();
-  let locked = false, running = false, again = false, preparing = false, made = 0;
+  let locked = false, running = false, again = false, made = 0;
 
   /** 듣기 사본을 만들 수 있는 곡 전부: 폰이 맡긴 상품 + 이 컴퓨터에서 올린 곡(매니페스트를 이 컴퓨터 IPFS 에서 읽어 확인). */
   async function sources(): Promise<Map<string, ListenSource>> {
@@ -146,22 +153,6 @@ export function listenEngine(d: ListenDeps) {
     finally { key.fill(0); plain?.fill(0); }
   }
 
-  /** 켜져 있으면 오늘 사본을 미리 만든다(답할 때 기다리지 않게). 겹쳐 돌지 않는다. 만든 수. */
-  async function prepare(): Promise<number> {
-    if (preparing) return 0;
-    preparing = true;
-    try {
-      let st: { on?: boolean };
-      try { st = await d.invoke('listen_state'); } catch (e) { locked = isLockErr(e); return 0; }
-      if (!st?.on) { clearAll(); return 0; }
-      const nowSec = Math.floor(nowMs() / 1000);
-      dropOld(listenDay(nowSec));
-      const before = made;
-      for (const src of (await sources()).values()) { await ensureCopy(src, nowSec); if (locked) break; }
-      return made - before;
-    } finally { preparing = false; }
-  }
-
   /** 듣기 단계 한 바퀴. 겹쳐 돌지 않는다 — 도는 중에 다시 부르면 끝난 뒤 한 번 더 돈다(실시간으로 온 요청을 60초 기다리게 하지 않게). */
   async function tick(): Promise<{ ran: boolean; published: number }> {
     if (running) { again = true; return { ran: false, published: 0 }; }
@@ -185,23 +176,26 @@ export function listenEngine(d: ListenDeps) {
     dropOld(listenDay(nowSec));
     const inbox = readListenInbox(st.inbox);
     if (!inbox.length) return { ran: true, published: 0 };
-    // 미리 만든 사본이 있는 요청은 곡 목록을 다시 읽지 않는다(답하기 = 판단 + 올리기 한 번).
-    let srcs: Map<string, ListenSource> | null = null;
+    const reqs: ListenRequest[] = inbox.map(it => ({ from: it.from, productId: it.p, pass: it.pass, lockPub: it.lp, wrapId: it.id }));
+    // ① 사본이 필요한 곡: 이용권이 맞는 요청의 곡 중 오늘 사본이 없는 것(이용권이 틀리면 만들지 않는다). 상한 안에서만.
+    const want: string[] = [], busy = new Set<string>();
+    for (const r of reqs) {
+      if (copies.get(r.productId)?.copy.day === listenDay(nowSec) || want.includes(r.productId) || busy.has(r.productId)) continue;
+      if (!checkRaviPlusPass(r.pass, { issuers, listener: r.from, nowSec })) continue;
+      if (copies.size + building.size + want.length >= copiesCap && !building.has(r.productId)) busy.add(r.productId); else want.push(r.productId);
+    }
+    // ② 서로 다른 곡은 함께 만든다(한 곡 만드는 동안 다른 손님이 줄 서지 않게). 같은 곡은 ensureCopy 가 하나로 묶는다.
+    if (want.length) {
+      const srcs = await sources();
+      await Promise.all(want.map(id => { const src = srcs.get(id); return src ? ensureCopy(src, nowSec) : Promise.resolve(false); }));
+    }
     const done: string[] = [];
     let published = 0;
-    for (const it of inbox) {
-      const req: ListenRequest = { from: it.from, productId: it.p, pass: it.pass, lockPub: it.lp, wrapId: it.id };
-      // 이용권이 맞고 내 곡일 때만 사본을 만든다(아니면 만들지 않고 곧바로 거절 상태).
-      const pass = checkRaviPlusPass(req.pass, { issuers, listener: req.from, nowSec });
-      const ready = copies.get(req.productId)?.copy.day === listenDay(nowSec);
-      if (pass && !ready) {
-        srcs ??= await sources();
-        const src = srcs.get(req.productId);
-        if (src) await ensureCopy(src, nowSec);
-      }
+    for (let i = 0; i < reqs.length; i++) {
+      const req = reqs[i], it = inbox[i], full = busy.has(req.productId);
       if (locked) break;
-      const decision = decideListen({ req, issuers, copies, nowSec, rng: d.rng });
-      const s = decision.status, exp = s.s === 'listen' ? s.exp : s.at + 3600;
+      const s = full ? { v: 1 as const, s: 'refused' as const, p: req.productId, lp: req.lockPub, at: nowSec, code: 'busy' as const } : decideListen({ req, issuers, copies, nowSec, rng: d.rng }).status;
+      const exp = s.s === 'listen' ? s.exp : s.at + 3600;
       try {
         await d.invoke('listen_status_publish', { buyer: req.from, productId: req.productId, lockPub: req.lockPub, json: canonicalJson(s), at: s.at, exp });
         published++; done.push(it.id);
@@ -212,7 +206,6 @@ export function listenEngine(d: ListenDeps) {
   }
   return {
     tick,
-    prepare,
     /** 판매자 게이트웨이가 내줄 오늘 사본 암호문 cid. */
     cids: (): string[] => [...copies.values()].map(c => c.copy.file.cid).filter(Boolean),
     status: () => ({ locked, copies: copies.size, made }),
@@ -230,18 +223,13 @@ export function wireListen(deps: ListenDeps & { listen?: (event: string, cb: () 
   if (sw) sw.onchange = async () => {
     const want = sw.checked;
     try { sw.checked = !!(await deps.invoke<boolean>('listen_set', { on: want })); } catch { sw.checked = !want; }
-    if (!sw.checked) engine.stop(); else warm();
+    if (!sw.checked) engine.stop();
   };
   const run = async () => { await engine.tick().catch(() => undefined); };
-  const warm = () => { void engine.prepare().catch(() => undefined); };
-  // 실시간 요청(listen-tick) = 듣기 단계만 · 60초 깨우기 = 듣기 단계 + 미리 만들기.
+  // 실시간 요청(listen-tick) · 60초 깨우기 = 듣기 단계만(사본은 요청이 올 때만 만든다).
   void deps.listen?.('listen-tick', () => { void run(); });
-  void deps.listen?.('auto-deliver-tick', () => { void run().then(warm); });
-  const timer = setInterval(() => { void run().then(warm); }, 60_000);
-  // UTC 자정 직후(날 사본이 바뀌는 때) 새 사본을 미리.
-  let midnight: ReturnType<typeof setTimeout> | undefined;
-  const atMidnight = () => { const ms = 86_400_000 - (Date.now() % 86_400_000) + 5_000; midnight = setTimeout(() => { warm(); atMidnight(); }, ms); };
-  atMidnight();
-  void paint().then(warm);
-  return { engine, refresh: run, stop: () => { clearInterval(timer); if (midnight) clearTimeout(midnight); engine.stop(); } };
+  void deps.listen?.('auto-deliver-tick', () => { void run(); });
+  const timer = setInterval(() => { void run(); }, 60_000);
+  void paint();
+  return { engine, refresh: run, stop: () => { clearInterval(timer); engine.stop(); } };
 }
