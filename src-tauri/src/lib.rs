@@ -225,7 +225,8 @@ mod seller_status;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 앱 자료 폴더 이전(PlayXRaven → RavenVault)은 다른 어떤 것보다 먼저 — 자식 프로세스를 켜기 전.
-    paths::init_early();
+    // 12-06 시험 전용 실행은 기본 자료 폴더를 정하거나 옮기지 않는다(대표 앱 폴더 무접촉).
+    if !crate::test_profile::on() { paths::init_early(); }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

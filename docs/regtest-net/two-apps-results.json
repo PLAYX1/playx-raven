@@ -1,0 +1,52 @@
+{
+  "ok": true,
+  "steps": [
+    {
+      "name": "regtest node (bip44 words, encrypted wallet)",
+      "height": 1
+    },
+    {
+      "name": "two test IPFS daemons (no public network, peered only to each other)",
+      "A": 25001,
+      "B": 35001
+    },
+    {
+      "name": "two real app instances up (test-profile: own ports, own data folders, Keychain untouched)",
+      "A": "5867c382",
+      "B": "4a39483d",
+      "door": "b587ce0b"
+    },
+    {
+      "name": "D: both apps derive the same storage key from the wallet password · A seals 3 files → B pins them (real IPFS) · A sees 「보관 중 · 2대」",
+      "mineFiles": 3,
+      "others": [
+        "N100(시험)"
+      ],
+      "keptBytes": 340024,
+      "shotA": "/private/tmp/claude-501/-Users-gimmusong-playx/040166b5-12f5-4632-808e-e3b66cb525c9/scratchpad/tp3/shots/D1-A-om-card.png",
+      "shotB": "/private/tmp/claude-501/-Users-gimmusong-playx/040166b5-12f5-4632-808e-e3b66cb525c9/scratchpad/tp3/shots/D1-B-om-card.png"
+    },
+    {
+      "name": "D: A loses its files, IPFS store and key → re-derives the key with the wallet password → restores all 3 files from B (sha256 match)",
+      "restored": 3,
+      "newIpfs": true,
+      "shot": "/private/tmp/claude-501/-Users-gimmusong-playx/040166b5-12f5-4632-808e-e3b66cb525c9/scratchpad/tp3/shots/D2-A-restored.png"
+    },
+    {
+      "name": "⑭ phone-signed designation → seller A publishes list+bundle → keeper app B pins the locked file over real IPFS → A off → buyer gets it from B's own gateway (sha256 match)",
+      "cid": "QmVAjjEFNt",
+      "status": 200,
+      "bytes": 150000,
+      "shot": "/private/tmp/claude-501/-Users-gimmusong-playx/040166b5-12f5-4632-808e-e3b66cb525c9/scratchpad/tp3/shots/14-B-keeper.png"
+    },
+    {
+      "name": "⑮ same designation with role 「보관 + 자동 전달」: app B opens the bundle sealed to it → holds the sales-window door key (+ song key) and beats role=deliver",
+      "doorKey": true,
+      "songKey": true,
+      "beats": 1,
+      "state": [
+        "deliver"
+      ]
+    }
+  ]
+}

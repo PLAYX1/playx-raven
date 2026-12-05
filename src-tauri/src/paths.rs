@@ -37,6 +37,9 @@ pub fn app_dir() -> PathBuf {
 }
 
 pub fn default_app_dir() -> PathBuf { resolved_default().dir.clone() }
+/// 기본 자료 폴더 자리를 정하거나 옮기지 않고 보기만(시험 전용 실행의 안전 검사용).
+#[cfg_attr(not(feature = "test-profile"), allow(dead_code))]
+pub fn default_app_dir_peek() -> PathBuf { base().join(APP_FOLDER) }
 
 /// 폴더 이름(0.9.4~). 옛 이름 `PlayXRaven` 은 `app_dir_move` 가 한 번만 옮긴다.
 /// 번들 identifier 와는 무관하다 — identifier 는 바꾸지 않는다.

@@ -59,7 +59,7 @@ pub fn validate(v: &serde_json::Value, home: Option<&std::path::Path>, default_h
 fn load(path: &str) -> Result<Profile, String> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let home = std::env::var("PLAYX_RAVEN_HOME").ok().filter(|h| !h.trim().is_empty()).map(std::path::PathBuf::from);
-    validate(&v, home.as_deref(), &crate::paths::default_app_dir(), std::env::var("RV_HARNESS_RELAY").ok().as_deref())
+    validate(&v, home.as_deref(), &crate::paths::default_app_dir_peek(), std::env::var("RV_HARNESS_RELAY").ok().as_deref())
 }
 
 /// 시험 실행에서 화면이 부를 수 있는 명령(나머지는 거절).
@@ -73,6 +73,10 @@ pub fn link_key_file() -> Option<std::path::PathBuf> { get().map(|_| crate::path
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::Manager;
     let p = get().expect("test profile").clone();
+    // 큰 창은 원래 라비 동반자(ravi_companion::open_main)가 만든다 — 시험 실행은 그 길을 안 타므로 설정 그대로 한 장만 만든다.
+    if app.get_webview_window("main").is_none() {
+        if let Some(cfg) = app.config().app.windows.first().cloned() { let _ = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg).and_then(|b| b.build()); }
+    }
     if let Some(w) = app.get_webview_window("main") { let _ = w.set_title(&format!("RavenVault 시험 {} · {}", p.label, p.port)); }
     let st = app.state::<crate::server::ServerState>().inner().clone();
     tauri::async_runtime::spawn(async move { if let Err(e) = crate::server::serve_test(st, p.port).await { eprintln!("[test-profile] 서버: {e}"); } });
@@ -91,7 +95,7 @@ async fn control(h: tauri::AppHandle, port: u16) -> Result<(), String> {
         let a = &b["args"];
         let st = |k: &str| a[k].as_str().unwrap_or("").to_string();
         let r: Result<Value, String> = match b["cmd"].as_str().unwrap_or("") {
-            "whoami" => crate::wallet_link::keeper_secret().and_then(|sk| crate::wallet_link::pubkey_of(&sk)).map(|m| json!({ "machine": m, "label": get().map(|p| p.label.clone()), "door": crate::regtest_harness::ad_door_pub().ok() })),
+            "whoami" => crate::wallet_link::keeper_secret().and_then(|sk| crate::wallet_link::pubkey_of(&sk)).map(|m| json!({ "machine": m, "label": get().map(|p| p.label.clone()), "door": crate::paths::app_file("shopkey.json").is_file().then(|| crate::regtest_harness::ad_door_pub().ok()).flatten() })),
             "own_mirror_setup" => crate::own_mirror::own_mirror_setup(st("passphrase")).await,
             "own_mirror_settings_set" => crate::own_mirror::own_mirror_settings_set(a["v"].clone()),
             "own_mirror_state" => crate::own_mirror::own_mirror_state(),

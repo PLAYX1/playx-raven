@@ -16,11 +16,12 @@ const ago = (at: number | null | undefined, now: number, tf: Tf) => {
 export function mirrorLines(st: MirrorState, now: number, tf: Tf): { status: string; rows: string[] } {
   if (!st.ready) return { status: tf('아직 켜지 않았어요'), rows: [] };
   const others = st.others ?? [];
-  const mb = (b?: number | null) => Math.round((b ?? 0) / 1e6);
+  const size = (b?: number | null) => (b ?? 0) < 1e6 ? tf('1MB 미만') : `${Math.round((b ?? 0) / 1e6).toLocaleString()}MB`;
   const status = others.length
-    ? [tf('보관 중 · {0}대', others.length + 1), tf('내 파일 {0}개 · {1}MB', st.mineFiles ?? 0, mb(st.mineBytes)), ago(st.at, now, tf)].join(' · ')
+    ? [tf('보관 중 · {0}대', others.length + 1), (st.mineFiles ? tf('내 파일 {0}개 · {1}', st.mineFiles, size(st.mineBytes)) : tf('올린 파일 없음')), ago(st.at, now, tf)].join(' · ')
     : [tf('다른 내 컴퓨터 없음'), ago(st.at, now, tf)].join(' · ');
-  const rows = others.map(o => [o.label || `${o.machine.slice(0, 8)}…`, tf('파일 {0}개 · {1}MB 보관 중', o.files ?? 0, mb(o.bytes)), ago(o.at, now, tf)].join(' · '));
+  // 다른 컴퓨터마다: 그 컴퓨터가 올린 파일 수 · 그 컴퓨터가 마지막으로 맞춘 때(이 컴퓨터가 그 파일을 붙잡는 중).
+  const rows = others.map(o => [o.label || `${o.machine.slice(0, 8)}…`, tf('그 컴퓨터 파일 {0}개', o.files ?? 0), ago(o.at, now, tf)].join(' · '));
   return { status, rows };
 }
 

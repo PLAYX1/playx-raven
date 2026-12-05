@@ -6,8 +6,8 @@ type KeeperState = { me: string; help: boolean; capMb: number; sellers?: { selle
 export function keeperLines(st: KeeperState, tf: (s: string, ...v: unknown[]) => string): { status: string; rows: string[] } {
   const sellers = st.sellers ?? [], helping = st.helping ?? [];
   const kept = sellers.reduce((n, s) => n + s.kept, 0) + helping.reduce((n, h) => n + h.files, 0);
-  const mb = Math.round((st.bytes ?? 0) / 1e6);
-  const status = kept ? tf('보관 중 · 곡 파일 {0}개 · {1}MB', kept, mb) : tf('보관 중인 곡 파일 없음');
+  const b = st.bytes ?? 0, size = b < 1e6 ? tf('1MB 미만') : `${Math.round(b / 1e6).toLocaleString()}MB`;
+  const status = kept ? tf('보관 중 · 곡 파일 {0}개 · {1}', kept, size) : tf('보관 중인 곡 파일 없음');
   const rows = [
     ...sellers.map(s => tf(s.role === 'deliver' ? '내 다른 컴퓨터 {0}… · 보관 + 자동 전달 · {1}개' : '판매자 {0}… · 보관만 · {1}개', s.seller.slice(0, 8), s.kept)),
     ...helping.map(h => tf('돕기 · 판매자 {0}… · {1}개', h.seller.slice(0, 8), h.files)),

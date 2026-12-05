@@ -233,7 +233,8 @@ impl Blobs for Kubo {
 pub struct Relays;
 impl Board for Relays {
     async fn publish(&self, e: Value) -> bool { crate::nostrpub::nostr_publish(e).await.is_ok() }
-    async fn query(&self, author: &str) -> Vec<Value> { crate::nostrpub::nostr_query_authors(vec![INDEX_KIND], vec![author.to_string()], 50).await.unwrap_or_default() }
+    async fn query(&self, author: &str) -> Vec<Value> { // 🔴 nostr_query_authors 는 글쓴이마다 **최신 하나만** 남긴다 — 내 컴퓨터들은 글쓴이(보관 열쇠)가 같아서 한 대 것만 보였다(12-06 앱 두 개 재현에서 발견). 다 받는다.
+        crate::nostrpub::nostr_query(vec![INDEX_KIND], vec![author.to_string()], vec![]).await.ok().and_then(|v| v["events"].as_array().cloned()).unwrap_or_default() }
 }
 
 fn app_dir() -> PathBuf { crate::paths::app_file("own-mirror") }
