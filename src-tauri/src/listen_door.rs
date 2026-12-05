@@ -164,7 +164,8 @@ pub(crate) async fn watch_with(
         let req = live_req_with(&me, now(), if was_up { RECONNECT_BACKLOG } else { 0 });
         if let Ok(mut sub) = crate::relay_pool::subscribe(&url, &req, deadline).await {
             was_up = true;
-            wait = Duration::from_secs(3);
+            // 기다림(3초→2배→120초)은 릴레이가 실제로 답(EOSE·글)을 줘야 처음으로 돌린다 — 구독은 붙는 중에도 Ok 라,
+            // 503 처럼 붙자마자 끊기는 릴레이를 10초마다 두드리던 것(12-06 실제 릴레이 시험에서 찾음).
             let mut why_down = String::new();
             note("up");
             loop {
@@ -178,10 +179,11 @@ pub(crate) async fn watch_with(
                                 s.push_back(id);
                                 while s.len() > 2048 { s.pop_front(); }
                             }
+                            wait = Duration::from_secs(3);
                             if !crate::relay::verify(&e) { continue; }
                             deliver(&sk, &e);
                         }
-                        Some(Incoming::Eose) => {}
+                        Some(Incoming::Eose) => { wait = Duration::from_secs(3); }
                         Some(Incoming::Closed(why)) | Some(Incoming::Gone(why)) => { why_down = why; break; }
                         None => break,
                     },
