@@ -708,7 +708,8 @@ fn process(dir: &Path, sk: &[u8; 32], gifts: &[Value], now: i64, session: Option
                 let Some(b) = msg.get("body") else { continue };
                 let Some(lid) = b.get("linkId").and_then(Value::as_str) else { continue };
                 if !s.links.iter().any(|l| l.link_id == lid && l.phone_key == from && !l.revoked) || !verify_body("keepers", &msg, &from) { continue; }
-                let _ = crate::keepers::accept_designation(b);
+                let me = pubkey_of(sk).unwrap_or_default();
+                let _ = crate::keepers::accept_designation(b, &me);
             }
             "sell" => sell::on_sell(&mut s, sk, &msg, &from, now, &mut out)?,
             "unsell" => sell::on_unsell(&mut s, sk, &msg, &from, now)?,
@@ -855,7 +856,15 @@ fn sold_body(link_id: &str, summary: &Value, at: i64) -> Option<Value> {
     let atoms = summary.get("sellerAtoms").and_then(Value::as_str)
         .filter(|a| !a.is_empty() && a.len() <= 19 && a.bytes().all(|b| b.is_ascii_digit()) && (a == &"0" || !a.starts_with('0')))?;
     if atoms.parse::<u64>().ok()? > DAILY_MAX_SATS { return None; }
-    Some(json!({ "v": 1, "linkId": link_id, "at": at, "since": since, "checked": checked, "sold": sold, "delivered": delivered, "waiting": waiting, "problems": problems, "sellerAtoms": atoms }))
+    let mut body = json!({ "v": 1, "linkId": link_id, "at": at, "since": since, "checked": checked, "sold": sold, "delivered": delivered, "waiting": waiting, "problems": problems, "sellerAtoms": atoms });
+    // 12-06 ids = 전달한 주문 짧은 번호·판매자 몫(core autoSoldIds) — 폰이 여러 컴퓨터 합계를 한 번만 센다. 모양이 틀리면 빼고 보낸다.
+    if let Some(ids) = summary.get("ids").and_then(Value::as_array) {
+        let ok = ids.len() <= 200 && ids.iter().all(|x| x.as_array().is_some_and(|a| a.len() == 2
+            && a[0].as_str().is_some_and(|i| i.len() == 16 && i.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            && a[1].as_str().is_some_and(|n| !n.is_empty() && n.len() <= 19 && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0')))));
+        if ok && !ids.is_empty() { body["ids"] = Value::Array(ids.clone()); }
+    }
+    Some(body)
 }
 fn queue_sold_in(dir: &Path, sk: &[u8; 32], summary: &Value, at: i64) -> Result<usize, String> {
     let mut s = load(dir)?;

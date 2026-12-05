@@ -74,7 +74,7 @@
     "core/creator/asset-name-v3.ts": "0c3382b18473159f76fbd9ea082d4874d4db90f58001a59a1f42e2a1c6e296b4",
     "core/creator/asset-name-v2.ts": "c63bef1f4d0b9e11756b9305f98cbbaf85246da8f08097cf53293869525e0c24",
     "core/creator/arcade-credit.ts": "44f0359ed8445c08890ebdaf7bd40fa1fda9623f67c2903ee0c05efd2720b493",
-    "core/creator/auto-deliver.ts": "1cd5d459aed6061c4610943d53b4c8a7721f77f28960b8567e405aba2dc183ee",
+    "core/creator/auto-deliver.ts": "580d83e3932e7906443c2000b2761ba8a34f6ddb1146e7b51dcd60dc99b78039",
     "core/creator/auto-deliver-vectors.json": "6907a630c7ea3577164a84eb90ab8236b46200c95e8e27f6f9ef52d7eb21e55f",
     "core/creator/lock-vectors.json": "bde69d197e0e09eba0b761c1eeb96aab6e53ee1f12f828b895928994ce324c4c",
     "core/creator/auto-deliver-nostr.ts": "637af9c84b1349969ef8fc65a216f34c769c6914d89d816480a1d9362c027466",

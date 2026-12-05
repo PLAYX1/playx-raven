@@ -322,10 +322,14 @@ export function verifyLinkSellResult(s: Signed<LinkSellResult>, desktopKey: stri
  *  · sellerAtoms = 내준 판매의 판매자 몫 합(atoms 글자)
  * 옛 폰은 모르는 꼬리표를 조용히 버린다(transport.ts TYPES).
  */
-export type LinkSold = { v: 1; linkId: string; at: number; since: number; checked: number; sold: number; delivered: number; waiting: number; problems: number; sellerAtoms: string };
+/** ids(선택, 12-06) = 전달한 주문의 짧은 번호와 판매자 몫 [sha256(자산\n거래) 앞 16, atoms] — 폰이 여러 컴퓨터 합계를 주문 하나로 한 번만 센다. */
+export type LinkSold = { v: 1; linkId: string; at: number; since: number; checked: number; sold: number; delivered: number; waiting: number; problems: number; sellerAtoms: string; ids?: [string, string][] };
+export const SOLD_IDS_MAX = 200;
+export const soldIdsOk = (ids: unknown): boolean => ids === undefined || (Array.isArray(ids) && ids.length <= SOLD_IDS_MAX
+  && ids.every(x => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && /^[a-f0-9]{16}$/.test(x[0]) && typeof x[1] === 'string' && /^(0|[1-9]\d{0,18})$/.test(x[1])));
 const COUNT_MAX = 1_000_000;
 function soldShapeOk(b: LinkSold | undefined): b is LinkSold {
-  return !!b && typeof b === 'object' && keysAre(b, ['v', 'linkId', 'at', 'since', 'checked', 'sold', 'delivered', 'waiting', 'problems', 'sellerAtoms'])
+  return !!b && typeof b === 'object' && keysAre(b, ['v', 'linkId', 'at', 'since', 'checked', 'sold', 'delivered', 'waiting', 'problems', 'sellerAtoms'], ['ids']) && soldIdsOk(b.ids)
     && b.v === 1 && HEX64.test(b.linkId) && int(b.at, 1) && int(b.since) && int(b.checked) && b.since <= b.at
     && [b.sold, b.delivered, b.waiting, b.problems].every(n => int(n) && n <= COUNT_MAX) && b.delivered + b.waiting <= b.sold
     && typeof b.sellerAtoms === 'string' && /^(0|[1-9]\d{0,18})$/.test(b.sellerAtoms) && BigInt(b.sellerAtoms) <= LINK_DAILY_SATS;

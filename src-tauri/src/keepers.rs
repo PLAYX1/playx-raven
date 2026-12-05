@@ -221,14 +221,16 @@ const DESIGNATION: &str = "keeper-designation.json";
 
 /// 폰이 보낸 지정(서명 확인은 wallet_link). 모양: { v:1, linkId, entries:[{pub, role, label?}], confirmDeliver, at }.
 /// deliver 는 confirmDeliver 가 있을 때만(폰이 「내 컴퓨터만」을 이미 거른다 — 폰에 연결된 컴퓨터 = 내 지갑이 있는 컴퓨터).
-pub fn accept_designation(b: &Value) -> Result<(), String> {
+pub fn accept_designation(b: &Value, me: &str) -> Result<(), String> {
     let entries = b["entries"].as_array().ok_or("entries")?;
     if b["v"].as_i64() != Some(1) || entries.len() > 16 || b["at"].as_i64().unwrap_or(0) < 1 { return Err("shape".into()); }
     let confirm = b["confirmDeliver"].as_bool().unwrap_or(false);
+    // 폰은 연결된 모든 컴퓨터에 같은 지정을 보낸다 — 받는 컴퓨터는 자기 번호를 뺀다(자기 창구를 자기가 보관하지 않게).
     let mut out = Vec::new();
     for e in entries {
         let (Some(p), Some(r)) = (e["pub"].as_str(), e["role"].as_str()) else { return Err("entry".into()) };
         if !hex64(p) || !(r == "keep" || (r == "deliver" && confirm)) { return Err("entry".into()); }
+        if p == me { continue; }
         out.push(json!({ "pub": p, "role": r, "label": e["label"].as_str().map(|l| l.chars().take(40).collect::<String>()) }));
     }
     let prev = read_json(DESIGNATION).unwrap_or(json!({}));
@@ -346,6 +348,6 @@ mod tests {
     #[test]
     fn 폰_지정은_두번째_확인_없이는_자동_전달이_안_된다() {
         let p = "ab".repeat(32);
-        assert!(accept_designation(&json!({ "v": 1, "linkId": "x", "entries": [{ "pub": p, "role": "deliver" }], "confirmDeliver": false, "at": 5 })).is_err());
+        assert!(accept_designation(&json!({ "v": 1, "linkId": "x", "entries": [{ "pub": p, "role": "deliver" }], "confirmDeliver": false, "at": 5 }), "").is_err());
     }
 }

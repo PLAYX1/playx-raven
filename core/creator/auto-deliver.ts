@@ -245,6 +245,16 @@ export function autoSummary(q: AutoQueue, since: number): AutoSummary {
   return { since, sold: deliveredSales.size + waitingSales.size, delivered: deliveredSales.size, waiting: waitingSales.size, problems: problems.size, sellerAtoms: String(atoms) };
 }
 
+/** 12-06 전달한 주문의 짧은 번호와 판매자 몫(최근 200) — 폰이 여러 내 컴퓨터의 판매를 주문 하나로 한 번만 센다(LinkSold.ids). */
+export function autoSoldIds(q: AutoQueue, since: number): [string, string][] {
+  const seen = new Map<string, string>();
+  for (const o of [...q.orders].sort((a, b) => (b.deliveredAt ?? 0) - (a.deliveredAt ?? 0))) {
+    if (o.state !== 'delivered' || (o.deliveredAt ?? 0) < since) continue;
+    const id = sha256Hex(utf8(`${o.asset}\n${o.txid}`)).slice(0, 16);
+    if (!seen.has(id) && seen.size < 200) seen.set(id, String(atomsOf(o.sellerAtoms) ?? 0n));
+  }
+  return [...seen];
+}
 const rvnText = (atoms: string): string => {
   const a = atomsOf(atoms) ?? 0n;
   const whole = a / ATOMS_PER_RVN, frac = (a % ATOMS_PER_RVN).toString().padStart(8, '0').replace(/0+$/, '');

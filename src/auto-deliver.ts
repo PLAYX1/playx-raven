@@ -2,7 +2,7 @@ import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '..
 import { lockCipherSize, verifyManifest, type CreatorManifest } from '../core/creator/manifest';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
 import {
-  applyAutoStep, autoReasonText, autoSummary, autoSummaryLine, deliveryConfirmations, dueAutoOrders, enqueueAutoRequest,
+  applyAutoStep, autoReasonText, autoSoldIds, autoSummary, autoSummaryLine, deliveryConfirmations, dueAutoOrders, enqueueAutoRequest,
   ledgerOfQueue, ownerFeeAtoms, pruneAutoQueue, readAutoQueue, type AutoOrder, type AutoQueue, type AutoStep, type AutoSummary,
 } from '../core/creator/auto-deliver';
 import { manifestSalePayment } from '../core/creator/auto-deliver-goods';
@@ -33,7 +33,7 @@ export type AutoStore = {
   save(queue: AutoQueue): Promise<void>;
   drop(ids: string[]): Promise<void>;
   note(line: Record<string, unknown>): Promise<void>;
-  notify(summary: AutoSummary & { checked: number }): Promise<number>;
+  notify(summary: AutoSummary & { checked: number; ids?: [string, string][] }): Promise<number>;
 };
 export type AutoDeps = {
   invoke: Invoke;
@@ -219,7 +219,7 @@ export function autoDeliverEngine(d: AutoDeps) {
     const sig = [s.sold, s.delivered, s.waiting, s.problems, s.sellerAtoms].join('|');
     const changed = sig !== last.sig;
     if ((changed && t - last.at >= NOTIFY_MIN_GAP_MS) || t - last.at >= NOTIFY_HEARTBEAT_MS) {
-      await store.notify({ ...s, checked: q.lastCheck }).catch(() => 0);
+      await store.notify({ ...s, checked: q.lastCheck, ids: autoSoldIds(q, t - SUMMARY_WINDOW_MS) }).catch(() => 0);
       last = { sig, at: t };
     }
   }
