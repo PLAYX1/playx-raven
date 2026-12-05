@@ -24,6 +24,7 @@ import "./creator-publish.css";
 import { createLazyKeep } from "./asset-keep-lazy";
 import { wireCreatorPublish, MINE_KEY } from "./creator-publish";
 import { wireLockBuyer, wireLockSeller } from "./lock-ui";
+import { wireAutoDeliver } from "./auto-deliver";
 import "./drop-tokens.css";
 import "./drop-publish.css";
 // 끌어놓기 발행은 「내 상품 올리기」에서만 쓰여 시작 묶음에서 떼어 낸다(메모리 예산: 가장 큰 묶음 ≤ 1000KB).
@@ -21261,6 +21262,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     mine: () => { try { const a = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"); return Array.isArray(a) ? a : []; } catch { return []; } },
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,
     pickFile: async () => { const f = await pickFile({ title: "열쇠 파일(.pxlock)을 고르세요", multiple: false, directory: false, filters: [{ name: "RavenVault lock key", extensions: ["pxlock"] }] }).catch(() => null); return typeof f === "string" ? f : null; } });
+  // 12-05 「자고 있어도 팔기」 판매 창구 — 앱이 켜져 있는 동안(창을 닫아도) Rust 가 60초마다 깨운다. 켜기 전에는 상태만 읽는다.
+  wireAutoDeliver({ invoke: (cmd, args) => invoke(cmd, args), fetch: (cid) => lockSource.fetch(cid),
+    mine: () => { try { const a = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"); return Array.isArray(a) ? a : []; } catch { return []; } },
+    verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,
+    listen: (ev, cb) => listen(ev, () => cb()) });
   const market = wireOpenMarket({ back: () => showPage("trade"), lists: mkLists, lockBuyer, confirmPay, onUpload: () => showPage("creator"), canUpload: sellerModeOn,
     source: nodeMarketSource((cmd, args) => invoke(cmd, args)), tip: () => nodeChainTip((cmd, args) => invoke(cmd, args)),
     purchase: nodePurchase((cmd, args) => invoke(cmd, args), () => ask("지갑 비밀번호", "이 결제를 서명한 뒤 지갑을 바로 잠가요.", { password: true })),

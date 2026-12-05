@@ -1,0 +1,366 @@
+//! 「자고 있어도 팔기」 — 판매 창구(12-05 페이블 판정 3번). 이 파일은 **저장·문·알림 다리**만 한다.
+//!
+//! 판정과 열쇠 글은 화면 쪽 TS(`src/auto-deliver.ts` → 지갑 core `core/creator/auto-deliver.ts` · `lock.ts`)가 만든다.
+//! 새 암호를 Rust 에 다시 쓰지 않으려는 것이다(🔴 RV-LOCK 암호 조합은 아직 독립 검수 전 — lock.ts 머리 주석).
+//!
+//! ## 무엇을 하나
+//!
+//! - **문 두 개**(판매자 게이트웨이 — 오락실 청구서와 같은 바깥 길, server.rs):
+//!   - `POST /lock/request` 몸 = 구매자의 열람 요청 글(`RVLQ1.…`, 결제한 주소의 서명). 켜져 있을 때만 받는다.
+//!     받은 글은 `auto-deliver-inbox.json` 에 쌓는다(화면이 잠겼거나 꺼져 있어도 잃지 않게). 모양만 본다 — 판정은 TS 가 한다.
+//!   - `GET /lock/grant/<txid>/<열람 공개키>` — 그 주문이 어디까지 왔나(waiting · delivered · refused). delivered 면 열쇠 글을 준다.
+//!     열쇠 글은 구매자 열람 공개키로 싸여 있어 주소를 아는 남이 받아도 못 쓴다. 대기열 파일에서 읽기만 한다.
+//! - **저장**: 대기열(`auto-deliver-queue.json`, TS 가 통째로 쓴다 · 원자적 쓰기) · 받은 요청 · 켜기/끄기 · 기록(`auto-deliver.log`, 줄마다 JSON, 512KB 넘으면 한 번 돌림).
+//! - **깨우기**: 켜져 있으면 60초마다 화면에 `auto-deliver-tick` 를 보낸다(창이 숨어 있어도). 요청이 들어오면 바로 한 번.
+//!   켜져 있는 동안은 컴퓨터가 잠들지 않게 붙잡는다(awake.rs — 화면은 꺼져도 된다).
+//! - **폰 알림**: 「팔렸어요」 요약(숫자만)을 연결한 폰마다 서명해 연결 쪽지 보낼 곳에 둔다(wallet_link::queue_sold). 보내기는 연결 바퀴가 하고,
+//!   못 보내면 다음 바퀴에 다시 보낸다.
+//!
+//! ## 🔴 하지 않는 것
+//!
+//! - 돈을 보내지 않는다(이 파일에 노드 송금 호출이 없다 — 시험이 본다). 열쇠 글만 내준다.
+//! - 잠금(대기화면·매장용)을 우회하지 않는다: 이 파일의 명령은 `LOCKED_ALLOWED` 에 넣지 않는다. 잠겨 있으면 화면 쪽 처리가 멈추고
+//!   (상품 열쇠 읽기 명령이 거부된다) 받은 요청은 쌓아 둔다 — 잠금을 풀면 이어서 전달한다. 화면에 그렇게 적는다.
+//! - 회사 서버가 열쇠를 들지 않는다. 문은 판매자 자기 컴퓨터다.
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::{Mutex, OnceLock};
+
+const SETTINGS: &str = "auto-deliver.json";
+const QUEUE: &str = "auto-deliver-queue.json";
+const INBOX: &str = "auto-deliver-inbox.json";
+const LOG: &str = "auto-deliver.log";
+/// 열람 요청 글 한 장의 상한(core lock.ts 요청 글은 1KB 남짓).
+pub(crate) const MAX_REQUEST_BYTES: usize = 4096;
+/// 아직 처리 안 한 받은 요청의 상한(넘치면 503 — 판매자 화면이 처리하면 다시 받는다).
+pub(crate) const INBOX_MAX: usize = 500;
+/// 한 손님(IP)이 한 시간에 보낼 수 있는 요청 수.
+pub(crate) const PER_CLIENT_PER_HOUR: usize = 30;
+const QUEUE_MAX_BYTES: usize = 16 * 1024 * 1024;
+const LOG_MAX_BYTES: u64 = 512 * 1024;
+pub const TICK_EVENT: &str = "auto-deliver-tick";
+const TICK_SECS: u64 = 60;
+
+static GATE: Mutex<()> = Mutex::new(());
+static RATE: Mutex<Option<HashMap<String, Vec<i64>>>> = Mutex::new(None);
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+fn path(name: &str) -> std::path::PathBuf { crate::paths::app_file(name) }
+fn read_json(name: &str) -> Option<Value> { std::fs::read(path(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()) }
+fn write_json(name: &str, v: &Value) -> Result<(), String> {
+    crate::payout_guard::atomic_write(&path(name), &serde_json::to_vec(v).map_err(|_| "저장 오류")?)
+}
+fn hex64(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
+
+/* ── 켜기·끄기 ────────────────────────────────────────────────────────── */
+
+/// 「자고 있어도 팔기」가 켜져 있나. 파일이 없거나 깨졌으면 꺼짐(기본 꺼짐 — 사람이 켠다).
+pub fn is_on() -> bool { read_json(SETTINGS).and_then(|v| v["on"].as_bool()).unwrap_or(false) }
+
+fn set_on(on: bool) -> Result<bool, String> {
+    let _g = GATE.lock().map_err(|_| "x")?;
+    write_json(SETTINGS, &json!({ "on": on, "changed": now() }))?;
+    append_log(&json!({ "at": now_ms(), "kind": if on { "on" } else { "off" } }));
+    Ok(on)
+}
+
+/* ── 받은 요청(문 → 화면) ─────────────────────────────────────────────── */
+
+/// 열람 요청 글 모양(RVLQ1. + base64url). 판정(서명·결제)은 화면 쪽 TS 가 한다.
+pub(crate) fn request_shape_ok(text: &str) -> bool {
+    let t = text.trim();
+    t.len() <= MAX_REQUEST_BYTES && t.len() > 20 && t.starts_with("RVLQ1.")
+        && t["RVLQ1.".len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+fn request_id(text: &str) -> String { hex::encode(Sha256::digest(text.trim().as_bytes())) }
+
+fn inbox_items() -> Vec<Value> {
+    read_json(INBOX).and_then(|v| v["items"].as_array().cloned()).unwrap_or_default()
+}
+
+/// 한 시간 창의 요청 수 한도(메모리 — 앱을 다시 켜면 비워진다).
+pub(crate) fn rate_ok(map: &mut HashMap<String, Vec<i64>>, client: &str, at: i64) -> bool {
+    map.retain(|_, v| { v.retain(|t| *t > at - 3600); !v.is_empty() });
+    let v = map.entry(client.to_string()).or_default();
+    if v.len() >= PER_CLIENT_PER_HOUR { return false; }
+    v.push(at);
+    true
+}
+
+/// 요청 한 장을 받는다. 돌려주는 값 = 요청 id(같은 글이면 같은 id — 두 번 쌓지 않는다).
+/// 오류 = (HTTP 상태, 짧은 이유): 꺼짐 503 off · 모양 400 bad-request · 한도 429 rate · 가득 503 busy.
+pub(crate) fn inbox_add(text: &str, client: &str) -> Result<String, (u16, &'static str)> {
+    if !is_on() { return Err((503, "off")); }
+    if !request_shape_ok(text) { return Err((400, "bad-request")); }
+    let id = request_id(text);
+    let _g = GATE.lock().map_err(|_| (500, "internal"))?;
+    let mut items = inbox_items();
+    if items.iter().any(|x| x["id"] == id.as_str()) { return Ok(id); }
+    {
+        let mut r = RATE.lock().map_err(|_| (500, "internal"))?;
+        if !rate_ok(r.get_or_insert_with(HashMap::new), client, now()) { return Err((429, "rate")); }
+    }
+    if items.len() >= INBOX_MAX { return Err((503, "busy")); }
+    items.push(json!({ "id": id, "text": text.trim(), "at": now_ms() }));
+    write_json(INBOX, &json!({ "items": items })).map_err(|_| (500, "store"))?;
+    drop(_g);
+    append_log(&json!({ "at": now_ms(), "kind": "request", "id": &id[..16] }));
+    wake();
+    Ok(id)
+}
+
+/* ── 주문 상태(문 ← 대기열) ───────────────────────────────────────────── */
+
+/// 대기열(TS 가 쓴 글)에서 (txid, 열람 공개키) 주문을 찾는다. 공개해도 되는 칸만 돌려준다.
+pub(crate) fn status_from_queue(queue: &Value, txid: &str, lock_pub: &str) -> Option<Value> {
+    let o = queue["orders"].as_array()?.iter().find(|o| o["txid"] == txid && o["lockPub"] == lock_pub)?;
+    let state = o["state"].as_str().unwrap_or("waiting");
+    let mut out = json!({ "state": state, "conf": o["conf"].as_i64().unwrap_or(0), "need": o["need"].as_i64().unwrap_or(0) });
+    if let Some(c) = o["code"].as_str() { out["code"] = json!(c); }
+    if state == "delivered" {
+        let g = o["grant"].as_str()?;
+        if !g.starts_with("RVLG1.") { return None; }
+        out["grant"] = json!(g);
+    }
+    Some(out)
+}
+
+pub(crate) fn grant_status(txid: &str, lock_pub: &str) -> Result<Value, (u16, &'static str)> {
+    if !hex64(txid) || !hex64(lock_pub) { return Err((400, "bad-request")); }
+    if let Some(v) = read_json(QUEUE).as_ref().and_then(|q| status_from_queue(q, txid, lock_pub)) { return Ok(v); }
+    // 아직 화면이 대기열에 옮기지 않은 받은 요청.
+    let queued = inbox_items().iter().any(|x| x["text"].as_str().is_some_and(|t| request_mentions(t, txid, lock_pub)));
+    if queued { return Ok(json!({ "state": "queued", "on": is_on() })); }
+    Err((404, "unknown"))
+}
+
+/// 요청 글 안의 txid·lockPub 를 본다(서명은 보지 않는다 — 상태 표시용).
+pub(crate) fn request_mentions(text: &str, txid: &str, lock_pub: &str) -> bool {
+    use base64::Engine;
+    let Some(b) = text.trim().strip_prefix("RVLQ1.") else { return false };
+    let Ok(raw) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b.trim_end_matches('=')) else { return false };
+    let Ok(v) = serde_json::from_slice::<Value>(&raw) else { return false };
+    v["txid"] == txid && v["lockPub"] == lock_pub
+}
+
+/* ── 기록 ────────────────────────────────────────────────────────────── */
+
+fn append_log(line: &Value) {
+    let p = path(LOG);
+    if std::fs::metadata(&p).map(|m| m.len() > LOG_MAX_BYTES).unwrap_or(false) {
+        let _ = std::fs::rename(&p, p.with_extension("log.1"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        let _ = writeln!(f, "{}", serde_json::to_string(line).unwrap_or_default());
+    }
+}
+fn log_tail(n: usize) -> Vec<Value> {
+    let text = std::fs::read_to_string(path(LOG)).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].iter().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/* ── 깨우기 ──────────────────────────────────────────────────────────── */
+
+fn wake() {
+    if let Some(app) = APP.get() {
+        use tauri::Emitter;
+        let _ = app.emit(TICK_EVENT, json!({ "at": now_ms() }));
+    }
+}
+/// 켤 때 한 번 부른다: 켜져 있는 동안 60초마다 화면을 깨운다.
+pub fn start(app: tauri::AppHandle) {
+    let _ = APP.set(app);
+    tauri::async_runtime::spawn(async {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(TICK_SECS)).await;
+            if is_on() { wake(); }
+        }
+    });
+}
+
+/* ── 화면 명령 ───────────────────────────────────────────────────────── */
+
+/// 켜기·대기열·받은 요청·최근 기록을 한 번에.
+#[tauri::command(async)]
+pub fn auto_deliver_state() -> Result<Value, String> {
+    let queue = std::fs::read_to_string(path(QUEUE)).ok();
+    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40) }))
+}
+
+/// 켜기·끄기. 켜면 컴퓨터를 깨워 두고(awake), 끄면 놓는다.
+#[tauri::command(async)]
+pub fn auto_deliver_set(on: bool) -> Result<bool, String> {
+    let r = set_on(on)?;
+    crate::awake::sync_with_mode();
+    if r { wake(); }
+    Ok(r)
+}
+
+/// 대기열 통째 저장(TS 만 쓴다). JSON 이 아니거나 너무 크면 거절 — 옛 파일을 그대로 둔다.
+#[tauri::command(async)]
+pub fn auto_deliver_store(queue: String) -> Result<(), String> {
+    if queue.len() > QUEUE_MAX_BYTES { return Err("대기열이 너무 커요.".into()); }
+    let v: Value = serde_json::from_str(&queue).map_err(|_| "대기열 모양이 아니에요.")?;
+    if v["v"] != 1 || !v["orders"].is_array() { return Err("대기열 모양이 아니에요.".into()); }
+    let _g = GATE.lock().map_err(|_| "x")?;
+    crate::payout_guard::atomic_write(&path(QUEUE), queue.as_bytes())
+}
+
+/// 화면에서 손으로 붙여 넣은 요청(켜져 있을 때만). 문과 같은 검사.
+#[tauri::command(async)]
+pub fn auto_deliver_inbox_add(text: String) -> Result<String, String> {
+    inbox_add(&text, "local").map_err(|(_, why)| match why {
+        "off" => "「자고 있어도 팔기」가 꺼져 있어요.".to_string(),
+        "bad-request" => "열람 요청 글이 아니에요.".to_string(),
+        _ => format!("받지 못했어요({why})"),
+    })
+}
+
+/// 대기열로 옮긴 받은 요청을 지운다(옮긴 뒤에만 — 순서가 바뀌어 꺼져도 다시 옮기면 같은 주문이라 두 번 생기지 않는다).
+#[tauri::command(async)]
+pub fn auto_deliver_inbox_drop(ids: Vec<String>) -> Result<usize, String> {
+    let _g = GATE.lock().map_err(|_| "x")?;
+    let before = inbox_items();
+    let left: Vec<Value> = before.iter().filter(|x| !ids.iter().any(|id| x["id"] == id.as_str())).cloned().collect();
+    let n = before.len() - left.len();
+    if n > 0 { write_json(INBOX, &json!({ "items": left }))?; }
+    Ok(n)
+}
+
+/// 기록 한 줄(화면이 정한 짧은 사실만 — 열쇠 글·요청 글 전체는 적지 않는다).
+#[tauri::command(async)]
+pub fn auto_deliver_note(line: Value) -> Result<(), String> {
+    let s = serde_json::to_string(&line).map_err(|_| "x")?;
+    if s.len() > 2000 || ["grant", "request", "key"].iter().any(|k| !line[*k].is_null()) { return Err("기록에 넣지 않는 칸이에요.".into()); }
+    let mut l = line;
+    l["at"] = json!(now_ms());
+    append_log(&l);
+    Ok(())
+}
+
+/// 「팔렸어요」 요약을 연결한 폰마다 서명해 보낼 곳에 둔다. 돌려주는 값 = 보낼 폰 수.
+#[tauri::command]
+pub async fn auto_deliver_notify(summary: Value) -> Result<usize, String> {
+    crate::wallet_link::queue_sold(&summary).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(txid: &str, lock_pub: &str) -> String {
+        use base64::Engine;
+        let body = json!({ "v": 1, "asset": "RV.M.T", "txid": txid, "lockPub": lock_pub, "at": 1, "sig": "x" });
+        format!("RVLQ1.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&body).unwrap()))
+    }
+
+    #[test]
+    fn 요청_모양만_받는다() {
+        assert!(request_shape_ok(&req(&"a".repeat(64), &"b".repeat(64))));
+        for bad in ["", "RVLQ1.", "RVLG1.abcabcabcabcabcabcabc", "RVLQ1.abc def ghi jkl mno pqr", "<script>RVLQ1.aaaaaaaaaaaaaaaaaaaaaa"] {
+            assert!(!request_shape_ok(bad), "{bad}");
+        }
+        assert!(!request_shape_ok(&format!("RVLQ1.{}", "a".repeat(MAX_REQUEST_BYTES))));
+    }
+
+    #[test]
+    fn 한_시간_한도() {
+        let mut m = HashMap::new();
+        for i in 0..PER_CLIENT_PER_HOUR { assert!(rate_ok(&mut m, "ip:1", 1000 + i as i64)); }
+        assert!(!rate_ok(&mut m, "ip:1", 2000));
+        assert!(rate_ok(&mut m, "ip:2", 2000), "다른 손님은 따로");
+        assert!(rate_ok(&mut m, "ip:1", 1000 + 3601 + PER_CLIENT_PER_HOUR as i64), "한 시간 지나면 다시");
+    }
+
+    #[test]
+    fn 상태는_대기열에서_공개_칸만() {
+        let (t, l) = ("c".repeat(64), "d".repeat(64));
+        let q = json!({ "v": 1, "orders": [
+            { "txid": t, "lockPub": l, "state": "delivered", "grant": "RVLG1.xyz", "conf": 1, "need": 1, "request": "RVLQ1.secret-ish", "sellerAtoms": "1" },
+        ]});
+        let s = status_from_queue(&q, &t, &l).unwrap();
+        assert_eq!(s["state"], "delivered");
+        assert_eq!(s["grant"], "RVLG1.xyz");
+        assert!(s.get("request").is_none() && s.get("sellerAtoms").is_none(), "요청 글·판매자 몫은 문으로 안 나간다");
+        let w = json!({ "v": 1, "orders": [{ "txid": t, "lockPub": l, "state": "refused", "code": "fee-missing", "conf": 3, "need": 1 }] });
+        let s = status_from_queue(&w, &t, &l).unwrap();
+        assert_eq!(s["state"], "refused");
+        assert_eq!(s["code"], "fee-missing");
+        assert!(s.get("grant").is_none());
+        // 전달됨인데 열쇠 글 모양이 아니면 아무것도 주지 않는다.
+        let bad = json!({ "v": 1, "orders": [{ "txid": t, "lockPub": l, "state": "delivered", "grant": "zzz" }] });
+        assert!(status_from_queue(&bad, &t, &l).is_none());
+        assert!(status_from_queue(&q, &t, &"e".repeat(64)).is_none(), "다른 열람 공개키");
+    }
+
+    #[test]
+    fn 받은_요청은_txid_와_공개키로_찾는다() {
+        let (t, l) = ("c".repeat(64), "d".repeat(64));
+        assert!(request_mentions(&req(&t, &l), &t, &l));
+        assert!(!request_mentions(&req(&t, &l), &t, &"e".repeat(64)));
+        assert!(!request_mentions("RVLQ1.@@@", &t, &l));
+    }
+
+    struct Home { dir: std::path::PathBuf, _lock: std::sync::MutexGuard<'static, ()> }
+    impl Home {
+        fn new() -> Self {
+            let lock = crate::paths::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = crate::paths::test_fixture_root().join(format!("test-auto-deliver-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::env::set_var("PLAYX_RAVEN_HOME", &dir);
+            Self { dir, _lock: lock }
+        }
+    }
+    impl Drop for Home {
+        fn drop(&mut self) { std::env::remove_var("PLAYX_RAVEN_HOME"); let _ = std::fs::remove_dir_all(&self.dir); }
+    }
+
+    #[test]
+    fn 꺼져_있으면_받지_않고_켜면_한_번만_쌓는다() {
+        let _home = Home::new();
+        let text = req(&"1".repeat(64), &"2".repeat(64));
+        assert_eq!(inbox_add(&text, "ip:9"), Err((503, "off")));
+        set_on(true).unwrap();
+        let id = inbox_add(&text, "ip:9").unwrap();
+        assert_eq!(inbox_add(&format!("  {text}\n"), "ip:9").unwrap(), id, "같은 글은 같은 id");
+        assert_eq!(inbox_items().len(), 1);
+        assert_eq!(inbox_add("RVLQ1.%%%", "ip:9"), Err((400, "bad-request")));
+        assert_eq!(grant_status(&"1".repeat(64), &"2".repeat(64)).unwrap()["state"], "queued");
+        assert_eq!(grant_status(&"1".repeat(64), &"3".repeat(64)), Err((404, "unknown")));
+        assert_eq!(grant_status("zz", &"3".repeat(64)), Err((400, "bad-request")));
+        assert_eq!(auto_deliver_inbox_drop(vec![id.clone()]).unwrap(), 1);
+        assert!(inbox_items().is_empty());
+        // 대기열 저장: 모양이 틀리면 옛 파일을 그대로 둔다.
+        assert!(auto_deliver_store("{bad".into()).is_err());
+        assert!(auto_deliver_store(json!({ "v": 2, "orders": [] }).to_string()).is_err());
+        let q = json!({ "v": 1, "orders": [{ "txid": "1".repeat(64), "lockPub": "2".repeat(64), "state": "delivered", "grant": "RVLG1.g", "conf": 1, "need": 1 }], "ledger": [], "lastCheck": 1 });
+        auto_deliver_store(q.to_string()).unwrap();
+        assert_eq!(grant_status(&"1".repeat(64), &"2".repeat(64)).unwrap()["grant"], "RVLG1.g");
+        // 기록에는 열쇠 글·요청 글을 넣지 않는다.
+        assert!(auto_deliver_note(json!({ "kind": "delivered", "grant": "RVLG1.g" })).is_err());
+        auto_deliver_note(json!({ "kind": "delivered", "order": "abcd" })).unwrap();
+        assert!(log_tail(10).iter().any(|l| l["kind"] == "delivered"));
+        set_on(false).unwrap();
+        assert!(!is_on());
+    }
+
+    #[test]
+    fn 돈을_보내는_호출이_없다() {
+        let src = include_str!("auto_deliver.rs");
+        let body = &src[..src.find("#[cfg(test)]").unwrap()];
+        for bad in ["sendtoaddress", "sendrawtransaction", "sendmany", "signrawtransaction", "call_rpc", "walletpassphrase", "lock_secret"] {
+            assert!(!body.contains(bad), "{bad}");
+        }
+    }
+}

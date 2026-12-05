@@ -85,7 +85,8 @@ pub fn sync_with_mode() {
         .as_bool()
         .unwrap_or(false);
     // 처음 받기도 다시 훑기와 같은 「긴 일」이다 — 모드와 상관없이 붙잡고, 끝나면 놓는다.
-    if should_hold(mode, busy || first_sync()) {
+    // 12-05 「자고 있어도 팔기」를 사람이 켠 동안도 붙잡는다 — 잠들면 밤새 온 결제에 열쇠를 못 내준다(끄면 놓는다).
+    if should_hold(mode, busy || first_sync() || crate::auto_deliver::is_on()) {
         hold();
     } else {
         release();

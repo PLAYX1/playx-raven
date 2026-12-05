@@ -606,11 +606,18 @@ pub(crate) fn arcade_invoice_path(path: &str) -> bool {
     path == "/arcade/invoice" || path.strip_prefix("/arcade/invoice/").is_some_and(|a| !a.is_empty() && a.len() <= 40 && a.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
+/// 12-05 「자고 있어도 팔기」 판매 창구 문(auto_deliver) — 청구서 길과 같이 가게가 아닌 컴퓨터에서도 바깥에 연다.
+/// `POST /lock/request` · `GET /lock/grant/<txid>/<열람 공개키>`. 받을지(켜짐·모양·한도)는 처리기가 정한다.
+pub(crate) fn lock_door_path(path: &str) -> bool {
+    let hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    path == "/lock/request" || path.strip_prefix("/lock/grant/").is_some_and(|r| r.split_once('/').is_some_and(|(t, l)| hex64(t) && hex64(l)))
+}
+
 fn relay_only_blocked(state: &ServerState, headers: &HeaderMap, path: &str) -> bool {
     if path == crate::chain_sales::SALES_PATH || !from_outside(headers) {
         return false;
     }
-    if arcade_gateway_path(path).is_some() || arcade_invoice_path(path) {
+    if arcade_gateway_path(path).is_some() || arcade_invoice_path(path) || lock_door_path(path) {
         return false;
     }
     let remote = state.remote_admin.lock().map(|v| *v).unwrap_or(false);
@@ -630,7 +637,7 @@ fn outside_blocked(state: &ServerState, headers: &HeaderMap, path: &str) -> bool
     if path.starts_with("/lan/") || path == "/lan" {
         return lan_from_outside(headers) || from_outside(headers);
     }
-    if !from_outside(headers) || customer_path(path) || arcade_invoice_path(path) {
+    if !from_outside(headers) || customer_path(path) || arcade_invoice_path(path) || lock_door_path(path) {
         return false;
     }
     !state.remote_admin.lock().map(|v| *v).unwrap_or(false)
@@ -3765,6 +3772,9 @@ fn build_phone_router(st: ServerState) -> axum::Router {
         // 11-28 오락실 「아무 RVN 지갑으로 한 판」 — 한 판마다 새 받는 주소(arcade_invoice). 몸은 작게.
         .route("/arcade/invoice", post(arcade_invoice_create).layer(axum::extract::DefaultBodyLimit::max(1024)))
         .route("/arcade/invoice/{addr}", get(arcade_invoice_status))
+        // 12-05 「자고 있어도 팔기」 — 구매자 열람 요청 받기 · 열쇠 글 찾아가기(auto_deliver). 몸은 작게.
+        .route("/lock/request", post(lock_request_route).layer(axum::extract::DefaultBodyLimit::max(crate::auto_deliver::MAX_REQUEST_BYTES)))
+        .route("/lock/grant/{txid}/{lockpub}", get(lock_grant_route))
         // 손님 지갑이 쓰는 세 가지. 노드 RPC 는 여기 없다 — RPC 는 방이 없는
         // 문 하나라, 손님 폰의 URL 뒤에 가게 지갑을 두는 셈이 된다.
         // 손님 지갑. 인증 없이 — 손님에게 토큰을 요구하면 그건 주문이 아니라
@@ -3924,6 +3934,29 @@ async fn arcade_invoice_create(headers: HeaderMap, body: axum::body::Bytes) -> a
     let Some(cid) = cid else { return arcade_invoice_answer(Err((400, "bad-body"))) };
     let key = crate::arcade_invoice::client_key(&headers);
     arcade_invoice_answer(crate::arcade_invoice::create(&cid, &key).await)
+}
+
+fn lock_door_answer(r: Result<Value, (u16, &'static str)>) -> axum::response::Response {
+    let headers = [("cache-control", "no-store"), ("access-control-allow-origin", "*")];
+    match r {
+        Ok(v) => (StatusCode::OK, headers, Json(v)).into_response(),
+        Err((code, why)) => (StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST), headers, Json(json!({ "error": why }))).into_response(),
+    }
+}
+/// `POST /lock/request` — 몸 = 열람 요청 글(RVLQ1.…) 그대로. 한도 열쇠 = 바깥 IP(터널 머리) 또는 "lan".
+async fn lock_request_route(headers: HeaderMap, body: axum::body::Bytes) -> axum::response::Response {
+    let Ok(text) = std::str::from_utf8(&body) else { return lock_door_answer(Err((400, "bad-request"))) };
+    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).map(str::trim).filter(|v| !v.is_empty());
+    let client = get("cf-connecting-ip").or_else(|| get("x-forwarded-for").and_then(|x| x.split(',').next()).map(str::trim))
+        .and_then(|s| s.parse::<std::net::IpAddr>().ok()).map(|ip| format!("ip:{ip}")).unwrap_or_else(|| "lan".into());
+    let text = text.to_string();
+    let r = tokio::task::spawn_blocking(move || crate::auto_deliver::inbox_add(&text, &client)).await.unwrap_or(Err((500, "internal")));
+    lock_door_answer(r.map(|id| json!({ "ok": true, "id": id })))
+}
+/// `GET /lock/grant/<txid>/<열람 공개키>` — queued · waiting · delivered(+열쇠 글) · refused(+이유).
+async fn lock_grant_route(axum::extract::Path((txid, lockpub)): axum::extract::Path<(String, String)>) -> axum::response::Response {
+    let r = tokio::task::spawn_blocking(move || crate::auto_deliver::grant_status(&txid, &lockpub)).await.unwrap_or(Err((500, "internal")));
+    lock_door_answer(r)
 }
 
 /// `GET /arcade/invoice/<주소>` — pending · paid · short · expired.
@@ -6976,6 +7009,34 @@ mod lan_mount_in_phone_router {
         let cid = format!("Qm{}", "E".repeat(44));
         assert_eq!(send("POST", "/arcade/invoice".into(), Box::leak(format!(r#"{{"cid":"{cid}"}}"#).into_boxed_str())).await, StatusCode::NOT_FOUND);
         assert_eq!(send("GET", "/arcade/invoice/notanaddress".into(), "").await, StatusCode::BAD_REQUEST);
+        super::TEST_NOT_SHOP.with(|c| c.set(false));
+    }
+
+    /// 12-05 「자고 있어도 팔기」 문: 가게가 아닌 컴퓨터도 바깥(터널)에 연다 — 꺼져 있으면 503 off, 모르는 주문 404, 모양 틀림 400.
+    #[tokio::test]
+    async fn a_non_shop_computer_opens_the_lock_doors_to_the_tunnel() {
+        let _home = super::order_persistence_tests::TestHome::new();
+        let (t, l) = ("a".repeat(64), "b".repeat(64));
+        assert!(super::lock_door_path("/lock/request"));
+        assert!(super::lock_door_path(&format!("/lock/grant/{t}/{l}")));
+        for bad in ["/lock".to_string(), "/lock/grant/".into(), "/lock/grant/x/y".into(), format!("/lock/grant/{t}"), format!("/lock/grant/{t}/{l}/z"), format!("/lock/grant/{}/{l}", "A".repeat(64))] {
+            assert!(!super::lock_door_path(&bad), "{bad}");
+        }
+        super::TEST_NOT_SHOP.with(|c| c.set(true));
+        let app = super::build_phone_router(super::ServerState::default());
+        let send = |method: &'static str, path: String, body: String| {
+            let app = app.clone();
+            async move {
+                let r = axum::http::Request::builder().method(method).uri(path).header("host", "kiosk.tail1234.ts.net").header("x-forwarded-for", "198.51.100.7").header("content-type", "text/plain");
+                app.oneshot(r.body(axum::body::Body::from(body)).unwrap()).await.unwrap().status()
+            }
+        };
+        assert_eq!(send("POST", "/lock/request".into(), "RVLQ1.abcdefghijklmnopqrstuvwxyz".into()).await, StatusCode::SERVICE_UNAVAILABLE, "꺼져 있으면 받지 않는다");
+        assert_eq!(send("GET", format!("/lock/grant/{t}/{l}"), String::new()).await, StatusCode::NOT_FOUND);
+        std::fs::write(crate::paths::app_file("auto-deliver.json"), r#"{"on":true}"#).unwrap();
+        assert_eq!(send("POST", "/lock/request".into(), "not a request".into()).await, StatusCode::BAD_REQUEST);
+        assert_eq!(send("POST", "/lock/request".into(), format!("RVLQ1.{}", "a".repeat(5000))).await, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(send("POST", "/lock/request".into(), "RVLQ1.abcdefghijklmnopqrstuvwxyz".into()).await, StatusCode::OK);
         super::TEST_NOT_SHOP.with(|c| c.set(false));
     }
 

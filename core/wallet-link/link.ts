@@ -313,3 +313,29 @@ export function verifyLinkSellResult(s: Signed<LinkSellResult>, desktopKey: stri
   if (!sellResultShapeOk(b) || b.linkId !== linkIdHere || !verify('sellresult', s, desktopKey)) throw new Error('link-sellresult');
   return { ...b, ...(b.outpoint ? { outpoint: { ...b.outpoint } } : {}) };
 }
+
+/**
+ * 데스크탑 → 폰 「팔렸어요」 요약(데스크탑 연결 키 서명, 꼬리표 'sold'). 12-05 자고 있어도 팔기(core/creator/auto-deliver.ts).
+ * 숫자만 보낸다 — 손님 주소·결제 txid·곡 제목은 싣지 않는다(겉봉 안이라도 폰에 남길 까닭이 없다).
+ *  · since = 이 시각(ms) 이후 주문만 센 것 · checked = 판매 창구가 마지막으로 체인을 본 시각(ms)
+ *  · sold = 팔린 수(결제가 맞은 서로 다른 결제) · delivered = 그중 열쇠를 내준 수 · waiting = 확인 기다림 · problems = 못 준 것(이용료 없음 등)
+ *  · sellerAtoms = 내준 판매의 판매자 몫 합(atoms 글자)
+ * 옛 폰은 모르는 꼬리표를 조용히 버린다(transport.ts TYPES).
+ */
+export type LinkSold = { v: 1; linkId: string; at: number; since: number; checked: number; sold: number; delivered: number; waiting: number; problems: number; sellerAtoms: string };
+const COUNT_MAX = 1_000_000;
+function soldShapeOk(b: LinkSold | undefined): b is LinkSold {
+  return !!b && typeof b === 'object' && keysAre(b, ['v', 'linkId', 'at', 'since', 'checked', 'sold', 'delivered', 'waiting', 'problems', 'sellerAtoms'])
+    && b.v === 1 && HEX64.test(b.linkId) && int(b.at, 1) && int(b.since) && int(b.checked) && b.since <= b.at
+    && [b.sold, b.delivered, b.waiting, b.problems].every(n => int(n) && n <= COUNT_MAX) && b.delivered + b.waiting <= b.sold
+    && typeof b.sellerAtoms === 'string' && /^(0|[1-9]\d{0,18})$/.test(b.sellerAtoms) && BigInt(b.sellerAtoms) <= LINK_DAILY_SATS;
+}
+export function signLinkSold(body: LinkSold, desktopSecret: Uint8Array): Signed<LinkSold> {
+  if (!soldShapeOk(body)) throw new Error('link-sold');
+  return sign('sold', body, desktopSecret);
+}
+export function verifyLinkSold(s: Signed<LinkSold>, desktopKey: string, linkIdHere: string): LinkSold {
+  const b = s?.body;
+  if (!soldShapeOk(b) || b.linkId !== linkIdHere || !verify('sold', s, desktopKey)) throw new Error('link-sold');
+  return { ...b };
+}

@@ -478,6 +478,8 @@ struct State {
     sells: BTreeMap<String, sell::SellJob>,
     /// 아직 폰에 못 보낸 판매 결과(서명 → 값).
     sell_outbox: BTreeMap<String, sell::SellOut>,
+    /// 12-05 자고 있어도 팔기(auto_deliver.rs): 아직 폰에 못 보낸 「팔렸어요」 요약 — 연결마다 마지막 하나(서명한 값).
+    sold_out: BTreeMap<String, Value>,
 }
 fn state_file(dir: &Path) -> PathBuf { dir.join("state.json") }
 fn load(dir: &Path) -> Result<State, String> {
@@ -732,6 +734,7 @@ fn process(dir: &Path, sk: &[u8; 32], gifts: &[Value], now: i64, session: Option
     for l in &s.links { if let Some(rv) = &l.revoke_out { out.push((l.phone_key.clone(), "revoke", rv.clone())); } }
     for l in s.links.iter().filter(|l| !l.revoked) { if let Some(tv) = &l.talk_out { out.push((l.phone_key.clone(), "talk", tv.clone())); } }
     for x in sell::outbox(&s) { if !out.iter().any(|(_, _, v)| *v == x.2) { out.push(x); } }
+    for x in sold_outbox(&s) { if !out.iter().any(|(_, _, v)| *v == x.2) { out.push(x); } }
     prune(&mut s, now);
     save(dir, &s)?;
     Ok(out)
@@ -755,6 +758,7 @@ fn mark_sent(dir: &Path, sent: &[(&'static str, Value)]) -> Result<(), String> {
         if *t == "seen" { for r in s.requests.values_mut() { if r.seen_out.as_ref() == Some(v) { r.seen_out = None; } } }
         if *t == "talk" { for l in s.links.iter_mut() { if l.talk_out.as_ref() == Some(v) { l.talk_out = None; } } }
         if *t == "sellresult" { s.sell_outbox.retain(|_, o| o.value != *v); }
+        if *t == "sold" { s.sold_out.retain(|_, o| o != v); }
     }
     save(dir, &s)
 }
@@ -817,6 +821,43 @@ async fn inbox_and_sell(net: &impl Net, ops: &impl sell::SellOps, dir: &Path, sk
     for k in ["pending", "links", "sells"] { v[k] = fresh[k].clone(); }
     Ok(v)
 }
+// ── 12-05 자고 있어도 팔기: 「팔렸어요」 요약(데스크탑 → 폰, 꼬리표 sold · core link.ts LinkSold) ─────────────
+/// 아직 못 보낸 요약(끊긴 연결 몫은 보내지 않는다).
+fn sold_outbox(s: &State) -> Vec<(String, &'static str, Value)> {
+    s.links.iter().filter(|l| !l.revoked).filter_map(|l| s.sold_out.get(&l.link_id).map(|v| (l.phone_key.clone(), "sold", v.clone()))).collect()
+}
+/// 요약 몸(link.ts soldShapeOk 와 같은 규칙). 숫자만 — 손님 주소·txid·제목은 싣지 않는다.
+fn sold_body(link_id: &str, summary: &Value, at: i64) -> Option<Value> {
+    let n = |k: &str| summary.get(k).and_then(Value::as_i64).filter(|x| (0..=1_000_000).contains(x));
+    let (sold, delivered, waiting, problems) = (n("sold")?, n("delivered")?, n("waiting")?, n("problems")?);
+    if delivered + waiting > sold { return None; }
+    let since = summary.get("since").and_then(Value::as_i64).filter(|x| *x >= 0)?.min(at);
+    let checked = summary.get("checked").and_then(Value::as_i64).filter(|x| *x >= 0)?;
+    let atoms = summary.get("sellerAtoms").and_then(Value::as_str)
+        .filter(|a| !a.is_empty() && a.len() <= 19 && a.bytes().all(|b| b.is_ascii_digit()) && (a == &"0" || !a.starts_with('0')))?;
+    if atoms.parse::<u64>().ok()? > DAILY_MAX_SATS { return None; }
+    Some(json!({ "v": 1, "linkId": link_id, "at": at, "since": since, "checked": checked, "sold": sold, "delivered": delivered, "waiting": waiting, "problems": problems, "sellerAtoms": atoms }))
+}
+fn queue_sold_in(dir: &Path, sk: &[u8; 32], summary: &Value, at: i64) -> Result<usize, String> {
+    let mut s = load(dir)?;
+    let active: Vec<String> = s.links.iter().filter(|l| !l.revoked).map(|l| l.link_id.clone()).collect();
+    for lid in &active {
+        let body = sold_body(lid, summary, at).ok_or("요약 모양이 아니에요.")?;
+        s.sold_out.insert(lid.clone(), sign_body("sold", body, sk)?);
+    }
+    if !active.is_empty() { save(dir, &s)?; }
+    Ok(active.len())
+}
+/// 「팔렸어요」 요약을 끊기지 않은 연결마다 서명해 둔다(연결마다 마지막 하나). 보내기는 다음 연결 바퀴(wallet_link_inbox → deliver)가 하고,
+/// 못 보내면 그다음 바퀴가 다시 보낸다. 연결이 없으면 열쇠를 만들지 않고 0.
+pub(crate) async fn queue_sold(summary: &Value) -> Result<usize, String> {
+    let _gate = GATE.lock().await;
+    let d = dir();
+    if !load(&d)?.links.iter().any(|l| !l.revoked) { return Ok(0); }
+    let sk = link_secret()?;
+    queue_sold_in(&d, &sk.0, summary, now_ms())
+}
+
 /// 화면이 잠기지 않은 동안 주기적으로 부른다(앱 잠금 중에는 app_lock 이 막는다). 남에게 보내는 승인은 하지 않는다.
 #[tauri::command]
 pub async fn wallet_link_inbox() -> Result<Value, String> {
@@ -1323,6 +1364,48 @@ mod tests {
         assert!(confirm_in(&d, &sess, "21000000000.00000001", "폰", v["now"].as_i64().unwrap()).is_err(), "cannot go over the total supply");
         confirm_in(&d, &sess, "1000", "폰", v["now"].as_i64().unwrap()).unwrap();
         d
+    }
+    /// 12-05 자고 있어도 팔기: 「팔렸어요」 요약을 연결마다 서명해 두고, 보내면 지우고, 끊긴 연결엔 안 보낸다. 모양이 틀리면 거절.
+    #[test]
+    fn sold_summary_is_signed_per_link_sent_once_and_never_to_a_cut_link() {
+        let v = vectors();
+        let d = linked_dir(&v, "sold");
+        let sk = key(&v, "deskSecret");
+        let now = v["now"].as_i64().unwrap() + 5000;
+        let sum = json!({ "since": now - 86_400_000, "checked": now - 1000, "sold": 3, "delivered": 2, "waiting": 1, "problems": 1, "sellerAtoms": "2970000000" });
+        assert_eq!(queue_sold_in(&d, &sk, &sum, now).unwrap(), 1);
+        let s = load(&d).unwrap();
+        let out = sold_outbox(&s);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].1, "sold");
+        assert_eq!(out[0].0, v["phoneKey"].as_str().unwrap());
+        assert!(verify_body("sold", &out[0].2, v["deskKey"].as_str().unwrap()), "phone verifyLinkSold takes it");
+        let body = &out[0].2["body"];
+        assert_eq!(body["linkId"], v["linkId"]);
+        assert_eq!(canonical(body).unwrap().contains("txid"), false, "numbers only");
+        // 다시 쌓으면 연결마다 마지막 하나.
+        queue_sold_in(&d, &sk, &json!({ "since": 0, "checked": now, "sold": 4, "delivered": 4, "waiting": 0, "problems": 0, "sellerAtoms": "0" }), now + 1).unwrap();
+        let s = load(&d).unwrap();
+        assert_eq!(s.sold_out.len(), 1);
+        let last = sold_outbox(&s)[0].2.clone();
+        assert_eq!(last["body"]["sold"], 4);
+        // 보냈으면 지운다.
+        mark_sent(&d, &[("sold", last)]).unwrap();
+        assert!(sold_outbox(&load(&d).unwrap()).is_empty());
+        // 모양 틀림: 전달 > 팔림 · 음수 · 0 으로 시작하는 금액 · 총발행량 초과
+        for bad in [json!({ "since": 0, "checked": 0, "sold": 1, "delivered": 2, "waiting": 0, "problems": 0, "sellerAtoms": "0" }),
+                    json!({ "since": 0, "checked": 0, "sold": -1, "delivered": 0, "waiting": 0, "problems": 0, "sellerAtoms": "0" }),
+                    json!({ "since": 0, "checked": 0, "sold": 1, "delivered": 1, "waiting": 0, "problems": 0, "sellerAtoms": "01" }),
+                    json!({ "since": 0, "checked": 0, "sold": 1, "delivered": 1, "waiting": 0, "problems": 0, "sellerAtoms": "9999999999999999999" })] {
+            assert!(queue_sold_in(&d, &sk, &bad, now).is_err(), "{bad}");
+        }
+        // 끊긴 연결엔 보내지 않는다.
+        queue_sold_in(&d, &sk, &sum, now + 2).unwrap();
+        let mut s = load(&d).unwrap();
+        for l in s.links.iter_mut() { l.revoked = true; }
+        save(&d, &s).unwrap();
+        assert!(sold_outbox(&load(&d).unwrap()).is_empty());
+        assert_eq!(queue_sold_in(&d, &sk, &sum, now + 3).unwrap(), 0);
     }
     fn gift(v: &Value, t: &str, n: usize) -> Value { v["gifts"].as_array().unwrap().iter().filter(|g| g["t"] == t).nth(n).unwrap()["event"].clone() }
     fn chain_rpc(v: &Value, unlocked: bool) -> Mock {

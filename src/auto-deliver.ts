@@ -1,0 +1,264 @@
+import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '../core/creator/lock';
+import { verifyManifest, type CreatorManifest } from '../core/creator/manifest';
+import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
+import {
+  applyAutoStep, autoReasonText, autoSalePayment, autoSummary, autoSummaryLine, deliveryConfirmations, dueAutoOrders, enqueueAutoRequest,
+  ledgerOfQueue, ownerFeeAtoms, pruneAutoQueue, readAutoQueue, type AutoOrder, type AutoQueue, type AutoStep, type AutoSummary,
+} from '../core/creator/auto-deliver';
+
+/*
+ * 「자고 있어도 팔기」 — 판매자 컴퓨터 판매 창구의 화면 쪽 엔진(12-05 페이블 판정 3번).
+ *
+ * 하는 일(켜져 있을 때 60초마다 · Rust auto_deliver.rs 가 깨운다):
+ *   ① 판매자 문(POST /lock/request)으로 들어온 열람 요청 → 대기열(저장 · 다시 켜도 이어서)
+ *   ② 볼 차례인 주문마다: 내 상품인가 → 상품 정보(IPFS) → 이 컴퓨터의 상품 열쇠 → 결제 거래(노드) →
+ *      lock.ts processLockRequest(서명 · 결제한 주소 · 판매자 몫 + 이용료 1% 출력 · 확인 수 1/6 · 장부 한도) → 열쇠 글
+ *   ③ 열쇠 글은 대기열에 **한 번만** 적는다 → 문(GET /lock/grant/…)이 구매자에게 준다. 두 번 만들지 않는다.
+ *   ④ 「팔렸어요」 요약을 연결한 폰에 보낸다(숫자만 · 바뀌면 2분 뒤 · 아니면 30분마다 「살아 있음」).
+ *
+ * 돈은 보내지 않는다(이 파일에 보내기·서명 명령이 없다 — 시험이 본다). 상품 열쇠는 열쇠 글을 만드는 동안만 메모리에 두고 0 으로 지운다.
+ * 앱이 잠겨 있으면(대기화면·매장용) Rust 가 열쇠 읽기를 거부한다 → 쉬는 중으로 적고, 받은 요청은 쌓아 뒀다가 잠금을 풀면 이어서 전달한다.
+ * 🔴 암호 조합(RV-LOCK v1)은 독립 검수 전이다 — 화면에도 그렇게 적는다(AUTO_COPY.review).
+ */
+
+export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+export type MineItem = { asset: string; title: string; manifestCid: string };
+export type InboxItem = { id: string; text: string; at: number };
+export type AutoStore = {
+  load(): Promise<{ on: boolean; queue: string | null; inbox: InboxItem[] }>;
+  save(queue: AutoQueue): Promise<void>;
+  drop(ids: string[]): Promise<void>;
+  note(line: Record<string, unknown>): Promise<void>;
+  notify(summary: AutoSummary & { checked: number }): Promise<number>;
+};
+export type AutoDeps = {
+  invoke: Invoke;
+  /** 상품 정보(매니페스트) 바이트 — 이 컴퓨터 IPFS. */
+  fetch: (cid: string) => Promise<Uint8Array | null>;
+  mine: () => MineItem[];
+  verifiedIndex?: (asset: string) => number | null;
+  /** 결제 거래 읽기. 기본 = lock_tx_info(Rust). null = 못 찾음. */
+  txInfo?: (txid: string) => Promise<LockTx | null>;
+  /** 상품 열쇠 읽기. 기본 = lock_secret_get(Rust · 앱이 잠겨 있으면 거부). */
+  productKey?: (asset: string) => Promise<Uint8Array | null>;
+  store?: AutoStore;
+  now?: () => number; rng?: Rng;
+  /** 시험 전용(regtest): 이용료 출력 스크립트. 운영은 core 고정 주소. */
+  feeScriptHex?: string;
+};
+
+/** 화면 문구 한 곳(시험이 금지어를 찾는다). 「스트리밍」「24시간 자동」 같은 말은 쓰지 않는다. */
+export const AUTO_COPY = {
+  title: '자고 있어도 팔기',
+  what: '켜 두면 이 컴퓨터가 결제를 확인하고 구매자에게 열람 키를 저절로 보내요. 돈은 구매자 → 내 지갑으로 곧장 오고, 이 컴퓨터는 돈을 보내지 않아요.',
+  rules: '10,000 RVN 이하는 1확인, 그보다 크면 6확인 뒤에 보내요. 이용료(1%) 출력이 함께 있는 결제(레이븐볼트 지갑 결제)만 저절로 보내요.',
+  needOn: '이 컴퓨터가 켜져 있고 레이븐볼트가 열려 있어야 해요(창은 닫아도 돼요). 컴퓨터가 꺼져 있으면 구매자는 켤 때까지 기다려요. 켜 둔 동안은 컴퓨터가 잠들지 않게 붙잡아요(화면은 꺼져도 돼요).',
+  locked: '앱이 잠겨 있어(대기화면·매장용) 판매 창구가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.',
+  review: '암호 조합(RV-LOCK v1): 독립 검수 전',
+  limits: '열쇠를 받은 사람이 파일을 남에게 주는 것은 기술로 막을 수 없어요. 한 번 보낸 열쇠는 거둘 수 없어요.',
+  login: '컴퓨터를 켜면 레이븐볼트도 켜기',
+  off: '판매 창구 꺼짐',
+} as const;
+
+export type AutoStatus = {
+  on: boolean; locked: boolean; lastCheck: number; waiting: number; summary: AutoSummary;
+  recent: Array<{ at: number; title: string; state: AutoOrder['state']; reason: string }>;
+};
+
+const minutesAgo = (ms: number) => Math.max(0, Math.round(ms / 60_000));
+/** 「판매 창구 켜짐 · 마지막 확인 1분 전」 */
+export function statusLine(s: Pick<AutoStatus, 'on' | 'locked' | 'lastCheck'>, now: number): string {
+  if (!s.on) return AUTO_COPY.off;
+  if (s.locked) return '판매 창구 쉬는 중(앱 잠김)';
+  if (!s.lastCheck) return '판매 창구 켜짐 · 아직 확인 전';
+  const m = minutesAgo(now - s.lastCheck);
+  return `판매 창구 켜짐 · 마지막 확인 ${m < 1 ? '방금' : m < 60 ? `${m}분 전` : `${Math.round(m / 60)}시간 전`}`;
+}
+
+const isLockErr = (e: unknown) => /잠겨|locked/i.test(String((e as Error)?.message ?? e));
+const unhex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], h => parseInt(h, 16));
+
+export function invokeStore(invoke: Invoke): AutoStore {
+  return {
+    async load() {
+      const r = await invoke<{ on?: boolean; queue?: string | null; inbox?: InboxItem[] }>('auto_deliver_state');
+      return { on: !!r?.on, queue: typeof r?.queue === 'string' ? r.queue : null, inbox: Array.isArray(r?.inbox) ? r.inbox : [] };
+    },
+    async save(q) { await invoke('auto_deliver_store', { queue: JSON.stringify(q) }); },
+    async drop(ids) { if (ids.length) await invoke('auto_deliver_inbox_drop', { ids }); },
+    async note(line) { await invoke('auto_deliver_note', { line }).catch(() => undefined); },
+    async notify(summary) { return (await invoke<number>('auto_deliver_notify', { summary }).catch(() => 0)) ?? 0; },
+  };
+}
+
+/** 노드 답(lock_tx_info)을 core LockTx 로. 못 읽으면 null(거래 없음과 같게 — 기다림으로 다시 본다). */
+export function invokeTxInfo(invoke: Invoke) {
+  return async (txid: string): Promise<LockTx | null> => {
+    try {
+      const r = await invoke<{ txid: string; confirmations: number; blockHeight: number | null; inputAddresses: string[]; outputs: Array<{ atoms: string; scriptHex: string }> }>('lock_tx_info', { txid });
+      return r?.txid === txid ? { txid, confirmations: Number(r.confirmations) || 0, blockHeight: r.blockHeight ?? null, inputAddresses: r.inputAddresses ?? [], outputs: r.outputs ?? [] } : null;
+    } catch (e) { if (isLockErr(e)) throw e; return null; }
+  };
+}
+
+export const SUMMARY_WINDOW_MS = 86_400_000;
+export const NOTIFY_MIN_GAP_MS = 2 * 60_000;
+export const NOTIFY_HEARTBEAT_MS = 30 * 60_000;
+
+export function autoDeliverEngine(d: AutoDeps) {
+  const now = () => d.now?.() ?? Date.now();
+  const store = d.store ?? invokeStore(d.invoke);
+  const txInfo = d.txInfo ?? invokeTxInfo(d.invoke);
+  const productKey = d.productKey ?? (async (asset: string) => {
+    const r = await d.invoke<{ hex?: string | null }>('lock_secret_get', { name: `s.${asset}` });
+    return r?.hex ? unhex(r.hex) : null;
+  });
+  let running = false;
+  let locked = false;
+  let last: { sig: string; at: number } = { sig: '', at: 0 };
+  let view: AutoStatus = { on: false, locked: false, lastCheck: 0, waiting: 0, summary: autoSummary(readAutoQueue(null), 0), recent: [] };
+
+  const manifests = new Map<string, CreatorManifest>();
+  async function manifestOf(item: MineItem): Promise<CreatorManifest | null> {
+    const c = manifests.get(item.asset); if (c) return c;
+    const bytes = await d.fetch(item.manifestCid).catch(() => null);
+    if (!bytes) return null;
+    try { const m = verifyManifest(bytes, { expectedAsset: item.asset }).manifest; manifests.set(item.asset, m); return m; } catch { return null; }
+  }
+
+  /** 한 주문을 한 번 본다(열쇠는 여기서만 꺼내고 끝나면 지운다). */
+  async function judge(o: AutoOrder, q: AutoQueue): Promise<AutoStep> {
+    const item = d.mine().find(m => m.asset === o.asset);
+    if (!item) return { kind: 'refuse', code: 'not-mine' };
+    const m = await manifestOf(item);
+    if (!m) return { kind: 'fault', code: 'manifest' };
+    if (!m.lock) return { kind: 'refuse', code: 'no-lock' };
+    if (!m.price) return { kind: 'refuse', code: 'no-price' };
+    let key: Uint8Array | null;
+    try { key = await productKey(o.asset); } catch (e) { if (isLockErr(e)) { locked = true; return { kind: 'fault', code: 'app-locked' }; } return { kind: 'fault', code: 'key-read' }; }
+    if (!key) return { kind: 'seller-fix', code: 'key-missing' };
+    try {
+      let tx: LockTx | null;
+      try { tx = await txInfo(o.txid); } catch (e) { if (isLockErr(e)) { locked = true; return { kind: 'fault', code: 'app-locked' }; } return { kind: 'fault', code: 'node' }; }
+      const vi = d.verifiedIndex?.(o.asset);
+      const idx = [OPEN_MARKET_GAME_INDEX, ...(vi != null ? [vi] : [])];
+      const need = deliveryConfirmations(m.price.atoms);
+      const verdict = processLockRequest({ requestText: o.request, manifest: m, key, tx, ledger: ledgerOfQueue(q), now: Math.floor(now() / 1000), minConfirmations: need, rng: d.rng,
+        verifyPayment: autoSalePayment({ manifest: m, gameIndexes: idx, feeScriptHex: d.feeScriptHex }) });
+      const fee = ownerFeeAtoms(m.price.atoms);
+      return { kind: 'judged', verdict, need, tx, meta: { title: item.title, priceAtoms: m.price.atoms, sellerAtoms: String(BigInt(m.price.atoms) - fee) } };
+    } finally { key.fill(0); }
+  }
+
+  function paint(q: AutoQueue, on: boolean) {
+    const t = now();
+    const recent = [...q.orders].sort((a, b) => (b.deliveredAt ?? b.received) - (a.deliveredAt ?? a.received)).slice(0, 8)
+      .map(o => ({ at: o.deliveredAt ?? o.received, title: o.title ?? o.asset, state: o.state, reason: o.state === 'delivered' ? '열쇠 보냄' : autoReasonText(o.code) }));
+    view = { on, locked, lastCheck: q.lastCheck, waiting: q.orders.filter(o => o.state === 'waiting').length, summary: autoSummary(q, t - SUMMARY_WINDOW_MS), recent };
+  }
+
+  async function maybeNotify(q: AutoQueue) {
+    const t = now();
+    const s = autoSummary(q, t - SUMMARY_WINDOW_MS);
+    const sig = [s.sold, s.delivered, s.waiting, s.problems, s.sellerAtoms].join('|');
+    const changed = sig !== last.sig;
+    if ((changed && t - last.at >= NOTIFY_MIN_GAP_MS) || t - last.at >= NOTIFY_HEARTBEAT_MS) {
+      await store.notify({ ...s, checked: q.lastCheck }).catch(() => 0);
+      last = { sig, at: t };
+    }
+  }
+
+  /** 한 바퀴. 겹쳐 돌지 않는다. 오류는 다음 바퀴가 다시 본다(주문마다 저장하므로 중간에 꺼져도 이어서). */
+  async function tick(): Promise<{ ran: boolean; delivered: number; refused: number; waiting: number }> {
+    if (running) return { ran: false, delivered: 0, refused: 0, waiting: 0 };
+    running = true;
+    let delivered = 0, refused = 0;
+    try {
+      let st: Awaited<ReturnType<AutoStore['load']>>;
+      try { st = await store.load(); } catch (e) { locked = isLockErr(e); view = { ...view, locked }; return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
+      locked = false;
+      let q = readAutoQueue(st.queue);
+      if (!st.on) { paint(q, false); return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
+      // ① 받은 요청 → 대기열(먼저 저장한 뒤에 받은 함에서 지운다 — 그 사이에 꺼져도 같은 주문이라 두 번 안 생긴다).
+      const moved: string[] = [];
+      for (const it of st.inbox) {
+        const r = enqueueAutoRequest(q, it.text, now());
+        q = r.queue;
+        if (r.id || !decodeLockRequest(it.text)) moved.push(it.id);   // 대기열이 가득 차 못 넣은 것은 받은 함에 남긴다
+      }
+      q = { ...q, lastCheck: now() };
+      await store.save(q);
+      await store.drop(moved);
+      // ② 볼 차례인 주문
+      for (const o of dueAutoOrders(q, now())) {
+        let step: AutoStep;
+        try { step = await judge(o, q); } catch { step = { kind: 'fault', code: 'internal' }; }
+        q = applyAutoStep(q, o.id, step, now());
+        await store.save(q);   // 주문마다 저장 — 중간에 꺼져도 열쇠 글은 이미 적힌 것만 나간다
+        const after = q.orders.find(x => x.id === o.id);
+        if (after?.state === 'delivered') { delivered++; await store.note({ kind: 'delivered', order: o.id.slice(0, 16), asset: o.asset, conf: after.conf, need: after.need }); }
+        else if (after?.state === 'refused') { refused++; await store.note({ kind: 'refused', order: o.id.slice(0, 16), asset: o.asset, code: after.code ?? '' }); }
+        else if (step.kind === 'fault') await store.note({ kind: 'retry', order: o.id.slice(0, 16), code: step.code, tries: after?.tries ?? 0 });
+        if (locked) break;   // 잠겼으면 남은 주문은 다음에
+      }
+      q = { ...pruneAutoQueue(q), lastCheck: now() };
+      await store.save(q);
+      paint(q, true);
+      await maybeNotify(q);
+      return { ran: true, delivered, refused, waiting: view.waiting };
+    } finally { running = false; }
+  }
+  return { tick, status: (): AutoStatus => view, summaryLine: () => autoSummaryLine(view.summary) };
+}
+export type AutoDeliverEngine = ReturnType<typeof autoDeliverEngine>;
+
+/* ── 화면(「내 상품 올리기」 아래 판매 창구 칸) ─────────────────────────────── */
+
+export type AutoUiDeps = AutoDeps & {
+  /** Rust 가 60초마다·요청이 들어오면 보내는 깨우기(auto-deliver-tick). 없으면 화면 타이머만. */
+  listen?: (event: string, cb: () => void) => Promise<unknown>;
+  doc?: Document;
+};
+const byId = <T extends HTMLElement = HTMLElement>(doc: Document, id: string) => doc.getElementById(id) as T | null;
+
+export function wireAutoDeliver(deps: AutoUiDeps) {
+  const doc = deps.doc ?? document;
+  const engine = autoDeliverEngine(deps);
+  const now = () => deps.now?.() ?? Date.now();
+  const sw = byId<HTMLInputElement>(doc, 'ad-on'), login = byId<HTMLInputElement>(doc, 'ad-login');
+  const say = (t: string, cls = '') => { const e = byId(doc, 'ad-say'); if (e) { e.textContent = t; e.className = cls; } };
+  function paint() {
+    const s = engine.status();
+    if (sw) sw.checked = s.on;
+    const line = byId(doc, 'ad-status'); if (line) { line.textContent = statusLine(s, now()); line.dataset.state = !s.on ? 'off' : s.locked ? 'locked' : 'on'; }
+    const sum = byId(doc, 'ad-summary'); if (sum) sum.textContent = s.on ? `지난 24시간 · ${autoSummaryLine(s.summary)}` : '';
+    const lockNote = byId(doc, 'ad-locked'); if (lockNote) lockNote.hidden = !(s.on && s.locked);
+    const list = byId(doc, 'ad-recent');
+    if (list) list.replaceChildren(...s.recent.map(r => {
+      const li = doc.createElement('li');
+      li.textContent = `${new Date(r.at).toLocaleString()} · ${r.title} · ${r.state === 'delivered' ? '전달됨' : r.state === 'refused' ? '못 줌' : '기다림'}${r.reason ? ` — ${r.reason}` : ''}`;
+      li.dataset.state = r.state;
+      return li;
+    }));
+  }
+  const run = async () => { await engine.tick().catch(() => undefined); paint(); };
+  if (sw) sw.onchange = async () => {
+    const want = sw.checked;
+    try { const on = await deps.invoke<boolean>('auto_deliver_set', { on: want }); sw.checked = !!on; say(on ? '켰어요. 결제가 확인되면 열람 키를 저절로 보내요.' : '껐어요. 받은 요청은 직접 처리해 주세요.', 'creator-good'); }
+    catch (e) { sw.checked = !want; say(`바꾸지 못했어요(${String((e as Error)?.message ?? e)})`, 'creator-bad'); }
+    await run();
+  };
+  if (login) {
+    void deps.invoke<boolean>('autostart_get').then(v => { login.checked = !!v; }).catch(() => undefined);
+    login.onchange = async () => {
+      const want = login.checked;
+      try { login.checked = !!(await deps.invoke<boolean>('autostart_set', { on: want })); }
+      catch { login.checked = !want; say('컴퓨터 시작 설정을 바꾸지 못했어요.', 'creator-bad'); }
+    };
+  }
+  void deps.listen?.('auto-deliver-tick', () => { void run(); });
+  const timer = setInterval(() => { void run(); }, 60_000);
+  const clock = setInterval(paint, 15_000);
+  void run();
+  return { engine, refresh: run, stop: () => { clearInterval(timer); clearInterval(clock); } };
+}

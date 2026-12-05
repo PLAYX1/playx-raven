@@ -4411,6 +4411,22 @@
           <details><summary>검증 신청서(선택)</summary><label class="creator-field">「검증됨」을 받으려면 이 신청서를 보내요(보내는 곳은 정해지면 알려 드려요)<textarea id="cw-request" rows="6" readonly></textarea></label></details>
         </div>
 
+        <!-- 12-05 「자고 있어도 팔기」 판매 창구(src/auto-deliver.ts · Rust auto_deliver.rs). 기본 꺼짐 — 사람이 켠다. -->
+        <div class="card" id="ad-card">
+          <h2>자고 있어도 팔기</h2>
+          <label class="check"><input type="checkbox" id="ad-on" /> 자고 있어도 팔기 — 결제가 확인되면 열람 키를 저절로 보내요</label>
+          <p class="meta" id="ad-status" role="status">판매 창구 꺼짐</p>
+          <p id="ad-summary" role="status"></p>
+          <p class="creator-note" id="ad-locked" role="note" hidden>앱이 잠겨 있어(대기화면·매장용) 판매 창구가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.</p>
+          <p class="creator-note" role="note">켜 두면 이 컴퓨터가 결제를 확인하고 구매자에게 열람 키를 저절로 보내요. 돈은 구매자 → 내 지갑으로 곧장 오고, 이 컴퓨터는 돈을 보내지 않아요.</p>
+          <p class="meta">10,000 RVN 이하는 1확인, 그보다 크면 6확인 뒤에 보내요. 이용료(1%) 출력이 함께 있는 결제(레이븐볼트 지갑 결제)만 저절로 보내요.</p>
+          <p class="meta">이 컴퓨터가 켜져 있고 레이븐볼트가 열려 있어야 해요(창은 닫아도 돼요). 컴퓨터가 꺼져 있으면 구매자는 켤 때까지 기다려요. 켜 둔 동안은 컴퓨터가 잠들지 않게 붙잡아요(화면은 꺼져도 돼요).</p>
+          <label class="check"><input type="checkbox" id="ad-login" /> 컴퓨터를 켜면 레이븐볼트도 켜기</label>
+          <p class="meta" id="ad-review">암호 조합(RV-LOCK v1): 독립 검수 전 · 열쇠를 받은 사람이 파일을 남에게 주는 것은 기술로 막을 수 없어요. 한 번 보낸 열쇠는 거둘 수 없어요.</p>
+          <ul class="meta" id="ad-recent" aria-label="최근 주문"></ul>
+          <p id="ad-say" role="status"></p>
+        </div>
+
         <button type="button" class="ghost" id="lk-s-toggle" title="구매자 열람 요청 처리 (암호화한 상품)" aria-expanded="false" aria-controls="lk-seller">구매자 열람 요청 처리 (암호화한 상품)</button>
         <div class="card" id="lk-seller" hidden>
           <h2>구매자 열람 요청 처리</h2>

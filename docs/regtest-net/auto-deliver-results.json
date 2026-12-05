@@ -1,0 +1,78 @@
+{
+  "ok": true,
+  "steps": [
+    {
+      "name": "isolated regtest node up",
+      "chain": "regtest",
+      "pid": 17471
+    },
+    {
+      "name": "mined maturity",
+      "height": 230
+    },
+    {
+      "name": "seller listed two locked songs",
+      "a": {
+        "price": "20 RVN",
+        "need": 1
+      },
+      "b": {
+        "price": "12000 RVN",
+        "need": 6
+      }
+    },
+    {
+      "name": "① payment seen at 0 conf → waiting",
+      "tx": "39eeb1bc",
+      "conf": 0,
+      "need": 1
+    },
+    {
+      "name": "① 1 block → auto-delivered · buyer opened the grant and decrypted the full song",
+      "tx": "39eeb1bc",
+      "conf": 1,
+      "bytes": 150000,
+      "sha": "30d2d554"
+    },
+    {
+      "name": "② payment without the 1% fee output → refused, no grant",
+      "tx": "3584ae3c",
+      "code": "fee-missing",
+      "why": "결제에 이용료(1%) 출력이 없어요 — 레이븐볼트 지갑으로 낸 결제만 자동으로 전달해요"
+    },
+    {
+      "name": "③ engine stopped mid-queue (power cut after 1 of 3)",
+      "delivered": 1,
+      "waiting": 2
+    },
+    {
+      "name": "③ restart → remaining 2 delivered once · re-posted request did not duplicate · earlier grant unchanged",
+      "orders": 3,
+      "ledger": 4
+    },
+    {
+      "name": "④ 12,000 RVN sale waits at 1/6",
+      "tx": "50677ed8",
+      "conf": 1,
+      "need": 6
+    },
+    {
+      "name": "④ 6 confirmations → delivered",
+      "conf": 6
+    },
+    {
+      "name": "⑤ phone summary",
+      "line": "5곡 팔림 · 전부 전달됨 · 1건 못 줌(이유 확인) · +11959.2 RVN",
+      "notified": 6,
+      "last": {
+        "sold": 5,
+        "delivered": 5,
+        "problems": 1
+      }
+    }
+  ],
+  "pid": 17471,
+  "stopped": true,
+  "retainedDirectory": null,
+  "code": 0
+}

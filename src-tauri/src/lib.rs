@@ -176,6 +176,8 @@ mod upload;
 mod spec;
 mod lockbox;
 mod lockkey;
+/// 12-05 자고 있어도 팔기 — 판매 창구 저장·문·폰 알림 다리(판정·열쇠 글은 화면 TS).
+mod auto_deliver;
 mod walletfile;
 // 0.9.0 — 끌어다 놓은 백업(.pxlock·.rvwallet)에서 되살리기. 기존 복원 함수만 부른다.
 mod restore_drop;
@@ -703,6 +705,13 @@ pub fn run() {
             lockkey::lock_key_export,
             lockkey::lock_key_import,
             lockkey::lock_tx_info,
+            auto_deliver::auto_deliver_state,
+            auto_deliver::auto_deliver_set,
+            auto_deliver::auto_deliver_store,
+            auto_deliver::auto_deliver_inbox_add,
+            auto_deliver::auto_deliver_inbox_drop,
+            auto_deliver::auto_deliver_note,
+            auto_deliver::auto_deliver_notify,
             lockkey::lock_cid_range,
             lockbox::backup_pass_set,
             lockbox::backup_pass_state,
@@ -1052,6 +1061,8 @@ pub fn run() {
             arcade_keep::start();
             // 11-28 판매자 상태판 — 내 게임을 내주는 동안 5분마다 「지금 영업 중」 신호(seller_status.rs).
             seller_status::start();
+            // 12-05 자고 있어도 팔기 — 켜져 있으면 60초마다 화면을 깨워 결제 확인·열쇠 전달을 돌린다(auto_deliver.rs).
+            auto_deliver::start(app.handle().clone());
             // 11-12 이야기를 카톡처럼: 켜자마자 기본 릴레이에 미리 붙어 둔다(relay_pool.rs). 안 쓰면 2분 뒤 저절로 닫힌다.
             tauri::async_runtime::spawn(async { nostrpub::warm_all() });
             // 11-12 알림 지킴이(기본 꺼짐 · 켠 컴퓨터만): 바깥 릴레이의 새 쪽지·방 글을 알림 서버에 곧바로 넘긴다.
