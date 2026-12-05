@@ -7,6 +7,10 @@
 //!  ② 나 → 손님: 상태 글 kind 31411(덮어쓰기), tags `[["d",D],["expiration",끝]]`,
 //!     D = sha256("rv-listen-grant:1\n" + 상품 ID + "\n" + 듣기 공개키), 내용 = NIP-44(내 창구 열쇠 ↔ 손님 신원 키) 화면 엔진이 만든 JSON 그대로.
 //!
+//!  ③ 실시간(12-06 이어서): 켜져 있으면 바깥 기본 릴레이마다 구독 하나(kind 1059 #p=내 창구, limit 0 = 지금 이후만)를 열어 두고,
+//!     듣기 요청 겉봉이 오면 곧바로 받은 칸에 넣고 화면에 `listen-tick` 을 보낸다 — 폰은 8초만 기다리므로 60초 바퀴로는 늦다.
+//!     60초 문 바퀴(auto_deliver_door)는 끊겼을 때 대비로 그대로 둔다. 같은 겉봉은 한 번만(받은 칸 · 답한 목록 done).
+//!
 //! 🔴 구매 열쇠(K)는 여기로 오지 않는다. 상태 글에는 그날 듣기 사본 열쇠(Ks_day)를 손님 듣기 공개키로 싼 봉투만 있다.
 //! 🔴 돈은 보내지 않는다. 지갑 열쇠를 쓰지 않는다(창구 열쇠 = arcade_listing::nostr_key).
 use serde_json::{json, Value};
@@ -18,6 +22,12 @@ const MARK: &str = "rvad1";
 const SETTINGS: &str = "listen.json";
 const INBOX: &str = "listen-inbox.json";
 pub const INBOX_MAX: usize = 200;
+/// 이미 답한 겉봉 번호(실시간·60초 바퀴가 같은 겉봉을 두 번 넣지 않게).
+pub const DONE_MAX: usize = 1000;
+/// 화면 엔진을 깨우는 사건(듣기 단계만 돈다).
+pub const LISTEN_EVENT: &str = "listen-tick";
+/// NIP-17 겉봉 시각은 이틀까지 앞당겨진다 — 구독 since 도 그만큼(limit 0 이라 지난 글은 안 온다).
+const WRAP_SKEW_SEC: i64 = 2 * 86_400;
 /// core LISTEN_GRANT_MAX_SEC(6시간) · 거절 글은 1시간.
 const GRANT_MAX_SEC: i64 = 6 * 3600;
 const REFUSED_SEC: i64 = 3600;
@@ -62,17 +72,104 @@ pub fn inbox_push(items: &mut Vec<Value>, item: Value, at: i64) {
     if items.len() > INBOX_MAX { let cut = items.len() - INBOX_MAX; items.drain(..cut); }
 }
 fn inbox_items() -> Vec<Value> { read_json(INBOX).and_then(|v| v["items"].as_array().cloned()).unwrap_or_default() }
+fn done_ids() -> Vec<String> { read_json(INBOX).and_then(|v| v["done"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())).unwrap_or_default() }
+fn write_inbox(items: &[Value], done: &[String]) -> Result<(), String> { write_json(INBOX, &json!({ "items": items, "done": done })) }
+/// 답한 목록에 더하기(순수) — 상한 넘으면 오래된 것부터.
+pub fn done_push(done: &mut Vec<String>, ids: &[String]) {
+    for id in ids { if !done.iter().any(|d| d == id) { done.push(id.clone()); } }
+    if done.len() > DONE_MAX { let cut = done.len() - DONE_MAX; done.drain(..cut); }
+}
+
+/// 받은 칸에 넣기(순수 판단 + 파일). 이미 답한 겉봉은 넣지 않는다. 돌려주는 값 = 새로 넣었나.
+pub fn take_item(items: &mut Vec<Value>, done: &[String], item: Value, at: i64) -> bool {
+    let id = item["id"].as_str().unwrap_or("");
+    if id.is_empty() || done.iter().any(|d| d == id) || items.iter().any(|x| x["id"] == item["id"]) { return false; }
+    inbox_push(items, item, at);
+    true
+}
+
+/// 겉봉 하나 → 듣기 요청이면 (켜져 있을 때) 받은 칸에. 돌려주는 값 = (듣기 요청이었나, 새로 넣었나).
+fn take_new(sk: &[u8; 32], gift: &Value) -> (bool, bool) {
+    let Some(item) = open_listen(sk, gift) else { return (false, false) };
+    if !is_on() { return (true, false); }
+    let mut added = false;
+    if let Ok(_g) = GATE.lock() {
+        let (mut items, done) = (inbox_items(), done_ids());
+        if take_item(&mut items, &done, item, now()) { added = write_inbox(&items, &done).is_ok(); }
+    }
+    (true, added)
+}
 
 /// 문 바퀴(auto_deliver_door)가 판매 요청이 아닌 겉봉을 넘긴다. true = 듣기 요청이었다(켜져 있으면 받은 칸에 넣음).
 pub fn take(sk: &[u8; 32], gift: &Value) -> bool {
-    let Some(item) = open_listen(sk, gift) else { return false };
-    if !is_on() { return true; }
-    if let Ok(_g) = GATE.lock() {
-        let mut items = inbox_items();
-        inbox_push(&mut items, item, now());
-        let _ = write_json(INBOX, &json!({ "items": items }));
+    let (listen, added) = take_new(sk, gift);
+    if added { wake(); }
+    listen
+}
+
+/* ── 실시간 받기 ─────────────────────────────────────────────────────── */
+
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+fn wake() {
+    if let Some(app) = APP.get() {
+        use tauri::Emitter;
+        let _ = app.emit(LISTEN_EVENT, json!({ "at": now() }));
     }
-    true
+}
+/// 지켜볼 물음(순수): 내 창구로 온 겉봉, 지금 이후만.
+pub fn live_req(door_pub: &str, since: i64) -> String {
+    json!(["REQ", "ls", { "kinds": [1059], "#p": [door_pub], "since": since - WRAP_SKEW_SEC, "limit": 0 }]).to_string()
+}
+/// 바깥 릴레이 — regtest 시험 묶음에서는 시험 릴레이 한 곳만(공개 릴레이에 붙지 않는다).
+fn live_relays() -> Vec<String> {
+    #[cfg(feature = "regtest-harness")]
+    if let Some(u) = std::env::var("RV_HARNESS_RELAY").ok().filter(|u| !u.is_empty()) { return vec![u]; }
+    crate::nostrpub::outside_relays()
+}
+/// 앱을 켤 때 한 번. 꺼져 있는 동안은 붙지 않고 10초마다 스위치만 본다.
+pub fn start(app: tauri::AppHandle) {
+    let _ = APP.set(app);
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let seen = std::sync::Arc::new(Mutex::new(std::collections::VecDeque::<String>::new()));
+        for url in live_relays() { tauri::async_runtime::spawn(watch(url, seen.clone())); }
+    });
+}
+async fn watch(url: String, seen: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>) {
+    use crate::relay_pool::Incoming;
+    use std::time::Duration;
+    let mut wait = Duration::from_secs(3);
+    loop {
+        if !is_on() { tokio::time::sleep(Duration::from_secs(10)).await; continue; }
+        let Ok(sk) = crate::arcade_listing::nostr_key() else { tokio::time::sleep(Duration::from_secs(30)).await; continue };
+        let Ok(me) = crate::wallet_link::pubkey_of(&sk) else { tokio::time::sleep(Duration::from_secs(30)).await; continue };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        if let Ok(mut sub) = crate::relay_pool::subscribe(&url, &live_req(&me, now()), deadline).await {
+            wait = Duration::from_secs(3);
+            loop {
+                tokio::select! {
+                    m = sub.rx.recv() => match m {
+                        Some(Incoming::Event(e)) => {
+                            let Some(id) = e.get("id").and_then(Value::as_str).map(String::from) else { continue };
+                            {
+                                let mut s = seen.lock().unwrap_or_else(|x| x.into_inner());
+                                if s.contains(&id) { continue; } // 여러 릴레이가 같은 겉봉을 준다
+                                s.push_back(id);
+                                while s.len() > 2048 { s.pop_front(); }
+                            }
+                            if !crate::relay::verify(&e) { continue; }
+                            let _ = take(&sk, &e);
+                        }
+                        Some(Incoming::Eose) => {}
+                        _ => break,
+                    },
+                    _ = tokio::time::sleep(Duration::from_secs(10)) => { if !is_on() { break; } }
+                }
+            }
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(Duration::from_secs(120));
+    }
 }
 
 /// 상태 글 검사(순수): 화면 엔진이 만든 JSON 이 이 요청의 것인가 · 끝 시각이 한도 안인가.
@@ -106,7 +203,7 @@ pub fn listen_state() -> Result<Value, String> {
 pub fn listen_set(on: bool) -> Result<bool, String> {
     let _g = GATE.lock().map_err(|_| "x")?;
     write_json(SETTINGS, &json!({ "on": on, "changed": now() }))?;
-    if !on { let _ = write_json(INBOX, &json!({ "items": [] })); }
+    if !on { let _ = write_inbox(&[], &done_ids()); }
     Ok(on)
 }
 
@@ -116,7 +213,9 @@ pub fn listen_inbox_drop(ids: Vec<String>) -> Result<usize, String> {
     let before = inbox_items();
     let left: Vec<Value> = before.iter().filter(|x| !ids.iter().any(|id| x["id"] == id.as_str())).cloned().collect();
     let n = before.len() - left.len();
-    if n > 0 { write_json(INBOX, &json!({ "items": left }))?; }
+    let mut done = done_ids();
+    done_push(&mut done, &ids);
+    write_inbox(&left, &done)?;
     Ok(n)
 }
 
@@ -182,6 +281,37 @@ mod tests {
         assert_eq!(items[0]["id"], format!("{:064x}", 5));
         inbox_push(&mut items, json!({ "id": format!("{:064x}", 10) }), 999);
         assert_eq!(items.len(), INBOX_MAX, "같은 id 두 번 안 넣음");
+    }
+
+    #[test]
+    fn 실시간_물음과_한_번만_받기() {
+        let me = "ab".repeat(32);
+        let req: Value = serde_json::from_str(&live_req(&me, 1_800_000_000)).unwrap();
+        assert_eq!(req[0], "REQ");
+        assert_eq!(req[2], json!({ "kinds": [1059], "#p": [me], "since": 1_800_000_000 - WRAP_SKEW_SEC, "limit": 0 }), "지금 이후 · 겉봉 시각 이틀 앞당김");
+        let (mut items, mut done) = (Vec::new(), Vec::new());
+        let it = |n: u8| json!({ "id": format!("{n:064x}"), "from": "cd".repeat(32) });
+        assert!(take_item(&mut items, &done, it(1), 10));
+        assert!(!take_item(&mut items, &done, it(1), 11), "같은 겉봉(다른 릴레이) 두 번 안 넣음");
+        done_push(&mut done, &[format!("{:064x}", 1)]);
+        items.clear();
+        assert!(!take_item(&mut items, &done, it(1), 12), "답한 겉봉은 60초 바퀴가 다시 줘도 안 넣음");
+        assert!(take_item(&mut items, &done, it(2), 12));
+        assert!(!take_item(&mut items, &done, json!({ "from": "x" }), 12), "번호 없는 것");
+        for i in 0..(DONE_MAX as u32 + 3) { done_push(&mut done, &[format!("{i:064x}")]); }
+        assert_eq!(done.len(), DONE_MAX);
+    }
+
+    #[test]
+    fn 실시간_겉봉_분류_지갑_벡터() {
+        // 지갑이 만든 듣기 요청 겉봉 = 듣기 요청 · 판매 요청 겉봉(auto-deliver 벡터) = 듣기 요청 아님
+        let v: Value = serde_json::from_str(V).unwrap();
+        let seller = key(v["doorSecret"].as_str().unwrap());
+        assert!(open_listen(&seller, &v["requestWrap"]).is_some());
+        let ad: Value = serde_json::from_str(include_str!("../../core/creator/auto-deliver-nostr-vectors.json")).unwrap();
+        let ad_seller = key(ad["sellerSecret"].as_str().unwrap());
+        assert!(open_listen(&ad_seller, &ad["requestWrap"]).is_none(), "판매 요청은 듣기 칸에 안 감");
+        assert!(crate::relay::verify(&v["requestWrap"]), "실시간 길도 서명 확인 후");
     }
 
     #[test]

@@ -21267,7 +21267,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     pickFile: async () => { const f = await pickFile({ title: "열쇠 파일(.pxlock)을 고르세요", multiple: false, directory: false, filters: [{ name: "RavenVault lock key", extensions: ["pxlock"] }] }).catch(() => null); return typeof f === "string" ? f : null; } });
   // 12-05 「자고 있어도 팔기」 판매 창구 — 앱이 켜져 있는 동안(창을 닫아도) Rust 가 60초마다 깨운다. 켜기 전에는 상태만 읽는다.
   // 12-06 라비+ 듣기 사본(기본 꺼짐 · 판매 창구 카드의 스위치). 같은 60초 깨우기로 돈다 — 사본 cid 는 판매 창구 게이트웨이가 같이 내준다.
-  const listenUi = wireListen({ invoke: (cmd, args) => invoke(cmd, args), fetch: (cid) => lockSource.fetch(cid), listen: (ev, cb) => listen(ev, () => cb()) });
+  const listenUi = wireListen({ invoke: (cmd, args) => invoke(cmd, args), fetch: (cid) => lockSource.fetch(cid), listen: (ev, cb) => listen(ev, () => cb()),
+    mine: () => { try { const a = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"); return Array.isArray(a) ? a : []; } catch { return []; } } });
   wireAutoDeliver({ tf, invoke: (cmd, args) => invoke(cmd, args), fetch: (cid) => lockSource.fetch(cid),
     mine: () => { try { const a = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"); return Array.isArray(a) ? a : []; } catch { return []; } },
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,

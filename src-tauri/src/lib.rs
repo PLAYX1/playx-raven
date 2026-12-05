@@ -1090,6 +1090,8 @@ pub fn run() {
             seller_status::start();
             // 12-05 자고 있어도 팔기 — 켜져 있으면 60초마다 화면을 깨워 결제 확인·열쇠 전달을 돌린다(auto_deliver.rs).
             auto_deliver::start(app.handle().clone());
+            // 12-06 라비+ 듣기 사본(기본 꺼짐): 켜져 있으면 듣기 요청 겉봉을 실시간으로 받는다(listen_door.rs) — 폰은 8초만 기다린다.
+            listen_door::start(app.handle().clone());
             // 11-12 이야기를 카톡처럼: 켜자마자 기본 릴레이에 미리 붙어 둔다(relay_pool.rs). 안 쓰면 2분 뒤 저절로 닫힌다.
             tauri::async_runtime::spawn(async { nostrpub::warm_all() });
             // 11-12 알림 지킴이(기본 꺼짐 · 켠 컴퓨터만): 바깥 릴레이의 새 쪽지·방 글을 알림 서버에 곧바로 넘긴다.
