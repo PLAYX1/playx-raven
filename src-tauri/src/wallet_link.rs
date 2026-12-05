@@ -349,7 +349,7 @@ fn open(my: &[u8; 32], gift: &Value) -> Option<(String, String, Value)> {
     let (from, text) = unwrap(my, gift)?;
     let v: Value = serde_json::from_str(&text).ok()?;
     let t = v.get("rvwl1")?.as_str()?;
-    if !["accept", "request", "result", "revoke", "sell", "unsell", "pkey"].contains(&t) || !v.get("s")?.is_object() { return None; }
+    if !["accept", "request", "result", "revoke", "sell", "unsell", "pkey", "keepers"].contains(&t) || !v.get("s")?.is_object() { return None; }
     Some((from, t.into(), v["s"].clone()))
 }
 
@@ -390,6 +390,8 @@ mod keystore {
     #[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows"))))]
     pub fn set(v: &str) -> Result<(), String> { crate::payout_guard::atomic_write(&file(), v.as_bytes()) }
 }
+/// 12-06 이 컴퓨터의 보관 컴퓨터 번호(= 폰 연결 키 공개키). 폰이 이미 아는 값 · 남의 컴퓨터는 화면의 번호를 판매자가 넣는다.
+pub(crate) fn keeper_secret() -> Result<[u8; 32], String> { link_secret().map(|s| { let mut o = [0u8; 32]; o.copy_from_slice(&s.0); o }) }
 fn link_secret() -> Result<Secret, String> {
     if let Some(mut h) = keystore::get()? {
         let b = hex::decode(&h).ok().filter(|b| b.len() == 32);
@@ -700,6 +702,13 @@ fn process(dir: &Path, sk: &[u8; 32], gifts: &[Value], now: i64, session: Option
                 if let (true, Some(pid), Some(doc), Some(k)) = (ok_shape, b["productId"].as_str(), b["doc"].as_str(), b["key"].as_str()) {
                     let _ = crate::auto_deliver::accept_product(pid, doc, k, lid);
                 }
+            }
+            "keepers" => {
+                // 12-06 보관 컴퓨터 지정(폰이 서명): 이 컴퓨터가 판매 창구면 지정 글(31409)을 창구 열쇠로 올리고 「보관 + 자동 전달」 꾸러미를 건넨다.
+                let Some(b) = msg.get("body") else { continue };
+                let Some(lid) = b.get("linkId").and_then(Value::as_str) else { continue };
+                if !s.links.iter().any(|l| l.link_id == lid && l.phone_key == from && !l.revoked) || !verify_body("keepers", &msg, &from) { continue; }
+                let _ = crate::keepers::accept_designation(b);
             }
             "sell" => sell::on_sell(&mut s, sk, &msg, &from, now, &mut out)?,
             "unsell" => sell::on_unsell(&mut s, sk, &msg, &from, now)?,

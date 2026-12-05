@@ -21,7 +21,7 @@ export { buildLockSection, newProductKey } from '../../core/creator/lock';
 export { encodeOrderMemo, encodeProductDoc, feeTrackHash, orderHash, productIdOf, sellerAddressOf, signProductDocForTest, zeroFeeTrack } from '../../core/creator/product-doc';
 export { attachProductLock, encodeProductLockRequest, productLockAsset, verifyProductLock } from '../../core/creator/product-lock';
 export { productShareSplit, shareSplitOrder, shareSplitOutputs } from '../../core/product-ext/split';
-export { signLinkProductKey } from '../../core/wallet-link/link';
+export { signLinkProductKey, signLinkKeepers } from '../../core/wallet-link/link';
 export { packLinkMessage } from '../../core/wallet-link/transport';
 export { publicKeyOf } from '../../core/talk/event';
 export const compressedPubHex = (key: Uint8Array): string => Array.from(secp256k1.getPublicKey(key, true), b => b.toString(16).padStart(2, '0')).join('');

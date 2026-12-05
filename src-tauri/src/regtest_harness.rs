@@ -176,3 +176,15 @@ pub fn ad_door_pub() -> Result<String, String> {
 pub fn wl_process_gift(desk_sk: &str, gift: &Value) -> Result<(), String> {
     crate::wallet_link::harness::process_gift(desk_sk, gift)
 }
+
+/// 12-06 보관 컴퓨터 한 바퀴(시험 보관 번호 · IPFS 붙잡기 없음 · 공개 릴레이 대신 RV_HARNESS_RELAY).
+pub async fn keeper_tick(keeper_sk_hex: &str) -> Result<serde_json::Value, String> {
+    let b = hex::decode(keeper_sk_hex).map_err(|_| "sk")?;
+    let mut sk = [0u8; 32]; sk.copy_from_slice(&b);
+    crate::keepers::tick_with(&sk, false).await
+}
+/// 12-06 판매 창구: 폰이 보낸 지정으로 지정 글·꾸러미 올리기.
+pub async fn keeper_designate(files: serde_json::Value, mine: serde_json::Value) -> Result<serde_json::Value, String> {
+    crate::keepers::keeper_designation_publish(files.as_array().cloned().unwrap_or_default(), mine.as_array().cloned().unwrap_or_default()).await
+}
+pub fn keeper_served() -> Vec<String> { crate::arcade_gw::served_files() }

@@ -167,6 +167,8 @@
          카드 안에 있지 폼 안이 아니다. 남의 화면을 건드리지 않게 카드에 묶는다. */
       /* 🔴 대화 알림 카드(`#tksnd-card`)도 같은 문법을 쓴다. 두 스위치가
          나란히 서는데 생김새가 다르면 「하나는 다른 것인가」로 읽힌다. */
+      .kp-nowrap { white-space: nowrap; }
+      #kp-card code { word-break: break-all; }
       #snd-card label.check, #tksnd-card label.check { display: flex; align-items: center; gap: 9px;
         font-size: 15px; color: var(--text); cursor: pointer; margin: 10px 0 0; }
       #snd-card label.check input, #tksnd-card label.check input { width: 18px; height: 18px; flex: none; }
@@ -4426,6 +4428,19 @@
           <p class="meta" id="ad-review">암호 조합(RV-LOCK v1): 독립 검수 전 · 열쇠를 받은 사람이 파일을 남에게 주는 것은 기술로 막을 수 없어요. 한 번 보낸 열쇠는 거둘 수 없어요.</p>
           <ul class="meta" id="ad-recent" aria-label="최근 주문"></ul>
           <p id="ad-say" role="status"></p>
+        </div>
+
+        <!-- 12-06 잠긴 파일 보관 컴퓨터(src/keeper-ui.ts · 러스트 keepers.rs). 돕기는 기본 꺼짐 — 어떤 모드에서도 알아서 켜지 않는다. -->
+        <div class="card" id="kp-card">
+          <h2>곡 파일 보관 컴퓨터</h2>
+          <p class="creator-note" role="note">파는 곡은 잠긴 파일만, 판매자 자기 컴퓨터에 보관해요. 이 컴퓨터를 보관 컴퓨터로 지정해 두면, 판매자 컴퓨터가 꺼져 있어도 손님이 여기서 잠긴 파일을 받아요. 보관하는 컴퓨터는 파일을 열 수 없어요.</p>
+          <p class="meta">이 컴퓨터 보관 번호 <code id="kp-me">—</code> <button type="button" class="ghost kp-nowrap" id="kp-copy">번호 복사</button></p>
+          <p class="meta" id="kp-status" role="status">보관 중인 곡 파일 없음</p>
+          <ul class="meta" id="kp-list" aria-label="보관 중"></ul>
+          <label class="check"><input type="checkbox" id="kp-help" /> 다른 판매자 곡 함께 보관하기 (돕기)</label>
+          <label class="creator-field">보관 용량 상한(MB)<input type="number" id="kp-cap" min="100" max="200000" step="100" value="2000" /></label>
+          <p class="meta">돕기는 대가 없이 하는 일이에요 — 고마움 수만 남아요. 상한을 넘으면 더 붙잡지 않아요.</p>
+          <p id="kp-say" role="status"></p>
         </div>
 
         <button type="button" class="ghost" id="lk-s-toggle" title="구매자 열람 요청 처리 (암호화한 상품)" aria-expanded="false" aria-controls="lk-seller">구매자 열람 요청 처리 (암호화한 상품)</button>

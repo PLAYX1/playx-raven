@@ -7,7 +7,7 @@
 import { KIND_WRAP, unwrap, wrapFor } from '../talk/nip17';
 import type { NostrEvent } from '../talk/event';
 import type { TalkFilter } from '../talk/relay';
-import type { LinkAccept, LinkRequest, LinkResult, LinkRevoke, LinkSeen, LinkSell, LinkSellResult, LinkProductKey, LinkSold, LinkTalk, LinkUnsell, Signed } from './link';
+import type { LinkAccept, LinkRequest, LinkResult, LinkRevoke, LinkSeen, LinkSell, LinkSellResult, LinkProductKey, LinkKeepers, LinkSold, LinkTalk, LinkUnsell, Signed } from './link';
 
 export type LinkMessage =
   | { t: 'accept'; s: Signed<LinkAccept> }
@@ -20,10 +20,11 @@ export type LinkMessage =
   | { t: 'sellresult'; s: Signed<LinkSellResult> }
   | { t: 'talk'; s: Signed<LinkTalk> }
   | { t: 'sold'; s: Signed<LinkSold> }
-  | { t: 'pkey'; s: Signed<LinkProductKey> };
+  | { t: 'pkey'; s: Signed<LinkProductKey> }
+  | { t: 'keepers'; s: Signed<LinkKeepers> };
 /** 모르는 종류는 null(조용히 버림) — 「seen」 이전 폰은 데스크탑의 「받았어요」를, 0.9.18 이전 데스크탑은 「팔아 줘」를, 11-08 이전 폰은 「talk」를,
  *  12-05 이전 폰은 「sold」(자고 있어도 팔기 요약)를, 12-06 이전 데스크탑은 「pkey」(상품 맡기기)를 이렇게 버린다. */
-const TYPES = new Set(['accept', 'request', 'seen', 'result', 'revoke', 'sell', 'unsell', 'sellresult', 'talk', 'sold', 'pkey']);
+const TYPES = new Set(['accept', 'request', 'seen', 'result', 'revoke', 'sell', 'unsell', 'sellresult', 'talk', 'sold', 'pkey', 'keepers']);
 const MARK = 'rvwl1';
 /** 겉봉 시각은 NIP-17 규칙대로 최대 이틀 앞당겨진다 — 구독·조회는 이만큼 앞에서부터. */
 export const LINK_WRAP_SKEW_SEC = 2 * 86_400;

@@ -219,6 +219,21 @@ pub fn start(app: tauri::AppHandle) {
             tokio::time::sleep(std::time::Duration::from_secs(TICK_SECS)).await;
         }
     });
+    // 12-06 보관 컴퓨터 바퀴(지정·돕기 · 30분마다 · 판매 창구 켜짐과 따로): 나를 지정한 판매자 목록이 없고 돕기가 꺼져 있으면 붙잡는 것 없이 끝난다.
+    tauri::async_runtime::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        loop {
+            let _ = crate::keepers::tick().await;
+            tokio::time::sleep(std::time::Duration::from_secs(30 * 60)).await;
+        }
+    });
+}
+
+/// 최근 전달 수(보관 신호의 「오늘 전달」) — 대기열의 deliveredAt(ms) 기준.
+pub(crate) fn delivered_since(sec: i64) -> u64 {
+    std::fs::read(path(QUEUE)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|q| q["orders"].as_array().map(|a| a.iter().filter(|o| o["state"].as_str() == Some("delivered") && o["deliveredAt"].as_i64().unwrap_or(0) / 1000 >= sec).count() as u64))
+        .unwrap_or(0)
 }
 
 /* ── 화면 명령 ───────────────────────────────────────────────────────── */
@@ -229,7 +244,9 @@ pub fn auto_deliver_state() -> Result<Value, String> {
     let queue = std::fs::read_to_string(path(QUEUE)).ok();
     // doorPub = 손님이 Nostr 로 요청을 보낼 내 창구 공개키(곡 링크·판매자 상태판에 싣는 그것). 가게 열쇠가 없으면 null(만들지 않는다).
     // products = 폰이 맡긴 상품 문서 글(공개 정보 · 열쇠는 없다).
-    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40), "doorPub": crate::auto_deliver_door::door_pub(), "products": products() }))
+    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40), "doorPub": crate::auto_deliver_door::door_pub(), "products": products(),
+        // 12-06 「보관 + 자동 전달」로 건네받은 다른 내 컴퓨터의 매니페스트 곡(엔진 mine 에 더함)
+        "handedMine": crate::keepers::handed_mine() }))
 }
 
 /// 켜기·끄기. 켜면 컴퓨터를 깨워 두고(awake), 끄면 놓는다.

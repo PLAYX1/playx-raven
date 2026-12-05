@@ -361,3 +361,23 @@ export function verifyLinkProductKey(s: Signed<LinkProductKey>, phoneKey: string
   if (!pkeyShapeOk(b) || b.linkId !== linkIdHere || !verify('pkey', s, phoneKey)) throw new Error('link-pkey');
   return { ...b };
 }
+
+/* ── 12-06 보관 컴퓨터 지정(폰 → 판매 창구 컴퓨터, 'keepers') ──────────────────
+ * 폰이 고른 보관 컴퓨터 목록을 폰 연결 키로 서명한다. 판매 창구 컴퓨터가 받아 창구 열쇠로 지정 글(31409)을 올리고,
+ * 「보관 + 자동 전달」(deliver) 컴퓨터에 꾸러미를 건넨다. deliver 는 confirmDeliver(두 번째 확인)가 있을 때만 — 폰 화면은 이 폰에 연결된 컴퓨터에만 그 선택지를 보인다. */
+export type LinkKeeperEntry = { pub: string; role: 'keep' | 'deliver'; label?: string };
+export type LinkKeepers = { v: 1; linkId: string; entries: LinkKeeperEntry[]; confirmDeliver: boolean; at: number };
+function keepersShapeOk(b: LinkKeepers | undefined): b is LinkKeepers {
+  return !!b && b.v === 1 && HEX64.test(b.linkId) && Array.isArray(b.entries) && b.entries.length <= 16 && typeof b.confirmDeliver === 'boolean' && int(b.at, 1)
+    && b.entries.every(e => e && HEX64.test(e.pub) && (e.role === 'keep' || (e.role === 'deliver' && b.confirmDeliver)) && (e.label === undefined || (typeof e.label === 'string' && e.label.length <= 40)))
+    && new Set(b.entries.map(e => e.pub)).size === b.entries.length;
+}
+export function signLinkKeepers(body: LinkKeepers, phoneSecret: Uint8Array): Signed<LinkKeepers> {
+  if (!keepersShapeOk(body)) throw new Error('link-keepers');
+  return sign('keepers', body, phoneSecret);
+}
+export function verifyLinkKeepers(s: Signed<LinkKeepers>, phoneKey: string, linkIdHere: string): LinkKeepers {
+  const b = s?.body;
+  if (!keepersShapeOk(b) || b.linkId !== linkIdHere || !verify('keepers', s, phoneKey)) throw new Error('link-keepers');
+  return { ...b, entries: b.entries.map(e => ({ ...e })) };
+}

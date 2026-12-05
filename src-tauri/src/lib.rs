@@ -179,6 +179,7 @@ mod lockkey;
 /// 12-05 자고 있어도 팔기 — 판매 창구 저장·문·폰 알림 다리(판정·열쇠 글은 화면 TS).
 mod auto_deliver;
 mod auto_deliver_door;
+mod keepers;
 mod walletfile;
 // 0.9.0 — 끌어다 놓은 백업(.pxlock·.rvwallet)에서 되살리기. 기존 복원 함수만 부른다.
 mod restore_drop;
@@ -714,6 +715,9 @@ pub fn run() {
             auto_deliver::auto_deliver_note,
             auto_deliver::auto_deliver_notify,
             auto_deliver::auto_deliver_serve,
+            keepers::keeper_state,
+            keepers::keeper_settings_set,
+            keepers::keeper_designation_publish,
             lockkey::lock_cid_range,
             lockbox::backup_pass_set,
             lockbox::backup_pass_state,

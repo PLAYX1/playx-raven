@@ -23,7 +23,9 @@ import { conversationKey, decrypt, encrypt } from '../talk/nip44';
 
 export const KEEPER_LIST_KIND = 31409;
 export const KEEPER_BEAT_KIND = 31410;
-export const KEEPER_BUNDLE_KIND = 21409;
+export const KEEPER_BUNDLE_KIND = 31411;
+export const KEEPER_TAG = 'rv-keepers';
+export const KEEPER_FILES_MAX = 500;
 export const KEEPER_LIST_D = 'rv-keepers:1';
 export const KEEPER_MAX = 16;
 export const KEEPER_FRESH_SEC = 12 * 60;
@@ -33,13 +35,15 @@ const GW = /^https:\/\/[a-z0-9.-]{1,200}(?::\d{1,5})?$/;
 
 export type KeeperRole = 'keep' | 'deliver';
 export type KeeperEntry = { pub: string; role: KeeperRole; label?: string };
-export type KeeperList = { v: 1; seller: string; keepers: KeeperEntry[]; at: number };
+/** files = 이 판매자가 보관을 바라는 잠긴 파일 전부(암호문 cid · 크기). 새로 올린 곡도 판매 창구가 다시 서명해 올린다 → 보관 컴퓨터가 저절로 붙잡는다. */
+export type KeeperFile = { cid: string; size: number };
+export type KeeperList = { v: 1; seller: string; keepers: KeeperEntry[]; files?: KeeperFile[]; at: number };
 
 /**
  * 폰에서 고른 보관 컴퓨터 목록. linkedDesks = 이 폰에 연결된 내 컴퓨터들(연결 키) — deliver 는 여기 든 컴퓨터만,
  * 그리고 confirmDeliver(두 번째 확인)를 눌렀을 때만. 아니면 던진다.
  */
-export function buildKeeperList(p: { seller: string; entries: readonly KeeperEntry[]; linkedDesks: ReadonlySet<string>; confirmDeliver: boolean; at: number }): KeeperList {
+export function buildKeeperList(p: { seller: string; entries: readonly KeeperEntry[]; linkedDesks: ReadonlySet<string>; confirmDeliver: boolean; at: number; files?: readonly KeeperFile[] }): KeeperList {
   if (!HEX64.test(p.seller)) throw new Error('seller');
   if (p.entries.length > KEEPER_MAX) throw new Error('too-many');
   const seen = new Set<string>(), keepers: KeeperEntry[] = [];
@@ -51,13 +55,21 @@ export function buildKeeperList(p: { seller: string; entries: readonly KeeperEnt
     seen.add(e.pub);
     keepers.push({ pub: e.pub, role: e.role, ...(e.label ? { label: e.label.slice(0, 40) } : {}) });
   }
-  return { v: 1, seller: p.seller, keepers, at: p.at };
+  const files = keeperFiles(p.files ?? []);
+  return { v: 1, seller: p.seller, keepers, ...(files.length ? { files } : {}), at: p.at };
+}
+/** 파일 칸 정리(모양 맞는 것 · 같은 cid 한 번 · 최대 500). */
+export function keeperFiles(list: readonly KeeperFile[]): KeeperFile[] {
+  const seen = new Set<string>(), out: KeeperFile[] = [];
+  for (const f of list) if (f && CID.test(f.cid) && Number.isSafeInteger(f.size) && f.size > 0 && !seen.has(f.cid) && out.length < KEEPER_FILES_MAX) { seen.add(f.cid); out.push({ cid: f.cid, size: f.size }); }
+  return out;
 }
 
 /** 판매 창구 열쇠로 서명해 올리는 지정 글(덮어쓰기). 빈 목록 = 모두 해제. */
 export function signKeeperList(doorSecret: Uint8Array, list: KeeperList): NostrEvent {
   if (publicKeyOf(doorSecret) !== list.seller) throw new Error('seller');
-  return signEvent(doorSecret, { created_at: list.at, kind: KEEPER_LIST_KIND, tags: [['d', KEEPER_LIST_D]], content: JSON.stringify(list) });
+  // p = 지정된 컴퓨터마다(보관 컴퓨터가 「나를 지정한 목록」을 #p 로 찾는다) · t = 돕기 컴퓨터가 찾는 표.
+  return signEvent(doorSecret, { created_at: list.at, kind: KEEPER_LIST_KIND, tags: [['d', KEEPER_LIST_D], ['t', KEEPER_TAG], ...list.keepers.map(k => ['p', k.pub])], content: JSON.stringify(list) });
 }
 export function readKeeperList(raw: unknown, sellerPub: string): KeeperList | null {
   const e = checkEvent(raw);
@@ -66,6 +78,7 @@ export function readKeeperList(raw: unknown, sellerPub: string): KeeperList | nu
     const v = JSON.parse(e.content) as KeeperList;
     if (v.v !== 1 || v.seller !== sellerPub || !Array.isArray(v.keepers) || v.keepers.length > KEEPER_MAX) return null;
     if (!v.keepers.every(k => HEX64.test(k.pub) && (k.role === 'keep' || k.role === 'deliver'))) return null;
+    if (v.files !== undefined && (!Array.isArray(v.files) || keeperFiles(v.files).length !== v.files.length)) return null;
     return v;
   } catch { return null; }
 }
@@ -156,16 +169,19 @@ export function salesDedupe<T extends { txid: string; lockPub: string; state: st
 
 /* ── 보관 + 자동 전달(내 컴퓨터만): 창구 열쇠·상품 열쇠를 그 컴퓨터 열쇠로 잠가 건넨다 ── */
 
-export type DeliverBundle = { v: 1; door: string; keys: Record<string, string>; at: number };
+/** mine = 이 컴퓨터가 판정할 매니페스트 곡(자산 · 제목 · 매니페스트 cid — 데스크탑 MineItem 과 같은 칸). */
+export type BundleMine = { asset: string; title: string; manifestCid: string };
+export type DeliverBundle = { v: 1; door: string; keys: Record<string, string>; mine?: BundleMine[]; at: number };
 const KEYNAME = /^[sp]\.[A-Za-z0-9._:-]{1,120}$/;
 
 /** 판매 창구(문 열쇠를 가진 내 컴퓨터) → 지정 목록에서 deliver 인 내 다른 컴퓨터. */
-export function sealDeliverBundle(doorSecret: Uint8Array, list: KeeperList, keeperPub: string, keys: Record<string, string>, at: number, nonce?: Uint8Array): NostrEvent {
+export function sealDeliverBundle(doorSecret: Uint8Array, list: KeeperList, keeperPub: string, keys: Record<string, string>, at: number, nonce?: Uint8Array, mine: readonly BundleMine[] = []): NostrEvent {
   if (publicKeyOf(doorSecret) !== list.seller) throw new Error('seller');
   if (!list.keepers.some(k => k.pub === keeperPub && k.role === 'deliver')) throw new Error('not-deliver');
   for (const [n, h] of Object.entries(keys)) if (!KEYNAME.test(n) || !HEX64.test(h)) throw new Error('key');
-  const body: DeliverBundle = { v: 1, door: hex(doorSecret), keys, at };
-  return signEvent(doorSecret, { created_at: at, kind: KEEPER_BUNDLE_KIND, tags: [['p', keeperPub]], content: encrypt(JSON.stringify(body), conversationKey(doorSecret, keeperPub), nonce) });
+  const body: DeliverBundle = { v: 1, door: hex(doorSecret), keys, ...(mine.length ? { mine: mine.slice(0, 500).map(m => ({ asset: m.asset, title: m.title.slice(0, 80), manifestCid: m.manifestCid })) } : {}), at };
+  // 덮어쓰기 글(d = 받는 컴퓨터) — 릴레이가 들고 있고, 새로 건네면 바뀐다. 해제는 빈 열쇠로 다시 건넨다.
+  return signEvent(doorSecret, { created_at: at, kind: KEEPER_BUNDLE_KIND, tags: [['d', `bundle:${keeperPub}`], ['p', keeperPub]], content: encrypt(JSON.stringify(body), conversationKey(doorSecret, keeperPub), nonce) });
 }
 /** 받는 내 컴퓨터: 지정 목록에서 내가 deliver 일 때만 연다. 창구 열쇠가 보낸 이와 같아야 한다. */
 export function openDeliverBundle(keeperSecret: Uint8Array, raw: unknown, list: KeeperList): DeliverBundle | null {

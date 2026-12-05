@@ -36,12 +36,19 @@ pub(crate) fn set_files(now_set: &HashSet<String>) {
     if let Ok(mut g) = FILES.lock() { *g = Some(now_set.iter().filter(|c| crate::arcade::cid_ok(c)).cloned().collect()); }
 }
 pub(crate) fn served_files() -> Vec<String> {
-    let mut v: Vec<String> = FILES.lock().ok().and_then(|g| g.clone()).unwrap_or_default().into_iter().collect();
-    v.sort();
+    let mut v: Vec<String> = FILES.lock().ok().and_then(|g| g.clone()).unwrap_or_default().into_iter()
+        .chain(KEPT.lock().ok().and_then(|g| g.clone()).unwrap_or_default()).collect();
+    v.sort(); v.dedup();
     v
+}
+/// 보관 컴퓨터 바퀴(keepers.rs)가 붙잡은 남의·내 다른 컴퓨터 암호문 — 판매 창구의 FILES 와 따로(서로 덮지 않게).
+static KEPT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+pub(crate) fn set_kept_files(now_set: &HashSet<String>) {
+    if let Ok(mut g) = KEPT.lock() { *g = Some(now_set.iter().filter(|c| crate::arcade::cid_ok(c)).cloned().collect()); }
 }
 fn serves_file(root: &str) -> bool {
     FILES.lock().ok().and_then(|g| g.as_ref().map(|s| s.contains(root))).unwrap_or(false)
+        || KEPT.lock().ok().and_then(|g| g.as_ref().map(|s| s.contains(root))).unwrap_or(false)
 }
 
 /// 바깥 요청 `/ipfs/<root>[/…]` 의 root 가 내 게임 CID 이거나 판매 창구가 붙잡은 잠긴 파일인가.

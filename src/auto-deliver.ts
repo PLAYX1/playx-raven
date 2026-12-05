@@ -1,5 +1,5 @@
 import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '../core/creator/lock';
-import { verifyManifest, type CreatorManifest } from '../core/creator/manifest';
+import { lockCipherSize, verifyManifest, type CreatorManifest } from '../core/creator/manifest';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
 import {
   applyAutoStep, autoReasonText, autoSummary, autoSummaryLine, deliveryConfirmations, dueAutoOrders, enqueueAutoRequest,
@@ -29,7 +29,7 @@ export type MineItem = { asset: string; title: string; manifestCid: string };
 export type InboxItem = { id: string; text: string; at: number };
 export type AutoStore = {
   /** products = 폰이 맡긴 상품 문서 글(12-06 · wallet-link 'pkey'). 옛 저장소는 없을 수 있다. */
-  load(): Promise<{ on: boolean; queue: string | null; inbox: InboxItem[]; products?: DeskProduct[] }>;
+  load(): Promise<{ on: boolean; queue: string | null; inbox: InboxItem[]; products?: DeskProduct[]; handedMine?: MineItem[] }>;
   save(queue: AutoQueue): Promise<void>;
   drop(ids: string[]): Promise<void>;
   note(line: Record<string, unknown>): Promise<void>;
@@ -93,8 +93,9 @@ const unhex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], h => parseInt
 export function invokeStore(invoke: Invoke): AutoStore {
   return {
     async load() {
-      const r = await invoke<{ on?: boolean; queue?: string | null; inbox?: InboxItem[]; products?: DeskProduct[] }>('auto_deliver_state');
-      return { on: !!r?.on, queue: typeof r?.queue === 'string' ? r.queue : null, inbox: Array.isArray(r?.inbox) ? r.inbox : [], products: Array.isArray(r?.products) ? r.products : [] };
+      const r = await invoke<{ on?: boolean; queue?: string | null; inbox?: InboxItem[]; products?: DeskProduct[]; handedMine?: MineItem[] }>('auto_deliver_state');
+      return { on: !!r?.on, queue: typeof r?.queue === 'string' ? r.queue : null, inbox: Array.isArray(r?.inbox) ? r.inbox : [], products: Array.isArray(r?.products) ? r.products : [],
+        handedMine: Array.isArray(r?.handedMine) ? r.handedMine.filter(m => m && typeof m.asset === 'string' && typeof m.manifestCid === 'string').map(m => ({ asset: m.asset, title: String(m.title ?? ''), manifestCid: m.manifestCid })) : [] };
     },
     async save(q) { await invoke('auto_deliver_store', { queue: JSON.stringify(q) }); },
     async drop(ids) { if (ids.length) await invoke('auto_deliver_inbox_drop', { ids }); },
@@ -132,9 +133,11 @@ export function autoDeliverEngine(d: AutoDeps) {
   // 12-06 잠긴 파일 보관·내주기: 내 곡·상품 암호문 CID(+ 함께 보관 목록)를 이 컴퓨터 IPFS 에 붙잡고 판매자 게이트웨이로 내준다.
   let served = { sig: '', at: 0 };
   async function serveFiles(): Promise<void> {
-    const cids = new Set<string>();
-    for (const it of d.mine()) { const m = await manifestOf(it); for (const f of m?.lock?.files ?? []) if (f.cid) cids.add(f.cid); }
-    for (const p of products.values()) for (const f of p.holder.lock?.files ?? []) if (f.cid) cids.add(f.cid);
+    const cids = new Set<string>(), sized = new Map<string, number>();
+    for (const it of d.mine()) { const m = await manifestOf(it); for (const f of m?.lock?.files ?? []) if (f.cid) { cids.add(f.cid); sized.set(f.cid, lockCipherSize(f.plainSize)); } }
+    for (const p of products.values()) for (const f of p.holder.lock?.files ?? []) if (f.cid) { cids.add(f.cid); sized.set(f.cid, lockCipherSize(f.plainSize)); }
+    // 보관 컴퓨터 지정이 있으면(폰이 서명해 보낸 것) 지정 글·꾸러미를 올린다 — 러스트가 바뀌었을 때만 올린다.
+    try { await d.invoke('keeper_designation_publish', { files: [...sized].map(([cid, size]) => ({ cid, size })), mine: d.mine() }); } catch { /* 다음 바퀴 */ }
     for (const c of (await d.keeping?.()) ?? []) cids.add(c);
     const list = [...cids].sort(), sig = list.join(',');
     if (sig === served.sig && now() - served.at < 30 * 60_000) return;
@@ -153,7 +156,7 @@ export function autoDeliverEngine(d: AutoDeps) {
   /** 이 곡의 받는 주소를 내 다른 곡이 쓰지 않나(못 읽은 곡이 있으면 false — 안전한 쪽). */
   async function payToUnique(m: CreatorManifest): Promise<boolean> {
     let same = 0;
-    for (const it of d.mine()) {
+    for (const it of allMine()) {
       const other = await manifestOf(it);
       if (!other) return false;
       if (other.creator.receivingAddress === m.creator.receivingAddress) same++;
@@ -161,6 +164,9 @@ export function autoDeliverEngine(d: AutoDeps) {
     return same === 1;
   }
   let products = new Map<string, VerifiedProductLock>();
+  // 12-06 「보관 + 자동 전달」로 건네받은 다른 내 컴퓨터의 곡(같은 지갑 · 같은 창구 열쇠) — 판정에만 더한다(내주는 파일 목록에는 넣지 않는다).
+  let handed: MineItem[] = [];
+  const allMine = (): MineItem[] => [...d.mine(), ...handed.filter(h => !d.mine().some(m => m.asset === h.asset))];
   /** 폰이 맡긴 상품 문서 곡(RVPQ1): 서명된 상품 문서 · 이용료 1% · 확인 수 1/6(core judgeProductAuto). */
   async function judgeProduct(o: AutoOrder, q: AutoQueue): Promise<AutoStep> {
     const product = products.get(productIdOfAsset(o.asset));
@@ -177,7 +183,7 @@ export function autoDeliverEngine(d: AutoDeps) {
   /** 한 주문을 한 번 본다(열쇠는 여기서만 꺼내고 끝나면 지운다). */
   async function judge(o: AutoOrder, q: AutoQueue): Promise<AutoStep> {
     if (isProductAsset(o.asset)) return judgeProduct(o, q);
-    const item = d.mine().find(m => m.asset === o.asset);
+    const item = allMine().find(m => m.asset === o.asset);
     if (!item) return { kind: 'refuse', code: 'not-mine' };
     const m = await manifestOf(item);
     if (!m) return { kind: 'fault', code: 'manifest' };
@@ -228,6 +234,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       try { st = await store.load(); } catch (e) { locked = isLockErr(e); view = { ...view, locked }; return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
       locked = false;
       products = readDeskProducts(st.products ?? []);
+      handed = st.handedMine ?? [];
       let q = readAutoQueue(st.queue);
       if (!st.on) { paint(q, false); return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
       // ① 받은 요청 → 대기열(먼저 저장한 뒤에 받은 함에서 지운다 — 그 사이에 꺼져도 같은 주문이라 두 번 안 생긴다).

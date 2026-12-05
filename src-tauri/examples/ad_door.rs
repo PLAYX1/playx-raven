@@ -24,6 +24,16 @@ fn main() {
                 let gift: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&a[1]).unwrap_or_default()).unwrap_or_default();
                 h::wl_process_gift(&a[0], &gift).map(|_| serde_json::json!({ "ok": true }))
             }
+            // 12-06 보관 컴퓨터: 지정 글·꾸러미 올리기(판매 창구) / 보관 컴퓨터 한 바퀴(시험 보관 번호)
+            "designate" => {
+                let a: Vec<String> = std::env::args().skip(2).collect();
+                let f: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&a[0]).unwrap_or_default()).unwrap_or_default();
+                h::keeper_designate(f["files"].clone(), f["mine"].clone()).await
+            }
+            "keeper-tick" => {
+                let a: Vec<String> = std::env::args().skip(2).collect();
+                h::keeper_tick(&a[0]).await.map(|mut v| { v["served"] = serde_json::json!(h::keeper_served()); v })
+            }
             _ => Err("tick|pub".into()),
         }
     });

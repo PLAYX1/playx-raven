@@ -4,7 +4,7 @@
     {
       "name": "isolated regtest node up",
       "chain": "regtest",
-      "pid": 994
+      "pid": 62130
     },
     {
       "name": "mined maturity",
@@ -23,20 +23,20 @@
     },
     {
       "name": "① payment seen at 0 conf → waiting",
-      "tx": "c23db264",
+      "tx": "be7138c6",
       "conf": 0,
       "need": 1
     },
     {
       "name": "① 1 block → auto-delivered · buyer opened the grant and decrypted the full song",
-      "tx": "c23db264",
+      "tx": "be7138c6",
       "conf": 1,
       "bytes": 150000,
       "sha": "30d2d554"
     },
     {
       "name": "② payment without the 1% fee output → refused, no grant",
-      "tx": "8e9b2670",
+      "tx": "ab48eb3f",
       "code": "fee-missing",
       "why": "결제에 이용료(1%) 출력이 없어요 — 레이븐볼트 지갑으로 낸 결제만 자동으로 전달해요"
     },
@@ -52,7 +52,7 @@
     },
     {
       "name": "④ 12,000 RVN sale waits at 1/6",
-      "tx": "de58fb38",
+      "tx": "1342a1cb",
       "conf": 1,
       "need": 6
     },
@@ -72,19 +72,19 @@
     },
     {
       "name": "⑥ Nostr: request wrap → 「결제 확인 중」 0/1 → 1 block → 「전달 받음」 → song saved to Library",
-      "tx": "051c6860",
+      "tx": "b8666805",
       "stages": [
         "sending",
         "confirming",
         "delivered"
       ],
       "via": "nostr",
-      "saved": "library/RV.M.NIGHT_SONG-051c6860.mp3",
+      "saved": "library/RV.M.NIGHT_SONG-b8666805.mp3",
       "bytes": 150000
     },
     {
       "name": "⑦ seller computer off → 「판매자 창구가 잠시 꺼져 있어요」 → restart → delivered automatically (resent wraps = one order)",
-      "tx": "c6f5bc31",
+      "tx": "62a7fb38",
       "stages": [
         "sending",
         "confirming",
@@ -95,11 +95,11 @@
     },
     {
       "name": "⑧ buyer offline → seller delivered then went off → buyer back online gets the grant from relays (no resend)",
-      "tx": "1d552ab0"
+      "tx": "6036b999"
     },
     {
       "name": "⑨ payment without the 1% fee → buyer told 「못 줌」(fee-missing), no grant",
-      "tx": "e127e6ef",
+      "tx": "2387c7f9",
       "code": "fee-missing"
     },
     {
@@ -109,7 +109,7 @@
     },
     {
       "name": "⑪ X-sell goods QR payment (song payTo 99% + operator 1%, no memo) → desktop recognises → Nostr grant → buyer unlocks",
-      "tx": "1e0f005d",
+      "tx": "1421e3af",
       "price": "40 RVN",
       "fee": "0.40000000",
       "stages": [
@@ -120,35 +120,52 @@
     },
     {
       "name": "⑫ goods payment with everything to the song address and no 1% output → 「못 줌」(fee-missing)",
-      "tx": "ea528b6e",
+      "tx": "dea1629d",
       "code": "fee-missing"
     },
     {
       "name": "⑬ phone-listed product (RVPQ1): phone hands doc+key to desktop (pkey, Rust) → buyer pays order memo + 1% → Nostr grant → unlock",
-      "tx": "397194d5",
-      "product": "a6cecbb4",
+      "tx": "af7a978a",
+      "product": "baccc614",
       "reqChars": 1461
     },
     {
       "name": "⑭ seller desktop off → designated keeper (kiosk) serves the locked file over the gateway path → sha256 → unlock → Library; kiosk off → opt-in helper serves",
-      "tx": "beb36535",
+      "tx": "8c6d7328",
       "order": [
         "https://seller.example",
         "https://kiosk.example",
         "https://helper.example"
       ],
-      "cid": "QmQK4XSg",
-      "saved": "library/RV.M.LINK_SONG-beb36535-keeper.mp3",
+      "cid": "QmcCFawM",
+      "saved": "library/RV.M.LINK_SONG-8c6d7328-keeper.mp3",
       "phoneLine": "보관 중 · 2대 · 마지막 확인 방금"
     },
     {
       "name": "⑮ own-machine keeper (보관+자동 전달): opens bundle (door + song key) sealed to it → judges goods payment → grant under the same door → buyer unlocks",
-      "tx": "beb36535",
+      "tx": "8c6d7328",
       "delivered": 1,
       "kioskOpensBundle": false
+    },
+    {
+      "name": "⑯ two desktops (separate data folders, real Rust): phone-signed designation → A publishes list+bundle → B (own, keep+deliver) & K (keep) pick up by Rust keeper tick → A off → B grants under the same door → file from B/K gateway → unlock → A back on: one status, counted once",
+      "tx": "f519115c",
+      "stages": [
+        "sending",
+        "confirming",
+        "delivered"
+      ],
+      "bServed": 1,
+      "kServed": 1,
+      "tried": [
+        "seller-a(off)",
+        "https://mac-b.example"
+      ],
+      "statusEvents": 1,
+      "counted": 1
     }
   ],
-  "pid": 994,
+  "pid": 62130,
   "stopped": true,
   "retainedDirectory": null,
   "code": 0

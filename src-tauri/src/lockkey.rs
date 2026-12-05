@@ -107,6 +107,24 @@ pub fn parse_payload(plain: &[u8]) -> Result<(String, String), String> {
 pub(crate) fn put_product_key(product_id: &str, hex: &str) -> Result<bool, String> {
     put_in(&store_dir(), &format!("p.{product_id}"), hex)
 }
+/// 12-06 보관+자동 전달 꾸러미로 받은 열쇠(이름 그대로 — s.<자산> · p.<상품> · door.<창구>). 이미 같은 값이면 그대로.
+pub(crate) fn put_named_key(name: &str, hex: &str) -> Result<bool, String> { put_in(&store_dir(), name, hex) }
+/// 꾸러미에 싣는 판매 열쇠 전부(s.<자산> · p.<상품> — 창구 열쇠 door.* 는 빼고). 값은 부르는 쪽이 지운다.
+pub(crate) fn all_sale_keys() -> Vec<(String, String)> {
+    let dir = store_dir();
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let Some(name) = n.strip_suffix(".key") else { continue };
+            if !(name.starts_with("s.") || name.starts_with("p.")) { continue; }
+            if let Ok(Some(h)) = get_in(&dir, name) { out.push((name.to_string(), h)); }
+        }
+    }
+    out.sort();
+    out
+}
+pub(crate) fn get_named_key(name: &str) -> Result<Option<String>, String> { get_in(&store_dir(), name) }
 
 #[tauri::command(async)]
 pub fn lock_secret_put(name: String, hex: String) -> Result<Value, String> {

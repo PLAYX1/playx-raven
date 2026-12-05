@@ -132,9 +132,13 @@ impl Door {
         if self.seen.len() > SEEN_MAX { let cut = self.seen.len() - SEEN_MAX; self.seen.drain(..cut); }
     }
 }
-fn load() -> Door { std::fs::read(path(DOOR)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| Door::from_value(&v)).unwrap_or_default() }
-fn save(d: &Door) -> Result<(), String> {
-    let p = path(DOOR);
+fn load() -> Door { load_at(DOOR) }
+fn save(d: &Door) -> Result<(), String> { save_at(DOOR, d) }
+/// 12-06 「보관 + 자동 전달」로 건네받은 다른 내 컴퓨터의 창구 — 창구마다 따로 기록(auto-deliver-door.<공개키 앞 16>.json).
+fn door_file(pubkey: &str) -> String { format!("auto-deliver-door.{}.json", &pubkey[..16.min(pubkey.len())]) }
+fn load_at(name: &str) -> Door { std::fs::read(path(name)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| Door::from_value(&v)).unwrap_or_default() }
+fn save_at(name: &str, d: &Door) -> Result<(), String> {
+    let p = path(name);
     let tmp = p.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec(&d.to_value()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
@@ -195,9 +199,23 @@ pub async fn tick() -> Result<Value, String> {
     r
 }
 async fn run() -> Result<Value, String> {
-    let sk = crate::arcade_listing::nostr_key()?;
+    // 이 컴퓨터에 가게 열쇠가 없어도(보관 컴퓨터만 하는 내 다른 컴퓨터) 건네받은 창구는 돈다.
+    let mut out = match crate::arcade_listing::nostr_key() { Ok(sk) => run_door(&sk, DOOR).await?, Err(_) => json!({ "pulled": 0, "pushed": 0 }) };
+    // 건네받은 창구(내 다른 컴퓨터의 창구 열쇠 — keepers.rs 가 lock-keys/door.<공개키> 에 둔 것)도 같은 대기열로 받고 올린다.
+    let (mut pulled, mut pushed) = (out["pulled"].as_u64().unwrap_or(0), out["pushed"].as_u64().unwrap_or(0));
+    for (pubkey, dsk) in crate::keepers::handed_doors() {
+        if let Ok(r) = run_door_as(&dsk, &door_file(&pubkey), true).await { pulled += r["pulled"].as_u64().unwrap_or(0); pushed += r["pushed"].as_u64().unwrap_or(0); }
+    }
+    out = json!({ "pulled": pulled, "pushed": pushed });
+    Ok(out)
+}
+async fn run_door(sk: &[u8; 32], file: &str) -> Result<Value, String> { run_door_as(sk, file, false).await }
+/// handed = 건네받은 창구(내 다른 컴퓨터의 창구). 이 컴퓨터에 없는 곡이라 「못 줌」(not-mine·key-missing·no-lock)이 된 주문은
+/// 손님에게 올리지 않는다 — 원래 창구 컴퓨터가 켜지면 그쪽이 낸다(같은 덮어쓰기 글을 잘못된 「못 줌」으로 덮지 않게).
+async fn run_door_as(sk: &[u8; 32], file: &str, handed: bool) -> Result<Value, String> {
+    let sk = *sk;
     let me = crate::wallet_link::pubkey_of(&sk)?;
-    let mut door = load();
+    let mut door = load_at(file);
     let t0 = now();
     let since = if door.cursor > 0 { door.cursor - WRAP_SKEW_SEC } else { t0 - FIRST_LOOKBACK_SEC };
     let mut pulled = 0usize;
@@ -219,15 +237,17 @@ async fn run() -> Result<Value, String> {
         }
         if complete && !stuck { door.cursor = t0; }
     }
-    save(&door)?;
-    let pushed = push_with(&sk, &mut door).await;
-    save(&door)?;
+    save_at(file, &door)?;
+    let pushed = push_with_as(&sk, &mut door, handed).await;
+    save_at(file, &door)?;
     Ok(json!({ "pulled": pulled, "pushed": pushed }))
 }
-async fn push_with(sk: &[u8; 32], door: &mut Door) -> usize {
+async fn push_with(sk: &[u8; 32], door: &mut Door) -> usize { push_with_as(sk, door, false).await }
+async fn push_with_as(sk: &[u8; 32], door: &mut Door, handed: bool) -> usize {
     let Some(queue) = std::fs::read(path(QUEUE)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return 0 };
     let mut n = 0;
     for (key, buyer, d, s, conf, j, at) in plan_push(&queue, door, now()) {
+        if handed && s == "refused" && ["not-mine", "key-missing", "no-lock"].iter().any(|c| j.contains(&format!("\"code\":\"{c}\""))) { continue; }
         // 다른 내 컴퓨터가 이미 전달했으면 「기다리는 중·못 줌」으로 덮지 않는다(정확히 한 번 보이게).
         if s != "delivered" {
             if let Ok(evs) = crate::nostrpub::nostr_query_tag(vec![DELIVER_STATUS_KIND], "d".into(), vec![d.clone()], 10).await {

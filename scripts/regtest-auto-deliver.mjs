@@ -512,6 +512,74 @@ try {
   const line = core.keeperSummaryLine(core.keeperSummary(listB, beats, Math.floor(Date.now() / 1000)), Math.floor(Date.now() / 1000));
   step('⑭ seller desktop off → designated keeper (kiosk) serves the locked file over the gateway path → sha256 → unlock → Library; kiosk off → opt-in helper serves', { tx: short(g14.txid), order: gws, cid: short(cidC), saved: out14.split('/').slice(-2).join('/'), phoneLine: line });
   step('⑮ own-machine keeper (보관+자동 전달): opens bundle (door + song key) sealed to it → judges goods payment → grant under the same door → buyer unlocks', { tx: short(g14.txid), delivered: deliveredB, kioskOpensBundle: false });
+
+  /* ── ⑯ 데스크탑 두 대(같은 앱 · 다른 데이터 폴더): 폰이 서명한 지정 → A(판매 창구)가 지정 글·꾸러미 → B(내 다른 컴퓨터, 보관+자동 전달)·K(키오스크, 보관만)가
+         러스트 바퀴로 붙잡음 → A 꺼짐 → B 가 같은 창구로 열쇠 글 · 파일은 B/K 게이트웨이 → 손님이 엶 → A 가 다시 켜져도 한 번으로 셈 ── */
+  const storeB = join(dir, 'app-b'), storeK = join(dir, 'app-k');
+  for (const d of [storeB, storeK]) { (await import('node:fs')).mkdirSync(d, { recursive: true }); }
+  writeFileSync(join(storeB, 'auto-deliver.json'), JSON.stringify({ on: true, changed: Date.now() }));
+  writeFileSync(join(storeB, 'auto-deliver-inbox.json'), JSON.stringify({ items: [] }));
+  const doorAt = async (home, cmd, ...rest) => JSON.parse((await execFileP(AD_DOOR, [cmd, ...rest], { env: { ...process.env, PLAYX_RAVEN_HOME: home, RV_HARNESS_RELAY: RELAY }, encoding: 'utf8', timeout: 120_000 })).stdout.trim().split('\n').pop());
+  const B_SK = randomBytes(32).toString('hex'), K_SK = randomBytes(32).toString('hex');
+  const B_PUB = core.publicKeyOf(unhex(B_SK)), K_PUB = core.publicKeyOf(unhex(K_SK));
+  // 폰: 지정(보관+자동 전달 = 폰에 연결된 내 컴퓨터만 · 두 번째 확인) — 폰 연결 키 서명 → 판매 창구 컴퓨터 A
+  const keepersMsg = core.signLinkKeepers({ v: 1, linkId: linked.linkId, entries: [{ pub: B_PUB, role: 'deliver', label: '집 맥' }, { pub: K_PUB, role: 'keep', label: 'N100' }], confirmDeliver: true, at: Math.floor(Date.now() / 1000) }, unhex(PHONE_SK));
+  const kFile = join(dir, 'keepers-gift.json');
+  writeFileSync(kFile, JSON.stringify(core.packLinkMessage(unhex(PHONE_SK), linked.desk, { t: 'keepers', s: keepersMsg })));
+  await door('gift', DESK_SK, kFile);
+  check(existsSync(join(store, 'keeper-designation.json')), '⑯ A stored the phone designation');
+  const cidC16 = C.manifest.lock.files[0].cid, cipherC16 = pin.stored.get(cidC16);
+  const dFile = join(dir, 'designate.json');
+  writeFileSync(dFile, JSON.stringify({ files: [{ cid: cidC16, size: cipherC16.length }], mine: [{ asset: C.asset, title: C.asset, manifestCid: C.cid }] }));
+  // 앱에서는 곡 열쇠가 러스트 lock-keys 에 있다(lock_secret_put) — 이 시험의 가짜 Rust(secrets 표)를 같은 자리에 옮겨 둔다.
+  (await import('node:fs')).mkdirSync(join(store, 'lock-keys'), { recursive: true });
+  writeFileSync(join(store, 'lock-keys', `s.${C.asset}.key`), secrets.get(`s.${C.asset}`), { mode: 0o600 });
+  const pubd = await door('designate', dFile).catch(e => ({ error: String(e.stdout ?? e.message).slice(0, 300) }));
+  check(pubd.published && pubd.bundles === 1, `⑯ A published list + bundle: ${JSON.stringify(pubd)}`);
+  const kb = await doorAt(storeB, 'keeper-tick', B_SK), kk = await doorAt(storeK, 'keeper-tick', K_SK);
+  check(kb.doors === 1 && kb.served.includes(cidC16) && kk.doors === 0 && kk.served.includes(cidC16), `⑯ keepers: B ${JSON.stringify(kb)} K ${JSON.stringify(kk)}`);
+  check(existsSync(join(storeB, 'lock-keys', `door.${SELLER_PUB}.key`)) && !existsSync(join(storeK, 'lock-keys', `door.${SELLER_PUB}.key`)), '⑯ only B holds the door key');
+  // A 꺼짐 → 손님이 물건 결제로 C 를 산다 → B 가 받고 판정하고 올린다
+  deskOn = false;
+  const g16 = await payGoods(C);
+  const o16 = await core.prepareDeliverOrder({ asset: C.asset, txid: g16.txid, sellerPub: SELLER_PUB, sign: async m => core.signMessageForTest(m, g16.key) });
+  const seen16 = [];
+  const p16 = core.requestAndAwaitGrant(o16, { relay: buyerRelay, pollMs: 200, onState: s => seen16.push(s.stage) });
+  const qB = join(storeB, 'auto-deliver-queue.json'), inB = join(storeB, 'auto-deliver-inbox.json');
+  const storeOfB = { async load() { const st = existsSync(join(storeB, 'keeper-state.json')) ? JSON.parse(readFileSync(join(storeB, 'keeper-state.json'), 'utf8')) : {};
+      return { on: true, queue: existsSync(qB) ? readFileSync(qB, 'utf8') : null, inbox: JSON.parse(readFileSync(inB, 'utf8')).items, products: [], handedMine: (st.doors ?? []).flatMap(d => d.mine ?? []) }; },
+    async save(q) { writeFileSync(qB, JSON.stringify(q)); }, async drop(ids) { writeFileSync(inB, JSON.stringify({ items: JSON.parse(readFileSync(inB, 'utf8')).items.filter(x => !ids.includes(x.id)) })); },
+    async note() {}, async notify() { return 0; } };
+  const invokeB = async (cmd, a) => { if (cmd === 'lock_secret_get') { const f = join(storeB, 'lock-keys', `${a.name}.key`); return { hex: existsSync(f) ? readFileSync(f, 'utf8').trim() : null }; } return null; };
+  const engineB = ad.autoDeliverEngine({ invoke: invokeB, store: storeOfB, fetch: async cid => SOLD.find(p => p.cid === cid)?.bytes ?? null, mine: () => [], txInfo, now: () => clock.t });
+  const roundB = async () => { const a = await doorAt(storeB, 'tick'); later(); await engineB.tick(); const b = await doorAt(storeB, 'tick'); return { pulled: a.pulled, pushed: (a.pushed ?? 0) + (b.pushed ?? 0) }; };
+  await wait(300); const rb1 = await roundB(); await mine(1); const rb2 = await roundB();
+  const r16 = await Promise.race([p16, wait(20_000).then(() => { const q = existsSync(qB) ? JSON.parse(readFileSync(qB, 'utf8')).orders.map(o => ({ s: o.state, c: o.code, a: o.asset })) : null;
+    throw new Error('⑯ 시간 끝 ' + JSON.stringify({ rb1, rb2, q, inbox: JSON.parse(readFileSync(inB, 'utf8')).items.length, seen16: [...new Set(seen16)], st: existsSync(join(storeB, 'keeper-state.json')) ? JSON.parse(readFileSync(join(storeB, 'keeper-state.json'), 'utf8')).doors?.length : null })); })]);
+  check(rb1.pulled >= 1 && rb2.pushed >= 1, `⑯ B door: ${JSON.stringify([rb1, rb2])}`);
+  // 손님: 받을 곳 = 판매자(꺼짐) → 지정 보관 컴퓨터 B·K(러스트 신호의 gw — 시험 주소) → sha256 → 열기
+  const http16 = await import('node:http');
+  const gwOf = async served => { const srv = http16.createServer((q, r) => { const m = /^\/ipfs\/([A-Za-z0-9]+)$/.exec(q.url ?? ''); if (!m || !served.includes(m[1])) { r.writeHead(404); r.end(); return; } r.writeHead(200); r.end(Buffer.from(cipherC16)); }); await new Promise(r => srv.listen(0, '127.0.0.1', r)); return srv; };
+  const sB = await gwOf(kb.served), sK = await gwOf(kk.served);
+  const ports16 = { 'https://mac-b.example': sB.address().port, 'https://kiosk.example': sK.address().port };
+  const list16 = core.latestKeeperList((await buyerRelay.query([{ kinds: [core.KEEPER_LIST_KIND], authors: [SELLER_PUB] }])).events, SELLER_PUB);
+  check(list16 && list16.files?.[0]?.cid === cidC16, '⑯ signed keeper list carries the file');
+  const beats16 = [[B_PUB, 'https://mac-b.example'], [K_PUB, 'https://kiosk.example']].map(([pub, gw]) => ({ pub, beat: { v: 1, seller: SELLER_PUB, role: 'keep', gw, kept: 1, bytes: cipherC16.length, delivered: 0, at: Math.floor(Date.now() / 1000) } }));
+  const gws16 = core.buyerGateways({ sellerGw: 'https://seller-a.example', list: list16, beats: beats16, cid: cidC16, now: Math.floor(Date.now() / 1000) });
+  const tried16 = [];
+  const song16 = await core.openLinkSong({ deliver: core.linkDeliverEntry({ asset: C.asset, lock: C.manifest.lock, cipher: cipherC16, door: SELLER_PUB }), grant: r16.grant, txid: g16.txid, lockPriv: o16.lockPriv,
+    fetchBytes: file => core.fetchSellerFile({ file, gateways: gws16, fetch: async url => { const o = Object.keys(ports16).find(h => url.startsWith(h)); tried16.push(o ?? 'seller-a(off)'); if (!o) throw new Error('down'); const res = await fetch(url.replace(o, `http://127.0.0.1:${ports16[o]}`)); return { status: res.status, bytes: async () => new Uint8Array(await res.arrayBuffer()) }; } }) });
+  check(Buffer.from(song16).equals(Buffer.from(SONG)), '⑯ song decrypts');
+  for (const s of [sB, sK]) await new Promise(r => s.close(r));
+  // A 다시 켬 → 같은 주문을 A 도 본다 → 손님 쪽 상태 글은 (창구, d) 하나 · 판매 집계는 한 번
+  deskOn = true; await deskRound(); await deskRound();
+  const dd = core.deliverD(g16.txid, o16.lockPub);
+  const statuses = relayEvents.filter(e => e.kind === 31408 && e.pubkey === SELLER_PUB && e.tags.some(t => t[0] === 'd' && t[1] === dd));
+  const qa = JSON.parse(readFileSync(qFile, 'utf8')).orders, qb = JSON.parse(readFileSync(qB, 'utf8')).orders;
+  const counted = core.salesDedupe([qa, qb]).filter(o => o.txid === g16.txid);
+  check(statuses.length === 1 && counted.length === 1 && counted[0].state === 'delivered', `⑯ exactly once: statuses ${statuses.length} counted ${counted.length}`);
+  step('⑯ two desktops (separate data folders, real Rust): phone-signed designation → A publishes list+bundle → B (own, keep+deliver) & K (keep) pick up by Rust keeper tick → A off → B grants under the same door → file from B/K gateway → unlock → A back on: one status, counted once', {
+    tx: short(g16.txid), stages: [...new Set(seen16)], bServed: kb.served.length, kServed: kk.served.length, tried: tried16, statusEvents: statuses.length, counted: counted.length });
   result = { ok: true, steps };
 } catch (err) {
   result = { ok: false, error: String(err?.message ?? err).slice(0, 300), steps };
