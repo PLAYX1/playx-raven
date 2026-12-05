@@ -224,7 +224,12 @@ async fn run_door_as(sk: &[u8; 32], file: &str, handed: bool) -> Result<Value, S
         for g in &gifts {
             let Some(id) = g["id"].as_str() else { continue };
             if door.seen.iter().any(|s| s == id) { continue; }
-            let Some((from, q)) = open_request(&sk, g) else { door.mark_seen(id); continue };
+            let Some((from, q)) = open_request(&sk, g) else {
+                // 12-06 라비+ 듣기 요청(내 창구만 — 건네받은 창구는 원래 컴퓨터가 답한다). 켜져 있을 때만 받은 칸에 넣는다.
+                if !handed { let _ = crate::listen_door::take(&sk, g); }
+                door.mark_seen(id);
+                continue
+            };
             match crate::auto_deliver::inbox_add(&q, &format!("nostr:{}", &from[..16])) {
                 Ok(_) => {
                     if let Some((t, l)) = request_ref(&q) { door.add_reply(&t, &l, &from); }

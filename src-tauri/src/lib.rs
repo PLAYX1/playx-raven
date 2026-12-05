@@ -179,6 +179,7 @@ mod lockkey;
 /// 12-05 자고 있어도 팔기 — 판매 창구 저장·문·폰 알림 다리(판정·열쇠 글은 화면 TS).
 mod auto_deliver;
 mod auto_deliver_door;
+mod listen_door;
 mod keepers;
 mod own_mirror;
 mod ports;
@@ -723,6 +724,10 @@ pub fn run() {
             auto_deliver::auto_deliver_note,
             auto_deliver::auto_deliver_notify,
             auto_deliver::auto_deliver_serve,
+            listen_door::listen_state,
+            listen_door::listen_set,
+            listen_door::listen_inbox_drop,
+            listen_door::listen_status_publish,
             keepers::keeper_state,
             own_mirror::own_mirror_setup,
             own_mirror::own_mirror_settings_set,

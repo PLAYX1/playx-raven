@@ -42,6 +42,8 @@ export type AutoDeps = {
   mine: () => MineItem[];
   /** 함께 보관하는 남의·내 다른 컴퓨터 암호문 CID(켰을 때만 · 상한 안). 없으면 내 것만. */
   keeping?: () => Promise<string[]>;
+  /** 12-06 라비+ 듣기: 그날 듣기 사본 암호문 cid(listen-grant 엔진 · 메모리) — 같은 게이트웨이로 내준다. */
+  extraServe?: () => string[];
   verifiedIndex?: (asset: string) => number | null;
   /** 결제 거래 읽기. 기본 = lock_tx_info(Rust). null = 못 찾음. */
   txInfo?: (txid: string) => Promise<LockTx | null>;
@@ -139,6 +141,7 @@ export function autoDeliverEngine(d: AutoDeps) {
     // 보관 컴퓨터 지정이 있으면(폰이 서명해 보낸 것) 지정 글·꾸러미를 올린다 — 러스트가 바뀌었을 때만 올린다.
     try { await d.invoke('keeper_designation_publish', { files: [...sized].map(([cid, size]) => ({ cid, size })), mine: d.mine() }); } catch { /* 다음 바퀴 */ }
     for (const c of (await d.keeping?.()) ?? []) cids.add(c);
+    for (const c of d.extraServe?.() ?? []) cids.add(c);
     const list = [...cids].sort(), sig = list.join(',');
     if (sig === served.sig && now() - served.at < 30 * 60_000) return;
     try { await d.invoke('auto_deliver_serve', { cids: list }); served = { sig, at: now() }; } catch { /* 다음 바퀴 */ }

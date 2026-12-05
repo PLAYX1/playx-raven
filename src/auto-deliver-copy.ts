@@ -101,4 +101,10 @@ export const AUTO_DELIVER_COPY: Record<string, [string, string, string]> = {
   "1MB 미만": ["under 1 MB", "1MB未満", "不到 1MB"],
   "보관 중 · 곡 파일 {0}개 · {1}": ["Keeping · {0} song files · {1}", "保管中 · 曲ファイル {0}件 · {1}", "保管中 · 歌曲文件 {0} 个 · {1}"],
   "올린 파일 없음": ["No files uploaded", "アップしたファイルなし", "没有上传的文件"],
+  "라비+ 손님에게 하루짜리 듣기 사본 내주기": ["Give Ravi+ listeners a one-day listening copy", "Ravi+ のお客さんに1日だけの試聴コピーを渡す", "给 Ravi+ 听众一天有效的试听副本"],
+  "라비+ 손님이 내 곡을 끝까지 들을 수 있게 그날만 쓰는 듣기 사본을 따로 잠가 내줘요. 손님은 저장할 수 없고 듣기만 해요. 날마다 새 열쇠로 바뀌고, 산 곡 열쇠는 주지 않아요. 화면 소리를 녹음하는 것까지는 막을 수 없어요.": [
+    "So Ravi+ listeners can hear your whole song, a separate listening copy for that day only is locked and handed out. Listeners cannot save it, only listen. The key changes every day, and the purchase key is never given out. Recording the sound from the screen cannot be prevented.",
+    "Ravi+ のお客さんが曲を最後まで聴けるよう、その日だけ使う試聴コピーを別に鍵をかけて渡します。お客さんは保存できず、聴くだけです。鍵は毎日変わり、購入用の鍵は渡しません。画面の音を録音することまでは防げません。",
+    "为了让 Ravi+ 听众能完整听你的歌，会另外加密一份只在当天使用的试听副本交给他们。听众不能保存，只能收听。密钥每天更换，不会交出购买密钥。无法阻止录下屏幕播放的声音。",
+  ],
 };
