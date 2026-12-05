@@ -29,7 +29,7 @@ const LIST_MAX_DEPTH: usize = 8;
 const READ_MAX_BYTES: u64 = 200 * 1024 * 1024;
 /// 붙여 넣은 CID 를 읽을 때 상한.
 const CID_MAX_BYTES: u64 = 25 * 1024 * 1024;
-const IPFS_API: &str = "http://127.0.0.1:5001/api/v0";
+const IPFS_API: crate::ports::Addr = crate::ports::IPFS_API;
 
 /// 사람이 고르는 일이 없는 OS 찌꺼기 — 조용히 뺀다.
 fn is_junk(name: &str) -> bool {

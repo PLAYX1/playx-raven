@@ -151,7 +151,7 @@ async fn ipfs_style_cid(path: String) -> Option<String> {
     let part = reqwest::multipart::Part::bytes(bytes).file_name("file");
     let form = reqwest::multipart::Form::new().part("file", part);
     let r = reqwest::Client::new()
-        .post("http://127.0.0.1:5001/api/v0/add?only-hash=true&pin=false&cid-version=0&quieter=true")
+        .post(format!("{}/add?only-hash=true&pin=false&cid-version=0&quieter=true", crate::ports::IPFS_API))
         .multipart(form)
         .timeout(std::time::Duration::from_secs(120))
         .send()

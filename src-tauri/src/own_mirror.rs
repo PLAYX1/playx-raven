@@ -217,14 +217,14 @@ pub struct Kubo;
 impl Blobs for Kubo {
     async fn add(&self, bytes: Vec<u8>) -> Result<String, String> {
         let part = reqwest::multipart::Part::bytes(bytes).file_name("m.rvom".to_string());
-        let r = reqwest::Client::new().post("http://127.0.0.1:5001/api/v0/add?pin=true&cid-version=0&quieter=true").multipart(reqwest::multipart::Form::new().part("file", part))
+        let r = reqwest::Client::new().post(format!("{}/add?pin=true&cid-version=0&quieter=true", crate::ports::IPFS_API)).multipart(reqwest::multipart::Form::new().part("file", part))
             .timeout(std::time::Duration::from_secs(120)).send().await.map_err(|e| e.to_string())?;
         let t = r.text().await.map_err(|e| e.to_string())?;
         t.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v["Hash"].as_str().map(str::to_string)).next_back().ok_or("hash".into())
     }
     async fn get(&self, cid: &str) -> Result<Vec<u8>, String> {
         if !crate::arcade::cid_ok(cid) { return Err("cid".into()); }
-        let r = reqwest::Client::new().post(format!("http://127.0.0.1:5001/api/v0/cat?arg=/ipfs/{cid}")).timeout(std::time::Duration::from_secs(300)).send().await.map_err(|e| e.to_string())?;
+        let r = reqwest::Client::new().post(format!("{}/cat?arg=/ipfs/{cid}", crate::ports::IPFS_API)).timeout(std::time::Duration::from_secs(300)).send().await.map_err(|e| e.to_string())?;
         if !r.status().is_success() { return Err("cat".into()); }
         Ok(r.bytes().await.map_err(|e| e.to_string())?.to_vec())
     }

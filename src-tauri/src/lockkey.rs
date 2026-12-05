@@ -285,7 +285,7 @@ pub async fn lock_tx_info(txid: String) -> Result<Value, String> {
 /* ── 암호문 구간 읽기(구매자 복호용) ────────────────────────────────────────
  * 기존 `creator_cid_read` 는 통째로 25MB 까지만 읽는다. 곡 하나가 최대 200MB 라 구간으로 읽는다(IPFS `cat?offset=&length=`).
  * 읽기 전용 — 평문은 여기를 지나지 않는다(암호문 그대로). 한 번에 8MB 까지. */
-const IPFS_API: &str = "http://127.0.0.1:5001/api/v0";
+const IPFS_API: crate::ports::Addr = crate::ports::IPFS_API;
 pub const RANGE_MAX: u64 = 8 * 1024 * 1024;
 pub const RANGE_OFFSET_MAX: u64 = 520 * 1024 * 1024;
 

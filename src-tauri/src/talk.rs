@@ -1137,7 +1137,7 @@ pub async fn talk_photo_post(
         "sha256": sha,
         // 우리 화면은 이걸 쓴다. 남의 게이트웨이를 거치지 않으니 빠르고,
         // 우리가 무슨 사진을 보는지 바깥에 알리지도 않는다.
-        "local_url": format!("http://127.0.0.1:8080/ipfs/{cid}"),
+        "local_url": format!("{}/ipfs/{cid}", crate::ports::IPFS_GW),
         "url": gateway,
         "peers": peers,
         "say": say,

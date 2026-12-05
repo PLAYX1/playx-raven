@@ -181,6 +181,8 @@ mod auto_deliver;
 mod auto_deliver_door;
 mod keepers;
 mod own_mirror;
+mod ports;
+mod test_profile;
 mod walletfile;
 // 0.9.0 — 끌어다 놓은 백업(.pxlock·.rvwallet)에서 되살리기. 기존 복원 함수만 부른다.
 mod restore_drop;
@@ -242,6 +244,10 @@ pub fn run() {
             }
         })
         .invoke_handler(|invoke| {
+            if crate::test_profile::on() && !crate::test_profile::allowed(invoke.message.command()) {
+                invoke.resolver.reject("시험 실행에서는 꺼 둔 기능이에요.");
+                return true;
+            }
             if !ravi_companion::command_allowed(invoke.message.webview_ref().label(), invoke.message.command()) {
                 invoke.resolver.reject("라비 작은 창에서는 이 작업을 할 수 없어요.");
                 return true;
@@ -1031,6 +1037,9 @@ pub fn run() {
             handler(invoke)
         })
         .setup(|app| {
+            // 12-06 시험 전용 실행(test-profile 기능 + RV_TEST_PROFILE)이면 좁은 시작만 — 노드·파일창고·지도·이야기·보안 저장소를 건드리지 않는다.
+            #[cfg(feature = "test-profile")]
+            if crate::test_profile::on() { return crate::test_profile::setup(app); }
             // 0.9.0 — 지갑 파일 가져오기(.rvwallet 끌어다 놓기·메뉴)가 풀어 둔 임시 wallet.dat 를 켤 때 지운다.
             //    표(ticket)는 메모리에만 있어 껐다 켜면 어차피 못 쓴다. 강제 종료로 남은 평문 사본을 없앤다.
             //    (server.rs 는 폰·직원 HTTP 쪽이라 walletfile 을 부르지 않는다 — walletfile 시험 규칙.)

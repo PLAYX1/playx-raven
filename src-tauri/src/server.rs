@@ -1640,7 +1640,7 @@ async fn arcade_cat_offline(rest: &str) -> (StatusCode, [(header::HeaderName, St
     let Ok(_permit) = SLOTS.try_acquire() else {
         return (StatusCode::SERVICE_UNAVAILABLE, relay_headers("text/plain".to_string()), Vec::new());
     };
-    let url = format!("http://127.0.0.1:5001/api/v0/cat?arg=/ipfs/{rest}&offline=true");
+    let url = format!("{}/cat?arg=/ipfs/{rest}&offline=true", crate::ports::IPFS_API);
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
     match client.post(&url).send().await {
         Ok(mut r) if r.status().is_success() => {
@@ -1710,7 +1710,7 @@ async fn ipfs_relay(
         })
         .map(|v| format!("?{v}"))
         .unwrap_or_default();
-    let url = format!("http://127.0.0.1:8080/ipfs/{path}{allowed}");
+    let url = format!("{}/ipfs/{path}{allowed}", crate::ports::IPFS_GW);
     let client = reqwest::Client::builder()
         // 사진 한 장에 손님을 오래 세워 두지 않는다.
         .timeout(std::time::Duration::from_secs(20))
@@ -3999,6 +3999,15 @@ async fn outside_gate(
     }
     next.run(req).await
 }
+
+/// 12-06 시험 전용 실행: 같은 가게 서버(게이트웨이 포함)를 시험 포트·127.0.0.1 에만. 다른 바퀴(릴레이 저장·자동 결제·이웃 붙잡기)는 켜지 않는다.
+#[cfg(feature = "test-profile")]
+pub(crate) async fn serve_test(st: ServerState, port: u16) -> Result<(), String> {
+    let app = build_phone_router(st);
+    let l = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| e.to_string())?;
+    axum::serve(l, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.map_err(|e| e.to_string())
+}
+
 
 /// Starts the server. Returns the token and the URLs to put on screen.
 ///

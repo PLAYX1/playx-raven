@@ -9,21 +9,21 @@
 
 use serde_json::{json, Value};
 
-const API: &str = "http://127.0.0.1:5001/api/v0";
+const API: crate::ports::Addr = crate::ports::IPFS_API;
 
 /* ── 게이트웨이 한 곳(12-02) ─────────────────────────────────────────
    여태 곳곳이 `https://ipfs.io/ipfs/…` 를 직접 적었고 ipfs.io 는 자주 429 를 낸다. 화면 쪽은 src/ipfs-gateway.ts.
    - 읽을 때(`gateway_urls`): 이 컴퓨터 파일창고 → 우리 게이트웨이(rvn.ex.erci.se) → dweb.link → ipfs.io 순서로 하나씩.
    - 남에게 보이는 주소(`public_url`): 다른 지갑·Nostr 앱이 읽는 표준이라 ipfs.io 그대로.
    - cloudflare-ipfs.com 은 2024년에 문을 닫아 넣지 않는다. */
-pub const LOCAL_GATEWAY: &str = "http://127.0.0.1:8080";
+pub const LOCAL_GATEWAY: crate::ports::Addr = crate::ports::IPFS_GW;
 pub const PUBLIC_GATEWAYS: [&str; 3] = ["https://rvn.ex.erci.se", "https://dweb.link", "https://ipfs.io"];
 pub const PUBLIC_LINK: &str = "https://ipfs.io";
 
 /// 읽을 때 시도할 주소들(앞에서부터). `local` 이면 이 컴퓨터 파일창고를 맨 앞에.
 pub fn gateway_urls(cid: &str, local: bool) -> Vec<String> {
-    let head = local.then_some(LOCAL_GATEWAY);
-    head.into_iter().chain(PUBLIC_GATEWAYS).map(|g| format!("{g}/ipfs/{cid}")).collect()
+    let head = local.then(|| LOCAL_GATEWAY.get());
+    head.into_iter().chain(PUBLIC_GATEWAYS.map(str::to_string)).map(|g| format!("{g}/ipfs/{cid}")).collect()
 }
 
 /// 쪽지 본문·프로필처럼 남이 여는 주소.
@@ -146,7 +146,7 @@ pub async fn pin_list() -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn content_kind(cid: String) -> Result<Value, String> {
     let response = reqwest::Client::new()
-        .head(format!("http://127.0.0.1:8080/ipfs/{cid}"))
+        .head(format!("{}/ipfs/{cid}", crate::ports::IPFS_GW))
         .timeout(std::time::Duration::from_secs(25))
         .send()
         .await
@@ -186,7 +186,7 @@ pub async fn content_kind(cid: String) -> Result<Value, String> {
     // here means the panel can show a real name and description instead of a
     // wall of JSON — which is what an asset like FORGED_IN_FIRE currently is.
     let metadata = if mime == "application/json" && size.unwrap_or(u64::MAX) < 2_000_000 {
-        fetch_json(&format!("http://127.0.0.1:8080/ipfs/{cid}")).await
+        fetch_json(&format!("{}/ipfs/{cid}", crate::ports::IPFS_GW)).await
     } else {
         None
     };
@@ -206,7 +206,7 @@ pub async fn content_kind(cid: String) -> Result<Value, String> {
         "entries": entries,
         "metadata": metadata,
         // Served locally, so this URL is safe to put straight into an <img>.
-        "url": format!("http://127.0.0.1:8080/ipfs/{cid}"),
+        "url": format!("{}/ipfs/{cid}", crate::ports::IPFS_GW),
     }))
 }
 
@@ -217,7 +217,7 @@ pub async fn content_kind(cid: String) -> Result<Value, String> {
 /// needing anything added to the chain.
 async fn dir_entries(cid: &str) -> Option<Vec<Value>> {
     let response = reqwest::Client::new()
-        .post(format!("http://127.0.0.1:5001/api/v0/ls?arg={cid}"))
+        .post(format!("{}/ls?arg={cid}", crate::ports::IPFS_API))
         .timeout(std::time::Duration::from_secs(25))
         .send()
         .await

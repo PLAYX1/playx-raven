@@ -187,7 +187,7 @@ pub async fn service_health(phone_on: bool, tunnel_on: bool) -> Value {
         .unwrap_or(0);
 
     let ipfs_ok = reqwest::Client::new()
-        .post("http://127.0.0.1:5001/api/v0/id")
+        .post(format!("{}/id", crate::ports::IPFS_API))
         .timeout(std::time::Duration::from_secs(5))
         .send()
         .await

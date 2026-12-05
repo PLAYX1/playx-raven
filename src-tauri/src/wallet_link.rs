@@ -373,11 +373,14 @@ mod keystore {
     pub fn set(v: &str) -> Result<(), String> { *MEM.lock().map_err(|_| "x")? = Some(v.into()); Ok(()) }
     #[cfg(all(not(test), any(target_os = "macos", target_os = "windows")))]
     pub fn get() -> Result<Option<String>, String> {
+        // 12-06 시험 전용 실행은 보안 저장소(Keychain)를 건드리지 않는다 — 시험 자료 폴더 파일.
+        if let Some(f) = crate::test_profile::link_key_file() { return match std::fs::read_to_string(f) { Ok(v) => Ok(Some(v.trim().into())), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None), Err(_) => Err("x".into()) }; }
         let e = keyring::Entry::new(&service(), ACCOUNT).map_err(|_| "보안 저장소를 열지 못했어요.")?;
         match e.get_password() { Ok(v) => Ok(Some(v)), Err(keyring::Error::NoEntry) => Ok(None), Err(_) => Err("보안 저장소에서 연결 열쇠를 읽지 못했어요.".into()) }
     }
     #[cfg(all(not(test), any(target_os = "macos", target_os = "windows")))]
     pub fn set(v: &str) -> Result<(), String> {
+        if let Some(f) = crate::test_profile::link_key_file() { return crate::payout_guard::atomic_write(&f, v.as_bytes()); }
         keyring::Entry::new(&service(), ACCOUNT).and_then(|e| e.set_password(v)).map_err(|_| "보안 저장소에 연결 열쇠를 넣지 못했어요.".into())
     }
     #[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows"))))]

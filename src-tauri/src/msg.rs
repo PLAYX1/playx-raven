@@ -91,7 +91,7 @@ pub async fn broadcast(
     let response = reqwest::Client::new()
         // CIDv0: the chain validates a 34-byte hash that re-encodes to `Qm…`,
         // and a CIDv1 does not fit.
-        .post("http://127.0.0.1:5001/api/v0/add?pin=true&cid-version=0")
+        .post(format!("{}/add?pin=true&cid-version=0", crate::ports::IPFS_API))
         .multipart(form)
         .timeout(std::time::Duration::from_secs(60))
         .send()
@@ -141,7 +141,7 @@ pub async fn inbox() -> Result<Value, String> {
         let mut body: Option<Value> = None;
         if !cid.is_empty() {
             if let Ok(r) = reqwest::Client::new()
-                .get(format!("http://127.0.0.1:8080/ipfs/{cid}"))
+                .get(format!("{}/ipfs/{cid}", crate::ports::IPFS_GW))
                 .timeout(std::time::Duration::from_secs(12))
                 .send()
                 .await
@@ -170,7 +170,7 @@ pub async fn subscribe(channel: String) -> Result<(), String> {
 
 // ── 노드끼리 직접 ──────────────────────────────────────────────────────────
 
-const IPFS_API: &str = "http://127.0.0.1:5001/api/v0";
+const IPFS_API: crate::ports::Addr = crate::ports::IPFS_API;
 
 /// Is PubSub switched on?
 ///
@@ -277,7 +277,7 @@ pub async fn shop_notices(owner_asset: String) -> Result<Value, String> {
         let mut body: Option<Value> = None;
         if !cid.is_empty() {
             if let Ok(r) = reqwest::Client::new()
-                .get(format!("http://127.0.0.1:8080/ipfs/{cid}"))
+                .get(format!("{}/ipfs/{cid}", crate::ports::IPFS_GW))
                 .timeout(std::time::Duration::from_secs(10))
                 .send()
                 .await

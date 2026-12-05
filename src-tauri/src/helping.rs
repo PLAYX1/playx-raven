@@ -60,7 +60,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const API: &str = "http://127.0.0.1:5001/api/v0";
+const API: crate::ports::Addr = crate::ports::IPFS_API;
 /// 한 번에 볼 가게 수. 늘리면 남의 컴퓨터를 오래 붙잡는다.
 const MAX_SHOPS: usize = 200;
 /// 한 블록의 상한. 프로필 문서가 18KB, 사진 한 장이 수백 KB다.

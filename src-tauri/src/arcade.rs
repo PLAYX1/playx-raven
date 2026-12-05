@@ -27,7 +27,7 @@ const DOC_MAX: usize = 512 * 1024;
 const LIST_MAX: usize = 500;
 const DOCS_MAX: usize = 60;
 const SITE: &str = "https://ravenvault.ex.erci.se";
-const LOCAL_GATEWAY: &str = "http://127.0.0.1:8080";
+const LOCAL_GATEWAY: crate::ports::Addr = crate::ports::IPFS_GW;
 /// 21억 RVN 상한(atoms) — MAX_PRICE_ATOMS 보다 넉넉하지 않게.
 const MAX_ATOMS: u64 = 21_000_000_000 * 100_000_000;
 
