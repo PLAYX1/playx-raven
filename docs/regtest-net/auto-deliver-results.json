@@ -4,7 +4,7 @@
     {
       "name": "isolated regtest node up",
       "chain": "regtest",
-      "pid": 17471
+      "pid": 54716
     },
     {
       "name": "mined maturity",
@@ -23,20 +23,20 @@
     },
     {
       "name": "① payment seen at 0 conf → waiting",
-      "tx": "39eeb1bc",
+      "tx": "3c36f481",
       "conf": 0,
       "need": 1
     },
     {
       "name": "① 1 block → auto-delivered · buyer opened the grant and decrypted the full song",
-      "tx": "39eeb1bc",
+      "tx": "3c36f481",
       "conf": 1,
       "bytes": 150000,
       "sha": "30d2d554"
     },
     {
       "name": "② payment without the 1% fee output → refused, no grant",
-      "tx": "3584ae3c",
+      "tx": "5362060f",
       "code": "fee-missing",
       "why": "결제에 이용료(1%) 출력이 없어요 — 레이븐볼트 지갑으로 낸 결제만 자동으로 전달해요"
     },
@@ -52,7 +52,7 @@
     },
     {
       "name": "④ 12,000 RVN sale waits at 1/6",
-      "tx": "50677ed8",
+      "tx": "f17bdde6",
       "conf": 1,
       "need": 6
     },
@@ -69,9 +69,46 @@
         "delivered": 5,
         "problems": 1
       }
+    },
+    {
+      "name": "⑥ Nostr: request wrap → 「결제 확인 중」 0/1 → 1 block → 「전달 받음」 → song saved to Library",
+      "tx": "3997f6dd",
+      "stages": [
+        "sending",
+        "confirming",
+        "delivered"
+      ],
+      "via": "nostr",
+      "saved": "library/RV.M.NIGHT_SONG-3997f6dd.mp3",
+      "bytes": 150000
+    },
+    {
+      "name": "⑦ seller computer off → 「판매자 창구가 잠시 꺼져 있어요」 → restart → delivered automatically (resent wraps = one order)",
+      "tx": "18a19ee7",
+      "stages": [
+        "sending",
+        "confirming",
+        "seller-offline",
+        "delivered"
+      ],
+      "orders": 1
+    },
+    {
+      "name": "⑧ buyer offline → seller delivered then went off → buyer back online gets the grant from relays (no resend)",
+      "tx": "c0ca2e14"
+    },
+    {
+      "name": "⑨ payment without the 1% fee → buyer told 「못 줌」(fee-missing), no grant",
+      "tx": "92d002b6",
+      "code": "fee-missing"
+    },
+    {
+      "name": "⑩ status events: one per order (replaceable) · a stranger key opens none",
+      "statusEvents": 4,
+      "wraps": 5
     }
   ],
-  "pid": 17471,
+  "pid": 54716,
   "stopped": true,
   "retainedDirectory": null,
   "code": 0

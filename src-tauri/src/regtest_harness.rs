@@ -164,3 +164,12 @@ pub fn readdress(a: &str, version: u8) -> String {
     let raw = crate::electrum::base58check(a).expect("주소 글자");
     crate::words::base58check(version, &raw[1..])
 }
+
+// ── 12-06 자고 있어도 팔기 Nostr 문: 앱 함수 그대로(RV_HARNESS_RELAY 한 곳에만 읽고 올린다) ──────────────
+pub async fn ad_door_tick() -> Result<Value, String> {
+    crate::auto_deliver_door::tick().await
+}
+pub fn ad_door_pub() -> Result<String, String> {
+    let sk = crate::arcade_listing::nostr_key()?;
+    crate::wallet_link::pubkey_of(&sk)
+}

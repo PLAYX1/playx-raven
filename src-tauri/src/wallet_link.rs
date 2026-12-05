@@ -328,7 +328,7 @@ pub(crate) fn wrap_for(my: &[u8; 32], to: &str, text: &str, now: i64) -> Result<
     out
 }
 /// unwrap 과 같은 검사. (보낸 이, 글).
-fn unwrap(my: &[u8; 32], gift: &Value) -> Option<(String, String)> {
+pub(crate) fn unwrap(my: &[u8; 32], gift: &Value) -> Option<(String, String)> {
     if gift.get("kind")?.as_i64()? != 1059 || !crate::relay::verify(gift) { return None; }
     let seal: Value = serde_json::from_str(&nip44_decrypt(gift.get("content")?.as_str()?, &conv_key(my, gift.get("pubkey")?.as_str()?)?)?).ok()?;
     if seal.get("kind")?.as_i64()? != 13 || !hex64(seal.get("pubkey")?.as_str()?) || !crate::relay::verify(&seal) { return None; }

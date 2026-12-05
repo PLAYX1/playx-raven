@@ -182,8 +182,9 @@ pub fn start(app: tauri::AppHandle) {
     let _ = APP.set(app);
     tauri::async_runtime::spawn(async {
         loop {
+            // 12-06 Nostr 문: 릴레이에서 요청을 받아 오고(받은 칸) 상태·열쇠 글을 올린다 — 나가기만 한다(들어오는 포트 없음).
+            if is_on() { let _ = crate::auto_deliver_door::tick().await; wake(); }
             tokio::time::sleep(std::time::Duration::from_secs(TICK_SECS)).await;
-            if is_on() { wake(); }
         }
     });
 }
@@ -194,7 +195,8 @@ pub fn start(app: tauri::AppHandle) {
 #[tauri::command(async)]
 pub fn auto_deliver_state() -> Result<Value, String> {
     let queue = std::fs::read_to_string(path(QUEUE)).ok();
-    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40) }))
+    // doorPub = 손님이 Nostr 로 요청을 보낼 내 창구 공개키(곡 링크·판매자 상태판에 싣는 그것). 가게 열쇠가 없으면 null(만들지 않는다).
+    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40), "doorPub": crate::auto_deliver_door::door_pub() }))
 }
 
 /// 켜기·끄기. 켜면 컴퓨터를 깨워 두고(awake), 끄면 놓는다.
@@ -213,7 +215,10 @@ pub fn auto_deliver_store(queue: String) -> Result<(), String> {
     let v: Value = serde_json::from_str(&queue).map_err(|_| "대기열 모양이 아니에요.")?;
     if v["v"] != 1 || !v["orders"].is_array() { return Err("대기열 모양이 아니에요.".into()); }
     let _g = GATE.lock().map_err(|_| "x")?;
-    crate::payout_guard::atomic_write(&path(QUEUE), queue.as_bytes())
+    crate::payout_guard::atomic_write(&path(QUEUE), queue.as_bytes())?;
+    drop(_g);
+    crate::auto_deliver_door::kick();
+    Ok(())
 }
 
 /// 화면에서 손으로 붙여 넣은 요청(켜져 있을 때만). 문과 같은 검사.

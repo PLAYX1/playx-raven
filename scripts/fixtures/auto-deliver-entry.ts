@@ -14,3 +14,4 @@ export { OPEN_MARKET_GAME_INDEX, bondedItemId } from '../../core/creator/open-ma
 export { encodeBase58Check, decodeBase58Check } from '../../core/wallet-offline/base58check';
 export const addressOf = (key: Uint8Array): string => addressOfPublicKey(secp256k1.getPublicKey(key, true));
 export const x25519Pub = (priv: Uint8Array) => x25519.getPublicKey(priv);
+export * from '../../core/creator/auto-deliver-nostr';

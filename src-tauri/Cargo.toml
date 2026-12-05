@@ -130,6 +130,11 @@ name = "market_regtest"
 path = "tests/market_regtest.rs"
 required-features = ["regtest-harness"]
 
+[[example]]
+name = "ad_door"
+path = "examples/ad_door.rs"
+required-features = ["regtest-harness"]
+
 [[test]]
 name = "auction_regtest"
 path = "tests/auction_regtest.rs"
