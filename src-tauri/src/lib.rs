@@ -180,6 +180,7 @@ mod lockkey;
 mod auto_deliver;
 mod auto_deliver_door;
 mod keepers;
+mod own_mirror;
 mod walletfile;
 // 0.9.0 — 끌어다 놓은 백업(.pxlock·.rvwallet)에서 되살리기. 기존 복원 함수만 부른다.
 mod restore_drop;
@@ -716,6 +717,11 @@ pub fn run() {
             auto_deliver::auto_deliver_notify,
             auto_deliver::auto_deliver_serve,
             keepers::keeper_state,
+            own_mirror::own_mirror_setup,
+            own_mirror::own_mirror_settings_set,
+            own_mirror::own_mirror_state,
+            own_mirror::own_mirror_tick,
+            own_mirror::own_mirror_restore,
             keepers::keeper_settings_set,
             keepers::keeper_designation_publish,
             lockkey::lock_cid_range,

@@ -26,6 +26,7 @@ import { wireCreatorPublish, MINE_KEY } from "./creator-publish";
 import { wireLockBuyer, wireLockSeller } from "./lock-ui";
 import { wireAutoDeliver } from "./auto-deliver";
 import { wireKeeper } from "./keeper-ui";
+import { wireOwnMirror } from "./own-mirror-ui";
 import "./drop-tokens.css";
 import "./drop-publish.css";
 // 끌어놓기 발행은 「내 상품 올리기」에서만 쓰여 시작 묶음에서 떼어 낸다(메모리 예산: 가장 큰 묶음 ≤ 1000KB).
@@ -21271,6 +21272,11 @@ window.addEventListener("DOMContentLoaded", async () => {
   // 12-06 곡 파일 보관 컴퓨터(지정·돕기) — 상태·설정만. 붙잡기·신호는 러스트 30분 바퀴.
   const keeperUi = wireKeeper({ tf, invoke: (cmd, args) => invoke(cmd, args) });
   setInterval(() => void keeperUi.refresh(), 5 * 60_000);
+  // 12-06 내 컴퓨터끼리 서로 보관 — 맞추기는 러스트 30분 바퀴, 여기는 상태·설정·되살리기.
+  const ownMirrorUi = wireOwnMirror({ tf, invoke: (cmd, args) => invoke(cmd, args),
+    askPassword: () => ask("지갑 비밀번호", "이 컴퓨터의 보관 열쇠를 만든 뒤 지갑을 바로 잠가요.", { password: true }),
+    pickFolder: async (title, file) => { const p = await pickFile({ title, directory: !file, multiple: false }).catch(() => null); return typeof p === "string" ? p : null; } });
+  setInterval(() => void ownMirrorUi.refresh(), 5 * 60_000);
   const market = wireOpenMarket({ back: () => showPage("trade"), lists: mkLists, lockBuyer, confirmPay, onUpload: () => showPage("creator"), canUpload: sellerModeOn,
     source: nodeMarketSource((cmd, args) => invoke(cmd, args)), tip: () => nodeChainTip((cmd, args) => invoke(cmd, args)),
     purchase: nodePurchase((cmd, args) => invoke(cmd, args), () => ask("지갑 비밀번호", "이 결제를 서명한 뒤 지갑을 바로 잠가요.", { password: true })),

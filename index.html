@@ -4443,6 +4443,33 @@
           <p id="kp-say" role="status"></p>
         </div>
 
+        <div class="card" id="om-card">
+          <h2>내 컴퓨터끼리 서로 보관</h2>
+          <p class="creator-note" role="note">폰에 연결된 내 컴퓨터들이 서로의 파일을 맞춰 둬요. 파일은 내 열쇠로 잠근 채로만 옮겨서, 다른 사람은 이름조차 볼 수 없어요. 한 대가 고장 나도 다른 내 컴퓨터에서 되살려요. 12단어·지갑 파일은 옮기지 않아요.</p>
+          <button type="button" class="kp-nowrap" id="om-setup">이 컴퓨터에서 켜기(지갑 비밀번호)</button>
+          <p class="meta" id="om-status" role="status">아직 켜지 않았어요</p>
+          <ul class="meta" id="om-list" aria-label="다른 내 컴퓨터"></ul>
+          <label class="check"><input type="checkbox" id="om-on" /> 내 컴퓨터끼리 맞추기</label>
+          <p class="meta">상품 원본 <span id="om-source">고르지 않음</span> <button type="button" class="ghost kp-nowrap" id="om-source-pick">폴더 고르기</button></p>
+          <p class="meta">보관함 <span id="om-library">고르지 않음</span> <button type="button" class="ghost kp-nowrap" id="om-library-pick">폴더 고르기</button></p>
+          <p class="meta">문서·초안 <span id="om-docs">고르지 않음</span> <button type="button" class="ghost kp-nowrap" id="om-docs-pick">폴더 고르기</button></p>
+          <label class="creator-field">이 컴퓨터 이름<input type="text" id="om-label" maxlength="40" placeholder="집 맥" /></label>
+          <label class="creator-field">다른 컴퓨터 파일 용량 상한(MB)<input type="number" id="om-cap" min="100" max="2000000" step="100" value="20000" /></label>
+          <button type="button" class="ghost kp-nowrap" id="om-sync">지금 맞추기</button>
+          <details>
+            <summary>다른 내 컴퓨터에서 되살리기</summary>
+            <label class="creator-field">어느 컴퓨터가 올린 파일<select id="om-from"></select></label>
+            <button type="button" class="kp-nowrap" id="om-restore">폴더 골라 되살리기</button>
+          </details>
+          <details>
+            <summary>지갑 백업 파일도 함께 맞추기(꺼져 있음)</summary>
+            <p class="creator-note" role="note">이미 암호로 잠긴 지갑 백업 파일 하나만 내 다른 컴퓨터에 둬요. 그 컴퓨터를 손에 넣은 사람이 백업 암호까지 알면 지갑을 열 수 있어요. 백업 암호가 짧다면 켜지 마세요.</p>
+            <button type="button" class="ghost kp-nowrap" id="om-wallet-pick">백업 파일 고르기</button>
+            <label class="check"><input type="checkbox" id="om-wallet" /> 위 내용을 읽었어요 — 백업 파일도 맞추기</label>
+          </details>
+          <p id="om-say" role="status"></p>
+        </div>
+
         <button type="button" class="ghost" id="lk-s-toggle" title="구매자 열람 요청 처리 (암호화한 상품)" aria-expanded="false" aria-controls="lk-seller">구매자 열람 요청 처리 (암호화한 상품)</button>
         <div class="card" id="lk-seller" hidden>
           <h2>구매자 열람 요청 처리</h2>

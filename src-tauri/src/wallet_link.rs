@@ -864,6 +864,8 @@ fn sold_body(link_id: &str, summary: &Value, at: i64) -> Option<Value> {
             && a[1].as_str().is_some_and(|n| !n.is_empty() && n.len() <= 19 && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0')))));
         if ok && !ids.is_empty() { body["ids"] = Value::Array(ids.clone()); }
     }
+    // 12-06 내 컴퓨터끼리 서로 보관 한 줄(켜 두었을 때만) — 폰 「보관 중 · N대 · 마지막 맞춤」.
+    if let Some(m) = crate::own_mirror::summary() { body["mirror"] = m; }
     Some(body)
 }
 fn queue_sold_in(dir: &Path, sk: &[u8; 32], summary: &Value, at: i64) -> Result<usize, String> {
