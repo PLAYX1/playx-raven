@@ -201,7 +201,8 @@ async function bookFlow(page, report, tag) {
   assert.match(await text(page, '#cw-guide'), /보증.*수수료가 아니에요.*이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매\(이용료 1%\)는 「팔기」에서.*파일 보관은 내 책임.*환불 책임은 판매자.*전문가 확인/);
   assert.doesNotMatch(await text(page, '#cw-guide-fee'), /5%|6개월|무료 기간|창립|수수료 일정을 아직/, 'no discarded 5% schedule wording');
   assert.doesNotMatch(await text(page, '#cw-guide'), /15%/, 'no hard-coded 15% draft');
-  assert.match(await text(page, '#cw-switch-note'), new RegExp(`메인넷 등록은 ${SW.issue ? '열려' : '꺼져'}.*판매\\(구매 결제\\)는 ${SW.sales ? '열려' : '꺼져'}`));
+  assert.match(await text(page, '#cw-switch-note'), new RegExp(`메인넷 등록은 ${SW.issue ? '열려' : '꺼져'}.*판매\\(구매 결제\\)는 꺼져`));
+  assert.doesNotMatch(await text(page, '#cw-switch-note'), /대표 결정 대기/);
   assert.equal(await disabled(page, '#cw-start'), true, 'must tick 「읽었어요」');
   await shot(0);
   await page.click('#cw-guide-ok'); await page.click('#cw-start');

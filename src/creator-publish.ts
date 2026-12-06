@@ -211,7 +211,7 @@ export function wireCreatorPublish(deps: CreatorDeps) {
   const paintGuideFee = () => list(el('cw-guide-fee'), feeLines(feeNotice(null, { ...feeOpts(), kind: null, seller: null })));
   paintGuideFee();
   void readChainHeight().then(paintGuideFee);
-  el('cw-switch-note').textContent = `지금은 시험 단계예요. 실제 메인넷 등록은 ${REAL_MAINNET_ISSUE_ENABLED ? '열려' : '꺼져'} 있고, 판매(구매 결제)는 ${OPEN_MARKET_SALES_ENABLED ? '열려' : '꺼져'} 있어요(대표 결정 대기). 시험망에서만 등록할 수 있어요.`;
+  el('cw-switch-note').textContent = `지금은 시험 단계예요. 실제 메인넷 등록은 ${REAL_MAINNET_ISSUE_ENABLED ? '열려' : '꺼져'} 있고, 판매(구매 결제)는 ${OPEN_MARKET_SALES_ENABLED && feeNotice(null, { ...feeOpts(), kind: null, seller: null }).scheduled ? '열려' : '꺼져'} 있어요.`;
   el('cw-test-note').textContent = '시험 단계 — 실제 메인넷 등록·판매는 꺼져 있어요.';
   // 임시 잠금(creator-pause.ts): 안내 한 줄 + 시작·올리기·등록 단추를 막는다. 이미 올린 상품 보기·열람 처리는 그대로.
   if (paused) {
