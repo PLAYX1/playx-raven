@@ -43,3 +43,7 @@
 - 자고 있어도 팔기(2026-12-05, 지갑 저장소 `claude/auto-deliver-core`): `core/creator/auto-deliver.ts`(확인 수 1/6 · 이용료 1% 출력 검사 · 대기열 규칙 · 요약 — 순수, 새 암호 없음)와
   알려진 답 벡터 `auto-deliver-vectors.json`, 그리고 지갑 RV-LOCK 벡터 `lock-vectors.json`(데스크탑 복사본 lock.ts 가 같은 바이트를 만드는지 `scripts/auto-deliver.test.mjs` 가 본다)을 바이트 그대로 복사.
   `core/wallet-link/link.ts`·`transport.ts` 에 「팔렸어요」 요약(LinkSold · 'sold')이 같이 들어왔다(wallet-link/vendor-sha256.json). 🔴 암호 조합은 여전히 독립 검수 전.
+
+- 권장 안전 필터(2026-12-07, 지갑 저장소 `feat/operating-key-narrow`): `core/signed-lists/safety-filter.ts`(좁은 키로 서명한 공개 숨김 목록 — 사기·피싱·악성 코드·불법물만 · 번호 되돌림 거절 · 만료 약 30일 · 실패하면 연다 · 사용자 스위치)를 바이트 그대로 복사.
+  지갑 쪽 PR 이 합쳐지기 전이라 `vendor-sha256.json` 에는 아직 올리지 않았다 — 대신 `scripts/safety-filter.test.mjs` 가 SHA-256 을 고정하고(`RV_WALLET_REPO` 를 주면 원본과도 직접 비교), 다음 동기화 때 `vendor-sha256.json` 으로 옮긴다.
+  고정 공개키 두 줄은 지갑 `core/creator/operating-keys.ts` 의 `SAFETY_FILTER_KEYS` 와 같은 값을 `src/safety-keys.ts` 에 둔다(여기 `operating-keys.ts` 는 고정 파일이라 손대지 않았다 — 다음 동기화 때 그 파일이 같은 배열을 싣고 오면 `src/safety-keys.ts` 는 다시 내보내기 한 줄로 바꾼다).

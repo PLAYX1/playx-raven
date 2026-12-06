@@ -35,6 +35,7 @@ import "./drop-publish.css";
 import type { wireDropPublish } from "./drop-publish";
 import { wireOpenMarket } from "./open-market";
 import { marketLists } from "./market-lists";
+import { startSafetyFilterDesk } from "./safety-filter-desk";
 import { marketListSources, nodeChainTip, nodeMarketSource, nodePurchase } from "./market-node";
 import { openRaviStory } from "./desktop-links";
 import { inviteLink } from "./links";
@@ -21291,6 +21292,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("devices-open").onclick = () => showPage("devices");
   // 장터 목록(허용·차단·수수료 일정)은 한 곳에서 읽는다 — 마법사의 수수료 안내와 장터 구매 확인이 같은 서명된 일정을 쓴다.
   const mkLists = marketLists({ sources: marketListSources((cmd, args) => invoke(cmd, args)) }); // 믿는 키가 비어 있는 동안은 받지 않는다(market-lists.ts)
+  // 12-07 권장 안전 필터 — 좁은 키로 서명한 공개 숨김 목록(사기·피싱·악성 코드·불법물만). 처음 켜짐 · 설정 한 줄(#sf-on)로 끈다 · 실패하면 전부 보인다.
+  //   믿는 키(src/safety-keys.ts)가 비어 있는 동안은 받지 않는다. 숨기기만 한다 — 돈·글 데이터·계정에는 닿지 않는다.
+  startSafetyFilterDesk({ invoke: (cmd, args) => invoke(cmd, args) });
   // 암호화 상품(RV-LOCK v1)의 열쇠 파일 저장 폴더 고르기 — 경로를 타이핑하게 하지 않는다.
   const pickKeyFolder = async (): Promise<string | null> => {
     const dir = await pickFile({ title: "열쇠 파일을 둘 폴더를 고르세요(iCloud·USB 등)", directory: true, multiple: false }).catch(() => null);
