@@ -214,6 +214,7 @@ mod maju;
 // 11-13 「게임 올리기」 — 고른 폴더만 살펴보고 붙잡는다(화면이 경로를 못 준다).
 mod arcade_upload;
 mod arcade_preview;
+mod arcade_guard;
 mod arcade_listing;
 mod arcade_phone;
 mod arcade_keep;

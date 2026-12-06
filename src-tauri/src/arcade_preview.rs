@@ -96,15 +96,23 @@ pub fn inject_shim(html: &str, src: &str) -> String {
 /// CORS `*`: sandbox iframe(불투명 출처)이 자기 그림을 crossOrigin 으로 받아야 캔버스가 깨끗하다. 열쇠(192비트)를 아는 곳만 닿는다.
 /// 이 열쇠 길 밖으로는 아무것도 못 나간다. 문서 자체도 sandbox(앱 창이 아닌 곳에서 열려도 불투명 출처).
 pub fn csp(base: &str) -> String {
-    format!("default-src 'none'; script-src {base}; style-src {base} 'unsafe-inline'; img-src {base} data: blob:; media-src {base} data: blob:; \
-font-src {base} data:; connect-src {base}; worker-src {base} blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts")
+    // 12-07 WebRTC 막이(arcade_guard.rs): <head> 첫 칸에 끼우는 인라인 스크립트 하나만 해시로 허용한다('unsafe-inline' 아님).
+    let guard = crate::arcade_guard::csp_hash();
+    format!("default-src 'none'; script-src {base} {guard}; style-src {base} 'unsafe-inline'; img-src {base} data: blob:; media-src {base} data: blob:; \
+font-src {base} data:; connect-src {base}; worker-src {base} blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts")
 }
+
+/// 12-07 HTML 이 아닌 파일의 정책 — 문서로 열려도 스크립트가 돌지 않는다(sandbox 에 allow-scripts 없음).
+/// 게임이 자기 창을 같은 폴더의 SVG 문서로 옮기면 그 안 `<script>` 가 **막이 없는 새 창**에서 돈다(WebRTC 가 되살아난다 — 크롬·WebKit 실측).
+/// `<img>`·`<script src>`·CSS·fetch 로 쓰일 때는 응답의 CSP 가 적용되지 않으므로 게임과 붙잡기 도우미는 그대로 돈다.
+pub fn asset_csp() -> &'static str { "default-src 'none'; base-uri 'none'; form-action 'none'; sandbox" }
 
 /// 한 요청의 답(시험 가능 — 폴더를 직접 받는다).
 pub fn answer(root: &Path, token: &str, rel: &str) -> Response {
     let base = base_url(token);
     let send = |ct: &str, body: Vec<u8>| -> Response {
-        ([("content-type", ct.to_string()), ("content-security-policy", csp(&base)), ("x-content-type-options", "nosniff".into()),
+        let policy = if ct.starts_with("text/html") { csp(&base) } else { asset_csp().to_string() };
+        ([("content-type", ct.to_string()), ("content-security-policy", policy), ("x-content-type-options", "nosniff".into()),
           // 11-27 CORS 는 * 가 아니라 "null" 만(네온) — 읽는 쪽은 sandbox iframe(불투명 출처 = null)뿐이다. 진짜 출처를 가진 웹 페이지는 못 읽는다.
           ("cache-control", "no-store".into()), ("referrer-policy", "no-referrer".into()), ("access-control-allow-origin", "null".into())], body).into_response()
     };
@@ -113,8 +121,12 @@ pub fn answer(root: &Path, token: &str, rel: &str) -> Response {
     let Ok(bytes) = std::fs::read(&file) else { return (StatusCode::NOT_FOUND, "").into_response() };
     let ct = content_type(rel);
     if ct.starts_with("text/html") {
+        // UTF-16 BOM 문서는 내주지 않는다(브라우저가 BOM 을 믿어 막이 글자가 깨진다 — lossy 변환 전에 원본 바이트로 본다).
+        if crate::arcade_guard::inject(&bytes[..bytes.len().min(4)]).is_none() { return (StatusCode::NOT_FOUND, "").into_response(); }
         let html = String::from_utf8_lossy(&bytes);
-        return send(ct, inject_shim(&html, &format!("{base}{SHIM_NAME}")).into_bytes());
+        let shimmed = inject_shim(&html, &format!("{base}{SHIM_NAME}")).into_bytes();
+        // 12-07 WebRTC 막이는 도우미보다도 먼저 — doctype 바로 뒤(도우미는 그 뒤 <head> 안)라 문서의 첫 <script> 다.
+        return match crate::arcade_guard::inject(&shimmed) { Some(out) => send(ct, out), None => (StatusCode::NOT_FOUND, "").into_response() };
     }
     send(ct, bytes)
 }
@@ -169,6 +181,26 @@ mod tests {
         let c = r.headers().get("content-security-policy").unwrap().to_str().unwrap().to_string();
         assert!(c.contains("sandbox allow-scripts") && c.contains(&format!("script-src {}", base_url(&tok))) && c.contains("connect-src http://127.0.0.1:8791/arcade-preview/"));
         assert!(!c.contains("'unsafe-eval'") && !c.contains("script-src 'self'"));
+        // 12-07 WebRTC 막이: HTML 답의 첫 <script> 는 막이(도우미보다 먼저)이고, CSP 는 그 해시만 더 허용한다. 하위 틀 없음.
+        let guard = crate::arcade_guard::csp_hash();
+        assert!(c.contains(&format!("script-src {} {guard};", base_url(&tok))));
+        assert!(!c.split(';').any(|d| d.trim().starts_with("script-src") && d.contains("'unsafe-inline'")), "인라인 스크립트를 통째로 열지 않는다");
+        assert!(c.contains("frame-src 'none'") && c.contains("child-src 'none'"));
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let body = rt.block_on(axum::body::to_bytes(r.into_body(), usize::MAX)).unwrap();
+        let html = String::from_utf8(body.to_vec()).unwrap();
+        let guard_tag = format!("<script>{}</script>", crate::arcade_guard::guard_js());
+        assert!(html.starts_with(&guard_tag), "doctype 없는 문서 → 맨 앞이 막이");
+        assert!(html.find("<script").unwrap() == 0 && html.find(SHIM_NAME).unwrap() > guard_tag.len(), "막이 → 도우미 → 게임 순서");
+        // HTML 아닌 파일(도우미·게임 js·svg): 문서로 열려도 스크립트 없음
+        for rel in ["js/a.js", SHIM_NAME] {
+            let a = answer(&base, &tok, rel);
+            let ac = a.headers().get("content-security-policy").unwrap().to_str().unwrap().to_string();
+            assert!(ac.split(';').any(|d| d.trim() == "sandbox") && !ac.contains("allow-scripts") && !ac.contains("script-src"), "{rel}: {ac}");
+        }
+        // UTF-16 BOM 문서는 내주지 않는다
+        std::fs::write(base.join("u16.html"), [0xff, 0xfe, 0x3c, 0x00]).unwrap();
+        assert_eq!(answer(&base, &tok, "u16.html").status(), StatusCode::NOT_FOUND);
         assert_eq!(answer(&base, &tok, "../x").status(), StatusCode::NOT_FOUND);
         assert_eq!(answer(&base, &tok, "link.js").status(), StatusCode::NOT_FOUND);
         assert_eq!(answer(&base, &tok, SHIM_NAME).status(), StatusCode::OK);

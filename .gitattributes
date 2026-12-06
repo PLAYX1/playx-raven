@@ -6,3 +6,5 @@ web/*.js text eol=lf
 web/*.ts text eol=lf
 web/*.html text eol=lf
 web/*.json text eol=lf
+# 오락실 WebRTC 막이 — CSP 해시가 바이트에 묶여 있다(지갑 저장소 scripts/arcade-guard.mjs 와 같은 바이트 · LF).
+src-tauri/src/arcade_guard.js text eol=lf
