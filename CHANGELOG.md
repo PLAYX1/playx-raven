@@ -1,5 +1,16 @@
 # 변경 기록
 
+## 0.9.80
+
+- 폰에서 사거나 잠가 둔 곡을 내 데스크탑에도 담아 둘 수 있어요.
+- 내 가게를 열면 「오늘」 탭부터 보여요: 오늘 팔린 것 · 안 읽은 가게 쪽지 · 남은 공간 · 켜짐 상태를 한 화면에.
+- 게임을 다른 곳과 더 단단히 떼어 놓고 실행해요. 게임 카드에 「신고」 단추가 생겼고, 게임을 올릴 때 파일 종류를 확인해요.
+- 게임이 영상 통화 연결을 쓰지 못하게 막아, 내 인터넷 주소가 새어 나가지 않아요.
+- Songs you bought or locked on your phone can now be kept on your own desktop too.
+- My Shop now opens on a "Today" tab: today's sales, unread shop messages, free space and online status on one screen.
+- Games now run more tightly separated from the rest of the app, have a "Report" button on each card, and game uploads are checked for file type.
+- Games can no longer open video-call connections that could reveal your internet address.
+
 ## 0.9.79
 
 - 내가 산 파일을 이 컴퓨터에 남겨 두고, 다른 분께도 나눠 줘요(기본 켬 · 하루 2GB 알림 상한 · 끌 수 있음). 열 때마다 판매자 컴퓨터에서 다시 받지 않아도 돼요.
