@@ -1,5 +1,12 @@
 # 변경 기록
 
+## 0.9.79
+
+- 내가 산 파일을 이 컴퓨터에 남겨 두고, 다른 분께도 나눠 줘요(기본 켬 · 하루 2GB 알림 상한 · 끌 수 있음). 열 때마다 판매자 컴퓨터에서 다시 받지 않아도 돼요.
+- 상품을 열면 파일을 미리 받아 두고, 받기 상태를 보여 줘요: 「지금 바로 받기」 또는 「판매자 컴퓨터가 켜지면 자동 전달」.
+- 판매 컴퓨터의 남은 공간이 10GB 아래면 알려 줘요.
+- Files you bought stay on this computer and are shared with other buyers (on by default, 2 GB/day announce cap, can be turned off). Items prefetch on open and show delivery status. Low-disk warning under 10 GB.
+
 ## 0.9.78
 
 - 라비와 무엇이든 이야기할 수 있어요: 일상·응원·아이디어·공부·코딩은 바로 답하고, 쓴 말의 언어로 답해요. 엉뚱한 오류 문구(「도구 이름이나 인자가 올바르지 않아요」) 대신 말로 답합니다.
