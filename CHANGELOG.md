@@ -1,5 +1,10 @@
 # 변경 기록
 
+## 0.9.77
+
+- 가진 물건 상세와 맞교환 제안 완료 화면에 「만든 분께 응원 보내기」를 더합니다. 내 RVN에서 만든 분께 바로 가고, 레이븐볼트는 떼지 않아요. 금액·보내기는 직접 고릅니다.
+- Adds "Send a cheer to the maker" on owned item details and the swap-offer done card. It goes straight from your RVN to the maker; RavenVault takes nothing. You choose the amount and send it yourself.
+
 ## 0.9.76
 
 - 작품 올리기 안내를 사실대로 고칩니다: 버린 수수료 예시(무료 기간·5%·창립 판매자) 대신 「이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매(이용료 1%)는 「팔기」에서」를 보여 줍니다.
