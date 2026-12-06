@@ -4,7 +4,7 @@ import { ASSET_KIND_LETTER, assetPrefixFor, checkCreatorAssetName, nameConflicts
 import { CONTENT_TYPES, CONTENT_TYPE_IDS, SCRIPT_NOTICE, extOf, type ContentType, type FileInput } from '../core/creator/limits';
 import { buildListingRequest } from '../core/creator/listing';
 import { CreatorError, isRvnAddress, validateManifest, type CreatorManifest, type Details } from '../core/creator/manifest';
-import { BOND_SAY, OPEN_MARKET_SALES_ENABLED, feeNotice, type FeeNoticeOptions } from '../core/creator/open-market';
+import { BOND_SAY, OPEN_MARKET_SALES_ENABLED, feeNotice, type FeeNotice, type FeeNoticeOptions } from '../core/creator/open-market';
 import { MARKET_FEE_BPS_CEILING, type FeeSchedule } from '../core/creator/fee-schedule';
 import { splitPrice } from '../core/game-registry/platform-fee';
 import { LOCK_COPY, lockableType, lockedInputFor, markBackedUp, readBackups, saveKeyFile, type ClipMaker } from './lock-ui';
@@ -12,6 +12,15 @@ import { CREATOR_PAUSE_SAY, CREATOR_PUBLISH_PAUSED, pauseNotice } from './creato
 
 /** 일정이 받을 수 있는 가장 높은 요율(코드 천장)로 나눠도 판매자 몫이 남는가 — 매니페스트 검사와 같은 기준. */
 const splitsAtCeiling = (atoms: string) => { try { splitPrice(atoms, MARKET_FEE_BPS_CEILING); return true; } catch { return false; } };
+
+/*
+ * 12-06 대표 결정: 일정이 없을 때 core feeNotice 가 내는 예시 줄(「무료 기간 → 그 뒤 5% · 창립 판매자 2.5%」)은 버린 안이다 — 화면에 내지 않는다.
+ * 일정이 없으면 이 경로(열린 장터)의 구매는 실제로 막혀 있다(open-market.ts rateOf: 「서명된 수수료 일정을 받기 전에는 살 수 없어요」).
+ * 그래서 정직한 한 줄만 보인다. 곡·파일 판매의 실제 이용료(1%)는 「팔기」 쪽이다. core/creator 는 고치지 않는다(복사본·sha256 고정).
+ */
+export const CREATOR_SALES_CLOSED_SAY = '이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매(이용료 1%)는 「팔기」에서 할 수 있어요.';
+/** 수수료 안내 줄 — 서명된 일정이 있으면 그 일정의 줄, 없으면 닫힘 한 줄. */
+const feeLines = (n: FeeNotice): string[] => n.scheduled ? n.lines : [CREATOR_SALES_CLOSED_SAY];
 import {
   REAL_MAINNET_ISSUE_ENABLED, checkPinHealth, costPlan, planIssue, precheck, publishContent,
   type CidProbe, type IssuePlan, type Issuer, type MessageSigner, type PinAdapter, type PinCache, type PublishInput, type PublishResult,
@@ -199,10 +208,10 @@ export function wireCreatorPublish(deps: CreatorDeps) {
 
   /* ── 안내 ── */
   list(el('cw-guide-cost'), [BOND_SAY, '네트워크 수수료(아주 적은 RVN)가 따로 들어요.', '이 두 가지는 등록할 때 한 번만 내요.']);
-  const paintGuideFee = () => list(el('cw-guide-fee'), feeNotice(null, { ...feeOpts(), kind: null, seller: null }).lines);
+  const paintGuideFee = () => list(el('cw-guide-fee'), feeLines(feeNotice(null, { ...feeOpts(), kind: null, seller: null })));
   paintGuideFee();
   void readChainHeight().then(paintGuideFee);
-  el('cw-switch-note').textContent = `지금은 시험 단계예요. 실제 메인넷 등록은 ${REAL_MAINNET_ISSUE_ENABLED ? '열려' : '꺼져'} 있고, 판매(구매 결제)는 ${OPEN_MARKET_SALES_ENABLED ? '열려' : '꺼져'} 있어요(대표 결정 대기). 시험망에서만 등록할 수 있어요.`;
+  el('cw-switch-note').textContent = `지금은 시험 단계예요. 실제 메인넷 등록은 ${REAL_MAINNET_ISSUE_ENABLED ? '열려' : '꺼져'} 있고, 판매(구매 결제)는 ${OPEN_MARKET_SALES_ENABLED && feeNotice(null, { ...feeOpts(), kind: null, seller: null }).scheduled ? '열려' : '꺼져'} 있어요.`;
   el('cw-test-note').textContent = '시험 단계 — 실제 메인넷 등록·판매는 꺼져 있어요.';
   // 임시 잠금(creator-pause.ts): 안내 한 줄 + 시작·올리기·등록 단추를 막는다. 이미 올린 상품 보기·열람 처리는 그대로.
   if (paused) {
@@ -331,7 +340,8 @@ export function wireCreatorPublish(deps: CreatorDeps) {
     const atoms = raw ? rvnToAtoms(raw) : null;
     const n = feeNotice(atoms, feeOpts());
     const box = el('cw-fee');
-    const lines = raw && !atoms ? ['가격은 RVN 숫자로, 소수점 아래 8자리까지 적어 주세요.', ...n.lines] : raw && atoms && !n.mine ? ['가격이 너무 작아 수수료를 떼고 나면 받을 돈이 남지 않아요.', ...n.lines] : n.lines;
+    const shown = feeLines(n);
+    const lines = raw && !atoms ? ['가격은 RVN 숫자로, 소수점 아래 8자리까지 적어 주세요.', ...shown] : raw && atoms && n.scheduled && !n.mine ? ['가격이 너무 작아 수수료를 떼고 나면 받을 돈이 남지 않아요.', ...shown] : shown;
     const ul = document.createElement('ul'); list(ul, raw ? lines : ['가격을 비우면 무료로 올려요(판매 없음).', ...lines]);
     box.replaceChildren(ul);
   }
@@ -484,7 +494,8 @@ export function wireCreatorPublish(deps: CreatorDeps) {
     list(el('cw-cost'), [...c.lines, ...(c.balanceAtoms !== null ? [`지금 잔액(확정) ${atomsToRvn(c.balanceAtoms)} RVN`] : [])]);
     el('cw-cost').querySelectorAll('li')[c.lines.length - 1]?.classList.add(c.enough === false ? 'creator-bad' : c.enough ? 'creator-good' : 'creator-warn');
     const ul = document.createElement('ul'); const raw = input('cw-price').value.trim();
-    list(ul, ['판매 수수료(지금 내는 돈 아님):', ...feeNotice(raw ? rvnToAtoms(raw) : null, feeOpts()).lines]);
+    const fn = feeNotice(raw ? rvnToAtoms(raw) : null, feeOpts());
+    list(ul, fn.scheduled ? ['판매 수수료(지금 내는 돈 아님):', ...fn.lines] : feeLines(fn));
     el('cw-cost-fee').replaceChildren(ul);
     if (c.enough === false) {
       try { const r = await deps.invoke<{ address?: string } | string>('receive_address', { fresh: false }); const a = typeof r === 'string' ? r : r?.address;
@@ -551,7 +562,7 @@ export function wireCreatorPublish(deps: CreatorDeps) {
     el('cw-c-chain').textContent = chain === 'main' ? '메인넷(실제 돈)' : ['test', 'regtest'].includes(chain) ? `시험망(${chain})` : `알 수 없음(${chain})`;
     const n = feeNotice(published.manifest.price?.atoms ?? null, feeOpts());
     el('cw-c-fee').textContent = !published.manifest.price ? '무료 상품은 수수료가 없어요(목록에 「무료」로 보여요).'
-      : !n.scheduled ? `수수료 일정을 아직 받지 못했어요 — 일정을 받으면 판매가 열려요. ${n.lines[2] ?? ''}`
+      : !n.scheduled ? CREATOR_SALES_CLOSED_SAY
       : `지금 ${n.percent}%${n.next ? ` → ${n.next.date} 무렵부터 ${n.next.percent}%` : ''} — 팔릴 때마다 자동으로 나뉘어요. ${n.mine ? `내 가격이면 지금 나 ${n.mine.sellerRvn} RVN · 수수료 ${n.mine.feeRvn} RVN${n.mine.later && n.next ? `, ${n.next.date}부터 나 ${n.mine.later.sellerRvn} RVN · 수수료 ${n.mine.later.feeRvn} RVN` : ''}.` : ''}`;
     paintPlan();
   }

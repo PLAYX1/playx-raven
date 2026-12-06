@@ -1811,6 +1811,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "What is on sale",
     "팔기":
       "Sell",
+    "이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매(이용료 1%)는 「팔기」에서 할 수 있어요.":
+      "Selling this way is not open yet · Songs and files can be sold (1% service fee) in “Sell”.",
     "팔린 자산을 보내려면":
       "To send a sold asset,",
     "폰을 같은 와이파이에 붙이고 찍으세요":
@@ -3646,6 +3648,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "販売中のもの",
     "팔기":
       "販売する",
+    "이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매(이용료 1%)는 「팔기」에서 할 수 있어요.":
+      "この方法での販売はまだ始まっていません · 曲・ファイルの販売（利用料1%）は「販売する」でできます。",
     "팔린 자산을 보내려면":
       "売れたアセットを送るには",
     "폰을 같은 와이파이에 붙이고 찍으세요":
@@ -5481,6 +5485,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "正在售卖的",
     "팔기":
       "出售",
+    "이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매(이용료 1%)는 「팔기」에서 할 수 있어요.":
+      "这种方式的销售尚未开放 · 歌曲和文件可在「出售」中销售（服务费 1%）。",
     "팔린 자산을 보내려면":
       "为了发送已售出的资产，",
     "폰을 같은 와이파이에 붙이고 찍으세요":
