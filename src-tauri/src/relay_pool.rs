@@ -55,6 +55,9 @@ enum Cmd {
     Req { sub: String, text: String, tx: mpsc::UnboundedSender<Incoming> },
     Close { sub: String },
     Publish { id: String, text: String, tx: oneshot::Sender<Result<(), String>> },
+    /// 시험 전용: 이 연결을 지금 끊는다(끊김·다시 붙기 시험 — listen_door 실제 릴레이 시험).
+    #[cfg(test)]
+    Kill,
 }
 
 struct Conn {
@@ -145,6 +148,13 @@ fn forget(url: &str, id: u64) {
     }
 }
 
+/// 시험 전용: 이 주소의 연결을 지금 끊는다(구독 쪽에는 Gone 이 간다).
+#[cfg(test)]
+pub(crate) fn kill_for_test(url: &str) -> bool {
+    let p = pool().lock().unwrap_or_else(|e| e.into_inner());
+    p.conns.get(url).is_some_and(|c| c.tx.send(Cmd::Kill).is_ok())
+}
+
 /// 이 주소에 지금 **열린** 연결이 있나(붙는 중이면 false). read_split 이 짧게 기다릴지 정할 때 쓴다.
 pub(crate) fn is_open(url: &str) -> bool {
     let p = pool().lock().unwrap_or_else(|e| e.into_inner());
@@ -193,6 +203,8 @@ async fn run(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, conn: Arc<Conn>)
                     Cmd::Req { sub, text, tx } => { subs.insert(sub, tx); Some(text) }
                     Cmd::Close { sub } => subs.remove(&sub).map(|_| json!(["CLOSE", sub]).to_string()),
                     Cmd::Publish { id, text, tx } => { oks.entry(id).or_default().push(tx); Some(text) }
+                    #[cfg(test)]
+                    Cmd::Kill => break "시험: 일부러 끊음".into(),
                 };
                 if let Some(t) = text {
                     if let Err(e) = sink.send(Message::Text(t.into())).await {
@@ -322,6 +334,8 @@ fn shut(
                 let _ = tx.send(Err(why.to_string()));
             }
             Cmd::Close { .. } => {}
+            #[cfg(test)]
+            Cmd::Kill => {}
         }
     }
 }

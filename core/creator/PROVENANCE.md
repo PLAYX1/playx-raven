@@ -39,3 +39,7 @@
 
 `manifest.ts` 는 `core/wallet-offline/base58check.ts`(이미 같은 바이트로 복사돼 있음)와 `core/playx-asset-proof/crypto.ts` 의 `concatBytes` 를 쓴다.
 규칙을 고칠 때는 지갑 저장소에서 고치고 시험한 뒤 다시 복사하고 `vendor-sha256.json` 을 갱신한다. 이 폴더에서 직접 고치지 않는다.
+
+- 자고 있어도 팔기(2026-12-05, 지갑 저장소 `claude/auto-deliver-core`): `core/creator/auto-deliver.ts`(확인 수 1/6 · 이용료 1% 출력 검사 · 대기열 규칙 · 요약 — 순수, 새 암호 없음)와
+  알려진 답 벡터 `auto-deliver-vectors.json`, 그리고 지갑 RV-LOCK 벡터 `lock-vectors.json`(데스크탑 복사본 lock.ts 가 같은 바이트를 만드는지 `scripts/auto-deliver.test.mjs` 가 본다)을 바이트 그대로 복사.
+  `core/wallet-link/link.ts`·`transport.ts` 에 「팔렸어요」 요약(LinkSold · 'sold')이 같이 들어왔다(wallet-link/vendor-sha256.json). 🔴 암호 조합은 여전히 독립 검수 전.

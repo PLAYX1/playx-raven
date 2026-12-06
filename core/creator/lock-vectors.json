@@ -1,0 +1,36 @@
+{
+  "note": "RV-LOCK v1 test vectors — public test values only. nonce for chunk i = 24 bytes of (0xa0 + i).",
+  "asset": "RV.M.VECTOR_SONG",
+  "path": "song.wav",
+  "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "keyId": "4464579697aa645d1c4e711f5aca1503",
+  "fileKey": "39ce87f59dd07caa93733a8836f525658c6aea5429c4388a0ad3b312bee12c3f",
+  "chunks": [
+    {
+      "plainLen": 100,
+      "mul": 7,
+      "add": 3,
+      "plainSha256": "5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980",
+      "cipherLen": 140,
+      "cipherSha256": "4548db3362e6dd5b521961e0af6819f50082d3738bee283798f47d6c550f64be",
+      "cipherHex": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a050bc9804e7d5fdcffe318ee4b48a6957b60359cd0ff2e809fd13d72d31fd08a1d9c9944dd33c9444d3073086701089fba28a342637c4c1cbdff39134791e3f8160f1fe1a986da477cb207bda5d895488311692b7ce024fd9b6525a7258f4ddc05ee1bc031411e2b0b8db81004d27534c35eb1c57"
+    },
+    {
+      "plainLen": 65537,
+      "mul": 11,
+      "add": 5,
+      "plainSha256": "200a759adbb97710c6babeb8818541cce96c78765a5677138d695b67d7bc1d10",
+      "cipherLen": 65617,
+      "cipherSha256": "c2c473cde5e49db7df560202138af24b84497f953f52030de5ed26d426a5dc3f"
+    }
+  ],
+  "grant": {
+    "lockPriv": "090e13181d22272c31363b40454a4f54595e63686d72777c81868b90959a9fa4",
+    "lockPub": "6b30d44eb54fdfea64880ad60e0f56f400b322a7de43b8d007ff118032c99312",
+    "ephPriv": "4d505356595c5f6265686b6e7174777a7d808386898c8f9295989b9ea1a4a7aa",
+    "nonce": "c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "txid": "abababababababababababababababababababababababababababababababab",
+    "text": "RVLG1.eyJhc3NldCI6IlJWLk0uVkVDVE9SX1NPTkciLCJjdCI6ImU4OTg5MjJlZjdjZGU1N2RmZDA1OTkzMzUwODBiMWY5ODYwNmM5M2I3ODkwODhiMTBjYTljZTJhNWQwMmQ2OGI5OWU1MWM3ODZiYTRlOWUwOTkyYzA4NGUxZGY2MDY1YyIsImVwaCI6IjQ0Mzg3MTZhODIzMWNkNjU3ZTgwNTEzNTk4ZTA3MjA4ZTQxOTg1YzU1ZTMzMWQ0ZDczMTQ3ZDM5ZWU5ODEzNWIiLCJrZXlJZCI6IjQ0NjQ1Nzk2OTdhYTY0NWQxYzRlNzExZjVhY2ExNTAzIiwibG9ja1B1YiI6IjZiMzBkNDRlYjU0ZmRmZWE2NDg4MGFkNjBlMGY1NmY0MDBiMzIyYTdkZTQzYjhkMDA3ZmYxMTgwMzJjOTkzMTIiLCJub25jZSI6ImM4YzljYWNiY2NjZGNlY2ZkMGQxZDJkM2Q0ZDVkNmQ3ZDhkOWRhZGJkY2RkZGVkZiIsInR4aWQiOiJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwidiI6MX0"
+  },
+  "requestMessage": "RAVENVAULT-LOCK-REQ-V1\nRV.M.VECTOR_SONG\nabababababababababababababababababababababababababababababababab\n6b30d44eb54fdfea64880ad60e0f56f400b322a7de43b8d007ff118032c99312\n1790000000"
+}

@@ -1796,7 +1796,7 @@ pub async fn shop_profiles(count: i64, start: i64) -> Result<Value, String> {
 /// 실패는 전부 `None` 이다 — 못 읽은 이유(안 퍼짐·깨짐·너무 큼)를 나눠 봐야
 /// 손님이 할 수 있는 일이 같다.
 async fn fetch_profile(client: &reqwest::Client, cid: &str) -> Option<Value> {
-    let url = format!("http://127.0.0.1:8080/ipfs/{cid}");
+    let url = format!("{}/ipfs/{cid}", crate::ports::IPFS_GW);
     let r = client.get(&url).send().await.ok()?;
     if !r.status().is_success() {
         return None;

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const API: &str = "http://127.0.0.1:5001/api/v0";
+const API: crate::ports::Addr = crate::ports::IPFS_API;
 /// core ARCADE_LIMITS 와 같은 값.
 pub const MAX_FILES: usize = 2000;
 pub const MAX_TOTAL: u64 = 200 * 1024 * 1024;

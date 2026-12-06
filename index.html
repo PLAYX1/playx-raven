@@ -167,6 +167,11 @@
          카드 안에 있지 폼 안이 아니다. 남의 화면을 건드리지 않게 카드에 묶는다. */
       /* 🔴 대화 알림 카드(`#tksnd-card`)도 같은 문법을 쓴다. 두 스위치가
          나란히 서는데 생김새가 다르면 「하나는 다른 것인가」로 읽힌다. */
+      .kp-nowrap { white-space: nowrap; }
+      #kp-card code { word-break: break-all; }
+      .om-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+      .om-row > span:not(:first-child) { flex: 1 1 3em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .om-row > button { margin-left: auto; }
       #snd-card label.check, #tksnd-card label.check { display: flex; align-items: center; gap: 9px;
         font-size: 15px; color: var(--text); cursor: pointer; margin: 10px 0 0; }
       #snd-card label.check input, #tksnd-card label.check input { width: 18px; height: 18px; flex: none; }
@@ -3727,7 +3732,7 @@
             <div id="tk-notebox" class="mutebox" hidden></div>
             <div id="tk-mydatabox" class="mutebox" hidden></div>
             <!-- 12-02 「라비 요약」 카드(src/talk-ravi-summary-ui.ts 가 채운다 · 새 공개 글 5개 이상일 때만) -->
-            <div id="tk-rvs" class="rvs" role="region" aria-label="라비 요약" hidden></div>
+            <div id="tk-rvs" role="region" aria-label="라비 요약" hidden></div>
             <div class="msgs" id="tk-list"></div>
             <button id="tk-new-messages" class="tk-new-messages" type="button" hidden>새 메시지 ↓</button>
             <!-- 🔴 단추를 말풍선 뒤로 숨겼으면 **꺼내는 법을 적어야 한다.**
@@ -4409,6 +4414,65 @@
           <p id="cw-sales" role="status"></p>
           <p class="meta" id="cw-lock-done" hidden>이 상품은 암호화돼 있어요. 구매자가 열람 요청 글을 보내오면 이 화면 맨 아래 「구매자 열람 요청 처리」에서 확인하고 열람 허가 글을 만들어 보내 주세요.</p>
           <details><summary>검증 신청서(선택)</summary><label class="creator-field">「검증됨」을 받으려면 이 신청서를 보내요(보내는 곳은 정해지면 알려 드려요)<textarea id="cw-request" rows="6" readonly></textarea></label></details>
+        </div>
+
+        <!-- 12-05 「자고 있어도 팔기」 판매 창구(src/auto-deliver.ts · Rust auto_deliver.rs). 기본 꺼짐 — 사람이 켠다. -->
+        <div class="card" id="ad-card">
+          <h2>자고 있어도 팔기</h2>
+          <label class="check"><input type="checkbox" id="ad-on" /> 자고 있어도 팔기 — 결제가 확인되면 열람 키를 저절로 보내요</label>
+          <p class="meta" id="ad-status" role="status">판매 창구 꺼짐</p>
+          <p id="ad-summary" role="status"></p>
+          <p class="creator-note" id="ad-locked" role="note" hidden>앱이 잠겨 있어(대기화면·매장용) 판매 창구가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.</p>
+          <p class="creator-note" role="note">켜 두면 이 컴퓨터가 결제를 확인하고 구매자에게 열람 키를 저절로 보내요. 돈은 구매자 → 내 지갑으로 곧장 오고, 이 컴퓨터는 돈을 보내지 않아요.</p>
+          <p class="meta">10,000 RVN 이하는 1확인, 그보다 크면 6확인 뒤에 보내요. 이용료(1%) 출력이 함께 있는 결제(레이븐볼트 지갑 결제)만 저절로 보내요.</p>
+          <p class="meta" id="ad-relay">인터넷 손님과는 공개 릴레이로만 주고받아요 — 이 컴퓨터는 바깥에서 들어오는 문을 열지 않아요. 곡 링크로 산 결제는 곡마다 다른 받는 주소로 알아보고, 폰에서 올린 곡은 폰이 맡기면 함께 팔아요.</p>
+          <p class="meta">이 컴퓨터가 켜져 있고 레이븐볼트가 열려 있어야 해요(창은 닫아도 돼요). 컴퓨터가 꺼져 있으면 구매자는 켤 때까지 기다려요. 켜 둔 동안은 컴퓨터가 잠들지 않게 붙잡아요(화면은 꺼져도 돼요).</p>
+          <label class="check"><input type="checkbox" id="ls-on" /> 라비+ 손님에게 하루짜리 듣기 사본 내주기</label>
+          <p class="meta" id="ls-what">라비+ 손님이 내 곡을 끝까지 들을 수 있게 그날만 쓰는 듣기 사본을 따로 잠가 내줘요. 손님은 저장할 수 없고 듣기만 해요. 날마다 새 열쇠로 바뀌고, 산 곡 열쇠는 주지 않아요. 화면 소리를 녹음하는 것까지는 막을 수 없어요.</p>
+          <label class="check"><input type="checkbox" id="ad-login" /> 컴퓨터를 켜면 레이븐볼트도 켜기</label>
+          <p class="meta" id="ad-review">암호 조합(RV-LOCK v1): 독립 검수 전 · 열쇠를 받은 사람이 파일을 남에게 주는 것은 기술로 막을 수 없어요. 한 번 보낸 열쇠는 거둘 수 없어요.</p>
+          <ul class="meta" id="ad-recent" aria-label="최근 주문"></ul>
+          <p id="ad-say" role="status"></p>
+        </div>
+
+        <!-- 12-06 잠긴 파일 보관 컴퓨터(src/keeper-ui.ts · 러스트 keepers.rs). 돕기는 기본 꺼짐 — 어떤 모드에서도 알아서 켜지 않는다. -->
+        <div class="card" id="kp-card">
+          <h2>곡 파일 보관 컴퓨터</h2>
+          <p class="creator-note" role="note">판매자 컴퓨터가 꺼져 있어도 손님이 여기서 곡을 받아 가요. 파일은 잠겨 있어 이 컴퓨터는 못 열어요.</p>
+          <p class="meta om-row"><span>이 컴퓨터 보관 번호</span> <code id="kp-me" class="kp-nowrap">—</code> <button type="button" class="ghost kp-nowrap" id="kp-copy">번호 복사</button></p>
+          <p class="meta" id="kp-status" role="status">보관 중인 곡 파일 없음</p>
+          <ul class="meta" id="kp-list" aria-label="보관 중"></ul>
+          <label class="check"><input type="checkbox" id="kp-help" /> 남의 곡도 보관해 주기</label>
+          <label class="creator-field">보관 용량 상한(MB)<input type="number" id="kp-cap" min="100" max="200000" step="100" value="2000" /></label>
+          <p class="meta">대가 없는 일이에요. 정한 용량까지만 보관해요.</p>
+          <p id="kp-say" role="status"></p>
+        </div>
+
+        <div class="card" id="om-card">
+          <h2>내 컴퓨터끼리 서로 보관</h2>
+          <p class="creator-note" role="note">내 컴퓨터끼리 파일을 나눠 둬요. 한 대가 고장 나도 다른 컴퓨터에서 되살려요. 파일은 잠가서 옮기고, 12단어는 옮기지 않아요.</p>
+          <button type="button" class="kp-nowrap" id="om-setup">이 컴퓨터에서 켜기(지갑 비밀번호)</button>
+          <p class="meta" id="om-status" role="status">아직 켜지 않았어요</p>
+          <ul class="meta" id="om-list" aria-label="다른 내 컴퓨터"></ul>
+          <label class="check"><input type="checkbox" id="om-on" /> 내 컴퓨터끼리 맞추기</label>
+          <p class="meta om-row"><b>상품 원본</b> <span id="om-source">고르지 않음</span> <button type="button" class="ghost kp-nowrap" id="om-source-pick">폴더 고르기</button></p>
+          <p class="meta om-row"><b>보관함</b> <span id="om-library">고르지 않음</span> <button type="button" class="ghost kp-nowrap" id="om-library-pick">폴더 고르기</button></p>
+          <p class="meta om-row"><b>문서·초안</b> <span id="om-docs">고르지 않음</span> <button type="button" class="ghost kp-nowrap" id="om-docs-pick">폴더 고르기</button></p>
+          <label class="creator-field">이 컴퓨터 이름<input type="text" id="om-label" maxlength="40" placeholder="집 맥" /></label>
+          <label class="creator-field">다른 컴퓨터 파일 용량 상한(MB)<input type="number" id="om-cap" min="100" max="2000000" step="100" value="20000" /></label>
+          <button type="button" class="ghost kp-nowrap" id="om-sync">지금 맞추기</button>
+          <details>
+            <summary>다른 내 컴퓨터에서 되살리기</summary>
+            <label class="creator-field">어느 컴퓨터가 올린 파일<select id="om-from"></select></label>
+            <button type="button" class="kp-nowrap" id="om-restore">폴더 골라 되살리기</button>
+          </details>
+          <details>
+            <summary>지갑 백업 파일도 맞추기(꺼짐)</summary>
+            <p class="creator-note" role="note">암호로 잠긴 지갑 백업 파일을 다른 내 컴퓨터에도 둬요. 그 컴퓨터를 가진 사람이 백업 암호까지 알면 지갑을 열 수 있어요. 암호가 짧으면 켜지 마세요.</p>
+            <p><button type="button" class="ghost kp-nowrap" id="om-wallet-pick">백업 파일 고르기</button></p>
+            <label class="check kp-nowrap" style="display:block"><input type="checkbox" id="om-wallet" /> 읽었어요 · 백업 파일도 맞추기</label>
+          </details>
+          <p id="om-say" role="status"></p>
         </div>
 
         <button type="button" class="ghost" id="lk-s-toggle" title="구매자 열람 요청 처리 (암호화한 상품)" aria-expanded="false" aria-controls="lk-seller">구매자 열람 요청 처리 (암호화한 상품)</button>

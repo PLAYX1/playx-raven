@@ -45,7 +45,7 @@ use std::sync::Mutex;
 
 use crate::arcade::{cid_ok, product_like};
 
-const API: &str = "http://127.0.0.1:5001/api/v0";
+const API: crate::ports::Addr = crate::ports::IPFS_API;
 const SHARE_FILE: &str = "arcade-share.json";
 /// 한 게임 상한 = 올리기 규칙(core ARCADE_LIMITS · arcade_upload::MAX_TOTAL) + IPFS 겉포장 여유.
 pub const PER_GAME_MAX: u64 = crate::arcade_upload::MAX_TOTAL + 16 * 1024 * 1024;

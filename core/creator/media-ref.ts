@@ -147,8 +147,86 @@ export function sellerFileUrlProblem(url: unknown): 'shape' | 'ssrf' | null {
   return 'shape';
 }
 
-/** 잠근 파일 하나의 암호문 위치(상품 문서 lock.files[].cipher, 판매자 서명 범위 안). */
-export type CipherLocation = { urls: string[]; sha256: string; size: number };
+/* ── IPFS 위치(선택, 2026-10-15 레인 U) ─────────────────────────────
+ * 서버 없이 판매자 데스크톱 IPFS(핀닝)에서도 곡을 팔 수 있게, 암호문 위치 칸에 선택 칸 ipfs = { cid, gateways? } 를 둔다.
+ *  · 신뢰 모델은 그대로: 게이트웨이·핀닝 노드는 믿지 않는다. 구매자 앱은 받은 바이트를 서명된 sha256·size 와 다시 맞춘다(바뀌면 해시 불일치).
+ *    그래서 cid 가 dag-pb(Qm…/bafy…)여도 된다 — 게이트웨이가 다시 조립해 준 파일 바이트를 서명된 sha256 으로 확인하기 때문이다.
+ *    cid 가 CIDv1-raw 표기면 같은 sha256 이어야 한다(같은 파일을 두 값으로 적지 않는다).
+ *  · gateways(선택) = 판매자가 직접 여는 게이트웨이 기준 주소(https 원점만, 예: 판매자 데스크톱이 공개한 주소). 서명 범위 안.
+ *  · 앱 설정 게이트웨이 목록은 ipfs-gateways.ts 한 곳(비어 있으면 문서의 gateways 만 쓴다).
+ *  · 받는 주소 = `<기준 주소>/ipfs/<cid>` — 판매자 https 주소와 **같은** isSellerFileUrl·리다이렉트 재검사·크기 상한·시간 제한·Range 규칙을 탄다.
+ *  · 칸이 없으면 예전 모양·서명 바이트·상품 ID 그대로(옛 문서 호환). ipfs 칸이 있으면 urls 는 0~MAX_CIPHER_URLS(없어도 됨, 빈 배열).
+ */
+
+/** 문서 안 게이트웨이 기준 주소 개수 상한. */
+export const MAX_IPFS_DOC_GATEWAYS = 3;
+/** 한 파일을 받을 때 시험하는 주소 수 상한(판매자 https + 문서 게이트웨이 + 앱 설정 게이트웨이 합). 시간 제한 × 이 수가 최악 대기 시간. */
+export const MAX_FILE_FETCH_LOCATIONS = 8;
+/** 게이트웨이 기준 주소 길이 상한(문자). */
+export const MAX_GATEWAY_BASE_CHARS = 100;
+/** IPFS CID 모양: v0(Qm…, base58btc 46자) 또는 v1(b…, base32 소문자). product-lock-shape.ts 의 lock.files[].cid 규칙과 같다. */
+const IPFS_CID = /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58,100})$/;
+export const isIpfsCid = (cid: unknown): cid is string => typeof cid === 'string' && IPFS_CID.test(cid);
+
+/** 암호문의 IPFS 위치(서명 범위 안). */
+export type IpfsLocation = { cid: string; gateways?: string[] };
+
+/**
+ * 게이트웨이 기준 주소로 받을 수 있는가: `https://호스트` 원점 그대로(끝 / 없음) · 계정/포트/경로/쿼리/조각 없음 · 내부 이름·IP 아님.
+ * 경로가 붙은 게이트웨이는 받지 않는다(받는 주소를 `<원점>/ipfs/<cid>` 하나로 정해 둔다).
+ */
+export function isGatewayBase(base: unknown): base is string {
+  if (typeof base !== 'string' || base.length < 12 || base.length > MAX_GATEWAY_BASE_CHARS || /[\s\u0000-\u001f\u007f]/.test(base)) return false;
+  let u: URL;
+  try { u = new URL(base); } catch { return false; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port || u.hash || u.search || u.pathname !== '/' || isSsrfRiskyHost(u.hostname)) return false;
+  return u.origin === base;
+}
+/** 게이트웨이 기준 주소 + cid → 받는 주소. 규칙(isSellerFileUrl)을 통과하지 못하면 null. */
+export function ipfsGatewayUrl(base: string, cid: string): string | null {
+  if (!isGatewayBase(base) || !isIpfsCid(cid)) return null;
+  const url = `${base}/ipfs/${cid}`;
+  return isSellerFileUrl(url) ? url : null;
+}
+/** ipfs 칸 모양 문제(없으면 null). sha256 = 같은 위치 칸의 암호문 해시(CIDv1-raw 대조용). */
+export function ipfsLocationProblem(x: unknown, sha256: string): string | null {
+  if (!plain(x)) return 'ipfs-keys';
+  const keys = Object.keys(x).sort().join();
+  if (keys !== 'cid' && keys !== 'cid,gateways') return 'ipfs-keys';
+  if (!isIpfsCid(x.cid)) return 'ipfs-cid';
+  const d = sha256OfCidV1Raw(x.cid);
+  if (d !== null && d !== sha256) return 'ipfs-cid-mismatch';
+  if ('gateways' in x) {
+    const g = x.gateways;
+    if (!Array.isArray(g) || g.length < 1 || g.length > MAX_IPFS_DOC_GATEWAYS || new Set(g).size !== g.length) return 'ipfs-gateways';
+    for (const b of g as unknown[]) if (!isGatewayBase(b)) return 'ipfs-gateway';
+  }
+  return null;
+}
+
+/** 받기 시도 한 줄: via = 'seller'(판매자 https) | 'ipfs'(게이트웨이를 거침 — 구매자 IP 가 게이트웨이 운영자에게 보인다). */
+export type FetchTarget = { url: string; via: 'seller' | 'ipfs' };
+/**
+ * 위치 칸 → 실제로 시험할 주소 목록(순서 = 시도 순서). 판매자 https → 문서 게이트웨이 → 앱 설정 게이트웨이. 중복 제거·규칙 통과만·상한 MAX_FILE_FETCH_LOCATIONS.
+ * 모양 검사는 하지 않는다(부르는 쪽이 fileLocationProblem 으로 먼저 본다). appGateways 중 규칙을 못 넘는 값은 조용히 뺀다.
+ */
+export function cipherFetchTargets(loc: Pick<CipherLocation, 'urls' | 'ipfs'> | null | undefined, appGateways: readonly string[] = []): FetchTarget[] {
+  const out: FetchTarget[] = [], seen = new Set<string>();
+  const add = (url: string | null, via: FetchTarget['via']) => { if (url && !seen.has(url) && out.length < MAX_FILE_FETCH_LOCATIONS) { seen.add(url); out.push({ url, via }); } };
+  for (const u of Array.isArray(loc?.urls) ? loc!.urls : []) if (isSellerFileUrl(u)) add(u, 'seller');
+  const ipfs = loc?.ipfs;
+  if (ipfs && isIpfsCid(ipfs.cid)) {
+    const docGw = Array.isArray(ipfs.gateways) ? ipfs.gateways : [];
+    for (const b of [...docGw, ...(Array.isArray(appGateways) ? appGateways : [])]) add(typeof b === 'string' ? ipfsGatewayUrl(b, ipfs.cid) : null, 'ipfs');
+  }
+  return out;
+}
+/** 위치 칸 → 시험할 주소만(순서 그대로). */
+export const cipherFetchUrls = (loc: Pick<CipherLocation, 'urls' | 'ipfs'> | null | undefined, appGateways: readonly string[] = []): string[] =>
+  cipherFetchTargets(loc, appGateways).map(t => t.url);
+
+/** 잠근 파일 하나의 암호문 위치(상품 문서 lock.files[].cipher, 판매자 서명 범위 안). ipfs 는 선택(없으면 옛 모양). */
+export type CipherLocation = { urls: string[]; sha256: string; size: number; ipfs?: IpfsLocation };
 
 /** 위치 칸 모양 문제(없으면 null). expectedSize = 평문 크기로 정해지는 암호문 크기(product-lock-shape.ts productLockCipherSize). */
 export function cipherLocationProblem(x: unknown, expectedSize: number): string | null {
@@ -157,11 +235,16 @@ export function cipherLocationProblem(x: unknown, expectedSize: number): string 
 
 /** 파일 위치 공통 검사. 크기 정책은 호출자가 정한다. */
 export function fileLocationProblem(x: unknown, sizeOk: (n: number) => boolean): string | null {
-  if (!plain(x) || Object.keys(x).sort().join() !== 'sha256,size,urls') return 'cipher-keys';
+  if (!plain(x)) return 'cipher-keys';
+  const keys = Object.keys(x).sort().join();
+  const hasIpfs = keys === 'ipfs,sha256,size,urls';
+  if (keys !== 'sha256,size,urls' && !hasIpfs) return 'cipher-keys';
   const c = x as Loose;
   if (typeof c.sha256 !== 'string' || !SHA.test(c.sha256)) return 'cipher-sha256';
   if (typeof c.size !== 'number' || !Number.isSafeInteger(c.size) || !sizeOk(c.size)) return 'cipher-size';
-  if (!Array.isArray(c.urls) || c.urls.length < 1 || c.urls.length > MAX_CIPHER_URLS || new Set(c.urls).size !== c.urls.length) return 'cipher-urls';
+  // ipfs 칸이 있으면 판매자 https 주소는 없어도 된다(빈 배열). 없으면 예전 그대로 1~MAX_CIPHER_URLS.
+  if (!Array.isArray(c.urls) || c.urls.length < (hasIpfs ? 0 : 1) || c.urls.length > MAX_CIPHER_URLS || new Set(c.urls).size !== c.urls.length) return 'cipher-urls';
   for (const u of c.urls as unknown[]) if (!isSellerFileUrl(u)) return 'cipher-url';
+  if (hasIpfs) return ipfsLocationProblem(c.ipfs, c.sha256 as string);
   return null;
 }

@@ -230,12 +230,12 @@ export function nextKindChangeV2(track: FeeTrackV2, kind: unknown, height: numbe
 
 /**
  * 상품 하나의 수수료(v2 일정). 문서가 서명한 일정 앞부분으로 시작해야 한다('track-mismatch'). 산식은 product-doc.ts productFeeAt(내림·상한·면제선).
- * 적용 요율 = min(문서 feeBps, 종류 일정 요율). 모르는 정상 kind = 기타(other) 요율, 모양이 깨진 kind = 0%. 금액 기준 = 주문 총액(단가 × qty + shippingAtoms, §29 ①).
+ * 적용 요율 = 종류 일정 요율(문서 feeBps 로 낮출 수 없다). 모르는 정상 kind = 기타(other) 요율, 모양이 깨진 kind = 0%. 금액 기준 = 주문 총액(단가 × qty + shippingAtoms, §29 ①).
  */
 export function productFeeV2(p: { doc: ProductBody; track: FeeTrackV2; height: number } & ProductFeeOpts): ProductFee & { feeKind: FeeKind | null } {
   validateFeeTrackV2(p.track);
   if (!trackV2Extends(p.track, p.doc.feeSchedule)) fail('track-mismatch');
   const feeKind = feeKindOf(p.doc.kind);
   const scheduleBps = feeKind === null ? 0 : kindBpsAtV2(p.track, feeKind, p.height);
-  return { ...productFeeAt(p.doc, scheduleBps, { capAtoms: p.capAtoms, minOutputAtoms: p.minOutputAtoms, qty: p.qty, shippingAtoms: p.shippingAtoms }), feeKind };
+  return { ...productFeeAt(p.doc, scheduleBps, { capAtoms: p.capAtoms, minOutputAtoms: p.minOutputAtoms, bps: p.bps, qty: p.qty, shippingAtoms: p.shippingAtoms }), feeKind };
 }

@@ -140,7 +140,7 @@ pub async fn artist_check(asset: String) -> Result<Value, String> {
     //    없는 함수를 부르면 컴파일이 막아 주지만, 이름을 짐작하는 버릇 자체가
     //    위험하다 — 화면 쪽이었으면 조용히 안 돌았을 것이다.
     //    게이트웨이로 직접 읽는다(`ipfs.rs` 가 쓰는 것과 같은 자리).
-    let url = format!("http://127.0.0.1:8080/ipfs/{cid}/metadata.json");
+    let url = format!("{}/ipfs/{cid}/metadata.json", crate::ports::IPFS_GW);
     let doc: Value = reqwest::Client::new()
         .get(&url)
         .timeout(std::time::Duration::from_secs(15))

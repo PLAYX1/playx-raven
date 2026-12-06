@@ -274,7 +274,7 @@ pub async fn services_status() -> Value {
     //    짧게 묻고, 닿기는 했으면(시작하는 중·바쁨) 켜져 있는 것이다. 닿지도 못했을 때만 꺼짐.
     let node_running = node_answers(crate::raven::call_rpc_quick("getblockchaininfo", json!([]), crate::raven::QUICK_MS).await);
     let ipfs_running = reqwest::Client::new()
-        .post("http://127.0.0.1:5001/api/v0/id")
+        .post(format!("{}/id", crate::ports::IPFS_API))
         .timeout(std::time::Duration::from_secs(4))
         .send()
         .await

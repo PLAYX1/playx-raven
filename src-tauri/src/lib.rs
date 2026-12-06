@@ -176,6 +176,14 @@ mod upload;
 mod spec;
 mod lockbox;
 mod lockkey;
+/// 12-05 자고 있어도 팔기 — 판매 창구 저장·문·폰 알림 다리(판정·열쇠 글은 화면 TS).
+mod auto_deliver;
+mod auto_deliver_door;
+mod listen_door;
+mod keepers;
+mod own_mirror;
+mod ports;
+mod test_profile;
 mod walletfile;
 // 0.9.0 — 끌어다 놓은 백업(.pxlock·.rvwallet)에서 되살리기. 기존 복원 함수만 부른다.
 mod restore_drop;
@@ -218,7 +226,8 @@ mod seller_status;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 앱 자료 폴더 이전(PlayXRaven → RavenVault)은 다른 어떤 것보다 먼저 — 자식 프로세스를 켜기 전.
-    paths::init_early();
+    // 12-06 시험 전용 실행은 기본 자료 폴더를 정하거나 옮기지 않는다(대표 앱 폴더 무접촉).
+    if !crate::test_profile::on() { paths::init_early(); }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -237,6 +246,10 @@ pub fn run() {
             }
         })
         .invoke_handler(|invoke| {
+            if crate::test_profile::on() && !crate::test_profile::allowed(invoke.message.command()) {
+                invoke.resolver.reject("시험 실행에서는 꺼 둔 기능이에요.");
+                return true;
+            }
             if !ravi_companion::command_allowed(invoke.message.webview_ref().label(), invoke.message.command()) {
                 invoke.resolver.reject("라비 작은 창에서는 이 작업을 할 수 없어요.");
                 return true;
@@ -703,6 +716,26 @@ pub fn run() {
             lockkey::lock_key_export,
             lockkey::lock_key_import,
             lockkey::lock_tx_info,
+            auto_deliver::auto_deliver_state,
+            auto_deliver::auto_deliver_set,
+            auto_deliver::auto_deliver_store,
+            auto_deliver::auto_deliver_inbox_add,
+            auto_deliver::auto_deliver_inbox_drop,
+            auto_deliver::auto_deliver_note,
+            auto_deliver::auto_deliver_notify,
+            auto_deliver::auto_deliver_serve,
+            listen_door::listen_state,
+            listen_door::listen_set,
+            listen_door::listen_inbox_drop,
+            listen_door::listen_status_publish,
+            keepers::keeper_state,
+            own_mirror::own_mirror_setup,
+            own_mirror::own_mirror_settings_set,
+            own_mirror::own_mirror_state,
+            own_mirror::own_mirror_tick,
+            own_mirror::own_mirror_restore,
+            keepers::keeper_settings_set,
+            keepers::keeper_designation_publish,
             lockkey::lock_cid_range,
             lockbox::backup_pass_set,
             lockbox::backup_pass_state,
@@ -1010,6 +1043,9 @@ pub fn run() {
             handler(invoke)
         })
         .setup(|app| {
+            // 12-06 시험 전용 실행(test-profile 기능 + RV_TEST_PROFILE)이면 좁은 시작만 — 노드·파일창고·지도·이야기·보안 저장소를 건드리지 않는다.
+            #[cfg(feature = "test-profile")]
+            if crate::test_profile::on() { return crate::test_profile::setup(app); }
             // 0.9.0 — 지갑 파일 가져오기(.rvwallet 끌어다 놓기·메뉴)가 풀어 둔 임시 wallet.dat 를 켤 때 지운다.
             //    표(ticket)는 메모리에만 있어 껐다 켜면 어차피 못 쓴다. 강제 종료로 남은 평문 사본을 없앤다.
             //    (server.rs 는 폰·직원 HTTP 쪽이라 walletfile 을 부르지 않는다 — walletfile 시험 규칙.)
@@ -1052,6 +1088,10 @@ pub fn run() {
             arcade_keep::start();
             // 11-28 판매자 상태판 — 내 게임을 내주는 동안 5분마다 「지금 영업 중」 신호(seller_status.rs).
             seller_status::start();
+            // 12-05 자고 있어도 팔기 — 켜져 있으면 60초마다 화면을 깨워 결제 확인·열쇠 전달을 돌린다(auto_deliver.rs).
+            auto_deliver::start(app.handle().clone());
+            // 12-06 라비+ 듣기 사본(기본 꺼짐): 켜져 있으면 듣기 요청 겉봉을 실시간으로 받는다(listen_door.rs) — 폰은 8초만 기다린다.
+            listen_door::start(app.handle().clone());
             // 11-12 이야기를 카톡처럼: 켜자마자 기본 릴레이에 미리 붙어 둔다(relay_pool.rs). 안 쓰면 2분 뒤 저절로 닫힌다.
             tauri::async_runtime::spawn(async { nostrpub::warm_all() });
             // 11-12 알림 지킴이(기본 꺼짐 · 켠 컴퓨터만): 바깥 릴레이의 새 쪽지·방 글을 알림 서버에 곧바로 넘긴다.

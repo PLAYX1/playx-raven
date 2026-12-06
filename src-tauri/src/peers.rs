@@ -218,7 +218,7 @@ pub(crate) fn forget_missed(cid: &str) {
 }
 
 /// 로컬 파일창고(kubo) HTTP API. `ipfs.rs` 와 같은 주소다(그 파일은 0.3.8 그대로 둔다).
-const IPFS_API: &str = "http://127.0.0.1:5001/api/v0";
+const IPFS_API: crate::ports::Addr = crate::ports::IPFS_API;
 
 /// 이 주소를 지금 누가 들고 있나 — **뿌리 블록 하나만** 묻는다.
 ///
@@ -237,7 +237,7 @@ pub(crate) async fn root_alive_at(api: &str, cid: &str, timeout_secs: u64) -> bo
 }
 
 async fn root_alive(cid: &str, timeout_secs: u64) -> bool {
-    root_alive_at(IPFS_API, cid, timeout_secs).await
+    root_alive_at(&IPFS_API.get(), cid, timeout_secs).await
 }
 
 /// 자산 화면의 「확인」 — 파일이든 폴더든 찾을 수 있나. (`check_alive` 대신)

@@ -313,3 +313,75 @@ export function verifyLinkSellResult(s: Signed<LinkSellResult>, desktopKey: stri
   if (!sellResultShapeOk(b) || b.linkId !== linkIdHere || !verify('sellresult', s, desktopKey)) throw new Error('link-sellresult');
   return { ...b, ...(b.outpoint ? { outpoint: { ...b.outpoint } } : {}) };
 }
+
+/**
+ * 데스크탑 → 폰 「팔렸어요」 요약(데스크탑 연결 키 서명, 꼬리표 'sold'). 12-05 자고 있어도 팔기(core/creator/auto-deliver.ts).
+ * 숫자만 보낸다 — 손님 주소·결제 txid·곡 제목은 싣지 않는다(겉봉 안이라도 폰에 남길 까닭이 없다).
+ *  · since = 이 시각(ms) 이후 주문만 센 것 · checked = 판매 창구가 마지막으로 체인을 본 시각(ms)
+ *  · sold = 팔린 수(결제가 맞은 서로 다른 결제) · delivered = 그중 열쇠를 내준 수 · waiting = 확인 기다림 · problems = 못 준 것(이용료 없음 등)
+ *  · sellerAtoms = 내준 판매의 판매자 몫 합(atoms 글자)
+ * 옛 폰은 모르는 꼬리표를 조용히 버린다(transport.ts TYPES).
+ */
+/** ids(선택, 12-06) = 전달한 주문의 짧은 번호와 판매자 몫 [sha256(자산\n거래) 앞 16, atoms] — 폰이 여러 컴퓨터 합계를 주문 하나로 한 번만 센다. */
+export type LinkSold = { v: 1; linkId: string; at: number; since: number; checked: number; sold: number; delivered: number; waiting: number; problems: number; sellerAtoms: string; ids?: [string, string][] };
+export const SOLD_IDS_MAX = 200;
+export const soldIdsOk = (ids: unknown): boolean => ids === undefined || (Array.isArray(ids) && ids.length <= SOLD_IDS_MAX
+  && ids.every(x => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && /^[a-f0-9]{16}$/.test(x[0]) && typeof x[1] === 'string' && /^(0|[1-9]\d{0,18})$/.test(x[1])));
+const COUNT_MAX = 1_000_000;
+function soldShapeOk(b: LinkSold | undefined): b is LinkSold {
+  return !!b && typeof b === 'object' && keysAre(b, ['v', 'linkId', 'at', 'since', 'checked', 'sold', 'delivered', 'waiting', 'problems', 'sellerAtoms'], ['ids']) && soldIdsOk(b.ids)
+    && b.v === 1 && HEX64.test(b.linkId) && int(b.at, 1) && int(b.since) && int(b.checked) && b.since <= b.at
+    && [b.sold, b.delivered, b.waiting, b.problems].every(n => int(n) && n <= COUNT_MAX) && b.delivered + b.waiting <= b.sold
+    && typeof b.sellerAtoms === 'string' && /^(0|[1-9]\d{0,18})$/.test(b.sellerAtoms) && BigInt(b.sellerAtoms) <= LINK_DAILY_SATS;
+}
+export function signLinkSold(body: LinkSold, desktopSecret: Uint8Array): Signed<LinkSold> {
+  if (!soldShapeOk(body)) throw new Error('link-sold');
+  return sign('sold', body, desktopSecret);
+}
+export function verifyLinkSold(s: Signed<LinkSold>, desktopKey: string, linkIdHere: string): LinkSold {
+  const b = s?.body;
+  if (!soldShapeOk(b) || b.linkId !== linkIdHere || !verify('sold', s, desktopKey)) throw new Error('link-sold');
+  return { ...b };
+}
+
+/**
+ * 폰 → 데스크탑 「이 상품을 내 컴퓨터 판매 창구에 맡겨요」(폰 연결 키 서명, 꼬리표 'pkey'). 12-06 자고 있어도 팔기(core/creator/auto-deliver-product.ts).
+ *  · doc = 서명된 상품 문서 정본 JSON(공개 정보 — 컴퓨터가 서명·상품 ID 를 다시 본다) · key = 그 상품의 열쇠 K(hex 64)
+ *  · 겉봉(NIP-17) 안이라 연결된 내 컴퓨터만 연다. 돈 권한은 없다 — 컴퓨터는 결제가 맞을 때 손님에게 열람 열쇠 글만 내준다.
+ * 옛 데스크탑은 모르는 꼬리표를 조용히 버린다.
+ */
+export type LinkProductKey = { v: 1; linkId: string; productId: string; doc: string; key: string; at: number };
+export const LINK_PKEY_DOC_MAX = 16_384;
+function pkeyShapeOk(b: LinkProductKey | undefined): b is LinkProductKey {
+  return !!b && typeof b === 'object' && keysAre(b, ['v', 'linkId', 'productId', 'doc', 'key', 'at']) && b.v === 1 && HEX64.test(b.linkId)
+    && HEX64.test(b.productId) && HEX64.test(b.key) && typeof b.doc === 'string' && b.doc.length > 0 && b.doc.length <= LINK_PKEY_DOC_MAX && int(b.at, 1);
+}
+export function signLinkProductKey(body: LinkProductKey, phoneSecret: Uint8Array): Signed<LinkProductKey> {
+  if (!pkeyShapeOk(body)) throw new Error('link-pkey');
+  return sign('pkey', body, phoneSecret);
+}
+export function verifyLinkProductKey(s: Signed<LinkProductKey>, phoneKey: string, linkIdHere: string): LinkProductKey {
+  const b = s?.body;
+  if (!pkeyShapeOk(b) || b.linkId !== linkIdHere || !verify('pkey', s, phoneKey)) throw new Error('link-pkey');
+  return { ...b };
+}
+
+/* ── 12-06 보관 컴퓨터 지정(폰 → 판매 창구 컴퓨터, 'keepers') ──────────────────
+ * 폰이 고른 보관 컴퓨터 목록을 폰 연결 키로 서명한다. 판매 창구 컴퓨터가 받아 창구 열쇠로 지정 글(31409)을 올리고,
+ * 「보관 + 자동 전달」(deliver) 컴퓨터에 꾸러미를 건넨다. deliver 는 confirmDeliver(두 번째 확인)가 있을 때만 — 폰 화면은 이 폰에 연결된 컴퓨터에만 그 선택지를 보인다. */
+export type LinkKeeperEntry = { pub: string; role: 'keep' | 'deliver'; label?: string };
+export type LinkKeepers = { v: 1; linkId: string; entries: LinkKeeperEntry[]; confirmDeliver: boolean; at: number };
+function keepersShapeOk(b: LinkKeepers | undefined): b is LinkKeepers {
+  return !!b && b.v === 1 && HEX64.test(b.linkId) && Array.isArray(b.entries) && b.entries.length <= 16 && typeof b.confirmDeliver === 'boolean' && int(b.at, 1)
+    && b.entries.every(e => e && HEX64.test(e.pub) && (e.role === 'keep' || (e.role === 'deliver' && b.confirmDeliver)) && (e.label === undefined || (typeof e.label === 'string' && e.label.length <= 40)))
+    && new Set(b.entries.map(e => e.pub)).size === b.entries.length;
+}
+export function signLinkKeepers(body: LinkKeepers, phoneSecret: Uint8Array): Signed<LinkKeepers> {
+  if (!keepersShapeOk(body)) throw new Error('link-keepers');
+  return sign('keepers', body, phoneSecret);
+}
+export function verifyLinkKeepers(s: Signed<LinkKeepers>, phoneKey: string, linkIdHere: string): LinkKeepers {
+  const b = s?.body;
+  if (!keepersShapeOk(b) || b.linkId !== linkIdHere || !verify('keepers', s, phoneKey)) throw new Error('link-keepers');
+  return { ...b, entries: b.entries.map(e => ({ ...e })) };
+}

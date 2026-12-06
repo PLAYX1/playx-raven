@@ -304,6 +304,7 @@ pub(crate) type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::Maybe
 
 /// 웹소켓으로 붙는다. 고정이 필요한 주소면 확인한 공개 IP 로 TCP 를 열고 그 위에 TLS(이름 = 주소의 호스트)를 얹는다.
 pub(crate) async fn connect_ws(url: &str) -> Result<Ws, String> {
+    if !crate::test_profile::ws_ok(url) { return Err("시험 실행: 시험 릴레이 밖으로는 안 붙는다".into()); }
     if !needs_pinning(url) {
         return tokio_tungstenite::connect_async(url).await.map(|(ws, _)| ws).map_err(|e| e.to_string());
     }
@@ -556,7 +557,7 @@ async fn probe_inner(url: &str, check_dns: bool) -> bool {
         use tokio_tungstenite::tungstenite::Message;
         // 11-28: 내 주소로 스스로 들어와 보는 시험(check_dns=false)은 고정 IP 확인 없이 붙는다 —
         //   테일스케일 컴퓨터에서는 내 ts.net 이 100.x(MagicDNS)로 풀려 공개 주소 검사에 걸렸다.
-        let conn = if check_dns { connect_ws(url).await } else { tokio_tungstenite::connect_async(url).await.map(|(w, _)| w).map_err(|e| e.to_string()) };
+        let conn = if check_dns || crate::test_profile::on() { connect_ws(url).await } else { tokio_tungstenite::connect_async(url).await.map(|(w, _)| w).map_err(|e| e.to_string()) };
         let Ok(mut ws) = conn else { return false };
         let sub = "rvprobe";
         let req = json!(["REQ", sub, { "kinds": [LIST_KIND], "limit": 1 }]).to_string();

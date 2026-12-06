@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-const API: &str = "http://127.0.0.1:5001/api/v0";
+const API: crate::ports::Addr = crate::ports::IPFS_API;
 
 /// 한 CID 를 지키는 목표 대수(판매자 자신 포함해서 센다).
 pub const KEEP_TARGET: usize = 3;
@@ -591,7 +591,7 @@ pub async fn keep_manifest_files(manifest_cid: &str) -> (usize, usize) {
             continue;
         }
         // 살아 있는지 먼저 짧게(뿌리 블록만) — 없으면 5분씩 붙잡지 않는다.
-        if !crate::peers::root_alive_at(API, &cid, 20).await {
+        if !crate::peers::root_alive_at(&API.get(), &cid, 20).await {
             fetch_failed(&cid);
             failed += 1;
             continue;

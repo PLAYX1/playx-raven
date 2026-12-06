@@ -328,7 +328,7 @@ pub(crate) fn wrap_for(my: &[u8; 32], to: &str, text: &str, now: i64) -> Result<
     out
 }
 /// unwrap 과 같은 검사. (보낸 이, 글).
-fn unwrap(my: &[u8; 32], gift: &Value) -> Option<(String, String)> {
+pub(crate) fn unwrap(my: &[u8; 32], gift: &Value) -> Option<(String, String)> {
     if gift.get("kind")?.as_i64()? != 1059 || !crate::relay::verify(gift) { return None; }
     let seal: Value = serde_json::from_str(&nip44_decrypt(gift.get("content")?.as_str()?, &conv_key(my, gift.get("pubkey")?.as_str()?)?)?).ok()?;
     if seal.get("kind")?.as_i64()? != 13 || !hex64(seal.get("pubkey")?.as_str()?) || !crate::relay::verify(&seal) { return None; }
@@ -340,7 +340,7 @@ fn unwrap(my: &[u8; 32], gift: &Value) -> Option<(String, String)> {
     if !hex64(&to) || rumor.get("id")?.as_str()? != event_id(&from, at, 14, tags, content) { return None; }
     let me = pubkey_of(my).ok()?;
     if to != me && from != me { return None; }
-    Some((from, content.chars().take(8000).collect()))
+    Some((from, content.chars().take(60_000).collect()))
 }
 fn pack(my: &[u8; 32], to: &str, t: &str, s: &Value) -> Result<Value, String> {
     wrap_for(my, to, &json!({"rvwl1": t, "s": s}).to_string(), now_ms() / 1000)
@@ -349,7 +349,7 @@ fn open(my: &[u8; 32], gift: &Value) -> Option<(String, String, Value)> {
     let (from, text) = unwrap(my, gift)?;
     let v: Value = serde_json::from_str(&text).ok()?;
     let t = v.get("rvwl1")?.as_str()?;
-    if !["accept", "request", "result", "revoke", "sell", "unsell"].contains(&t) || !v.get("s")?.is_object() { return None; }
+    if !["accept", "request", "result", "revoke", "sell", "unsell", "pkey", "keepers"].contains(&t) || !v.get("s")?.is_object() { return None; }
     Some((from, t.into(), v["s"].clone()))
 }
 
@@ -373,11 +373,14 @@ mod keystore {
     pub fn set(v: &str) -> Result<(), String> { *MEM.lock().map_err(|_| "x")? = Some(v.into()); Ok(()) }
     #[cfg(all(not(test), any(target_os = "macos", target_os = "windows")))]
     pub fn get() -> Result<Option<String>, String> {
+        // 12-06 시험 전용 실행은 보안 저장소(Keychain)를 건드리지 않는다 — 시험 자료 폴더 파일.
+        if let Some(f) = crate::test_profile::link_key_file() { return match std::fs::read_to_string(f) { Ok(v) => Ok(Some(v.trim().into())), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None), Err(_) => Err("x".into()) }; }
         let e = keyring::Entry::new(&service(), ACCOUNT).map_err(|_| "보안 저장소를 열지 못했어요.")?;
         match e.get_password() { Ok(v) => Ok(Some(v)), Err(keyring::Error::NoEntry) => Ok(None), Err(_) => Err("보안 저장소에서 연결 열쇠를 읽지 못했어요.".into()) }
     }
     #[cfg(all(not(test), any(target_os = "macos", target_os = "windows")))]
     pub fn set(v: &str) -> Result<(), String> {
+        if let Some(f) = crate::test_profile::link_key_file() { return crate::payout_guard::atomic_write(&f, v.as_bytes()); }
         keyring::Entry::new(&service(), ACCOUNT).and_then(|e| e.set_password(v)).map_err(|_| "보안 저장소에 연결 열쇠를 넣지 못했어요.".into())
     }
     #[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows"))))]
@@ -390,6 +393,8 @@ mod keystore {
     #[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows"))))]
     pub fn set(v: &str) -> Result<(), String> { crate::payout_guard::atomic_write(&file(), v.as_bytes()) }
 }
+/// 12-06 이 컴퓨터의 보관 컴퓨터 번호(= 폰 연결 키 공개키). 폰이 이미 아는 값 · 남의 컴퓨터는 화면의 번호를 판매자가 넣는다.
+pub(crate) fn keeper_secret() -> Result<[u8; 32], String> { link_secret().map(|s| { let mut o = [0u8; 32]; o.copy_from_slice(&s.0); o }) }
 fn link_secret() -> Result<Secret, String> {
     if let Some(mut h) = keystore::get()? {
         let b = hex::decode(&h).ok().filter(|b| b.len() == 32);
@@ -478,6 +483,8 @@ struct State {
     sells: BTreeMap<String, sell::SellJob>,
     /// 아직 폰에 못 보낸 판매 결과(서명 → 값).
     sell_outbox: BTreeMap<String, sell::SellOut>,
+    /// 12-05 자고 있어도 팔기(auto_deliver.rs): 아직 폰에 못 보낸 「팔렸어요」 요약 — 연결마다 마지막 하나(서명한 값).
+    sold_out: BTreeMap<String, Value>,
 }
 fn state_file(dir: &Path) -> PathBuf { dir.join("state.json") }
 fn load(dir: &Path) -> Result<State, String> {
@@ -689,6 +696,24 @@ fn process(dir: &Path, sk: &[u8; 32], gifts: &[Value], now: i64, session: Option
                     _ => {}
                 }
             }
+            "pkey" => {
+                // 12-06 자고 있어도 팔기: 연결된 내 폰이 맡긴 상품(문서 + 상품 열쇠). 끊긴 연결·남의 열쇠·서명 틀림은 버린다. 돈 권한 없음.
+                let Some(b) = msg.get("body") else { continue };
+                let Some(lid) = b.get("linkId").and_then(Value::as_str) else { continue };
+                if !s.links.iter().any(|l| l.link_id == lid && l.phone_key == from && !l.revoked) || !verify_body("pkey", &msg, &from) { continue; }
+                let ok_shape = b.as_object().is_some_and(|o| o.len() == 6) && b["v"] == 1 && b["at"].as_i64().is_some_and(|a| a >= 1);
+                if let (true, Some(pid), Some(doc), Some(k)) = (ok_shape, b["productId"].as_str(), b["doc"].as_str(), b["key"].as_str()) {
+                    let _ = crate::auto_deliver::accept_product(pid, doc, k, lid);
+                }
+            }
+            "keepers" => {
+                // 12-06 보관 컴퓨터 지정(폰이 서명): 이 컴퓨터가 판매 창구면 지정 글(31409)을 창구 열쇠로 올리고 「보관 + 자동 전달」 꾸러미를 건넨다.
+                let Some(b) = msg.get("body") else { continue };
+                let Some(lid) = b.get("linkId").and_then(Value::as_str) else { continue };
+                if !s.links.iter().any(|l| l.link_id == lid && l.phone_key == from && !l.revoked) || !verify_body("keepers", &msg, &from) { continue; }
+                let me = pubkey_of(sk).unwrap_or_default();
+                let _ = crate::keepers::accept_designation(b, &me);
+            }
             "sell" => sell::on_sell(&mut s, sk, &msg, &from, now, &mut out)?,
             "unsell" => sell::on_unsell(&mut s, sk, &msg, &from, now)?,
             "revoke" => {
@@ -732,6 +757,7 @@ fn process(dir: &Path, sk: &[u8; 32], gifts: &[Value], now: i64, session: Option
     for l in &s.links { if let Some(rv) = &l.revoke_out { out.push((l.phone_key.clone(), "revoke", rv.clone())); } }
     for l in s.links.iter().filter(|l| !l.revoked) { if let Some(tv) = &l.talk_out { out.push((l.phone_key.clone(), "talk", tv.clone())); } }
     for x in sell::outbox(&s) { if !out.iter().any(|(_, _, v)| *v == x.2) { out.push(x); } }
+    for x in sold_outbox(&s) { if !out.iter().any(|(_, _, v)| *v == x.2) { out.push(x); } }
     prune(&mut s, now);
     save(dir, &s)?;
     Ok(out)
@@ -755,6 +781,7 @@ fn mark_sent(dir: &Path, sent: &[(&'static str, Value)]) -> Result<(), String> {
         if *t == "seen" { for r in s.requests.values_mut() { if r.seen_out.as_ref() == Some(v) { r.seen_out = None; } } }
         if *t == "talk" { for l in s.links.iter_mut() { if l.talk_out.as_ref() == Some(v) { l.talk_out = None; } } }
         if *t == "sellresult" { s.sell_outbox.retain(|_, o| o.value != *v); }
+        if *t == "sold" { s.sold_out.retain(|_, o| o != v); }
     }
     save(dir, &s)
 }
@@ -817,6 +844,53 @@ async fn inbox_and_sell(net: &impl Net, ops: &impl sell::SellOps, dir: &Path, sk
     for k in ["pending", "links", "sells"] { v[k] = fresh[k].clone(); }
     Ok(v)
 }
+// ── 12-05 자고 있어도 팔기: 「팔렸어요」 요약(데스크탑 → 폰, 꼬리표 sold · core link.ts LinkSold) ─────────────
+/// 아직 못 보낸 요약(끊긴 연결 몫은 보내지 않는다).
+fn sold_outbox(s: &State) -> Vec<(String, &'static str, Value)> {
+    s.links.iter().filter(|l| !l.revoked).filter_map(|l| s.sold_out.get(&l.link_id).map(|v| (l.phone_key.clone(), "sold", v.clone()))).collect()
+}
+/// 요약 몸(link.ts soldShapeOk 와 같은 규칙). 숫자만 — 손님 주소·txid·제목은 싣지 않는다.
+fn sold_body(link_id: &str, summary: &Value, at: i64) -> Option<Value> {
+    let n = |k: &str| summary.get(k).and_then(Value::as_i64).filter(|x| (0..=1_000_000).contains(x));
+    let (sold, delivered, waiting, problems) = (n("sold")?, n("delivered")?, n("waiting")?, n("problems")?);
+    if delivered + waiting > sold { return None; }
+    let since = summary.get("since").and_then(Value::as_i64).filter(|x| *x >= 0)?.min(at);
+    let checked = summary.get("checked").and_then(Value::as_i64).filter(|x| *x >= 0)?;
+    let atoms = summary.get("sellerAtoms").and_then(Value::as_str)
+        .filter(|a| !a.is_empty() && a.len() <= 19 && a.bytes().all(|b| b.is_ascii_digit()) && (a == &"0" || !a.starts_with('0')))?;
+    if atoms.parse::<u64>().ok()? > DAILY_MAX_SATS { return None; }
+    let mut body = json!({ "v": 1, "linkId": link_id, "at": at, "since": since, "checked": checked, "sold": sold, "delivered": delivered, "waiting": waiting, "problems": problems, "sellerAtoms": atoms });
+    // 12-06 ids = 전달한 주문 짧은 번호·판매자 몫(core autoSoldIds) — 폰이 여러 컴퓨터 합계를 한 번만 센다. 모양이 틀리면 빼고 보낸다.
+    if let Some(ids) = summary.get("ids").and_then(Value::as_array) {
+        let ok = ids.len() <= 200 && ids.iter().all(|x| x.as_array().is_some_and(|a| a.len() == 2
+            && a[0].as_str().is_some_and(|i| i.len() == 16 && i.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            && a[1].as_str().is_some_and(|n| !n.is_empty() && n.len() <= 19 && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0')))));
+        if ok && !ids.is_empty() { body["ids"] = Value::Array(ids.clone()); }
+    }
+    // 12-06 내 컴퓨터끼리 서로 보관 한 줄(켜 두었을 때만) — 폰 「보관 중 · N대 · 마지막 맞춤」.
+    if let Some(m) = crate::own_mirror::summary() { body["mirror"] = m; }
+    Some(body)
+}
+fn queue_sold_in(dir: &Path, sk: &[u8; 32], summary: &Value, at: i64) -> Result<usize, String> {
+    let mut s = load(dir)?;
+    let active: Vec<String> = s.links.iter().filter(|l| !l.revoked).map(|l| l.link_id.clone()).collect();
+    for lid in &active {
+        let body = sold_body(lid, summary, at).ok_or("요약 모양이 아니에요.")?;
+        s.sold_out.insert(lid.clone(), sign_body("sold", body, sk)?);
+    }
+    if !active.is_empty() { save(dir, &s)?; }
+    Ok(active.len())
+}
+/// 「팔렸어요」 요약을 끊기지 않은 연결마다 서명해 둔다(연결마다 마지막 하나). 보내기는 다음 연결 바퀴(wallet_link_inbox → deliver)가 하고,
+/// 못 보내면 그다음 바퀴가 다시 보낸다. 연결이 없으면 열쇠를 만들지 않고 0.
+pub(crate) async fn queue_sold(summary: &Value) -> Result<usize, String> {
+    let _gate = GATE.lock().await;
+    let d = dir();
+    if !load(&d)?.links.iter().any(|l| !l.revoked) { return Ok(0); }
+    let sk = link_secret()?;
+    queue_sold_in(&d, &sk.0, summary, now_ms())
+}
+
 /// 화면이 잠기지 않은 동안 주기적으로 부른다(앱 잠금 중에는 app_lock 이 막는다). 남에게 보내는 승인은 하지 않는다.
 #[tauri::command]
 pub async fn wallet_link_inbox() -> Result<Value, String> {
@@ -1130,6 +1204,10 @@ pub(crate) mod harness {
         let gift = pack(&sk_of(phone_sk)?, &pubkey_of(&desk)?, t, s)?;
         process(&dir(), &desk, &[gift], now_ms(), None).map(|_| ())
     }
+    /// 바깥(폰 TS)에서 만든 겉봉 하나를 받은 쪽지로 처리한다(12-06 'pkey' 상호 운용 시험).
+    pub fn process_gift(desk_sk: &str, gift: &Value) -> Result<(), String> {
+        process(&dir(), &sk_of(desk_sk)?, std::slice::from_ref(gift), now_ms(), None).map(|_| ())
+    }
     pub async fn tick(desk_sk: &str) -> Result<Value, String> {
         let desk = sk_of(desk_sk)?;
         sell::tick(&sell::ProdOps, &dir(), &desk, now_ms()).await?;
@@ -1323,6 +1401,48 @@ mod tests {
         assert!(confirm_in(&d, &sess, "21000000000.00000001", "폰", v["now"].as_i64().unwrap()).is_err(), "cannot go over the total supply");
         confirm_in(&d, &sess, "1000", "폰", v["now"].as_i64().unwrap()).unwrap();
         d
+    }
+    /// 12-05 자고 있어도 팔기: 「팔렸어요」 요약을 연결마다 서명해 두고, 보내면 지우고, 끊긴 연결엔 안 보낸다. 모양이 틀리면 거절.
+    #[test]
+    fn sold_summary_is_signed_per_link_sent_once_and_never_to_a_cut_link() {
+        let v = vectors();
+        let d = linked_dir(&v, "sold");
+        let sk = key(&v, "deskSecret");
+        let now = v["now"].as_i64().unwrap() + 5000;
+        let sum = json!({ "since": now - 86_400_000, "checked": now - 1000, "sold": 3, "delivered": 2, "waiting": 1, "problems": 1, "sellerAtoms": "2970000000" });
+        assert_eq!(queue_sold_in(&d, &sk, &sum, now).unwrap(), 1);
+        let s = load(&d).unwrap();
+        let out = sold_outbox(&s);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].1, "sold");
+        assert_eq!(out[0].0, v["phoneKey"].as_str().unwrap());
+        assert!(verify_body("sold", &out[0].2, v["deskKey"].as_str().unwrap()), "phone verifyLinkSold takes it");
+        let body = &out[0].2["body"];
+        assert_eq!(body["linkId"], v["linkId"]);
+        assert_eq!(canonical(body).unwrap().contains("txid"), false, "numbers only");
+        // 다시 쌓으면 연결마다 마지막 하나.
+        queue_sold_in(&d, &sk, &json!({ "since": 0, "checked": now, "sold": 4, "delivered": 4, "waiting": 0, "problems": 0, "sellerAtoms": "0" }), now + 1).unwrap();
+        let s = load(&d).unwrap();
+        assert_eq!(s.sold_out.len(), 1);
+        let last = sold_outbox(&s)[0].2.clone();
+        assert_eq!(last["body"]["sold"], 4);
+        // 보냈으면 지운다.
+        mark_sent(&d, &[("sold", last)]).unwrap();
+        assert!(sold_outbox(&load(&d).unwrap()).is_empty());
+        // 모양 틀림: 전달 > 팔림 · 음수 · 0 으로 시작하는 금액 · 총발행량 초과
+        for bad in [json!({ "since": 0, "checked": 0, "sold": 1, "delivered": 2, "waiting": 0, "problems": 0, "sellerAtoms": "0" }),
+                    json!({ "since": 0, "checked": 0, "sold": -1, "delivered": 0, "waiting": 0, "problems": 0, "sellerAtoms": "0" }),
+                    json!({ "since": 0, "checked": 0, "sold": 1, "delivered": 1, "waiting": 0, "problems": 0, "sellerAtoms": "01" }),
+                    json!({ "since": 0, "checked": 0, "sold": 1, "delivered": 1, "waiting": 0, "problems": 0, "sellerAtoms": "9999999999999999999" })] {
+            assert!(queue_sold_in(&d, &sk, &bad, now).is_err(), "{bad}");
+        }
+        // 끊긴 연결엔 보내지 않는다.
+        queue_sold_in(&d, &sk, &sum, now + 2).unwrap();
+        let mut s = load(&d).unwrap();
+        for l in s.links.iter_mut() { l.revoked = true; }
+        save(&d, &s).unwrap();
+        assert!(sold_outbox(&load(&d).unwrap()).is_empty());
+        assert_eq!(queue_sold_in(&d, &sk, &sum, now + 3).unwrap(), 0);
     }
     fn gift(v: &Value, t: &str, n: usize) -> Value { v["gifts"].as_array().unwrap().iter().filter(|g| g["t"] == t).nth(n).unwrap()["event"].clone() }
     fn chain_rpc(v: &Value, unlocked: bool) -> Mock {

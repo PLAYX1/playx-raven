@@ -103,6 +103,29 @@ pub fn parse_payload(plain: &[u8]) -> Result<(String, String), String> {
     Ok((asset, key))
 }
 
+/// 12-06 폰이 맡긴 상품 문서 곡의 상품 열쇠(`p.<상품 ID>`). 덮어쓰지 않는다(같은 값이면 그대로, 다르면 EXISTS).
+pub(crate) fn put_product_key(product_id: &str, hex: &str) -> Result<bool, String> {
+    put_in(&store_dir(), &format!("p.{product_id}"), hex)
+}
+/// 12-06 보관+자동 전달 꾸러미로 받은 열쇠(이름 그대로 — s.<자산> · p.<상품> · door.<창구>). 이미 같은 값이면 그대로.
+pub(crate) fn put_named_key(name: &str, hex: &str) -> Result<bool, String> { put_in(&store_dir(), name, hex) }
+/// 꾸러미에 싣는 판매 열쇠 전부(s.<자산> · p.<상품> — 창구 열쇠 door.* 는 빼고). 값은 부르는 쪽이 지운다.
+pub(crate) fn all_sale_keys() -> Vec<(String, String)> {
+    let dir = store_dir();
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let Some(name) = n.strip_suffix(".key") else { continue };
+            if !(name.starts_with("s.") || name.starts_with("p.")) { continue; }
+            if let Ok(Some(h)) = get_in(&dir, name) { out.push((name.to_string(), h)); }
+        }
+    }
+    out.sort();
+    out
+}
+pub(crate) fn get_named_key(name: &str) -> Result<Option<String>, String> { get_in(&store_dir(), name) }
+
 #[tauri::command(async)]
 pub fn lock_secret_put(name: String, hex: String) -> Result<Value, String> {
     let created = put_in(&store_dir(), &name, &hex)?;
@@ -262,7 +285,7 @@ pub async fn lock_tx_info(txid: String) -> Result<Value, String> {
 /* ── 암호문 구간 읽기(구매자 복호용) ────────────────────────────────────────
  * 기존 `creator_cid_read` 는 통째로 25MB 까지만 읽는다. 곡 하나가 최대 200MB 라 구간으로 읽는다(IPFS `cat?offset=&length=`).
  * 읽기 전용 — 평문은 여기를 지나지 않는다(암호문 그대로). 한 번에 8MB 까지. */
-const IPFS_API: &str = "http://127.0.0.1:5001/api/v0";
+const IPFS_API: crate::ports::Addr = crate::ports::IPFS_API;
 pub const RANGE_MAX: u64 = 8 * 1024 * 1024;
 pub const RANGE_OFFSET_MAX: u64 = 520 * 1024 * 1024;
 

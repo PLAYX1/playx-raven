@@ -1,32 +1,32 @@
 /* 12-02 「라비 요약」 카드 — 글 목록 바로 위 한 장. 1단계 판(.rvd)과 같은 결 · 어르신 우선: 글 15~16px · 단추 48px · 단추 글자 한 줄. */
-.rvs { flex: none; margin: 10px 28px 0; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--ravi);
+#tk-rvs { flex: none; margin: 10px 28px 0; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--ravi);
   border-radius: 14px; background: var(--panel); color: var(--text); display: grid; gap: 10px; min-width: 0; box-sizing: border-box;
   max-height: min(52vh, 560px); overflow-y: auto; overscroll-behavior: contain; }
-.rvs[hidden] { display: none; }
-@media (max-width: 759px) { .rvs { margin: 8px 10px 0; } }
-.rvs p, .rvs h4 { margin: 0; }
-.rvs-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.rvs-head strong { font-size: 16px; line-height: 1.4; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.rvs-ic { width: 22px; height: 22px; flex: none; color: var(--ravi); }
-.rvs-x { flex: none; width: 48px; height: 48px; padding: 0 !important; display: inline-grid; place-items: center;
+#tk-rvs[hidden] { display: none; }
+@media (max-width: 759px) { #tk-rvs { margin: 8px 10px 0; } }
+#tk-rvs p, #tk-rvs h4 { margin: 0; }
+#tk-rvs .rvs-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#tk-rvs .rvs-head strong { font-size: 16px; line-height: 1.4; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+#tk-rvs .rvs-ic { width: 22px; height: 22px; flex: none; color: var(--ravi); }
+#tk-rvs .rvs-x { flex: none; width: 48px; height: 48px; padding: 0 !important; display: inline-grid; place-items: center;
   border: 0; border-radius: 22px; background: transparent; color: var(--muted); cursor: pointer; }
-.rvs-x svg { width: 20px; height: 20px; }
-.rvs-x:hover, .rvs-x:focus-visible { background: var(--bg); color: var(--text); }
-.rvs-note, .rvs-cost { font-size: 14px; color: var(--muted); }
-.rvs-cost { white-space: nowrap; }
-.rvs-wait { font-size: 15px; color: var(--muted); }
-.rvs-err { font-size: 15px; color: var(--danger); }
-.rvs-ok { font-size: 14px; color: var(--muted); }
-.rvs-sub { font-size: 14px; font-weight: 700; color: var(--muted); letter-spacing: .01em; }
-.rvs button { min-height: 48px !important; padding: 0 16px; font-size: 15px; white-space: nowrap; flex: none; border-radius: 10px; }
-.rvs button.ghost { border: 1px solid var(--line); background: var(--bg); color: var(--text); }
-.rvs-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.rvs-todo { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.rvs-item { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); min-width: 0; }
-.rvs-line { font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; }
-.rvs-who { font-weight: 700; }
-.rvs-money { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--danger); }
-.rvs-money svg { width: 18px; height: 18px; flex: none; }
-.rvs-news { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+#tk-rvs .rvs-x svg { width: 20px; height: 20px; }
+#tk-rvs .rvs-x:hover, #tk-rvs .rvs-x:focus-visible { background: var(--bg); color: var(--text); }
+#tk-rvs .rvs-note, #tk-rvs .rvs-cost { font-size: 14px; color: var(--muted); }
+#tk-rvs .rvs-cost { white-space: nowrap; }
+#tk-rvs .rvs-wait { font-size: 15px; color: var(--muted); }
+#tk-rvs .rvs-err { font-size: 15px; color: var(--danger); }
+#tk-rvs .rvs-ok { font-size: 14px; color: var(--muted); }
+#tk-rvs .rvs-sub { font-size: 14px; font-weight: 700; color: var(--muted); letter-spacing: .01em; }
+#tk-rvs button { min-height: 48px !important; padding: 0 16px; font-size: 15px; white-space: nowrap; flex: none; border-radius: 10px; }
+#tk-rvs button.ghost { border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+#tk-rvs .rvs-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#tk-rvs .rvs-todo { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+#tk-rvs .rvs-item { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); min-width: 0; }
+#tk-rvs .rvs-line { font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; }
+#tk-rvs .rvs-who { font-weight: 700; }
+#tk-rvs .rvs-money { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--danger); }
+#tk-rvs .rvs-money svg { width: 18px; height: 18px; flex: none; }
+#tk-rvs .rvs-news { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
 /* 「글 보기」로 찾아간 글을 잠깐 밝힌다(움직임 줄이기면 색만). */
 #tk-list .rvs-hl { outline: 3px solid var(--ravi); outline-offset: 3px; border-radius: 12px; transition: outline-color .6s; }

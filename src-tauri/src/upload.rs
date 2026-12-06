@@ -15,7 +15,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-const API: &str = "http://127.0.0.1:5001/api/v0";
+const API: crate::ports::Addr = crate::ports::IPFS_API;
 
 /// One file on its way into IPFS.
 #[derive(Deserialize)]
