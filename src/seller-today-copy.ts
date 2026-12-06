@@ -1,0 +1,40 @@
+/* 판매자 「오늘」 화면(src/seller-today.ts TODAY_COPY · index.html 「내 가게」 첫 탭) — 영·일·중. 12-07.
+ * 유럽어 여섯은 사전에 없으면 영어로 나온다. 금지어(스트리밍·보상·수익·투자·시세·보장·보호·에스크로·안심·안전거래·당근)는 쓰지 않는다. */
+export const SELLER_TODAY_COPY: Record<string, [string, string, string]> = {
+  "오늘": ["Today", "今日", "今天"],
+  "이 컴퓨터에 있는 것만 보여요": ["Only what's on this computer", "このコンピューターにあるものだけ表示します", "只显示这台电脑上的内容"],
+  "{0} 기준": ["as of {0}", "{0} 時点", "截至 {0}"],
+  "쉬는 중": ["Paused", "休止中", "暂停中"],
+  "앱이 잠겨 있어요. 잠금을 풀면 오늘 숫자를 보여 드려요.": [
+    "The app is locked. Unlock it to see today's numbers.",
+    "アプリがロックされています。ロックを解除すると今日の数字を表示します。",
+    "应用已锁定。解锁后会显示今天的数字。",
+  ],
+  "받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.": [
+    "Requests that come in are kept and sent once you unlock.",
+    "届いたリクエストはためておき、ロックを解除すると続けて送ります。",
+    "收到的请求会先保存，解锁后继续发送。",
+  ],
+  "오늘 팔림": ["Sold today", "今日売れた", "今天售出"],
+  "전달 대기 {0} · 못 줌 {1}": ["{0} waiting to deliver · {1} not delivered", "お渡し待ち {0} · 渡せず {1}", "待交付 {0} · 未能交付 {1}"],
+  "안 읽은 가게 쪽지": ["Unread shop messages", "未読のお店メッセージ", "未读店铺消息"],
+  "답할 손님이 있어요": ["Customers are waiting for a reply", "返事を待っているお客さんがいます", "有顾客在等回复"],
+  "다 읽었어요": ["All read", "すべて既読", "全部已读"],
+  "받은 가격 제안": ["Price offers received", "届いた価格の提案", "收到的报价"],
+  "곧 열려요": ["Coming soon", "まもなく公開", "即将开放"],
+  "남은 공간": ["Free space", "空き容量", "剩余空间"],
+  "10GB 아래예요 · 공간을 비워 주세요": ["Under 10 GB · please free up space", "10GB を下回っています · 空きを作ってください", "不足 10GB · 请腾出空间"],
+  "켜짐 상태": ["Running status", "稼働状態", "运行状态"],
+  "켜짐": ["On", "オン", "开启"],
+  "꺼짐": ["Off", "オフ", "关闭"],
+  "손님에게 열림으로 보여요 · {0}분 전 신호": ["Shown to customers as open · signal {0} min ago", "お客さんには営業中と表示 · {0}分前の合図", "顾客看到为营业中 · {0} 分钟前的信号"],
+  "손님에게 열림으로 보여요 · 방금 신호": ["Shown to customers as open · signal just now", "お客さんには営業中と表示 · たった今の合図", "顾客看到为营业中 · 刚刚的信号"],
+  "손님에게 보낸 신호가 오래됐어요": ["The signal to customers is out of date", "お客さんへの合図が古くなっています", "发给顾客的信号已过时"],
+  "손님에게 닫힘으로 보여요": ["Shown to customers as closed", "お客さんには休業中と表示", "顾客看到为已关闭"],
+  "손님에게 보낸 신호 없음 · 내줄 파일이 생기면 보내요": [
+    "No signal sent to customers · sent once there are files to serve",
+    "お客さんへの合図なし · 渡すファイルができたら送ります",
+    "尚未向顾客发送信号 · 有可提供的文件时会发送",
+  ],
+  "못 읽었어요": ["Couldn't read", "読み取れませんでした", "无法读取"],
+};

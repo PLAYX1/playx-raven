@@ -5200,6 +5200,8 @@
           <div id="km-body"><p class="meta">읽는 중…</p></div>
         </details>
         <div class="tabs">
+          <!-- 12-07 판매자 「오늘」(src/seller-today.ts) — 판매자 기능을 켠 사람만 · 그때는 처음 여는 탭. 이 컴퓨터 자료만. -->
+          <button class="tab" data-shoptab="today" data-seller-only hidden inert>오늘</button>
           <button class="tab on" data-shoptab="orders">들어온 주문<span class="ordbadge" id="or-badge" hidden>0</span></button>
           <button class="tab" data-shoptab="menu">메뉴판</button>
           <button class="tab" data-shoptab="group">공동구매</button>
@@ -5217,6 +5219,7 @@
         <!-- 매출장부. 체인은 "이체가 있었다"까지만 증명하고, 그게 얼마짜리였는지는
              말해 주지 못한다. 여기가 그 숫자를 보관하고 꺼내는 자리다. -->
         <!-- 0.6.0 공동구매 · 대기 신청 · 가게 사정 환불 · 송장(RV7 §16·§17·§18·§22). 계산은 groupbuy.rs. -->
+        <div class="shoptab" id="shoptab-today"></div>
         <div class="shoptab" id="shoptab-talk"></div>
 
         <div class="shoptab" id="shoptab-group">
