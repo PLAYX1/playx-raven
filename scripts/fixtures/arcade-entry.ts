@@ -17,3 +17,8 @@ export * from "../../core/creator/arcade-listing";
 export { publishListing, runOpenUpload } from "../../src/arcade-open";
 export { arcadeDocHash, recoverArcadeSigner } from "../../core/creator/arcade-product";
 export * from "../../src/arcade-keep-core";
+// 12-07 P5 서명된 오락실 차단 목록 · 파일 종류/머리 바이트 규칙
+export * from "../../core/signed-lists/arcade-block";
+export { publicListKey, signBundle, applyBundle, emptyState } from "../../core/signed-lists/envelope";
+export * from "../../core/creator/arcade-file-check";
+export { marketLists } from "../../src/market-lists";
