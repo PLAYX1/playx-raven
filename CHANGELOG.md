@@ -1,5 +1,16 @@
 # 변경 기록
 
+## 0.9.74
+
+- 자고 있어도 팔기: 데스크탑을 켜 두면 폰·웹에서 산 곡·X 판매 물건의 열쇠를 결제 확인 뒤 자동으로 전해 줍니다(포트를 열지 않고 릴레이로 받습니다).
+- 내 컴퓨터끼리 서로 보관: 내 열쇠로 잠가 다른 컴퓨터에 맞춰 두고, 거기서 되살릴 수 있습니다.
+- 라비+ 듣기: 라비+ 이용권이 있는 손님이 요청한 곡만 그날 하루짜리 듣기 사본을 만들어 줍니다.
+- 판매 페이지 색 테마·판매 창구 카드가 안 보이던 것을 고쳤습니다.
+- Sell while you sleep: keep the desktop on and it hands over keys for songs and X-sale items once payment confirms (via relays, no open ports).
+- Back up between your own computers, locked with your key, and restore on another one.
+- Ravi+ listening: one-day listening copies for songs a Ravi+ listener asked for.
+- Fixed the sales page theme and hidden sales cards.
+
 ## 0.9.73
 
 - 지갑 이사 화면을 독일어·스페인어·프랑스어·이탈리아어·포르투갈어·러시아어로도 보여 줍니다(174문구).
