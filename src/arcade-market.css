@@ -17,6 +17,14 @@
 /* 11-27 게임이 1개뿐이면 카드가 화면 끝까지 늘어나 112px 띠로 그림이 잘렸다 → 카드 폭은 260px 까지만, 표지는 16:9 그대로. */
 .ar-grid { list-style: none; margin: 6px 0 16px; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 .ar-row li, .ar-grid li { min-width: 0; }
+/* 12-07 카드 「신고」 — 표지 왼쪽 위 작은 둥근 단추(카드 단추와 형제, 위에 겹침). 글자 없이 경고 아이콘 + aria-label. */
+.ar-cardwrap { position: relative; }
+/* 페이지 전체 단추 규칙(최소 높이·여백)이 덮어 길쭉해졌다 → 크기만 못 박는다. */
+.ar-card-report { position: absolute; top: 6px; left: 6px; z-index: 2; width: 32px !important; height: 32px !important; min-height: 0 !important; min-width: 0 !important; margin: 0; padding: 0 !important; border-radius: 999px; box-sizing: border-box; line-height: 0;
+  display: inline-flex; align-items: center; justify-content: center; background: var(--panel); color: var(--warn, #c77700); border: 1px solid var(--line); cursor: pointer; }
+.ar-card-report svg { width: 18px; height: 18px; }
+.ar-card-report:hover { border-color: var(--warn, #c77700); }
+.ar-card-report:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
 .ar-card { display: flex; flex-direction: column; width: 100%; height: 100%; margin: 0; padding: 0; text-align: left; overflow: hidden;
   border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); white-space: normal; cursor: pointer; }
 .ar-card:hover { border-color: var(--brand); }

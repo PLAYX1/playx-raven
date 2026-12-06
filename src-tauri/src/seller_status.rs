@@ -208,6 +208,17 @@ pub fn stop_on_exit() {
     });
 }
 
+/// 12-07 판매자 「오늘」 화면(src/seller-today.ts): 이 컴퓨터가 마지막으로 올린 신호 — 메모리 값만 읽는다(네트워크·파일 없음).
+/// running = 박동 바퀴가 돈다 · open = 마지막으로 올린 것이 「open」 · lastAt = 그때(초, 0 = 아직 못 올림).
+#[tauri::command]
+pub fn seller_status_local() -> Value {
+    local_view(RUNNING.load(Ordering::SeqCst), OPEN_SENT.load(Ordering::SeqCst), LAST_AT.load(Ordering::SeqCst))
+}
+
+pub(crate) fn local_view(running: bool, open: bool, last_at: i64) -> Value {
+    json!({ "running": running, "open": open && last_at > 0, "lastAt": last_at.max(0) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,5 +315,15 @@ mod tests {
         assert_eq!(c["games"].as_array().unwrap().len(), MAX_GAMES);
         assert_eq!(c["gameCount"], 60);
         assert!(content_of(&many).len() < CONTENT_MAX);
+    }
+
+    #[test]
+    fn 오늘_화면은_메모리_값만_돌려준다() {
+        assert_eq!(local_view(true, true, 1_800_000_000), json!({ "running": true, "open": true, "lastAt": 1_800_000_000i64 }));
+        assert_eq!(local_view(true, true, 0)["open"], false, "아직 못 올렸으면 열림이 아니다");
+        assert_eq!(local_view(false, false, -5)["lastAt"], 0);
+        let src = include_str!("seller_status.rs");
+        let body = &src[src.find("pub fn seller_status_local").unwrap()..src.find("pub(crate) fn local_view").unwrap()];
+        assert!(!body.contains("nostr") && !body.contains("await") && !body.contains("fs::"), "오늘 화면 명령은 바깥을 묻지 않는다");
     }
 }

@@ -29,7 +29,7 @@ export function canonicalJson(value: unknown): string {
  *
  * 묶음 = 바깥 서명(이 파일, 도메인 RAVENVAULT-SIGNED-LISTS-V1) + 안쪽 목록마다 **원래 서명**(원래 도메인 그대로 —
  * 게임 등록부 RAVENVAULT-GAME-ALLOWLIST-V1 · 제작자 허용 RAVENVAULT-CREATOR-ALLOWLIST-V1 · 차단 RAVENVAULT-CREATOR-DENYLIST-V1 ·
- * 수수료 일정 RAVENVAULT-FEE-SCHEDULE-V1).
+ * 수수료 일정 RAVENVAULT-FEE-SCHEDULE-V1 · 오락실 차단 RAVENVAULT-ARCADE-BLOCKLIST-V1).
  * 바깥 서명은 일련번호·발행 시각·만료와 안쪽 목록 각각의 SHA-256 을 묶는다. 도메인 문자열은 목적마다 따로다(재사용 금지).
  *
  * 안전 규칙(전부 시험이 있다 — signed-lists.test.ts):
@@ -51,12 +51,14 @@ export const STATE_FORMAT = 'rv-signed-lists-state';
 /**
  * 묶음 안 목록 이름. 묶음은 칸을 다 가진다(값은 목록 또는 null = 「이 목록 없음」). 스냅숏이라 합치기(merge)가 없다.
  * feeSchedule(장터 수수료 일정, 2026-10-11)은 나중에 더한 칸이다 — 그 칸이 없는 옛 세 칸 묶음도 받는다(없음 = null).
- * 서명기(signBundle)는 늘 네 칸을 쓴다.
+ * 서명기(signBundle)는 늘 다섯 칸을 쓴다.
  */
-export const PART_NAMES = ['gameRegistry', 'creatorAllowlist', 'creatorDenylist', 'feeSchedule'] as const;
+export const PART_NAMES = ['gameRegistry', 'creatorAllowlist', 'creatorDenylist', 'feeSchedule', 'arcadeBlocklist'] as const;
 export type PartName = typeof PART_NAMES[number];
-const LEGACY_PART_NAMES = PART_NAMES.filter(n => n !== 'feeSchedule');
-const partKeysOk = (o: Record<string, Loose>) => keysAre(o, PART_NAMES.join(',')) || keysAre(o, LEGACY_PART_NAMES.join(','));
+/** 12-07 arcadeBlocklist(오락실 차단 목록 — arcade-block.ts)는 다섯째 칸이다. 그 칸이 없는 네 칸·세 칸 묶음도 그대로 받는다(없음 = null). */
+const FOUR_PART_NAMES = PART_NAMES.filter(n => n !== 'arcadeBlocklist');
+const LEGACY_PART_NAMES = FOUR_PART_NAMES.filter(n => n !== 'feeSchedule');
+const partKeysOk = (o: Record<string, Loose>) => keysAre(o, PART_NAMES.join(',')) || keysAre(o, FOUR_PART_NAMES.join(',')) || keysAre(o, LEGACY_PART_NAMES.join(','));
 
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
 export const MAX_LIFETIME_MS = 180 * 24 * 3600 * 1000;
@@ -198,7 +200,7 @@ export function verifyBundle(raw: unknown, trust: Trust, verifiers: PartVerifier
   const body = b.body as Loose;
   if (!plain(body) || !keysAre(body, 'sequence,issuedAt,expiresAt,parts') || !int(body.sequence, 1, Number.MAX_SAFE_INTEGER) ||
       !plain(body.parts) || !partKeysOk(body.parts) || !plain(b.parts) || !partKeysOk(b.parts) ||
-      ('feeSchedule' in body.parts) !== ('feeSchedule' in b.parts)) fail('shape', 'body');
+      ('feeSchedule' in body.parts) !== ('feeSchedule' in b.parts) || ('arcadeBlocklist' in body.parts) !== ('arcadeBlocklist' in b.parts)) fail('shape', 'body');
   const issuedAtMs = isoTime(body.issuedAt), expiresAtMs = isoTime(body.expiresAt);
   for (const name of PART_NAMES) {
     const h = body.parts[name] ?? null, p = b.parts[name] ?? null;
