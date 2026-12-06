@@ -111,8 +111,8 @@ test('이용권이 아니면 거절 · 사본을 만들지 않는다', async () 
   assert.ok(r.published.every(p => p.exp === p.at + 3600));
 });
 
-test('core 그대로: RAVI_PLUS_PASS_ISSUERS 가 비어 있으면 실제 앱은 모두 거절(미리듣기)', () => {
-  assert.deepEqual([...c.RAVI_PLUS_PASS_ISSUERS], []);
+test('core 그대로: RAVI_PLUS_PASS_ISSUERS = 라비+ 서버 발급 열쇠 하나(12-06)', () => {
+  assert.deepEqual([...c.RAVI_PLUS_PASS_ISSUERS], ['2b9188f2ee927be1a26cfdad23dc5ea37b71f7d385e144d01c15157f4c1f2133']);
 });
 
 test('wallet core 벡터(Rust 시험과 같은 파일)를 core 복사본이 연다', () => {

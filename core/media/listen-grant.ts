@@ -36,7 +36,7 @@ export const LISTEN_MARK = 'rvad1';
  * 라비+ 이용권을 서명하는 열쇠(Nostr x-only 공개키). 라비+ 서버가 이용권 발급을 켜는 날 그 공개키를 여기에 넣는다.
  * 비어 있으면 아무 이용권도 맞지 않는다 → 모두 미리듣기(가짜로 「전곡」이라 말하지 않는다).
  */
-export const RAVI_PLUS_PASS_ISSUERS: readonly string[] = Object.freeze([]);
+export const RAVI_PLUS_PASS_ISSUERS: readonly string[] = Object.freeze(['2b9188f2ee927be1a26cfdad23dc5ea37b71f7d385e144d01c15157f4c1f2133']); // 12-06 라비+ 서버 발급 열쇠
 /** 이용권 한 장 최대 기간(서버가 길게 서명해도 이만큼만 믿는다 — 다시 받게). */
 export const PASS_MAX_SEC = 35 * 86_400;
 /** 듣기 허가 최대 수명. 하루 사본이 바뀌는 시각(UTC 자정)과 이 값 중 먼저 오는 때까지. */
