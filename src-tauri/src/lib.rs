@@ -740,6 +740,7 @@ pub fn run() {
             seed::seed_settings_set,
             seed::seed_keep,
             seed::seed_seller_open,
+            seller_status::seller_status_local,
             keepers::keeper_designation_publish,
             lockkey::lock_cid_range,
             lockbox::backup_pass_set,

@@ -3052,7 +3052,7 @@ function rpScreen(): string {
   if (page !== "shop") return nav || page;
   const tab = document.querySelector(".shoptab.on")?.id?.replace("shoptab-", "") || "";
   const say: Record<string, string> = {
-    orders: "들어온 주문", menu: "메뉴판", sales: "매출·장부", mine: "가게 정보",
+    today: "오늘", orders: "들어온 주문", menu: "메뉴판", sales: "매출·장부", mine: "가게 정보",
   };
   return (nav || page) + (tab ? ` · ${say[tab] || tab}` : "");
 }
@@ -5053,6 +5053,11 @@ let currentPage = "home";
 let homeHasShop: boolean | null = null;
 /** 판매자 기능(게임 판매 대금 받기). 기본 꺼짐 — 켜면 판매 메뉴·바로가기가 나타난다. 이 컴퓨터에만 저장. */
 const SELLER_MODE_KEY = "rv-seller-mode";
+// 12-07 판매자 「오늘」(openSellerToday) — showPage 가 일찍 불려도 TDZ 에 걸리지 않게 여기 둔다.
+let sellerToday: { refresh(): Promise<unknown> } | null = null;
+let sellerTodayTick: number | undefined;
+/** 이번에 켠 뒤 「내 가게」를 처음 열 때만 「오늘」로 — 그다음은 보던 탭 그대로. */
+let sellerTodayFirst = true;
 function sellerModeOn(): boolean { try { return localStorage.getItem(SELLER_MODE_KEY) === "1"; } catch { return false; } }
 function applySellerMode() {
   const on = sellerModeOn();
@@ -5062,6 +5067,7 @@ function applySellerMode() {
   });
   const box = document.getElementById("seller-mode") as HTMLInputElement | null;
   if (box) box.checked = on;
+  if (!on && document.getElementById("shoptab-today")?.classList.contains("on")) shopTab("orders");
   if (!on && (currentPage === "sales" || currentPage === "creator" || currentPage === "devices" || currentPage === "bulk" || currentPage === "games")) showPage("settings");
 }
 let lastReceivedHomeTx: string | null = null;
@@ -5626,6 +5632,11 @@ function showPage(id: string) {
      이 저장소에서 되풀이해 찾은 병(만들었는데 안 부른다)을 그대로 저질렀다. */
   if (id === "assets") void 웹주문확인();
   if (id === "shop") void paintFlow();
+  // 12-07 판매자 「오늘」 — 판매자 기능을 켠 사람은 「내 가게」를 처음 열 때 여기부터. 다시 열면 보던 탭이 「오늘」일 때 새로 읽는다.
+  if (id === "shop" && sellerModeOn()) {
+    if (sellerTodayFirst) { sellerTodayFirst = false; shopTab("today"); }
+    else if (document.getElementById("shoptab-today")?.classList.contains("on")) void openSellerToday();
+  }
   // 12-02 손님 쪽지 안 읽음 수 — 탭을 열기 전에도 「손님 쪽지」 탭에 보인다(이 컴퓨터 저장분만 · 지연 묶음).
   if (id === "shop") void import("./shop-talk").then((m) => m.shopUnreadNow((cmd, args) => invoke(cmd, args))).catch(() => {});
   // 옛 폰 평문 경고는 열 때마다 다시 센다 — 켜 둔 동안 폰이 계속 보냈을 수 있다.
@@ -17992,7 +18003,38 @@ async function openShopTalk() {
   }
 }
 
+// 12-07 판매자 「오늘」(src/seller-today.ts) — 「내 가게」 첫 탭(판매자 기능을 켠 사람만). 이 컴퓨터 자료만 읽는다(바깥 묻기 없음).
+async function openSellerToday() {
+  const host = document.getElementById("shoptab-today");
+  if (!host) return;
+  try {
+    if (!sellerToday) {
+      const m = await import("./seller-today");
+      sellerToday = m.mountSellerToday(host, {
+        invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args),
+        tf,
+        unread: () => import("./shop-talk").then((st) => st.shopUnreadNow((cmd, args) => invoke(cmd, args))),
+        go: (to) => {
+          if (to === "talk") { shopTab("talk"); return; }
+          showPage("creator");
+          jumpToEl(to === "seed" ? "seed-card" : "ad-card");
+        },
+      });
+    }
+    await sellerToday.refresh();
+    if (sellerTodayTick === undefined) {
+      sellerTodayTick = window.setInterval(() => {
+        if (currentPage !== "shop" || !document.getElementById("shoptab-today")?.classList.contains("on")) return;
+        void sellerToday?.refresh();
+      }, 60_000);
+    }
+  } catch (e) {
+    host.innerHTML = `<p class="meta">${escapeHtml(errText(e))}</p>`;
+  }
+}
+
 function shopTab(which: string) {
+  if (which === "today" && !sellerModeOn()) which = "orders";
   document.querySelectorAll("[data-shoptab]").forEach((b) => {
     (b as HTMLElement).classList.toggle("on", (b as HTMLElement).dataset.shoptab === which);
   });
@@ -18007,6 +18049,7 @@ function shopTab(which: string) {
   }
   if (which === "sales") loadSales();
   if (which === "talk") void openShopTalk();
+  if (which === "today") void openSellerToday();
   if (which === "group") void loadGroup();
   if (which === "mine") {
     previewOpen();
