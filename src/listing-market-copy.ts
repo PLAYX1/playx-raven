@@ -101,4 +101,22 @@ export const LISTING_MARKET_COPY: Record<string, [string, string, string]> = {
   "장터에 올렸어요.": ["Posted to the market.", "マーケットに出しました。", "已发布到集市。"],
   "장터에서 보기": ["See it in the market", "マーケットで見る", "在集市中查看"],
   "장터에 올리는 중…": ["Posting to the market…", "マーケットに出しています…", "正在发布到集市…"],
+  // 12-07 숨기기 · 신고 · 권장 안전 필터(src/safety-filter-desk.ts — 좁은 키로 서명한 공개 숨김 목록)
+  "이 글을 내 화면에서 숨겼어요.": ["This listing is now hidden on your screen.", "この投稿を自分の画面から隠しました。", "已在你的屏幕上隐藏这条帖子。"],
+  "가짜 사이트·열쇠를 빼내려 함": ["Fake site · tries to steal keys", "偽サイト・鍵を盗もうとする", "假网站 · 试图骗取密钥"],
+  "악성 파일": ["Malicious file", "悪意のあるファイル", "恶意文件"],
+  "불법물": ["Illegal content", "違法なもの", "违法内容"],
+  "신고하면 이 글은 내 화면에서 곧바로 숨겨져요. 사기·피싱·악성 파일·불법물로 확인되면 공개 「권장 안전 필터」 목록에 올라 모두의 화면에서 숨겨져요.": [
+    "Reporting hides this listing on your screen right away. If it is confirmed as a scam, phishing, a malicious file or illegal content, it goes on the public “Recommended safety filter” list and is hidden on everyone’s screen.",
+    "通報すると、この投稿は自分の画面からすぐに隠れます。詐欺・フィッシング・悪意のあるファイル・違法なものと確認されると、公開の「おすすめの安全フィルター」リストに載り、みんなの画面から隠れます。",
+    "举报后，这条帖子会立刻从你的屏幕上隐藏。如果确认是诈骗、钓鱼、恶意文件或违法内容，它会进入公开的“推荐安全过滤”列表，并在所有人的屏幕上隐藏。"],
+  "신고했어요. 이 글은 내 화면에서 숨겨졌어요.": ["Reported. This listing is now hidden on your screen.", "通報しました。この投稿は自分の画面から隠れました。", "已举报。这条帖子已从你的屏幕上隐藏。"],
+  "지금 인터넷이 안 닿아 이 컴퓨터에 넣어 뒀어요. 다음에 켤 때 저절로 가요. 이 글은 내 화면에서 숨겨졌어요.": [
+    "No internet right now, so the report is saved on this computer and will be sent the next time you open the app. This listing is now hidden on your screen.",
+    "今はインターネットにつながらないため、このパソコンに保存しました。次に開いたときに自動で送ります。この投稿は自分の画面から隠れました。",
+    "现在连不上网络，举报已保存在这台电脑上，下次打开时会自动发送。这条帖子已从你的屏幕上隐藏。"],
+  "권장 안전 필터 — 사기·피싱·악성 코드·불법물로 확인된 글과 게임을 숨겨요. 끄면 다 보여요.": [
+    "Recommended safety filter — hides listings and games confirmed as scams, phishing, malware or illegal content. Turn it off to see everything.",
+    "おすすめの安全フィルター — 詐欺・フィッシング・マルウェア・違法なものと確認された投稿やゲームを隠します。オフにするとすべて表示されます。",
+    "推荐安全过滤 — 隐藏已确认为诈骗、钓鱼、恶意软件或违法内容的帖子和游戏。关闭后全部显示。"],
 };

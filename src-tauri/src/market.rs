@@ -36,6 +36,9 @@ const MAX_LIST_PAGES: i64 = 5;
 const LIST_PAGE: i64 = 200;
 /// 서명된 목록 묶음을 받는 유일한 곳(지갑 core 의 SIGNED_LISTS_URL 과 같다).
 pub const SIGNED_LISTS_URL: &str = "https://ravenvault.ex.erci.se/lists/signed-lists.json";
+/// 12-07 권장 안전 필터(좁은 키로 서명한 **공개** 숨김 목록 — src/safety-filter-desk.ts · core/signed-lists/safety-filter.ts).
+/// 받아 오기만 한다: 서명·번호·만료 검사는 화면 쪽 검증기가 하고, 틀리면 필터 없이(전부 보이게) 돌아간다.
+pub const SAFETY_FILTER_URL: &str = "https://ravenvault.ex.erci.se/lists/safety-filter.json";
 const SIGNED_LISTS_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// 체인 이름 → 판매 거래를 만들어도 되나. 순수 함수 — 시험. 모르는 값은 메인넷으로 간주(거절).
@@ -126,9 +129,9 @@ pub async fn market_chain_tip() -> Result<Value, String> {
     Ok(tip_from(&call_rpc("getblockchaininfo", json!([])).await?))
 }
 
-/// 서명된 목록 묶음 주소 검사 — 고정 주소 하나만.
+/// 서명된 목록 주소 검사 — 고정 주소 둘만(묶음 · 권장 안전 필터). 글자 그대로 같아야 한다.
 pub fn signed_lists_url_ok(url: &str) -> bool {
-    url == SIGNED_LISTS_URL
+    url == SIGNED_LISTS_URL || url == SAFETY_FILTER_URL
 }
 
 #[tauri::command]
@@ -578,6 +581,11 @@ mod tests {
     #[test]
     fn 서명된_목록은_고정_주소만() {
         assert!(signed_lists_url_ok(SIGNED_LISTS_URL));
+        assert!(signed_lists_url_ok(SAFETY_FILTER_URL));
+        assert_eq!(SAFETY_FILTER_URL, "https://ravenvault.ex.erci.se/lists/safety-filter.json");
+        for bad in ["https://ravenvault.ex.erci.se/lists/safety-filter.json?x=1", "https://ravenvault.ex.erci.se/lists/safety-filter.json/", "http://ravenvault.ex.erci.se/lists/safety-filter.json", "https://ravenvault.ex.erci.se/lists/other.json"] {
+            assert!(!signed_lists_url_ok(bad), "{bad}");
+        }
         for bad in ["http://ravenvault.ex.erci.se/lists/signed-lists.json", "https://evil.example/lists/signed-lists.json", "https://ravenvault.ex.erci.se/lists/signed-lists.json?x=1", "file:///etc/passwd"] {
             assert!(!signed_lists_url_ok(bad), "{bad}");
         }

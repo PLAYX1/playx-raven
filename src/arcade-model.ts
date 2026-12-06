@@ -13,6 +13,7 @@ import { ARCADE_GENRES, ARCADE_GENRE_LABELS, arcadeSplit, verifyArcadeProduct, t
 import { type ChainAssetEntry } from "../core/creator/arcade-catalog";
 import { mergeArcadeSources, parseArcadeHidden, pickArcadeListings, type ArcadeSourceItem } from "../core/creator/arcade-listing";
 import { activeArcadeBlock, arcadeBlockHit, type ArcadeBlock } from "../core/signed-lists/arcade-block";
+import { activeSafetyFilter, safetyFilterOn, safetyHit, type SafetyFilter } from "../core/signed-lists/safety-filter";
 import { MARKET_FEE_ADDRESS } from "../core/creator/trade-primitives";
 
 export const ARCADE_SITE = "https://ravenvault.ex.erci.se";
@@ -48,8 +49,12 @@ export type ArcadeProduct = {
  * 12-07 P5 — 서명된 오락실 차단 목록(core/signed-lists/arcade-block.ts, 지갑과 같은 파일)에 걸렸나: 문서 CID · 판매자 주소·받는 주소 · 알림 쪽지 npub.
  * 걸리면 목록에 넣지 않고(productsFromSources) 게임 주소도 만들지 않는다(gameUrl). 확인 판매자도 막는다.
  */
-export function productBlocked(p: Partial<Pick<ArcadeProduct, "docCid" | "doc" | "sellerAddress" | "sellerNpub">>, block: ArcadeBlock = activeArcadeBlock()): boolean {
-  return arcadeBlockHit(block, { docCid: p.docCid ?? null, seller: p.doc?.seller ?? null, payTo: p.doc?.payTo ?? p.sellerAddress ?? null, npub: p.sellerNpub ?? null }) !== null;
+export function productBlocked(p: Partial<Pick<ArcadeProduct, "docCid" | "doc" | "sellerAddress" | "sellerNpub">>, block: ArcadeBlock = activeArcadeBlock(), safety: SafetyFilter = activeSafetyFilter()): boolean {
+  // 12-07 권장 안전 필터(core/signed-lists/safety-filter.ts — 좁은 키·공개 목록·사유 코드)도 같은 자리에서 본다.
+  // 사용자가 설정에서 필터를 끄면 둘 다 보지 않는다(숨김은 권장이지 강제가 아니다 — 대표 위임 판정 12-07).
+  if (!safetyFilterOn()) return false;
+  const target = { docCid: p.docCid ?? null, seller: p.doc?.seller ?? null, payTo: p.doc?.payTo ?? p.sellerAddress ?? null, npub: p.sellerNpub ?? null };
+  return arcadeBlockHit(block, target) !== null || safetyHit(safety, target) !== null;
 }
 
 const shopOf = (d: ArcadeProductDoc) => d.assetName ? d.assetName.replace(/^RVLT\//, "").split(/[/#]/)[0] : `${d.seller.slice(0, 6)}…${d.seller.slice(-4)}`;

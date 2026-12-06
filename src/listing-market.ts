@@ -16,6 +16,10 @@
 import "./listing-market.css";
 import { t, copyHtml, setCopyText } from "./i18n";
 import { fmtRvn } from "./amount-ui";
+import { hideListing, visibleListings } from "./listing-hide";
+
+/* 12-07 「숨기기 · 신고」 — 규칙은 src/listing-hide.ts. 신고 이유(공개 숨김 목록의 사유 코드와 같은 말 + 기타). */
+const LISTING_REPORT_REASONS: [string, string][] = [["scam", "사기·돈 요구"], ["phishing", "가짜 사이트·열쇠를 빼내려 함"], ["malware", "악성 파일"], ["illegal", "불법물"], ["other", "기타"]];
 /** core/market/auction.ts `isUniqueLot` 과 같은 규칙(무거운 core 를 끌어오지 않으려고 한 줄로) — 이름에 #(맨 앞 아님) · 1개. */
 const isUniqueLot = (asset: string, amount = 1): boolean => asset.includes("#") && !asset.startsWith("#") && amount === 1;
 
@@ -152,8 +156,13 @@ function cardHtml(l: ListingView, deps: ListingDeps, mode: "browse" | "mine" | "
     : "";
   // 11-10 대표: 거래 책임은 사고파는 사람에게 — 카드마다 한 줄(전자상거래법 「당사자 아님」 고지와 같은 꼴).
   const party = mode === "browse" && !l.mine ? `<p class="meta lm-party">${copyHtml("레이븐볼트는 거래 당사자가 아닙니다.")}</p>` : "";
+  // 12-07 숨기기 · 신고 — 남의 글에만. 작은 글자 단추 두 개(사기 단추와 겹치지 않게 맨 아래 한 줄).
+  const safety = mode === "browse" && !l.mine
+    ? `<div class="row lm-safety"><button type="button" class="ghost" data-lm-hide="${esc(key)}">${copyHtml("숨기기")}</button>` +
+      `<button type="button" class="ghost" data-lm-report="${esc(key)}">${copyHtml("신고")}</button></div><div data-lm-report-box="${esc(key)}"></div>`
+    : "";
   return `<li class="card lm-card${off ? " lm-off" : ""}" data-lm-key="${esc(key)}">${imageHtml(l.image)}<div class="lm-body">${head}${body}${why}${party}${acts}` +
-    `<div class="lm-step" data-lm-step="${esc(key)}"></div></div></li>`;
+    `<div class="lm-step" data-lm-step="${esc(key)}"></div>${safety}</div></li>`;
 }
 
 /* ── 사기: 미리보기 → 「정말 사기」 ────────────────────────────────── */
@@ -314,6 +323,8 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
       return;
     }
     if (my !== seq) return;
+    // 12-07 권장 안전 필터(공개 목록)에 걸린 글 · 내가 숨긴 글은 둘러보기에서 뺀다. 「내 판매 글」은 그대로.
+    if (tab === "browse") items = visibleListings(items);
     // 러스트가 종류로 거르지 않아도 화면이 한 번 더 거른다.
     if (tab === "browse" && cat) items = items.filter((l) => l.category === cat);
     // 12-02 v2: 둘러보기에 아무것도 없으면 종류 칩·설명을 접고 한 줄만.
@@ -338,6 +349,12 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
         if (step) void buyFlow(items[Number(k)], step, deps, () => { cache.clear(); /* 목록은 그대로 둔다 — 거래 번호가 사라지지 않게 */ });
       };
     });
+    list.querySelectorAll<HTMLElement>("[data-lm-hide]").forEach((b) => {
+      b.onclick = () => { const l = items[Number(b.dataset.lmHide)]; if (!l) return; hideListing(l); list.querySelector(`[data-lm-key="${String(b.dataset.lmHide)}"]`)?.remove(); setCopyText(say, () => t("이 글을 내 화면에서 숨겼어요.")); };
+    });
+    list.querySelectorAll<HTMLElement>("[data-lm-report]").forEach((b) => {
+      b.onclick = () => { const k = String(b.dataset.lmReport), l = items[Number(k)], box = list.querySelector<HTMLElement>(`[data-lm-report-box="${k}"]`); if (l && box) openReport(l, box, k); };
+    });
     list.querySelectorAll<HTMLElement>("[data-lm-cancel]").forEach((b) => {
       b.onclick = () => {
         const k = String(b.dataset.lmCancel);
@@ -345,6 +362,39 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
         if (step) cancelFlow(items[Number(k)], step, deps, () => { cache.clear(); b.remove(); });
       };
     });
+  }
+
+  /** 「신고」 — 오락실과 같은 길(report_send → px_bug_reports, category counterparty). 공개 값만 싣는다(글 id · 글 주소 · 올린 사람 공개 열쇠). 보내면 이 컴퓨터에서 곧바로 숨긴다. */
+  function openReport(l: ListingView, box: HTMLElement, k: string) {
+    let reason = "";
+    box.innerHTML = `<div class="lm-report" role="group" aria-label="${esc(t("신고 이유"))}"><p class="meta"><b>${copyHtml("신고 이유")}</b></p>` +
+      `<div class="row">${LISTING_REPORT_REASONS.map(([id, label]) => `<button type="button" class="ghost" data-lm-rep="${id}" aria-pressed="false">${copyHtml(label)}</button>`).join("")}</div>` +
+      `<p class="meta">${copyHtml("신고하면 이 글은 내 화면에서 곧바로 숨겨져요. 사기·피싱·악성 파일·불법물로 확인되면 공개 「권장 안전 필터」 목록에 올라 모두의 화면에서 숨겨져요.")}</p>` +
+      `<div class="row"><button type="button" data-lm-rep-go="1" disabled>${copyHtml("신고하기")}</button><button type="button" class="ghost" data-lm-rep-no="1">${copyHtml("취소")}</button></div>` +
+      `<p class="meta" data-lm-rep-say="1" role="status"></p></div>`;
+    const go = box.querySelector<HTMLButtonElement>("[data-lm-rep-go]")!, note = box.querySelector<HTMLElement>("[data-lm-rep-say]")!;
+    box.querySelectorAll<HTMLButtonElement>("[data-lm-rep]").forEach((b) => {
+      b.onclick = () => { reason = String(b.dataset.lmRep); box.querySelectorAll("[data-lm-rep]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); go.disabled = false; };
+    });
+    box.querySelector<HTMLElement>("[data-lm-rep-no]")!.onclick = () => { box.innerHTML = ""; };
+    go.onclick = async () => {
+      if (!reason) return;
+      go.disabled = true;
+      setCopyText(note, () => t("보내는 중…"));
+      try {
+        const r = await deps.invoke<any>("report_send", {
+          title: `[장터 신고] ${reason}`,
+          description: `[장터 신고] ${reason} · 글 ${l.eventId || "-"} · 주소 30402:${l.pubkey}:${l.d}`,
+          category: "counterparty", screen: "trade",
+          // 공개 값만 — 대표가 공개 숨김 목록(event · listing · npub)에 그대로 옮겨 적을 수 있게.
+          context: { kind: "listing-report", reason, event_id: l.eventId, listing: `30402:${l.pubkey}:${l.d}`, npub: l.pubkey, lang: document.documentElement.lang || "" },
+          attachLog: false,
+        });
+        hideListing(l);
+        list.querySelector(`[data-lm-key="${k}"]`)?.remove();
+        setCopyText(say, () => t(r?.sent ? "신고했어요. 이 글은 내 화면에서 숨겨졌어요." : "지금 인터넷이 안 닿아 이 컴퓨터에 넣어 뒀어요. 다음에 켤 때 저절로 가요. 이 글은 내 화면에서 숨겨졌어요."));
+      } catch (e) { go.disabled = false; note.innerHTML = `<span class="danger">${esc(deps.errText(e))}</span>`; }
+    };
   }
 
   refresh.onclick = () => { cache.clear(); void paint(); }; // 「새로 읽기」는 늘 처음부터
