@@ -33,6 +33,7 @@
  *    쪼개진 문장도 찾을 때 한 줄로 펴서 비교하기 때문이다.
  */
 import { AUTO_DELIVER_COPY } from "./auto-deliver-copy";
+import { SELLER_TODAY_COPY } from "./seller-today-copy";
 import { DESKTOP_COPY, PROMO_COPY, SETTINGS_TALK_090_COPY, TALK_RAVI_DISCUSS_COPY } from "./desktop-copy";
 import { CREATE_COPY } from "./create-copy";
 import { CERT_COPY } from "./cert-copy";
@@ -5941,5 +5942,9 @@ for (const [source, values] of Object.entries(OPEN_MARKET_COPY)) {
 }
 // 12-06 자고 있어도 팔기 판매 창구 카드(src/auto-deliver-copy.ts) — 이미 있는 낱말은 그대로.
 for (const [source, values] of Object.entries(AUTO_DELIVER_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-07 판매자 「오늘」 화면(src/seller-today-copy.ts) — 이미 있는 낱말은 그대로.
+for (const [source, values] of Object.entries(SELLER_TODAY_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }

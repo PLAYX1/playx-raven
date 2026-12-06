@@ -1,0 +1,55 @@
+/* 판매자 「오늘」(src/seller-today.ts) — 조용하고 촘촘하게 · 숫자는 크게 · 글자 13px 이상 · 칸 44px 이상 · 단추 글자 두 줄 금지.
+ * 넓으면 칸 다섯이 한 줄(모자라면 다음 줄), 좁으면(창 400px) 한 줄짜리 목록 — 이름은 왼쪽, 숫자는 오른쪽. */
+#shoptab-today { container-type: inline-size; }
+#shoptab-today [hidden] { display: none !important; }
+.tdy-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 10px; }
+.tdy-title { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.tdy-note { font-size: 13px; color: var(--muted); }
+.tdy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(188px, 1fr)); gap: 10px; }
+.tdy-tile {
+  position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; min-height: 132px;
+  margin: 0; padding: 14px 16px 14px; text-align: left; font: inherit; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: none;
+  white-space: normal; cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, transform .12s ease;
+}
+button.tdy-tile:hover { border-color: color-mix(in srgb, var(--brand-light) 45%, var(--line)); }
+button.tdy-tile:active { transform: scale(.985); }
+button.tdy-tile:focus-visible { outline: 2px solid var(--brand-light); outline-offset: 2px; }
+.tdy-tile.is-soon { cursor: default; background: transparent; border-style: dashed; }
+.tdy-label { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 14px; }
+.tdy-label::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.tdy-tile[data-tone="ok"] .tdy-label::before { background: var(--ok); }
+.tdy-tile[data-tone="warn"] .tdy-label::before { background: var(--warn); }
+.tdy-num { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; min-width: 0; }
+.tdy-big { font-size: 34px; line-height: 1.05; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.tdy-unit { font-size: 15px; font-weight: 600; color: var(--muted); }
+.tdy-tile.is-soon .tdy-big { color: var(--faint, var(--muted)); }
+.tdy-lines { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: auto; }
+.tdy-sub { font-size: 13px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.tdy-tile[data-tone="warn"] .tdy-lines .tdy-sub:first-child { color: var(--warn); }
+.tdy-chev { position: absolute; top: 15px; right: 14px; width: 7px; height: 7px; border-top: 1.6px solid var(--faint, var(--muted)); border-right: 1.6px solid var(--faint, var(--muted)); transform: rotate(45deg); }
+.tdy-rest { padding: 22px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.tdy-rest .tdy-big { display: block; margin-bottom: 8px; color: var(--muted); }
+.tdy-rest p { margin: 4px 0 0; font-size: 15px; }
+.tdy-rest p.tdy-sub { font-size: 13px; }
+
+/* 좁은 창(400px) — 한 줄 목록. 이름·설명은 왼쪽, 숫자는 오른쪽. */
+@container (max-width: 520px) {
+  .tdy-grid { grid-template-columns: 1fr; gap: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .tdy-tile {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto 10px; grid-template-areas: "label num chev" "lines num chev";
+    align-items: center; column-gap: 12px; row-gap: 2px; min-height: 64px; padding: 11px 14px; border: 0; border-radius: 0; border-top: 1px solid var(--line); background: transparent;
+  }
+  .tdy-tile:first-child { border-top: 0; }
+  .tdy-tile.is-soon { border-style: solid; border-width: 1px 0 0; }
+  button.tdy-tile:active { transform: none; background: color-mix(in srgb, var(--line) 35%, transparent); }
+  .tdy-label { grid-area: label; padding-right: 0; font-size: 14px; color: var(--text); }
+  .tdy-num { grid-area: num; justify-self: end; }
+  .tdy-big { font-size: 26px; }
+  .tdy-unit { font-size: 13px; }
+  .tdy-lines { grid-area: lines; margin-top: 0; }
+  .tdy-sub { font-size: 13px; }
+  .tdy-chev { position: static; grid-area: chev; width: 6px; height: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .tdy-tile { transition: none; } button.tdy-tile:active { transform: none; } }
