@@ -1,5 +1,10 @@
 # 변경 기록
 
+## 0.9.78
+
+- 라비와 무엇이든 이야기할 수 있어요: 일상·응원·아이디어·공부·코딩은 바로 답하고, 쓴 말의 언어로 답해요. 엉뚱한 오류 문구(「도구 이름이나 인자가 올바르지 않아요」) 대신 말로 답합니다.
+- Talk with Ravi about anything: everyday chat, encouragement, ideas, study and coding get a direct answer in your language, instead of a tool error message.
+
 ## 0.9.77
 
 - 가진 물건 상세와 맞교환 제안 완료 화면에 「만든 분께 응원 보내기」를 더합니다. 내 RVN에서 만든 분께 바로 가고, 레이븐볼트는 떼지 않아요. 금액·보내기는 직접 고릅니다.
