@@ -772,6 +772,7 @@ pub fn run() {
             asset_keep::asset_keep_reset,
             asset_verify::asset_verify,
             asset_verify::asset_verify_file,
+            asset_verify::asset_creator,
             recover::node_identity,
             recover::node_rename,
             recover::restore_survey,

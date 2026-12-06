@@ -2972,6 +2972,11 @@ export const SETTINGS_TALK_090_COPY: Record<string, [string, string, string]> = 
   "{0}님께 응원을 보냈어요. 고마워요.": ["You sent thanks to {0}. Thank you.", "{0}さんに応援を送りました。ありがとうございます。", "已向{0}送上支持。谢谢。"],
   "누가 얼마를 보냈는지는 어디에도 올리지 않아요.": ["Who sent how much is never posted anywhere.", "誰がいくら送ったかはどこにも載せません。", "谁发送了多少不会发布到任何地方。"],
   "응원했다고 알리기": ["Let them know", "応援したと知らせる", "告诉对方"],
+  // 12-06 만든 분께 응원 보내기(src/creator-cheer.ts) — 자산 상세 · 되팔기 완료. 금지어 없음(보상·수익·투자·보호 등).
+  "만든 분께 응원 보내기": ["Send thanks to the maker", "作った方に応援を送る", "向创作者送上支持"],
+  "내 RVN에서 만든 분께 바로 가요 · 레이븐볼트는 떼지 않아요": ["Goes straight from your RVN to the maker · RavenVault takes nothing", "自分の RVN から作った方へ直接届きます · RavenVault は何も差し引きません", "从你的 RVN 直接给创作者 · RavenVault 不扣任何费用"],
+  "받는 분 주소 끝 네 글자 — 공개 장부에서 이 물건의 주인 표를 가진 주소예요.": ["Last four characters of the recipient’s address — the address that holds this item’s owner token on the public ledger.", "受取人アドレスの末尾4文字 — 公開台帳でこのアイテムのオーナートークンを持つアドレスです。", "收款地址的最后四位 — 在公开账本上持有这件物品所有者令牌的地址。"],
+  "만든 분께 응원을 보냈어요. 고마워요.": ["You sent thanks to the maker. Thank you.", "作った方に応援を送りました。ありがとうございます。", "已向创作者送上支持。谢谢。"],
   "작은 응원을 보냈어요. 모두를 위해 애써 주셔서 고마워요.": ["I sent a little thanks. Thank you for all you do for everyone.", "ささやかな応援を送りました。みんなのために力を尽くしてくださってありがとうございます。", "我送上了一点支持。感谢你为大家付出。"],
   "쪽지 화면을 열었어요. 인사말을 복사해 두었으니 붙여 넣고 보내기를 눌러 주세요.": ["The message screen is open. A greeting has been copied — paste it and press Send.", "メッセージ画面を開きました。あいさつをコピーしておいたので、貼り付けて送信を押してください。", "已打开私信页面。问候语已复制，请粘贴后点击发送。"],
   "쪽지 화면을 열었어요. 이렇게 적어 보내 보세요:": ["The message screen is open. You could write something like:", "メッセージ画面を開きました。こんなふうに書いて送ってみてください:", "已打开私信页面。可以这样写着发送："],

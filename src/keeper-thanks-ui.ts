@@ -99,7 +99,8 @@ function cheeredHtml(pubkey: string): string {
     <p class="tk-badge-note">${copyHtml("이 기기에서 나만 보는 표시예요. 다른 사람에게는 보이지 않아요.")}</p>`;
 }
 
-type Tip = { pubkey: string; name: string; address: string };
+/** person = 사람 칸의 응원(이름표 주소) · creator = 12-06 「만든 분께 응원 보내기」(체인의 주인 표 주소, 공개키 없음). */
+type Tip = { kind: "person" | "creator"; pubkey: string; name: string; address: string };
 let tip: Tip | null = null;
 let deps: TipDeps | null = null;
 
@@ -117,20 +118,40 @@ export function endTip(): void {
 }
 
 export async function startTip(pubkey: string, name: string, address: string): Promise<void> {
-  if (!deps || !validRvnAddress(address)) return;
+  if (!validRvnAddress(address)) return;
+  await openTipBanner({ kind: "person", pubkey, name, address }, `
+    <p class="kt-tip-h"><b>${esc(tf("{0}님께 응원 보내기", name))}</b></p>
+    <p>${copyHtml("고마운 마음을 RVN 으로 조금 전해요. 우리가 가져가는 몫은 없어요.")}</p>
+    <p class="meta">${copyHtml("받는 분 주소 끝 네 글자 — 그분 이름표에 서명으로 걸린 주소예요.")}</p>`);
+}
+
+/** 체인 주소 모양(메인넷 R… · 시험망 m/n…). 최종 판정은 노드(validateaddress)가 이미 했다 — src-tauri asset_verify.rs asset_creator. */
+export const chainAddressShape = (a: string) => /^[Rmn][1-9A-HJ-NP-Za-km-z]{25,39}$/.test(a);
+
+/** 12-06 「만든 분께 응원 보내기」 — 기존 보내기 화면을 만든 분 주소만 채워 연다. 금액은 사람이 고르고, 확인·보내기도 사람이 누른다.
+ *  주소는 체인에서 이 자산의 주인 표를 가진 단 한 주소(src/creator-cheer.ts). 레이븐볼트 몫은 없다(보통 보내기 — 네트워크 수수료만). */
+export async function startCreatorCheer(asset: string, address: string): Promise<void> {
+  if (!chainAddressShape(address)) return;
+  await openTipBanner({ kind: "creator", pubkey: "", name: asset, address }, `
+    <p class="kt-tip-h"><b>${copyHtml("만든 분께 응원 보내기")}</b> · <span translate="no">${esc(asset)}</span></p>
+    <p>${copyHtml("내 RVN에서 만든 분께 바로 가요 · 레이븐볼트는 떼지 않아요")}</p>
+    <p class="meta">${copyHtml("받는 분 주소 끝 네 글자 — 공개 장부에서 이 물건의 주인 표를 가진 주소예요.")}</p>`);
+}
+
+async function openTipBanner(next: Tip, headHtml: string): Promise<void> {
+  if (!deps) return;
+  const address = next.address;
   await deps.openSendRvn(); // 여기서 endTip 이 불린다
   const addr = el("s-addr") as HTMLInputElement | null;
   const compose = el("send-compose");
   if (!addr || !compose) return;
   addr.value = address;
-  tip = { pubkey, name, address };
+  tip = next;
   const banner = document.createElement("div");
   banner.id = "kt-tip";
   banner.className = "kt-tip";
-  banner.innerHTML = `
-    <p class="kt-tip-h"><b>${esc(tf("{0}님께 응원 보내기", name))}</b></p>
-    <p>${copyHtml("고마운 마음을 RVN 으로 조금 전해요. 우리가 가져가는 몫은 없어요.")}</p>
-    <p class="meta">${copyHtml("받는 분 주소 끝 네 글자 — 그분 이름표에 서명으로 걸린 주소예요.")}</p>
+  banner.dataset.kind = next.kind;
+  banner.innerHTML = `${headHtml}
     <p class="kt-tail" translate="no">${esc(address.slice(-4))}</p>
     <div class="row kt-amounts" role="group">
       ${[1, 5, 10].map((n) => `<button type="button" class="ghost" data-kt-amt="${n}">${n} RVN</button>`).join("")}
@@ -159,6 +180,20 @@ function afterSent(ev: Event) {
   const sent = tip;
   if (!sent || d.what !== "RVN" || d.address !== sent.address) return;
   tip = null;
+  if (sent.kind === "creator") {
+    // 만든 분은 이야기 공개키가 없다 — 「내가 응원한 분」 표시·쪽지 초안 없이 고마움 한 줄만.
+    setTimeout(() => {
+      el("kt-tip")?.remove();
+      const host = el("s-result");
+      if (!host) return;
+      const box = document.createElement("div");
+      box.className = "kt-after";
+      box.innerHTML = `<p>${copyHtml("만든 분께 응원을 보냈어요. 고마워요.")}</p>
+        <p class="meta">${copyHtml("누가 얼마를 보냈는지는 어디에도 올리지 않아요.")}</p>`;
+      host.append(box);
+    }, 0);
+    return;
+  }
   rememberCheered(sent.pubkey); // 이 기기에만. 공개키 하나뿐이다.
   // main.ts 가 보낸 결과(s-result)를 다 그린 뒤에 붙인다.
   setTimeout(() => {
