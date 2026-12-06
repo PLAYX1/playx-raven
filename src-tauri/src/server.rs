@@ -1629,43 +1629,106 @@ pub(crate) fn arcade_rel_ok(rest: &str) -> bool {
         && rest.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
 }
 
-/// 바깥에서 온 내 게임 요청: 파일창고 API `cat` 을 **offline** 으로(이 컴퓨터에 없는 블록은 받으러 가지 않는다 = Gateway.NoFetch 와 같은 효과).
-/// 🔴 5001(API)은 바깥에 열지 않는다 — 여기서 고정 명령(cat) 하나만, 고정 모양 경로로 부른다. 쿼리는 버린다.
-async fn arcade_cat_offline(rest: &str) -> (StatusCode, [(header::HeaderName, String); 3], Vec<u8>) {
-    const MAX: usize = 32 * 1024 * 1024;
+/// 바깥에서 온 내 게임·잠긴 파일 요청: 파일창고 API `cat` 을 **offline** 으로(이 컴퓨터에 없는 블록은 받으러 가지 않는다 = Gateway.NoFetch 와 같은 효과).
+/// 🔴 5001(API)은 바깥에 열지 않는다 — 여기서 고정 명령(files/stat · cat) 둘만, 고정 모양 경로로 부른다. 쿼리는 버린다.
+/// 12-07: 잠긴 곡(무손실 80MB 원본 → 암호문 ~84MB)이 지갑 확인(registerSellerLocations: Range 206 · Content-Range 전체 크기)을 지나도록
+///   · `Range: bytes=a-b | a- | -n`(한 구간)이면 206 + Content-Range, 범위 밖이면 416 `bytes */<크기>`.
+///   · 답은 **흘려보낸다**(메모리에 모으지 않는다) — 한 번에 들고 있는 것은 조각 하나. 그래서 한 파일 상한을 32MiB → 128MiB 로(동시 4개는 그대로).
+///   · 브라우저 지갑(웹)이 읽을 수 있게 `Access-Control-Allow-Origin: *` + `Expose-Headers: Content-Range`(쿠키 없음 · 내용은 공개 게임·암호문).
+pub(crate) const ARCADE_GW_MAX: u64 = 128 * 1024 * 1024;
+
+/// Range 머리 → (시작, 끝) 양 끝 포함. None = 머리 없음·모양이 다름(여러 구간 포함) → 통째로. Err = 범위 밖(416).
+pub(crate) fn parse_range(h: Option<&str>, size: u64) -> Option<Result<(u64, u64), ()>> {
+    let spec = h?.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') { return None; }
+    let (a, b) = spec.split_once('-')?;
+    let num = |x: &str| if x.is_empty() || x.len() > 15 || !x.bytes().all(|c| c.is_ascii_digit()) { None } else { x.parse::<u64>().ok() };
+    let r = match (a.trim(), b.trim()) {
+        ("", n) => { let n = num(n)?; if n == 0 || size == 0 { Err(()) } else { Ok((size.saturating_sub(n), size - 1)) } }
+        (s, "") => { let s = num(s)?; if s >= size { Err(()) } else { Ok((s, size - 1)) } }
+        (s, e) => { let (s, e) = (num(s)?, num(e)?); if e < s { return None; } if s >= size { Err(()) } else { Ok((s, e.min(size - 1))) } }
+    };
+    Some(r)
+}
+
+fn gw_headers(status: StatusCode, extra: &[(header::HeaderName, String)]) -> axum::http::response::Builder {
+    let mut b = axum::http::Response::builder().status(status);
+    for (k, v) in relay_headers("application/octet-stream".to_string()) { b = b.header(k, v); }
+    b = b.header(header::ACCEPT_RANGES, "bytes").header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Range, Content-Length, Accept-Ranges");
+    for (k, v) in extra { b = b.header(k.clone(), v.clone()); }
+    b
+}
+fn gw_empty(status: StatusCode, extra: &[(header::HeaderName, String)]) -> axum::response::Response {
+    gw_headers(status, extra).body(axum::body::Body::empty()).unwrap_or_else(|_| status.into_response())
+}
+
+/// 파일 크기(offline). 폴더·없는 것·꺼짐은 None.
+async fn arcade_stat_offline(api: &str, rest: &str) -> Option<u64> {
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build().ok()?;
+    let v: Value = client.post(format!("{api}/files/stat?arg=/ipfs/{rest}&offline=true")).send().await.ok()?.json().await.ok()?;
+    (v["Type"].as_str() == Some("file")).then(|| v["Size"].as_u64()).flatten()
+}
+
+async fn arcade_cat_offline(rest: &str, range: Option<&str>) -> axum::response::Response {
+    arcade_cat_offline_at(&crate::ports::IPFS_API.get(), rest, range).await
+}
+
+pub(crate) async fn arcade_cat_offline_at(api: &str, rest: &str, range: Option<&str>) -> axum::response::Response {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
     if !arcade_rel_ok(rest) {
-        return (StatusCode::BAD_REQUEST, relay_headers("text/plain".to_string()), Vec::new());
+        return gw_empty(StatusCode::BAD_REQUEST, &[]);
     }
-    let Ok(_permit) = SLOTS.try_acquire() else {
-        return (StatusCode::SERVICE_UNAVAILABLE, relay_headers("text/plain".to_string()), Vec::new());
+    let Ok(permit) = SLOTS.try_acquire() else {
+        return gw_empty(StatusCode::SERVICE_UNAVAILABLE, &[]);
     };
-    let url = format!("{}/cat?arg=/ipfs/{rest}&offline=true", crate::ports::IPFS_API);
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
-    match client.post(&url).send().await {
-        Ok(mut r) if r.status().is_success() => {
-            if r.content_length().is_some_and(|n| n as usize > MAX) {
-                return (StatusCode::PAYLOAD_TOO_LARGE, relay_headers("text/plain".to_string()), Vec::new());
-            }
-            let mut body: Vec<u8> = Vec::new();
-            loop {
-                match r.chunk().await {
-                    Ok(Some(c)) => {
-                        if body.len() + c.len() > MAX {
-                            return (StatusCode::PAYLOAD_TOO_LARGE, relay_headers("text/plain".to_string()), Vec::new());
-                        }
-                        body.extend_from_slice(&c);
-                    }
-                    Ok(None) => break,
-                    Err(_) => return (StatusCode::BAD_GATEWAY, relay_headers("text/plain".to_string()), Vec::new()),
-                }
-            }
-            (StatusCode::OK, relay_headers("application/octet-stream".to_string()), body)
-        }
-        // 파일창고가 꺼져 있으면 503(사이트가 「판매자 꺼짐」), 이 컴퓨터에 없으면 404(「이 게임을 내주지 않았어요」).
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, relay_headers("text/plain".to_string()), Vec::new()),
-        _ => (StatusCode::NOT_FOUND, relay_headers("text/plain".to_string()), Vec::new()),
+    let size = arcade_stat_offline(api, rest).await;
+    if size.is_some_and(|n| n > ARCADE_GW_MAX) {
+        return gw_empty(StatusCode::PAYLOAD_TOO_LARGE, &[]);
     }
+    // 구간: 크기를 알 때만(폴더 안 파일도 files/stat 이 크기를 준다). 모르면 통째로(예전처럼).
+    let plan = size.and_then(|n| parse_range(range, n).map(|r| (r, n)));
+    let (status, query, extra) = match plan {
+        Some((Err(()), n)) => return gw_empty(StatusCode::RANGE_NOT_SATISFIABLE, &[(header::CONTENT_RANGE, format!("bytes */{n}"))]),
+        Some((Ok((a, b)), n)) => (StatusCode::PARTIAL_CONTENT, format!("&offset={a}&length={}", b - a + 1),
+            vec![(header::CONTENT_RANGE, format!("bytes {a}-{b}/{n}")), (header::CONTENT_LENGTH, (b - a + 1).to_string())]),
+        None => (StatusCode::OK, String::new(), size.map(|n| vec![(header::CONTENT_LENGTH, n.to_string())]).unwrap_or_default()),
+    };
+    let want = extra.iter().find(|(k, _)| k == header::CONTENT_LENGTH).and_then(|(_, v)| v.parse::<u64>().ok());
+    let url = format!("{api}/cat?arg=/ipfs/{rest}&offline=true{query}");
+    // 큰 파일을 흘려보내니 전체 시간 제한 대신 「연결 5초 · 조각 사이 30초」.
+    let client = reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(5)).read_timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
+    let mut r = match client.post(&url).send().await {
+        Ok(r) if r.status().is_success() => r,
+        // 파일창고가 꺼져 있으면 503(사이트가 「판매자 꺼짐」), 이 컴퓨터에 없으면 404(「이 게임을 내주지 않았어요」).
+        Err(_) => return gw_empty(StatusCode::SERVICE_UNAVAILABLE, &[]),
+        _ => return gw_empty(StatusCode::NOT_FOUND, &[]),
+    };
+    // 첫 조각을 먼저 받아 본다 — 바로 깨지면 머리(200/206)를 보내기 전에 502 로 답할 수 있다.
+    let first = match r.chunk().await {
+        Ok(c) => c,
+        Err(_) => return gw_empty(StatusCode::BAD_GATEWAY, &[]),
+    };
+    let cap = want.unwrap_or(ARCADE_GW_MAX);
+    let sent = first.as_ref().map(|c| c.len() as u64).unwrap_or(0);
+    if sent > cap {
+        return gw_empty(StatusCode::PAYLOAD_TOO_LARGE, &[]);
+    }
+    // 흘려보내기: (응답, 자리표, 보낸 양). 상한을 넘거나 깨지면 연결을 끊는다(받는 쪽은 짧은 답 → sha256 으로 거른다).
+    let head = futures_util::stream::iter(first.map(Ok::<_, std::io::Error>));
+    let tail = futures_util::stream::unfold((r, permit, sent), move |(mut r, permit, sent)| async move {
+        match r.chunk().await {
+            Ok(Some(c)) if sent + c.len() as u64 <= cap => { let n = sent + c.len() as u64; Some((Ok(c), (r, permit, n))) }
+            Ok(Some(_)) => Some((Err(std::io::Error::other("too large")), (r, permit, u64::MAX))),
+            Ok(None) => None,
+            Err(e) => Some((Err(std::io::Error::other(e.to_string())), (r, permit, u64::MAX))),
+        }
+    });
+    use futures_util::StreamExt as _;
+    let mut errored = false;
+    let body = head.chain(tail).take_while(move |x| { let go = !errored; errored = errored || x.is_err(); futures_util::future::ready(go) });
+    gw_headers(status, &extra).body(axum::body::Body::from_stream(body)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
 /// 바깥에서 온 `/ipfs` 요청이면 파일창고에 「가진 것만」을 건다(남의 CID 대신 받기 = 열린 중계 막기).
@@ -1677,17 +1740,22 @@ async fn ipfs_relay(
     headers: HeaderMap,
     axum::extract::Path(path): axum::extract::Path<String>,
     axum::extract::RawQuery(q): axum::extract::RawQuery,
-) -> impl IntoResponse {
+) -> axum::response::Response {
+    ipfs_relay_inner(headers, path, q).await
+}
+
+async fn ipfs_relay_inner(headers: HeaderMap, path: String, q: Option<String>) -> axum::response::Response {
     // 경로에 .. 이 들어오면 게이트웨이 밖을 가리킬 수 있다. CID 는 그런 글자를
     // 쓰지 않으므로 그냥 거절한다.
     if path.contains("..") {
-        return (StatusCode::BAD_REQUEST, relay_headers("text/plain".to_string()), Vec::new());
+        return (StatusCode::BAD_REQUEST, relay_headers("text/plain".to_string()), Vec::new()).into_response();
     }
     // 11-26 바깥에서 온 내 게임(오락실 판매자 게이트웨이)은 offline 으로만 — 남의 CID 를 대신 받아 주지 않는다.
     if from_outside(&headers) {
         let full = format!("/ipfs/{path}");
         if let Some(rest) = arcade_gateway_path(&full) {
-            return arcade_cat_offline(rest).await;
+            let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+            return arcade_cat_offline(rest, range).await;
         }
     }
 
@@ -1721,7 +1789,7 @@ async fn ipfs_relay(
     const IPFS_RELAY_MAX: usize = 32 * 1024 * 1024;
     static IPFS_RELAY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
     let Ok(_permit) = IPFS_RELAY_SLOTS.try_acquire() else {
-        return (StatusCode::SERVICE_UNAVAILABLE, relay_headers("text/plain".to_string()), Vec::new());
+        return (StatusCode::SERVICE_UNAVAILABLE, relay_headers("text/plain".to_string()), Vec::new()).into_response();
     };
     // 11-26 바깥 손님은 **이 컴퓨터에 이미 있는 것만** — 파일창고가 남의 CID 를 대신 받아 오지 않게(Kubo: only-if-cached → 없으면 412 → 404).
     //   가게 안(같은 와이파이)·이 컴퓨터 화면은 예전처럼 받아 온다. 내 가게 사진·내 게임은 이 컴퓨터에 있으니 바깥 손님도 그대로 본다.
@@ -1738,28 +1806,29 @@ async fn ipfs_relay(
                 .unwrap_or("application/octet-stream")
                 .to_string();
             if r.content_length().is_some_and(|n| n as usize > IPFS_RELAY_MAX) {
-                return (StatusCode::PAYLOAD_TOO_LARGE, relay_headers("text/plain".to_string()), Vec::new());
+                return (StatusCode::PAYLOAD_TOO_LARGE, relay_headers("text/plain".to_string()), Vec::new()).into_response();
             }
             let mut body: Vec<u8> = Vec::new();
             loop {
                 match r.chunk().await {
                     Ok(Some(c)) => {
                         if body.len() + c.len() > IPFS_RELAY_MAX {
-                            return (StatusCode::PAYLOAD_TOO_LARGE, relay_headers("text/plain".to_string()), Vec::new());
+                            return (StatusCode::PAYLOAD_TOO_LARGE, relay_headers("text/plain".to_string()), Vec::new()).into_response();
                         }
                         body.extend_from_slice(&c);
                     }
                     Ok(None) => break,
-                    Err(_) => return (StatusCode::BAD_GATEWAY, relay_headers("text/plain".to_string()), Vec::new()),
+                    Err(_) => return (StatusCode::BAD_GATEWAY, relay_headers("text/plain".to_string()), Vec::new()).into_response(),
                 }
             }
-            (StatusCode::OK, relay_headers(kind), body)
+            (StatusCode::OK, relay_headers(kind), body).into_response()
         }
         _ => (
             StatusCode::NOT_FOUND,
             relay_headers("text/plain".to_string()),
             Vec::new(),
-        ),
+        )
+            .into_response(),
     }
 }
 
@@ -3138,6 +3207,28 @@ async fn admin_arcade_upload(
     (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), Json(out))
 }
 
+/// 12-07 폰에서 잠근 곡·곁들이를 내 데스크탑에 두기(song_store.rs). 🔴 게임 올리기와 같은 문 — 사장 토큰 **그리고** 봉함 안쪽(SealedInner)일 때만.
+/// finish 는 확인까지 하고 바로 답한다(`working`) — 파일창고 올리기·바깥 주소 확인은 뒤에서 하고 폰은 status 로 묻는다.
+async fn admin_song_store(
+    State(state): State<ServerState>,
+    sealed: Option<axum::Extension<crate::shopseal::SealedInner>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    if let Err(reason) = admin_authed_reason(&state, &headers, &json!({})) {
+        return (StatusCode::UNAUTHORIZED, Json(auth_fail_json(reason)));
+    }
+    if sealed.is_none() {
+        return (StatusCode::FORBIDDEN, Json(json!({ "code": "SEALED_ONLY", "error": "연결된 폰의 암호 길로만 받아요." })));
+    }
+    let Ok(v) = serde_json::from_slice::<Value>(&body) else { return (StatusCode::BAD_REQUEST, Json(json!({ "code": "bad-json" }))) };
+    let ((status, out), ready) = tokio::task::spawn_blocking(move || crate::song_store::handle(&v)).await.unwrap_or(((500, json!({ "code": "state" })), None));
+    if let Some(r) = ready {
+        tokio::spawn(crate::song_store::run(r));
+    }
+    (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), Json(out))
+}
+
 /// What the owner currently has published, so the phone can edit it rather than
 /// starting from an empty form and wiping what the desktop set.
 async fn admin_shop(State(state): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
@@ -3879,6 +3970,8 @@ fn build_phone_router(st: ServerState) -> axum::Router {
         .route("/api/admin/backup", post(admin_backup))
         // 폰에서 게임 올리기 — 사장 토큰 + 봉함으로 온 것만(arcade_phone.rs).
         .route("/api/admin/arcade-upload", post(admin_arcade_upload))
+        // 폰에서 잠근 곡을 내 데스크탑에 두기 — 사장 토큰 + 봉함으로 온 것만(song_store.rs).
+        .route("/api/admin/song-store", post(admin_song_store))
         // 직원 환불. 한도는 refund.rs 가 건다.
         .route("/api/staff/refund/limits", get(staff_refund_limits_route))
         .route("/api/staff/refund", post(staff_refund_route))
@@ -7275,5 +7368,193 @@ mod arcade_phone_route_tests {
         let s = call(json!({ "action": "status", "id": id })).await;
         assert_eq!(s["body"]["status"], "queued", "{s}");
         set_test_now(None);
+    }
+}
+
+/// 12-07 폰 「잠근 곡을 내 데스크탑에 두기」 — 진짜 라우터로: 봉함 + 사장 토큰만 통과, 평문·직원·검표는 거절.
+#[cfg(test)]
+mod song_store_route_tests {
+    use super::order_persistence_tests::TestHome;
+    use super::*;
+    use crate::shopseal::{install_key_for_test, open_response, seal_request_for_test, set_test_now};
+    use tower::ServiceExt;
+
+    const DESK: [u8; 32] = [9u8; 32];
+    async fn post(st: &ServerState, path: &str, token: Option<&str>, body: String) -> (StatusCode, Value) {
+        let mut req = axum::http::Request::builder().uri(path).method("POST").header("host", "192.168.0.10:8790").header("content-type", "application/json");
+        if let Some(t) = token { req = req.header("x-playx-token", t); }
+        let resp = build_phone_router(st.clone()).oneshot(req.body(axum::body::Body::from(body)).unwrap()).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn 봉함_사장만_곡_보관_길을_연다() {
+        let _home = TestHome::new();
+        let st = ServerState::default();
+        *st.token.lock().unwrap() = "owner-token-synthetic".into();
+        st.role_tokens.lock().unwrap().insert("staff".into(), "staff-token-synthetic".into());
+        st.role_tokens.lock().unwrap().insert("scanner".into(), "scanner-token-synthetic".into());
+        install_key_for_test(DESK);
+        set_test_now(Some(1_790_000_000));
+        let info = json!({ "action": "info" });
+        let (env, ctx) = seal_request_for_test(&DESK, "owner-token-synthetic", "POST", "/api/admin/song-store", info.clone(), 1_790_000_000, 21);
+        let (status, out) = post(&st, "/api/scan/sealed", None, env.to_string()).await;
+        assert_eq!(status, StatusCode::OK);
+        let ans = open_response(&ctx, &out).unwrap();
+        assert_eq!(ans["status"], 200, "{ans}");
+        assert_eq!(ans["body"]["chunkBytes"], crate::song_store::CHUNK_BYTES);
+        assert_eq!(ans["body"]["maxBytes"], crate::song_store::MAX_SONG_CIPHER);
+        // 평문으로 바로 부르면 사장 토큰이 맞아도 막힌다
+        let (status, out) = post(&st, "/api/admin/song-store", Some("owner-token-synthetic"), info.to_string()).await;
+        assert!(status.is_client_error(), "{status}");
+        assert!(out["code"] == "SEAL_REQUIRED" || out["code"] == "SEALED_ONLY", "{out}");
+        // 직원·검표 토큰으로 봉한 것 → 안쪽에서 거절
+        for (tok, seed) in [("staff-token-synthetic", 22u8), ("scanner-token-synthetic", 23u8)] {
+            let (env, ctx) = seal_request_for_test(&DESK, tok, "POST", "/api/admin/song-store", info.clone(), 1_790_000_000, seed);
+            let (status, out) = post(&st, "/api/scan/sealed", None, env.to_string()).await;
+            let ans = open_response(&ctx, &out).unwrap_or_else(|| panic!("{tok}: {status} {out}"));
+            assert!(ans["status"] == 401 || ans["status"] == 403, "{tok}: {ans}");
+        }
+        // 짝 안 맺은 토큰 → 평문 401
+        let (env, _) = seal_request_for_test(&DESK, "forged-token", "POST", "/api/admin/song-store", info.clone(), 1_790_000_000, 24);
+        assert_eq!(post(&st, "/api/scan/sealed", None, env.to_string()).await.0, StatusCode::UNAUTHORIZED);
+        // 꽉 찬 조각(32KiB)이 봉함 평문 한도(64KiB) 안에 든다
+        use base64::Engine as _;
+        let c = vec![0x5au8; crate::song_store::lock_cipher_size(40_000) as usize];
+        let (env, ctx) = seal_request_for_test(&DESK, "owner-token-synthetic", "POST", "/api/admin/song-store",
+            json!({ "action": "start", "kind": "song-cipher", "size": c.len(), "sha256": "a".repeat(64) }), 1_790_000_000, 25);
+        let ans = open_response(&ctx, &post(&st, "/api/scan/sealed", None, env.to_string()).await.1).unwrap();
+        // (이 시험 기계의 남은 자리에 따라 507 일 수 있다 — 그때는 조각 시험을 건너뛴다)
+        if ans["status"] == 200 {
+            let id = ans["body"]["id"].as_str().unwrap().to_string();
+            let data = base64::engine::general_purpose::STANDARD.encode(&c[..crate::song_store::CHUNK_BYTES]);
+            let (env, ctx) = seal_request_for_test(&DESK, "owner-token-synthetic", "POST", "/api/admin/song-store",
+                json!({ "action": "chunk", "id": id, "offset": 0, "data": data }), 1_790_000_000, 26);
+            let ans = open_response(&ctx, &post(&st, "/api/scan/sealed", None, env.to_string()).await.1).unwrap();
+            assert_eq!(ans["status"], 200, "{ans}");
+            assert_eq!(ans["body"]["got"], crate::song_store::CHUNK_BYTES);
+            let (env, _) = seal_request_for_test(&DESK, "owner-token-synthetic", "POST", "/api/admin/song-store", json!({ "action": "cancel" }), 1_790_000_000, 27);
+            post(&st, "/api/scan/sealed", None, env.to_string()).await;
+        } else {
+            assert_eq!(ans["status"], 507, "{ans}");
+        }
+        set_test_now(None);
+    }
+}
+
+/// 12-07 판매자 게이트웨이 Range·흘려보내기 — 가짜 파일창고(files/stat · cat offset/length)로 끝까지.
+#[cfg(test)]
+mod arcade_gw_range_tests {
+    use super::*;
+
+    #[test]
+    fn range_머리_읽기() {
+        let n = 300_000u64;
+        assert_eq!(parse_range(None, n), None);
+        assert_eq!(parse_range(Some("bytes=0-0"), n), Some(Ok((0, 0))));
+        assert_eq!(parse_range(Some("bytes=10-"), n), Some(Ok((10, n - 1))));
+        assert_eq!(parse_range(Some("bytes=-65536"), n), Some(Ok((n - 65_536, n - 1))));
+        assert_eq!(parse_range(Some("bytes=-999999"), n), Some(Ok((0, n - 1))));
+        assert_eq!(parse_range(Some("bytes=0-999999"), n), Some(Ok((0, n - 1))), "끝이 넘치면 마지막 바이트까지");
+        assert_eq!(parse_range(Some("bytes=300000-"), n), Some(Err(())));
+        assert_eq!(parse_range(Some("bytes=-0"), n), Some(Err(())));
+        for bad in ["bytes=0-1,5-6", "items=0-1", "bytes=a-b", "bytes=5-1", "bytes=", "bytes=-"] {
+            assert_eq!(parse_range(Some(bad), n), None, "{bad}");
+        }
+    }
+
+    async fn fake_kubo(data: Vec<u8>) -> String {
+        use axum::extract::Query;
+        use std::collections::HashMap;
+        let size = data.len();
+        let d = std::sync::Arc::new(data);
+        let app = Router::new()
+            .route("/api/v0/files/stat", post(move |Query(q): Query<HashMap<String, String>>| async move {
+                assert_eq!(q.get("offline").map(String::as_str), Some("true"));
+                Json(json!({ "Type": "file", "Size": size }))
+            }))
+            .route("/api/v0/cat", post(move |Query(q): Query<HashMap<String, String>>| { let d = d.clone(); async move {
+                assert_eq!(q.get("offline").map(String::as_str), Some("true"));
+                let off: usize = q.get("offset").and_then(|v| v.parse().ok()).unwrap_or(0);
+                let len: usize = q.get("length").and_then(|v| v.parse().ok()).unwrap_or(d.len() - off);
+                d[off..(off + len).min(d.len())].to_vec()
+            }}));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { let _ = axum::serve(l, app).await; });
+        format!("http://{addr}/api/v0")
+    }
+
+    async fn get(api: &str, range: Option<&str>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let cid = format!("b{}", "a".repeat(58));
+        let r = arcade_cat_offline_at(api, &cid, range).await;
+        let (s, h) = (r.status(), r.headers().clone());
+        (s, h, axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec())
+    }
+
+    #[tokio::test]
+    async fn 구간은_206_전체는_흘려보내고_범위밖은_416() {
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i * 31 % 251) as u8).collect();
+        let api = fake_kubo(data.clone()).await;
+        let (s, h, b) = get(&api, Some("bytes=0-0")).await;
+        assert_eq!(s, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(h[header::CONTENT_RANGE], "bytes 0-0/300000");
+        assert_eq!(b, vec![data[0]]);
+        let (s, h, b) = get(&api, Some("bytes=-65536")).await;
+        assert_eq!(s, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(h[header::CONTENT_RANGE], "bytes 234464-299999/300000");
+        assert_eq!(h[header::CONTENT_LENGTH], "65536");
+        assert_eq!(b, data[234_464..].to_vec());
+        let (s, h, b) = get(&api, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h[header::CONTENT_LENGTH], "300000");
+        assert_eq!(h[header::ACCEPT_RANGES], "bytes");
+        assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        assert!(h[header::ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap().contains("Content-Range"));
+        assert_eq!(h[header::CONTENT_SECURITY_POLICY], "sandbox", "예전 보안 머리는 그대로");
+        assert_eq!(b, data);
+        let (s, h, _) = get(&api, Some("bytes=300000-")).await;
+        assert_eq!(s, StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(h[header::CONTENT_RANGE], "bytes */300000");
+        // 파일창고가 꺼져 있으면 503
+        let (s, _, _) = get("http://127.0.0.1:9/api/v0", None).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    /// 진짜 kubo 로 한 번(따로 띄운 시험용 파일창고만 · 대표 5001 은 쓰지 않는다): `RV_KUBO_TEST_API=http://127.0.0.1:<port>/api/v0 RV_KUBO_TEST_CID=<cid> RV_KUBO_TEST_SIZE=<n> cargo test --lib -- --ignored real_kubo`.
+    #[tokio::test]
+    #[ignore]
+    async fn real_kubo_range_and_stream() {
+        let (Ok(api), Ok(cid), Ok(n)) = (std::env::var("RV_KUBO_TEST_API"), std::env::var("RV_KUBO_TEST_CID"), std::env::var("RV_KUBO_TEST_SIZE")) else { return };
+        assert!(!api.contains(":5001"), "대표 파일창고는 쓰지 않는다");
+        let n: u64 = n.parse().unwrap();
+        let r = arcade_cat_offline_at(&api, &cid, Some("bytes=-10")).await;
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r.headers()[header::CONTENT_RANGE], format!("bytes {}-{}/{n}", n - 10, n - 1));
+        assert_eq!(axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap().len(), 10);
+        let r = arcade_cat_offline_at(&api, &cid, None).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap().len() as u64, n);
+        let missing = format!("bafkrei{}", "a".repeat(52));
+        assert_eq!(arcade_cat_offline_at(&api, &missing, None).await.status(), StatusCode::NOT_FOUND, "없는 CID 는 받으러 가지 않는다");
+    }
+
+    /// 무손실 곡 암호문(~84MB)도 지난다 — 32MiB 상한에 걸리지 않고, 통째로 메모리에 모으지 않는다.
+    #[tokio::test]
+    async fn 큰_잠긴_곡도_흘려보낸다() {
+        let n = crate::song_store::MAX_SONG_CIPHER as usize;
+        assert!(n as u64 <= ARCADE_GW_MAX);
+        let data: Vec<u8> = (0..n).map(|i| (i % 253) as u8).collect();
+        let api = fake_kubo(data.clone()).await;
+        let (s, h, b) = get(&api, Some(&format!("bytes={}-{}", n - 1_048_576, n - 1))).await;
+        assert_eq!(s, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(h[header::CONTENT_RANGE], format!("bytes {}-{}/{n}", n - 1_048_576, n - 1));
+        assert_eq!(b.as_slice(), &data[n - 1_048_576..]);
+        let (s, h, b) = get(&api, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h[header::CONTENT_LENGTH], n.to_string());
+        assert_eq!(b.len(), n);
     }
 }
