@@ -226,6 +226,8 @@ pub fn start(app: tauri::AppHandle) {
             let _ = crate::keepers::tick().await;
             // 12-06 내 컴퓨터끼리 서로 보관(켜 두었을 때만 · 열쇠 없으면 그냥 넘어감)
             let _ = crate::own_mirror::own_mirror_tick().await;
+            // 12-07 내가 산 파일 나눠 주기 — 하루 미터만 맞춘다(seed.rs)
+            crate::seed::tick().await;
             tokio::time::sleep(std::time::Duration::from_secs(30 * 60)).await;
         }
     });

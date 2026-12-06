@@ -24,6 +24,7 @@ import "./creator-publish.css";
 import { createLazyKeep } from "./asset-keep-lazy";
 import { wireCreatorPublish, MINE_KEY } from "./creator-publish";
 import { wireLockBuyer, wireLockSeller } from "./lock-ui";
+import { wireSeed } from "./seed-share";
 import { wireAutoDeliver } from "./auto-deliver";
 import { wireListen } from "./listen-grant";
 import { wireKeeper } from "./keeper-ui";
@@ -21284,6 +21285,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   // 12-06 곡 파일 보관 컴퓨터(지정·돕기) — 상태·설정만. 붙잡기·신호는 러스트 30분 바퀴.
   const keeperUi = wireKeeper({ tf, invoke: (cmd, args) => invoke(cmd, args) });
   setInterval(() => void keeperUi.refresh(), 5 * 60_000);
+  // 12-07 내가 산 파일 나눠 주기(기본 켜짐 · 하루 상한) + 판매자 컴퓨터 남은 공간 10GB 알림(#ad-disk) — Rust seed.rs.
+  const seedUi = wireSeed({ tf, invoke: (cmd, args) => invoke(cmd, args) });
+  setInterval(() => void seedUi.refresh(), 5 * 60_000);
   // 12-06 내 컴퓨터끼리 서로 보관 — 맞추기는 러스트 30분 바퀴, 여기는 상태·설정·되살리기.
   const ownMirrorUi = wireOwnMirror({ tf, invoke: (cmd, args) => invoke(cmd, args),
     askPassword: () => ask("지갑 비밀번호", "이 컴퓨터의 보관 열쇠를 만든 뒤 지갑을 바로 잠가요.", { password: true }),
