@@ -167,3 +167,33 @@ test('🔴 플랫폼은 남의 게임 창고가 아니다: 특정 컴퓨터 주�
   const rs = readFileSync('src-tauri/src/arcade_keep.rs', 'utf8');
   assert.match(rs, /Share \{ mode: Mode::Off/);
 });
+
+test('12-07 P5 서명된 오락실 차단 목록: 걸린 게임은 목록에 없고 게임 주소도 없다(확인 판매자도)', () => {
+  const raw = { assets: [{ name: 'RVLT/PLAYX#STAR_RUN', ipfsHash: cidOf(1) }], docs: { [cidOf(1)]: docB64() } };
+  const [p] = A.productsFromSources(raw).items;
+  assert.ok(p && A.gameUrl(p), '차단 목록이 비면 그대로');
+  const mk = o => ({ docs: new Set(o.docs ?? []), npubs: new Set(o.npubs ?? []), sellers: new Set(o.sellers ?? []), size: 1 });
+  for (const block of [mk({ docs: [cidOf(1)] }), mk({ sellers: [seller] })]) {
+    assert.deepEqual(A.productsFromSources(raw, { block }).items, [], '목록에서 빠진다');
+    assert.equal(A.gameUrl(p, block), null, '이미 열린 페이지에서도 주소를 만들지 않는다');
+    A.setActiveArcadeBlock(block);
+    try { assert.equal(A.gameUrl(p), null, '기본값 = 설치된 활성 목록'); assert.equal(A.productBlocked(p), true); } finally { A.setActiveArcadeBlock(null); }
+  }
+  assert.equal(A.productBlocked({ ...p, sellerNpub: 'd'.repeat(64) }, mk({ npubs: ['d'.repeat(64)] })), true, 'npub');
+});
+
+test('12-07 P5 market-lists: 서명된 묶음의 오락실 차단 칸을 받아 활성 목록으로 올린다(일회용 키)', async () => {
+  const k = A.secp256k1.utils.randomPrivateKey().slice(0, 32), PK = A.publicListKey(k);
+  const doc = { format: 'rv-arcade-blocklist', version: 1, entries: [{ kind: 'doc', value: cidOf(1), reason: 'malware', addedAt: '2026-12-06T00:00:00.000Z' }] };
+  const part = { doc, signature: A.signArcadeBlocklist(doc, 1, '2026-12-06T00:00:00.000Z', k) };
+  const text = JSON.stringify(A.signBundle({ sequence: 1, issuedAt: '2026-12-06T00:00:00.000Z', expiresAt: '2027-01-01T00:00:00.000Z', parts: { arcadeBlocklist: part } }, k));
+  const mem = new Map();
+  const storage = { getItem: x => mem.get(x) ?? null, setItem: (x, v) => { mem.set(x, v); } };
+  const lists = A.marketLists({ storage, sources: [{ id: 'test', get: async () => text }], listKeys: [PK], creatorKeys: [PK], now: () => Date.parse('2026-12-07T00:00:00.000Z') });
+  assert.equal(lists.arcadeBlock().size, 0);
+  const out = await lists.refresh();
+  assert.ok(out.applied, JSON.stringify(out.tried));
+  assert.ok(lists.arcadeBlock().docs.has(cidOf(1)));
+  assert.ok(A.activeArcadeBlock().docs.has(cidOf(1)), '갱신 뒤 오락실 화면이 보는 활성 목록');
+  A.setActiveArcadeBlock(null);
+});

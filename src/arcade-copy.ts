@@ -242,6 +242,8 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "남의 게임을 베낌": ["Copied someone else’s game", "他人のゲームの盗用", "抄袭别人的游戏"],
   "신고하면 이 게임은 내 화면에서 곧바로 숨겨져요. 레이븐볼트가 살펴보고 모두에게서 숨길 수 있어요.": ["Once you report it, this game is hidden on your screen right away. RavenVault will review it and may hide it for everyone.", "通報すると、このゲームはすぐに自分の画面から隠れます。RavenVault が確認し、全員から隠すことがあります。", "举报后，这个游戏会立即从你的画面中隐藏。RavenVault 会查看，并可能对所有人隐藏。"],
   "신고하기": ["Report", "通報する", "举报"],
+  // 12-07 P5 서명된 오락실 차단 목록에 걸린 게임
+  "레이븐볼트가 막은 게임이에요. 열 수 없어요.": ["RavenVault has blocked this game. It can't be opened.", "RavenVault がブロックしたゲームです。開けません。", "RavenVault 已屏蔽此游戏，无法打开。"],
   "신고했어요. 이 게임은 내 화면에서 숨겨졌어요.": ["Reported. This game is now hidden on your screen.", "通報しました。このゲームは自分の画面から隠れました。", "已举报。这个游戏已从你的画面中隐藏。"],
   "지금 인터넷이 안 닿아 이 컴퓨터에 넣어 뒀어요. 다음에 켤 때 저절로 가요. 이 게임은 내 화면에서 숨겨졌어요.": ["You’re offline, so the report is saved on this computer and will be sent next time. This game is now hidden on your screen.", "今はインターネットにつながらないため、このパソコンに保存しました。次に起動したとき自動で送ります。このゲームは自分の画面から隠れました。", "现在连不上网络，已保存在这台电脑上，下次启动时会自动发送。这个游戏已从你的画面中隐藏。"],
   "내가 올린 일반 판매자 게임": ["My general-seller games", "自分が出品した一般の販売者のゲーム", "我上架的普通卖家游戏"],

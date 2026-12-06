@@ -115,6 +115,15 @@ pub fn scan_dir(root: &Path) -> Result<(Vec<Scanned>, Vec<String>, Vec<String>),
     Ok((out, skipped, bad))
 }
 
+/// 앞 HEAD_BYTES 바이트(core/creator/arcade-file-check.ts ARCADE_HEAD_BYTES 와 같다)를 hex 로. 못 읽으면 빈 글.
+pub const HEAD_BYTES: usize = 64;
+pub fn head_hex(path: &Path) -> String {
+    use std::io::Read;
+    let mut buf = [0u8; HEAD_BYTES];
+    let n = std::fs::File::open(path).and_then(|mut f| { let mut got = 0; while got < HEAD_BYTES { let k = f.read(&mut buf[got..])?; if k == 0 { break; } got += k; } Ok(got) }).unwrap_or(0);
+    hex(&buf[..n])
+}
+
 fn is_html(p: &str) -> bool { let l = p.to_ascii_lowercase(); l.ends_with(".html") || l.ends_with(".htm") }
 
 pub(crate) fn scan_answer(root: &Path) -> Result<Value, String> {
@@ -125,11 +134,14 @@ pub(crate) fn scan_answer(root: &Path) -> Result<Value, String> {
         if used + f.size as usize > TEXT_MAX { break; }
         if let Ok(s) = std::fs::read_to_string(root.join(&f.path)) { used += s.len(); texts.insert(f.path.clone(), json!(s)); }
     }
+    // 12-07 P5: 파일마다 앞 64바이트(hex) — 화면(src/arcade-upload-rules.ts)이 종류·머리 바이트를 사이트와 같은 규칙으로 본다.
+    let mut heads = serde_json::Map::new();
+    for f in &files { heads.insert(f.path.clone(), json!(head_hex(&root.join(&f.path)))); }
     let name = root.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     Ok(json!({
         "folder": name,
         "files": files.iter().map(|f| json!({ "path": f.path, "sha256": f.sha256, "size": f.size })).collect::<Vec<_>>(),
-        "skipped": skipped, "badNames": bad, "htmlTexts": texts,
+        "skipped": skipped, "badNames": bad, "htmlTexts": texts, "heads": heads,
     }))
 }
 
@@ -246,6 +258,12 @@ mod tests {
         assert_eq!(files[1].sha256, "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"); // sha256("1")
         assert_eq!(skipped, vec![".DS_Store"]);
         assert_eq!(bad, vec!["bad name.png"]);
+        // 12-07 P5: 화면 검사용 앞 바이트(hex) — 파일마다, 최대 HEAD_BYTES.
+        let ans = scan_answer(&base).unwrap();
+        assert_eq!(ans["heads"]["js/a.js"], "31");
+        assert!(ans["heads"]["index.html"].as_str().unwrap().starts_with("3c736372697074")); // "<script"
+        std::fs::write(base.join("big.bin"), vec![7u8; 500]).unwrap();
+        assert_eq!(head_hex(&base.join("big.bin")).len(), HEAD_BYTES * 2);
         let _ = std::fs::remove_dir_all(&base);
     }
 

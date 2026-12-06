@@ -11,7 +11,8 @@
  */
 import { ARCADE_GENRES, ARCADE_GENRE_LABELS, arcadeSplit, verifyArcadeProduct, type ArcadeGenre, type ArcadeProductDoc } from "../core/creator/arcade-product";
 import { type ChainAssetEntry } from "../core/creator/arcade-catalog";
-import { mergeArcadeSources, parseArcadeHidden, type ArcadeSourceItem } from "../core/creator/arcade-listing";
+import { mergeArcadeSources, parseArcadeHidden, pickArcadeListings, type ArcadeSourceItem } from "../core/creator/arcade-listing";
+import { activeArcadeBlock, arcadeBlockHit, type ArcadeBlock } from "../core/signed-lists/arcade-block";
 import { MARKET_FEE_ADDRESS } from "../core/creator/trade-primitives";
 
 export const ARCADE_SITE = "https://ravenvault.ex.erci.se";
@@ -39,7 +40,17 @@ export type ArcadeProduct = {
   /** 시작 파일이 잠긴 게임(열쇠 전달 방식 대표 결정 대기) — 아직 열 수 없다. */
   locked: boolean;
   doc: ArcadeProductDoc;
+  /** 12-07 일반 판매자 알림 쪽지의 겉봉투 Nostr 공개키(64자 hex) — 서명된 오락실 차단 목록(npub)·신고 글. 확인 판매자는 없음. */
+  sellerNpub?: string;
 };
+
+/**
+ * 12-07 P5 — 서명된 오락실 차단 목록(core/signed-lists/arcade-block.ts, 지갑과 같은 파일)에 걸렸나: 문서 CID · 판매자 주소·받는 주소 · 알림 쪽지 npub.
+ * 걸리면 목록에 넣지 않고(productsFromSources) 게임 주소도 만들지 않는다(gameUrl). 확인 판매자도 막는다.
+ */
+export function productBlocked(p: Partial<Pick<ArcadeProduct, "docCid" | "doc" | "sellerAddress" | "sellerNpub">>, block: ArcadeBlock = activeArcadeBlock()): boolean {
+  return arcadeBlockHit(block, { docCid: p.docCid ?? null, seller: p.doc?.seller ?? null, payTo: p.doc?.payTo ?? p.sellerAddress ?? null, npub: p.sellerNpub ?? null }) !== null;
+}
 
 const shopOf = (d: ArcadeProductDoc) => d.assetName ? d.assetName.replace(/^RVLT\//, "").split(/[/#]/)[0] : `${d.seller.slice(0, 6)}…${d.seller.slice(-4)}`;
 
@@ -65,7 +76,7 @@ export function bytesOfBase64(b64: unknown): Uint8Array | null {
  * 두 출처를 core mergeArcadeSources 로 합친다: 확인 판매자(체인 자산 → 문서, 「문서의 assetName = 그 자산」) 먼저, 그다음 일반 판매자
  * (Nostr kind 31405 쪽지 — 겉봉투·판매자 서명·docHash·문서 서명을 모두 다시 확인). 숨김 목록은 일반 판매자에만. hide = 내가 신고한 게임(이 컴퓨터).
  */
-export function productsFromSources(raw: unknown, o: { now?: number; hide?: readonly string[] } = {}): { items: ArcadeProduct[]; dropped: number; openCount: number } {
+export function productsFromSources(raw: unknown, o: { now?: number; hide?: readonly string[]; block?: ArcadeBlock } = {}): { items: ArcadeProduct[]; dropped: number; openCount: number } {
   const r = raw && typeof raw === "object" ? raw as { assets?: unknown; docs?: unknown; open?: unknown } : {};
   const assets: ChainAssetEntry[] = (Array.isArray(r.assets) ? r.assets : [])
     .filter((a): a is { name: string; ipfsHash?: unknown } => !!a && typeof a === "object" && typeof (a as any).name === "string")
@@ -81,17 +92,27 @@ export function productsFromSources(raw: unknown, o: { now?: number; hide?: read
     hidden: parseArcadeHidden(open.hidden), ...(o.now ? { now: o.now } : {}),
   });
   const hide = new Set(o.hide ?? []);
+  // 알림 쪽지 겉봉투 npub — 차단 목록(kind npub)과 신고 글이 쓴다(서명 확인은 pickArcadeListings 가 한다).
+  const npubOf = new Map(pickArcadeListings(Array.isArray(open.events) ? open.events : [], o.now ?? Math.floor(Date.now() / 1000)).map((l) => [l.key, l.nostrPubkey]));
+  const block = o.block ?? activeArcadeBlock();
   const items: ArcadeProduct[] = [];
   for (const it of merged.items) {
     if (hide.has(it.key)) continue;
-    try { items.push(productFromSourceItem(it)); } catch { /* 값이 틀린 문서는 그리지 않는다 */ }
+    try {
+      const p = productFromSourceItem(it), npub = it.listing === "open" ? npubOf.get(it.key) : undefined;
+      const item = npub ? { ...p, sellerNpub: npub } : p;
+      if (productBlocked(item, block)) continue;
+      items.push(item);
+    } catch { /* 값이 틀린 문서는 그리지 않는다 */ }
   }
   return { items, dropped: merged.dropped.length, openCount: merged.openCount };
 }
 
 /** 게임 시작 주소. 확인된 게임 길 아래의 https 주소만, 아니면 null(iframe 을 만들지 않는다). */
-export function gameUrl(p: Pick<ArcadeProduct, "docCid" | "entry" | "locked">): string | null {
+export function gameUrl(p: Pick<ArcadeProduct, "docCid" | "entry" | "locked"> & Partial<Pick<ArcadeProduct, "doc" | "sellerAddress" | "sellerNpub">>, block?: ArcadeBlock): string | null {
   if (p.locked) return null;
+  // 12-07 차단 목록에 걸린 게임은 주소를 만들지 않는다(목록이 늦게 와도 · 열린 페이지에서 눌러도).
+  if (productBlocked(p, block)) return null;
   if (!/^[A-Za-z0-9]{46,100}$/.test(p.docCid)) return null;
   if (!/^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(p.entry)) return null;
   if (p.entry.split("/").some((s) => s === "." || s === "..")) return null;
