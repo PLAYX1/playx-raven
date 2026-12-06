@@ -36,8 +36,10 @@ pub(crate) fn set_files(now_set: &HashSet<String>) {
     if let Ok(mut g) = FILES.lock() { *g = Some(now_set.iter().filter(|c| crate::arcade::cid_ok(c)).cloned().collect()); }
 }
 pub(crate) fn served_files() -> Vec<String> {
+    crate::song_store::load_serving();
     let mut v: Vec<String> = FILES.lock().ok().and_then(|g| g.clone()).unwrap_or_default().into_iter()
-        .chain(KEPT.lock().ok().and_then(|g| g.clone()).unwrap_or_default()).collect();
+        .chain(KEPT.lock().ok().and_then(|g| g.clone()).unwrap_or_default())
+        .chain(STORED.lock().ok().and_then(|g| g.clone()).unwrap_or_default()).collect();
     v.sort(); v.dedup();
     v
 }
@@ -46,9 +48,16 @@ static KEPT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 pub(crate) fn set_kept_files(now_set: &HashSet<String>) {
     if let Ok(mut g) = KEPT.lock() { *g = Some(now_set.iter().filter(|c| crate::arcade::cid_ok(c)).cloned().collect()); }
 }
+/// 12-07 폰이 「내 데스크탑에 두기」(song_store.rs)로 맡긴 잠긴 곡·공개 곁들이 — 판매 창구 바퀴(FILES)가 상품을 알기 전에도 내준다(서로 덮지 않게 따로).
+static STORED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+pub(crate) fn set_stored_files(now_set: &HashSet<String>) {
+    if let Ok(mut g) = STORED.lock() { *g = Some(now_set.iter().filter(|c| crate::arcade::cid_ok(c)).cloned().collect()); }
+}
 fn serves_file(root: &str) -> bool {
+    crate::song_store::load_serving();
     FILES.lock().ok().and_then(|g| g.as_ref().map(|s| s.contains(root))).unwrap_or(false)
         || KEPT.lock().ok().and_then(|g| g.as_ref().map(|s| s.contains(root))).unwrap_or(false)
+        || STORED.lock().ok().and_then(|g| g.as_ref().map(|s| s.contains(root))).unwrap_or(false)
 }
 
 /// 바깥 요청 `/ipfs/<root>[/…]` 의 root 가 내 게임 CID 이거나 판매 창구가 붙잡은 잠긴 파일인가.
@@ -102,13 +111,28 @@ pub(crate) fn origin_candidates(fixed: &str, own: Option<String>, tunnel: Option
 
 /// 그 주소로 바깥에서 **내 게임 /ipfs/ 길**이 실제로 열리는가. 내주는 CID 가 있으면 그 문서를 받아 200 이어야 하고
 /// (퍼널이 `/relay` 만 넘기는 등 /ipfs/ 가 이 컴퓨터로 안 오는 주소를 걸러낸다), 아직 없으면 문(/api/relay)이 404 아닌 500 미만으로 답해야 한다.
+/// 12-07: /ipfs/ 시험은 첫 1바이트만(Range bytes=0-0) 달라고 한다 — 큰 곡 파일을 통째로 받지 않게. 206(조각) 또는 200(통째) 모두 열린 것.
 pub(crate) fn probe_ok(status: u16, probing_ipfs: bool) -> bool {
-    if probing_ipfs { status == 200 } else { status < 500 && status != 404 }
+    if probing_ipfs { status == 200 || status == 206 } else { status < 500 && status != 404 }
 }
 async fn door_answers(origin: &str, probe: Option<&str>) -> bool {
     let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build() else { return false };
-    let url = match probe { Some(cid) => format!("{origin}/ipfs/{cid}"), None => format!("{origin}/api/relay") };
-    matches!(client.get(url).send().await, Ok(r) if probe_ok(r.status().as_u16(), probe.is_some()))
+    let req = match probe { Some(cid) => client.get(format!("{origin}/ipfs/{cid}")).header(reqwest::header::RANGE, "bytes=0-0"), None => client.get(format!("{origin}/api/relay")) };
+    matches!(req.send().await, Ok(r) if probe_ok(r.status().as_u16(), probe.is_some()))
+}
+
+/// 12-07 폰 「내 데스크탑에 두기」: 바깥 주소 후보 중 **이 CID 를 Range 로(206) 실제로 내주는 곳**만(최대 3 · 지갑 MAX_CIPHER_URLS).
+/// 지갑 registerSellerLocations 가 같은 주소에서 Range·크기·sha256 을 다시 본다 — 여기서 206 이 아니면 거기서도 떨어진다.
+pub async fn origins_serving(cid: &str) -> Vec<String> {
+    let tunnel = crate::tunnel::tunnel_status()["url"].as_str().map(str::to_string).filter(|s| !s.is_empty());
+    let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build() else { return vec![] };
+    let mut out = Vec::new();
+    for o in origin_candidates(&crate::map::fixed_target(), crate::relay_share::own_https_origin(), tunnel) {
+        let ok = matches!(client.get(format!("{o}/ipfs/{cid}")).header(reqwest::header::RANGE, "bytes=0-0").send().await, Ok(r) if r.status().as_u16() == 206);
+        if ok { out.push(o); }
+        if out.len() >= 3 { break; }
+    }
+    out
 }
 
 /// 바깥 문 시험에 쓸 **문서** CID 들. 폴더 CID 는 맨몸(`/ipfs/<폴더>`)으로 부르면 404 라(시작 파일 경로가 있어야 한다) 시험에 쓰면 안 된다.
@@ -223,7 +247,7 @@ mod tests {
 
     #[test]
     fn 주소_확인은_ipfs_길이면_200_만() {
-        assert!(probe_ok(200, true));
+        assert!(probe_ok(200, true) && probe_ok(206, true));
         assert!(!probe_ok(404, true), "퍼널이 /ipfs/ 를 이 컴퓨터로 안 넘긴다");
         assert!(!probe_ok(503, true));
         assert!(probe_ok(400, false) && probe_ok(426, false));
