@@ -1,5 +1,10 @@
 # 변경 기록
 
+## 0.9.75
+
+- 라비+ 전곡 듣기를 켭니다: 라비+ 이용권을 가진 손님이 요청하면 그날 하루 전곡을 들려줍니다(그 밖에는 지금처럼 미리듣기).
+- Ravi+ full listening is on: listeners with a Ravi+ pass hear the full song for that day (everyone else still gets the preview).
+
 ## 0.9.74
 
 - 자고 있어도 팔기: 데스크탑을 켜 두면 폰·웹에서 산 곡·X 판매 물건의 열쇠를 결제 확인 뒤 자동으로 전해 줍니다(포트를 열지 않고 릴레이로 받습니다).
