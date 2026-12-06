@@ -62,6 +62,8 @@ pub const SEALED_PATHS: &[&str] = &[
     "/api/admin/orders",
     "/api/admin/publish",
     "/api/admin/shop",
+    // 12-07 폰에서 잠근 곡·곁들이를 내 데스크탑에 두기(song_store.rs) — 사장 토큰 + 봉함으로만.
+    "/api/admin/song-store",
     "/api/admin/state",
     "/api/admin/states",
     "/api/admin/status",
