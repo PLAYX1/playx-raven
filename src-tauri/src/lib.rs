@@ -181,6 +181,7 @@ mod auto_deliver;
 mod auto_deliver_door;
 mod listen_door;
 mod keepers;
+mod seed;
 mod own_mirror;
 mod ports;
 mod test_profile;
@@ -735,6 +736,10 @@ pub fn run() {
             own_mirror::own_mirror_tick,
             own_mirror::own_mirror_restore,
             keepers::keeper_settings_set,
+            seed::seed_state,
+            seed::seed_settings_set,
+            seed::seed_keep,
+            seed::seed_seller_open,
             keepers::keeper_designation_publish,
             lockkey::lock_cid_range,
             lockbox::backup_pass_set,

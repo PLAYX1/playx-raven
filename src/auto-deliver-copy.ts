@@ -107,4 +107,39 @@ export const AUTO_DELIVER_COPY: Record<string, [string, string, string]> = {
     "Ravi+ のお客さんが曲を最後まで聴けるよう、その日だけ使う試聴コピーを別に鍵をかけて渡します。お客さんは保存できず、聴くだけです。鍵は毎日変わり、購入用の鍵は渡しません。画面の音を録音することまでは防げません。",
     "为了让 Ravi+ 听众能完整听你的歌，会另外加密一份只在当天使用的试听副本交给他们。听众不能保存，只能收听。密钥每天更换，不会交出购买密钥。无法阻止录下屏幕播放的声音。",
   ],
+  // 12-07 내가 산 파일 나눠 주기(#seed-card · src/seed-share.ts) · 판매자 컴퓨터 남은 공간(#ad-disk) · 받기 상태 한 줄
+  "내가 산 파일 나눠 주기": ["Share files I bought", "買ったファイルを分け合う", "分享我买的文件"],
+  "산 파일(잠긴 그대로)을 이 컴퓨터에 두고, 같은 파일을 받으려는 다른 컴퓨터에 나눠 줘요. 대가 없는 일이에요. 열쇠는 나눠 주지 않아요.": [
+    "Files you bought (still locked) stay on this computer and are passed on to other computers fetching the same file. Nothing is paid for this. Keys are never shared.",
+    "買ったファイル（鍵がかかったまま）をこのコンピューターに置き、同じファイルを受け取ろうとする他のコンピューターに分けます。見返りはありません。鍵は分けません。",
+    "买的文件（保持加密）留在这台电脑上，并分享给要获取同一文件的其他电脑。没有任何报酬。密钥不会分享。",
+  ],
+  "하루 상한을 넘거나 끄면 레이븐볼트가 따로 알리지 않아요. 이미 이 컴퓨터를 찾은 컴퓨터는 IPFS 파일창고 설정에 따라 계속 받아 갈 수 있어요.": [
+    "Past the daily limit, or when off, RavenVault stops announcing on its own. Computers that already found this one may keep fetching, depending on the IPFS storage settings.",
+    "1日の上限を超えるかオフにすると、RavenVault は別途知らせません。すでにこのコンピューターを見つけたコンピューターは、IPFS ファイル倉庫の設定によって引き続き受け取れる場合があります。",
+    "超过每日上限或关闭后，RavenVault 不再另行通告。已经找到这台电脑的其他电脑，视 IPFS 文件仓库设置可能仍会继续获取。",
+  ],
+  "나눠 주는 파일 없음": ["No files being shared", "分けているファイルなし", "没有正在分享的文件"],
+  "산 파일 {0}개 보관 중 · 오늘 보낸 양 {1}": ["{0} bought files kept · sent today {1}", "買ったファイル {0} 件を保管中 · 今日送った量 {1}", "保存了 {0} 个买的文件 · 今天发送 {1}"],
+  "오늘 상한에 닿았어요 · 내일 다시 알려요": ["Today's limit reached · announcing again tomorrow", "今日の上限に達しました · 明日また知らせます", "已达今日上限 · 明天再通告"],
+  "꺼짐 · 산 파일은 이 컴퓨터에 그대로 둬요": ["Off · bought files stay on this computer", "オフ · 買ったファイルはこのコンピューターにそのまま置きます", "已关闭 · 买的文件仍留在这台电脑上"],
+  "하루 상한(MB)": ["Daily limit (MB)", "1日の上限（MB）", "每日上限（MB）"],
+  "이 컴퓨터의 남은 공간이 10GB 아래예요. 공간을 비워 주세요. 판매 파일은 지우지 않아요.": [
+    "This computer has less than 10GB free. Please free up space. Files for sale are not deleted.",
+    "このコンピューターの空き容量が10GB未満です。空きを作ってください。販売ファイルは削除しません。",
+    "这台电脑的剩余空间不足 10GB。请腾出空间。出售的文件不会被删除。",
+  ],
+  "이 컴퓨터의 남은 공간이 10GB 아래예요({0}). 공간을 비워 주세요. 판매 파일은 지우지 않아요.": [
+    "This computer has less than 10GB free ({0}). Please free up space. Files for sale are not deleted.",
+    "このコンピューターの空き容量が10GB未満です（{0}）。空きを作ってください。販売ファイルは削除しません。",
+    "这台电脑的剩余空间不足 10GB（{0}）。请腾出空间。出售的文件不会被删除。",
+  ],
+  "열람 키가 이 컴퓨터에 있어요": ["The access key is on this computer", "閲覧キーはこのコンピューターにあります", "查看密钥在这台电脑上"],
+  "지금 바로 받기": ["Get it now", "今すぐ受け取る", "立即获取"],
+  "판매자 컴퓨터가 켜지면 자동 전달": ["Delivered automatically when the seller's computer is on", "販売者のコンピューターがオンになると自動でお届け", "卖家电脑开机后自动送达"],
+  "파일은 다른 컴퓨터에서 먼저 받아 둘 수 있어요. 열쇠는 판매자 컴퓨터에서만 와요.": [
+    "The file can be fetched from other computers first. The key comes only from the seller's computer.",
+    "ファイルは他のコンピューターから先に受け取っておけます。鍵は販売者のコンピューターからだけ届きます。",
+    "文件可以先从其他电脑获取。密钥只来自卖家的电脑。",
+  ],
 };

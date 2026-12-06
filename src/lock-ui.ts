@@ -10,6 +10,7 @@ import {
 import { sellerSharePayment } from '../core/creator/lock-payment';
 import { pcmToWavClip } from '../core/creator/clip';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
+import { deliveryState } from './seed-share';
 
 /*
  * 구매자 열람권(RV-LOCK v1, 수동 전달판)의 화면 배선. 암호 계산은 전부 core/creator/lock.ts(지갑 저장소에서 복사)가 하고, 여기는
@@ -259,7 +260,8 @@ export function wireLockSeller(deps: SellerDeps) {
 }
 
 /* ── 구매자: 열람 요청 만들기 · 허가 받기 · 열기 ───────────────────────── */
-export type BuyerPurchase = { asset: string; title: string; txid: string; manifestCid?: string };
+/** door = 판매자 창구 공개키(알면 「지금 바로 받기 / 켜지면 자동 전달」 한 줄을 그린다 · 12-07). */
+export type BuyerPurchase = { asset: string; title: string; txid: string; manifestCid?: string; door?: string };
 export type BuyerDeps = {
   invoke: Invoke;
   fetch: (cid: string) => Promise<Uint8Array | null>;
@@ -281,6 +283,8 @@ export function wireLockBuyer(deps: BuyerDeps) {
     if (typeof r?.data !== 'string') throw new Error('range');
     return b64(r.data);
   });
+  // 12-07 내가 산 파일 나눠 주기(seed.rs): 잠긴 파일을 이 컴퓨터에 붙잡는다. 실패해도 열기는 그대로 — 조용히 넘어간다.
+  const seedKeep = (cid: string, asset: string, verified: boolean) => { void Promise.resolve().then(() => deps.invoke('seed_keep', { cid, asset, verified })).catch(() => undefined); };
   const clearMedia = () => { for (const u of urls.splice(0)) URL.revokeObjectURL(u); el('lk-b-media').replaceChildren(); };
   const closeAll = () => { ac?.abort(); ac = null; clearMedia(); };
   el('lk-b-close').onclick = () => { closeAll(); el('lk-buyer').hidden = true; };
@@ -294,6 +298,11 @@ export function wireLockBuyer(deps: BuyerDeps) {
     el('lk-b-request-box').hidden = ok; el('lk-b-open-box').hidden = !ok;
     el('lk-b-state').textContent = ok ? '열람 키가 이 컴퓨터에 있어요. 파일을 열 수 있어요.' : '아직 열람 키가 없어요. 열람 요청을 만들어 판매자에게 보내 주세요.';
     if (ok) paintFiles();
+    // 12-07 판매자 창구를 알면 받기 상태 한 줄(31407 신호 12분 안 = 지금 바로 받기). 열쇠는 판매자 컴퓨터에서만 온다.
+    if (!ok && p.door && /^[a-f0-9]{64}$/.test(p.door)) {
+      const open = await Promise.resolve().then(() => deps.invoke<{ open?: boolean }>('seed_seller_open', { door: p.door })).then(r => !!r?.open, () => null);
+      if (cur?.p === p) { const d = deliveryState({ hasKey: false, sellerOpen: open }); el('lk-b-state').textContent = `${d.text}${d.note ? ' · ' + d.note : ''}`; }
+    }
   }
   async function open(p: BuyerPurchase) {
     closeAll(); el('lk-buyer').hidden = false; el('lk-buyer').scrollIntoView?.({ block: 'nearest' });
@@ -305,7 +314,10 @@ export function wireLockBuyer(deps: BuyerDeps) {
     try { if (!bytes) throw new Error('none'); m = verifyManifest(bytes, { expectedAsset: p.asset }).manifest; }
     catch { say('상품 정보를 읽지 못했어요 → IPFS 가 켜져 있는지 확인해 주세요.', 'creator-bad'); return; }
     if (!m.lock) { say(LOCK_COPY.noLock); el('lk-b-state').textContent = ''; return; }
-    cur = { p, m }; say(''); await paintState();
+    cur = { p, m }; say('');
+    // 열쇠가 오기 전에도 잠긴 파일은 가진 컴퓨터 아무 데서나 먼저 받아 둔다(CID 가 확인 · 알리기는 연 뒤에만).
+    for (const lf of m.lock.files) seedKeep(lf.cid, p.asset, false);
+    await paintState();
   }
 
   const signer = (address: string) => async (message: string): Promise<string> => {
@@ -400,6 +412,7 @@ export function wireLockBuyer(deps: BuyerDeps) {
         const a = document.createElement('a'); a.href = url; a.download = lf.path.split('/').pop() ?? 'file'; a.textContent = `받기 · ${lf.path}`; a.id = 'lk-b-download'; media.replaceChildren(a);
       }
       say('풀었어요. 파일 내용이 상품 정보의 지문과 같아요.', 'creator-good');
+      seedKeep(entry.cid, p.asset, true);
     } catch (e) {
       const code = e instanceof LockError ? e.code : '';
       if (code !== 'aborted') say(code === 'plain-hash' || code === 'chunk' ? '파일이 변조됐거나 받는 중에 깨졌어요. 아무것도 열지 않았어요 → 다시 시도해 주세요.' : `파일을 받지 못했어요(${errText(e)}) → IPFS 가 켜져 있는지, 판매자가 파일을 보관 중인지 확인해 주세요.`, 'creator-bad');
