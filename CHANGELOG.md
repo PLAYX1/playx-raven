@@ -1,5 +1,10 @@
 # 변경 기록
 
+## 0.9.76
+
+- 작품 올리기 안내를 사실대로 고칩니다: 버린 수수료 예시(무료 기간·5%·창립 판매자) 대신 「이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매(이용료 1%)는 「팔기」에서」를 보여 줍니다.
+- Creator listing guide now tells the truth: instead of a discarded fee example, it says this selling method is not open yet and songs/files can be sold (1% fee) in "Sell".
+
 ## 0.9.75
 
 - 라비+ 전곡 듣기를 켭니다: 라비+ 이용권을 가진 손님이 요청하면 그날 하루 전곡을 들려줍니다(그 밖에는 지금처럼 미리듣기).
