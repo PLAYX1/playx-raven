@@ -80,3 +80,24 @@ test('한 판 넣기 v1: 정확한 모양만 · 빈도 제한 · 열린 판 하�
   const src = readFileSync('core/creator/arcade-credit.ts', 'utf8');
   assert.doesNotMatch(src, /balance|localStorage|prepaid\s*=/, '잔액·저장 없음');
 });
+
+test('12-07 P5 종류·머리 바이트: 사이트가 내주지 않는 종류 · 이름과 속이 다른 파일은 올리기 전에 막는다', () => {
+  const hex = b => Buffer.from(b).toString('hex');
+  const files = [{ path: 'index.html', sha256: sha('i'), size: 100 }, { path: 'js/game.js', sha256: sha('g'), size: 200 }];
+  const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const ok = A.checkFolder(scan({ files: [...files, { path: 'a.png', sha256: sha('p'), size: 8 }], heads: { 'index.html': hex('<!doctype html>'), 'js/game.js': hex('let a=1'), 'a.png': hex(PNG) } }), 'index.html');
+  assert.deepEqual(ok.problems, []);
+  const codes = s => A.checkFolder(scan(s), 'index.html').problems.map(p => p.code);
+  assert.ok(codes({ files: [...files, { path: 'tool.exe', sha256: sha('e'), size: 9 }] }).includes('file-type'), '.exe');
+  assert.ok(codes({ files: [...files, { path: 'notes.md', sha256: sha('m'), size: 9 }] }).includes('file-type'), '.md 도 사이트가 내주지 않는다');
+  assert.ok(codes({ files: [...files, { path: 'evil.png', sha256: sha('x'), size: 9 }], heads: { 'evil.png': hex('alert(1)') } }).includes('file-magic'), '.png 인데 속은 스크립트');
+  assert.ok(codes({ files: [...files, { path: 'x.js', sha256: sha('x'), size: 9 }], heads: { 'x.js': hex([0x4d, 0x5a, 0x00, 0x01]) } }).includes('file-binary-text'), '글 파일에 바이너리');
+  assert.ok(codes({ files: [...files, { path: 'z.png', sha256: sha('z'), size: 0 }], heads: { 'z.png': '' } }).includes('file-empty'));
+  // 라비 미리보기 영상·표지는 통과
+  assert.deepEqual(codes({ files: [...files, { path: 'preview.mp4', sha256: sha('v'), size: 12 }, { path: 'cover.jpg', sha256: sha('c'), size: 4 }],
+    heads: { 'preview.mp4': hex('\0\0\0\x18ftypisom'), 'cover.jpg': hex([0xff, 0xd8, 0xff, 0xe0]) } }), []);
+  // 옛 러스트(heads 없음): 종류만 본다
+  assert.deepEqual(codes({ files: [...files, { path: 'evil.png', sha256: sha('x'), size: 9 }] }), []);
+  // scanOf 는 이상한 heads 값을 버린다
+  assert.deepEqual(A.scanOf({ folder: 'x', files: [], heads: { a: 'zz', b: 'abcd', c: 5 } }).heads, { b: 'abcd' });
+});

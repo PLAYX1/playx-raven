@@ -14,11 +14,17 @@ import {
 import { checkAssetNameV3 } from "../core/creator/asset-name-v3";
 import { BURN_RVN } from "../core/creator/asset-name";
 import { MARKET_FEE_ADDRESS } from "../core/creator/trade-primitives";
+import { ARCADE_FILE_MAX, arcadeFileProblemText, arcadeFileTypeOk, arcadeMagicProblem } from "../core/creator/arcade-file-check";
 
-/** 공유 사이트가 게임 파일 하나를 내줄 수 있는 크기(release-site/og/g-page.mjs GAME_FILE_MAX). */
-export const SITE_FILE_MAX = 4 * 1024 * 1024;
+/** 공유 사이트가 게임 파일 하나를 내줄 수 있는 크기(release-site/og/g-page.mjs GAME_FILE_MAX = core arcade-file-check ARCADE_FILE_MAX). */
+export const SITE_FILE_MAX = ARCADE_FILE_MAX;
 
-export type FolderScan = { folder: string; files: ArcadeFile[]; skipped: string[]; badNames: string[]; htmlTexts: Record<string, string> };
+/**
+ * heads = 파일마다 앞 바이트(hex, 러스트 arcade_pick_folder 가 ARCADE_HEAD_BYTES 만큼). 12-07 P5: 종류(확장자)·머리 바이트 검사에 쓴다 —
+ * 사이트도 같은 규칙(core/creator/arcade-file-check.ts)으로 안 맞는 파일을 내주지 않으니, 올리기 전에 막아 돈만 받고 안 열리는 일을 없앤다.
+ * 옛 러스트(heads 없음)면 머리 검사만 건너뛴다(종류·크기 검사는 그대로).
+ */
+export type FolderScan = { folder: string; files: ArcadeFile[]; skipped: string[]; badNames: string[]; htmlTexts: Record<string, string>; heads?: Record<string, string> };
 export type Problem = { code: string; path?: string; say: string };
 
 /** 러스트 arcade_pick_folder 답 → 모양을 믿지 않고 고친 값. 틀리면 null. */
@@ -30,7 +36,10 @@ export function scanOf(raw: unknown): FolderScan | null {
   const strs = (v: unknown) => (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string");
   const texts: Record<string, string> = {};
   if (r.htmlTexts && typeof r.htmlTexts === "object") for (const [k, v] of Object.entries(r.htmlTexts as Record<string, unknown>)) if (typeof v === "string") texts[k] = v;
-  return { folder: typeof r.folder === "string" ? r.folder : "", files: files.map((f) => ({ path: f.path, sha256: f.sha256, size: f.size })), skipped: strs(r.skipped), badNames: strs(r.badNames), htmlTexts: texts };
+  const heads: Record<string, string> = {};
+  if (r.heads && typeof r.heads === "object") for (const [k, v] of Object.entries(r.heads as Record<string, unknown>)) if (typeof v === "string" && /^(?:[0-9a-f]{2}){0,128}$/.test(v)) heads[k] = v;
+  return { folder: typeof r.folder === "string" ? r.folder : "", files: files.map((f) => ({ path: f.path, sha256: f.sha256, size: f.size })), skipped: strs(r.skipped), badNames: strs(r.badNames), htmlTexts: texts,
+    ...(r.heads && typeof r.heads === "object" ? { heads } : {}) };
 }
 
 export const isHtml = (p: string) => /\.html?$/i.test(p);
@@ -68,6 +77,16 @@ export function checkFolder(scan: FolderScan, entry: string | null): { problems:
   const total = scan.files.reduce((n, f) => n + f.size, 0);
   if (total > ARCADE_LIMITS.totalBytes) problems.push({ code: "total", say: "폴더가 너무 커요(모두 200MB까지)." });
   for (const f of scan.files) if (f.size > SITE_FILE_MAX) problems.push({ code: "file-size", path: f.path, say: `파일 하나가 4MB를 넘어 공유 사이트에서 열리지 않아요: ${f.path}` });
+  // 12-07 P5 종류·머리 바이트(core/creator/arcade-file-check.ts — 사이트와 같은 규칙).
+  for (const f of scan.files) {
+    if (!arcadeFileTypeOk(f.path)) { problems.push({ code: "file-type", path: f.path, say: arcadeFileProblemText("type", f.path) }); continue; }
+    const head = scan.heads?.[f.path];
+    if (head === undefined) continue;
+    const bytes = Uint8Array.from(head.match(/../g) ?? [], (h) => parseInt(h, 16));
+    // 빈 파일은 앞 바이트도 비어 있다 — 크기 0 일 때만 「빈 파일」로 본다.
+    const code = arcadeMagicProblem(f.path, f.size === 0 ? new Uint8Array(0) : bytes);
+    if (code && !(code === "empty" && f.size > 0)) problems.push({ code: "file-" + code, path: f.path, say: arcadeFileProblemText(code, f.path) });
+  }
   for (const p of scan.badNames) problems.push({ code: "name", path: p, say: `파일 이름에는 영문·숫자·점·밑줄·빼기만 쓸 수 있어요(한글·빈칸·바로가기는 안 돼요): ${p}` });
   const entries = entryCandidates(scan.files);
   if (!entries.length) problems.push({ code: "entry", say: "시작할 HTML 파일(index.html)이 없어요." });

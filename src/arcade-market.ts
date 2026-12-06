@@ -19,7 +19,7 @@ import { arcadeFirstFree, type ArcadeGenre } from "../core/creator/arcade-produc
 import { creditGate, creditMessage, denyMessage, newPlayId, parseGameMessage } from "../core/creator/arcade-credit";
 import {
   ArcadeDocError, atomsToRvn, coverUrl, previewUrl, filterByGenre, filterProducts, gameUrl, genreLabel, genresPresent, isResting, noteReach, playsWithoutPay, prepareArcadePay,
-  productsFromSources, sortProducts, type ArcadeProduct, type ReachLog,
+  productBlocked, productsFromSources, sortProducts, type ArcadeProduct, type ReachLog,
 } from "./arcade-model";
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -92,7 +92,9 @@ export function heroHtml(p: ArcadeProduct): string {
 }
 
 export function cardHtml(p: ArcadeProduct, resting = false): string {
-  return `<li><button type="button" class="ar-card" data-ar-open="${esc(p.id)}" aria-label="${esc(cardLabel(p))}">` +
+  // 12-07 P5 카드 「신고」: 표지 왼쪽 위 작은 단추(카드 단추 안에 단추를 넣을 수 없어 형제로 두고 겹친다). 누르면 게임 페이지의 신고 칸이 바로 열린다.
+  const report = `<button type="button" class="ar-card-report" data-ar-card-report="${esc(p.id)}" aria-label="${esc(`${p.title} · ${t("신고")}`)}" title="${esc(t("신고"))}">${ICON_WARN}</button>`;
+  return `<li class="ar-cardwrap">${report}<button type="button" class="ar-card" data-ar-open="${esc(p.id)}" aria-label="${esc(cardLabel(p))}">` +
     `<span class="ar-cover ar-tone${toneOf(p.id)}">${coverImg(p) || ICON_PAD}</span>` +
     `<span class="ar-cbody">` +
     `<span class="ar-pricerow"><span class="ar-price">${esc(priceText(p))}</span>${firstFreePill(p)}</span>` +
@@ -150,6 +152,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     host.querySelectorAll<HTMLElement>("[data-ar-open]").forEach((b) => {
       b.onclick = () => { const p = items?.find((x) => x.id === b.dataset.arOpen); if (p) { current = p; view = "game"; paint(); host.scrollIntoView({ block: "start" }); } };
     });
+    wireCardReport(host);
     host.querySelectorAll<HTMLElement>("[data-ar-reload]").forEach((b) => { b.onclick = () => { setCopyText(b, () => t("가져오는 중…")); void load(true).then(paint); }; });
     host.querySelector<HTMLElement>("[data-ar-upload]")?.addEventListener("click", () => { view = "upload"; paint(); host.scrollIntoView({ block: "start" }); });
     host.querySelector<HTMLElement>("[data-ar-more]")?.addEventListener("click", () => { view = "all"; paint(); host.scrollIntoView({ block: "start" }); });
@@ -158,6 +161,19 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     if (search) search.oninput = () => { query = search.value; paintAllList(); };
   }
   let cameFromAll = false;
+  /** 카드 「신고」 → 그 게임 페이지를 열고 신고 칸을 바로 편다(같은 신고 길 하나 — openReport). */
+  function wireCardReport(root: HTMLElement) {
+    root.querySelectorAll<HTMLElement>("[data-ar-card-report]").forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const p = items?.find((x) => x.id === b.dataset.arCardReport);
+        if (!p) return;
+        cameFromAll = view === "all"; current = p; view = "game"; paint();
+        openReport(p);
+        host.querySelector<HTMLElement>("[data-ar-report-box]")?.scrollIntoView({ block: "center" });
+      };
+    });
+  }
 
   function paintRow() {
     focus(false);
@@ -190,6 +206,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     box.querySelectorAll<HTMLElement>("[data-ar-open]").forEach((b) => {
       b.onclick = () => { const p = items?.find((x) => x.id === b.dataset.arOpen); if (p) { current = p; cameFromAll = true; view = "game"; paint(); host.scrollIntoView({ block: "start" }); } };
     });
+    wireCardReport(box);
   }
 
   function paintAll() {
@@ -210,7 +227,9 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     focus(true);
     const free = playsWithoutPay(p);
     const url = gameUrl(p);
-    const action = !url
+    const action = productBlocked(p)
+      ? `<p class="ar-note">${copyHtml("레이븐볼트가 막은 게임이에요. 열 수 없어요.")}</p>`
+      : !url
       ? `<p class="ar-note">${copyHtml("이 게임은 아직 열 수 없어요(잠긴 게임이거나 게임 주소를 확인하지 못했어요). 돈을 내는 단추도 두지 않아요.")}</p>`
       : `<div class="row ar-acts"><button type="button" data-ar-play="1">${copyHtml(free ? "바로 하기" : "게임 열기")}</button></div>`;
     host.innerHTML =
@@ -281,9 +300,10 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       try {
         const r = await deps.invoke<any>("report_send", {
           title: `[오락실 신고] ${reason}`,
-          description: `[오락실 신고] ${reason} · ${p.verified ? "확인 판매자" : "일반 판매자"} · 게임 ${p.id}`,
+          description: `[오락실 신고] ${reason} · ${p.verified ? "확인 판매자" : "일반 판매자"} · 게임 ${p.id}${p.sellerNpub ? ` · npub ${p.sellerNpub}` : ""}`,
           category: "counterparty", screen: "arcade",
-          context: { kind: "arcade-report", reason, game: p.id, doc_cid: p.docCid, listing: p.listing, seller: p.doc.seller, lang: document.documentElement.lang || "" },
+          // 12-07 판매자 npub 도 — 대표가 서명된 차단 목록(kind npub)에 그대로 옮겨 적을 수 있게(공개 값).
+          context: { kind: "arcade-report", reason, game: p.id, doc_cid: p.docCid, listing: p.listing, seller: p.doc.seller, ...(p.sellerNpub ? { npub: p.sellerNpub } : {}), lang: document.documentElement.lang || "" },
           attachLog: false,
         });
         addKey(HIDE_KEY, p.id);
