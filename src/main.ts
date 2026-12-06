@@ -112,6 +112,7 @@ import { wireRelayShare } from "./relay-share-ui";
 import { wirePostOffice } from "./post-office-ui";
 import { debounce as liveDebounce, liveUp, onTalkLive } from "./talk-live";
 import { endTip, mountCertShare, startTip, tipButtonHtml, wireKeeperThanks } from "./keeper-thanks-ui"; // 11-08 지킴이 고마움(docs/KEEPER-THANKS.md §2·§3)
+import { mountCreatorCheer, unmountCreatorCheer } from "./creator-cheer"; // 12-06 만든 분께 응원 보내기(자산 상세 · 되팔기 완료)
 import { FINGERPRINT_GUESS, wireCreate, type CreateApi } from "./create-page";
 import { readItemName, verifyLink } from "./easy-create";
 import { checkShopAssetName, shopLabel, shopTokenOf, suggestShopAssetName } from "./shop-token";
@@ -366,6 +367,8 @@ function auctionable(a: { name: string; amount: number }): boolean {
 function wireResell(a: Asset) {
   const b = document.getElementById("p-resell");
   if (!b) return;
+  // 12-06 가진 물건 — 남이 만든 것이고(내가 주인 표를 가졌으면 내가 만든 것) 체인에서 만든 분 주소가 하나로 확인될 때만(src/creator-cheer.ts).
+  if (a.amount > 0 && !a.mine) void mountCreatorCheer($("p-actions"), a.name, { invoke: (cmd, args) => invoke(cmd, args), place: "detail", after: true, still: () => selected === a.name });
   b.onclick = () => void import("./resell-sheet").then(({ openResellSheet }) => openResellSheet({
     asset: a.name, have: fmtQty(a.amount), auctionable: auctionable(a),
     pick: (c) => {
@@ -913,6 +916,7 @@ async function renderPanel() {
 }
 
 async function renderPanelBase() {
+  unmountCreatorCheer("detail");
   const a = selected ? assets.get(selected) : null;
   if (!a) { $("panel").className = "panel hidden"; return; }
   $("panel").className = "panel";
@@ -9336,6 +9340,7 @@ async function swapMakeOffer() {
            <span class="meta" id="sw-copied"></span>
          </div>
          <div id="sw-publish"></div>
+         <div id="sw-cheer"></div>
        </div>`;
     $("sw-copy").addEventListener("click", async () => {
       const ok = await copyOk(String(r.hex));
@@ -9348,6 +9353,8 @@ async function swapMakeOffer() {
       mountPublishForm($("sw-publish"), { hex: String(r.hex), asset, amount, price }, listingDeps(), (tab) => openTrade(tab)))
       .catch((e) => paintLoadFail($("sw-publish"), mountPublish, "listing-market", e));
     mountPublish();
+    // 12-06 되팔기 완료 — 남이 만든 물건이면 「만든 분께 응원 보내기」(체인에서 만든 분 주소가 하나로 확인될 때만).
+    if (!assets.get(asset)?.mine) void mountCreatorCheer($("sw-cheer"), asset, { invoke: (cmd, args) => invoke(cmd, args), place: "resale", still: () => document.getElementById("sw-cheer") !== null });
   } catch (e) {
     box.innerHTML = `<p class="meta danger">${escapeHtml(errText(e))}</p>`;
   }

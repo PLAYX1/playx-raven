@@ -145,6 +145,92 @@ pub async fn asset_verify(name: String) -> Result<Value, String> {
     Ok(out)
 }
 
+/// 12-06 「만든 분께 응원 보내기」 — 이 자산을 만든 분의 받는 주소를 **체인에서만** 찾는다.
+///
+/// 근거: 레이븐코인에서 자산을 찍을(발행할) 수 있는 것은 주인 표(`이름!`, 고유·채널은 부모의 `!`)를
+/// 가진 주소뿐이다. 그 주인 표가 **정확히 한 주소**에 있을 때만 그 주소를 「만든 분」으로 본다.
+///
+/// 🔴 짐작하지 않는다 — 아래 중 하나면 주소 없음(화면은 단추를 숨긴다):
+///  - 자산 색인이 꺼졌거나·노드 답이 오류·모양이 다름 · 주인 표가 0곳이거나 2곳 이상
+///  - 주인 표 자신(`…!`)을 고른 경우 · 그 주소가 이 지갑 것(내가 만든 것)
+///  - 레이븐볼트 이용료 주소 · `RVLT` 이름 칸에서 그 주인 표가 `RVLT!`(운영) 와 같은 주소에 있을 때
+///    (운영 지갑은 「만든 분」이 아니다. 운영 지갑이 무엇을 보내는 일도 없다.)
+/// 읽기만 한다(`listaddressesbyasset` · `validateaddress`). 보내는 명령은 없다.
+pub(crate) const PLATFORM_FEE_ADDRESS: &str = "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB";
+
+/// 주인 표 보유 답 → 만든 분 주소 하나 또는 이유. 순수 함수 — 시험이 여기를 본다.
+pub(crate) fn pick_creator(name: &str, owners: Result<&Value, &str>, platform_owners: Option<Result<&Value, &str>>) -> Result<String, &'static str> {
+    if name.ends_with('!') {
+        return Err("owner_token");
+    }
+    let (index, addrs, _) = read_index(owners);
+    if index != "on" {
+        return Err(if index == "off" { "index_off" } else { "unknown" });
+    }
+    let addrs = addrs.unwrap_or_default();
+    if addrs.len() != 1 {
+        return Err(if addrs.is_empty() { "no_owner" } else { "many_owners" });
+    }
+    let addr = addrs[0].clone();
+    let shape = addr.len() >= 26 && addr.len() <= 40 && addr.chars().all(|c| c.is_ascii_alphanumeric() && !"0OIl".contains(c));
+    if !shape {
+        return Err("bad_address");
+    }
+    if addr == PLATFORM_FEE_ADDRESS {
+        return Err("platform");
+    }
+    if let Some(p) = platform_owners {
+        match read_index(p) {
+            ("on", Some(list), _) => {
+                if list.iter().any(|a| a == &addr) {
+                    return Err("platform");
+                }
+            }
+            // 운영 주인 표를 못 읽으면 운영 주소인지 아닌지 모른다 — 짐작하지 않는다.
+            _ => return Err("unknown"),
+        }
+    }
+    Ok(addr)
+}
+
+/// 이름의 맨 앞 칸(`A/B#c` → `A`).
+fn root_of(name: &str) -> &str {
+    name.split(['/', '#', '~', '!']).next().unwrap_or(name)
+}
+
+#[tauri::command]
+pub async fn asset_creator(name: String) -> Result<Value, String> {
+    let name = name.trim().to_string();
+    if !valid_name(&name) {
+        return Ok(json!({ "address": Value::Null, "reason": "bad_name" }));
+    }
+    let owner = owner_token_for(&name);
+    let owners = crate::raven::call_rpc("listaddressesbyasset", json!([owner.clone()])).await;
+    let platform = if root_of(&name) == "RVLT" {
+        if owner == "RVLT!" {
+            return Ok(json!({ "address": Value::Null, "reason": "platform" }));
+        }
+        Some(crate::raven::call_rpc("listaddressesbyasset", json!(["RVLT!"])).await)
+    } else {
+        None
+    };
+    let picked = pick_creator(&name, owners.as_ref().map_err(String::as_str), platform.as_ref().map(|p| p.as_ref().map_err(String::as_str)));
+    let addr = match picked {
+        Ok(a) => a,
+        Err(why) => return Ok(json!({ "address": Value::Null, "reason": why })),
+    };
+    // 노드가 이 주소를 올바른 주소로 보는지 · 내 것인지.
+    let v = match crate::raven::call_rpc("validateaddress", json!([addr.clone()])).await {
+        Ok(v) => v,
+        Err(_) => return Ok(json!({ "address": Value::Null, "reason": "unknown" })),
+    };
+    match crate::whose::judge(&v).state {
+        "invalid" => Ok(json!({ "address": Value::Null, "reason": "bad_address" })),
+        "mine" | "watch" => Ok(json!({ "address": Value::Null, "reason": "mine" })),
+        _ => Ok(json!({ "address": addr, "owner_token": owner, "reason": Value::Null })),
+    }
+}
+
 /// 읽은 바이트로 IPFS 방식 주소(CIDv0)를 **계산만** 한다 — 내 파일창고에 저장하지 않는다(`only-hash`, `pin=false`).
 async fn ipfs_style_cid(path: String) -> Option<String> {
     let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(path)).await.ok()?.ok()?;
@@ -214,6 +300,36 @@ pub async fn asset_verify_file(name: String, path: String) -> Result<Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 12-06 만든 분 주소 — 주인 표가 한 곳에 있을 때만. 나머지는 전부 숨김(짐작 금지).
+    #[test]
+    fn 만든_분_주소는_주인_표가_한_곳일_때만() {
+        let one = json!({"RCreatorAddrXXXXXXXXXXXXXXXXXXXXX1": 1});
+        assert_eq!(pick_creator("CAFE#T1", Ok(&one), None), Ok("RCreatorAddrXXXXXXXXXXXXXXXXXXXXX1".to_string()));
+        let two = json!({"RCreatorAddrXXXXXXXXXXXXXXXXXXXXX1": 1, "RCreatorAddrXXXXXXXXXXXXXXXXXXXXX2": 1});
+        assert_eq!(pick_creator("CAFE#T1", Ok(&two), None), Err("many_owners"));
+        assert_eq!(pick_creator("CAFE#T1", Ok(&json!({})), None), Err("no_owner"));
+        let off = json!("_This rpc call is not functional unless -assetindex is enabled");
+        assert_eq!(pick_creator("CAFE#T1", Ok(&off), None), Err("index_off"));
+        assert_eq!(pick_creator("CAFE#T1", Err("down"), None), Err("unknown"));
+        assert_eq!(pick_creator("CAFE!", Ok(&one), None), Err("owner_token"));
+        let fee = json!({ PLATFORM_FEE_ADDRESS: 1 });
+        assert_eq!(pick_creator("CAFE#T1", Ok(&fee), None), Err("platform"));
+        let bad = json!({"R0OIl-not-base58": 1});
+        assert_eq!(pick_creator("CAFE#T1", Ok(&bad), None), Err("bad_address"));
+    }
+
+    /// RVLT 칸: 운영(`RVLT!`) 주소와 같으면 만든 분이 아니다 · 운영 주인 표를 못 읽으면 모름.
+    #[test]
+    fn rvlt_칸은_운영_주소를_만든_분으로_보지_않는다() {
+        let shop = json!({"RShopMakerXXXXXXXXXXXXXXXXXXXXXXX1": 1});
+        let op = json!({"RRunnerXXXXXXXXXXXXXXXXXXXXXXXXXX9": 1});
+        assert_eq!(pick_creator("RVLT/SHOP#A1", Ok(&shop), Some(Ok(&op))), Ok("RShopMakerXXXXXXXXXXXXXXXXXXXXXXX1".to_string()));
+        assert_eq!(pick_creator("RVLT/SHOP#A1", Ok(&op), Some(Ok(&op))), Err("platform"));
+        assert_eq!(pick_creator("RVLT/SHOP#A1", Ok(&shop), Some(Err("down"))), Err("unknown"));
+        assert_eq!(root_of("RVLT/SHOP#A1"), "RVLT");
+        assert_eq!(root_of("CAFE#T1"), "CAFE");
+    }
 
     fn synced() -> Value {
         json!({"chain":"main","initialblockdownload":false,"blocks":3_500_000,"headers":3_500_000})
