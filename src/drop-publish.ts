@@ -4,7 +4,7 @@ import { COVER_EXT, extOf, sniff, type ContentType, type FileInput } from '../co
 import { buildListingRequest } from '../core/creator/listing';
 import { CreatorError, isRvnAddress, type CreatorManifest, type Details, type MusicSection } from '../core/creator/manifest';
 import { feeNotice } from '../core/creator/open-market';
-import { bpsPercent, policySchedule, ruleFor, type FeeSchedule } from '../core/creator/fee-schedule';
+import { type FeeSchedule } from '../core/creator/fee-schedule';
 import {
   NETWORK_FEE_FALLBACK_ATOMS, REAL_MAINNET_ISSUE_ENABLED, costPlan, planIssue, publishContent,
   type CidProbe, type Issuer, type MessageSigner, type PinAdapter, type PinCache, type PublishInput,
@@ -439,11 +439,13 @@ export function wireDropPublish(deps: DropDeps) {
     const schedule = deps.feeSchedule?.() ?? null, addr = fields.address.trim();
     const n = feeNotice(atoms, { schedule, kind: type, height: chainHeight, now: now().getTime(),
       seller: isRvnAddress(addr) ? { address: addr, receivingAddress: addr } : null });
-    const feePct = n.percent ?? bpsPercent(ruleFor(policySchedule({ launchHeight: 1, launchTimeNote: '2026-01-01T00:00:00Z' }), type).bps);
-    const feeSource = say(n.scheduled ? 'feeSrcSigned' : 'feeSrcPending');
-    const cost = h('p', { class: 'dp-cost', id: 'dp-cost' }, atoms
-      ? say('costLine', { burn: 500, net: atomsToRvn(NETWORK_FEE_FALLBACK_ATOMS), fee: feePct, feeSource })
-      : say('costLineFree', { burn: 500, net: atomsToRvn(NETWORK_FEE_FALLBACK_ATOMS) }));
+    // 12-06: 일정이 없으면 이 경로의 구매는 막혀 있다(open-market.ts rateOf). 버린 정책 출발값(5%)을 「팔릴 때 수수료」로 보이지 않는다.
+    const net = atomsToRvn(NETWORK_FEE_FALLBACK_ATOMS);
+    const cost = h('p', { class: 'dp-cost', id: 'dp-cost' }, !atoms
+      ? say('costLineFree', { burn: 500, net })
+      : n.scheduled && n.percent !== null
+        ? say('costLine', { burn: 500, net, fee: n.percent, feeSource: say('feeSrcSigned') })
+        : say('costLineClosed', { burn: 500, net }));
     const act = h('div', { class: 'dp-act' });
     const pub = h('button', { type: 'button', class: 'dp-publish', id: 'dp-publish' }, state === 'publishing' ? say('publishing') : say('publish')) as HTMLButtonElement;
     pub.disabled = !g.canPublish || busy || state === 'publishing';

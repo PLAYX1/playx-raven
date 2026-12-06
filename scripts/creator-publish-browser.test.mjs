@@ -197,7 +197,9 @@ async function audit(page, scope, label, report) {
 async function bookFlow(page, report, tag) {
   const shot = async n => report && audit(page, '#page-creator', `wizard-${tag}-step${n}`, report);
   assert.equal(await stepNow(page), 0);
-  assert.match(await text(page, '#cw-guide'), /보증.*수수료가 아니에요.*수수료 일정을 아직 받지 못했어요.*300 RVN 에 팔리면 → 무료 기간에는 나 300 RVN · 수수료 0 RVN, 그 뒤 나 285 RVN · 수수료 15 RVN.*규칙: 시작 뒤 약 6개월 수수료 0%, 그 뒤 5%.*최대 500 RVN.*파일 보관은 내 책임.*환불 책임은 판매자.*전문가 확인/);
+  // 12-06: 일정이 없으면 버린 예시(무료 기간 → 5% · 창립 판매자)를 보이지 않고, 이 경로의 판매가 닫혀 있다고만 말한다.
+  assert.match(await text(page, '#cw-guide'), /보증.*수수료가 아니에요.*이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매\(이용료 1%\)는 「팔기」에서.*파일 보관은 내 책임.*환불 책임은 판매자.*전문가 확인/);
+  assert.doesNotMatch(await text(page, '#cw-guide-fee'), /5%|6개월|무료 기간|창립|수수료 일정을 아직/, 'no discarded 5% schedule wording');
   assert.doesNotMatch(await text(page, '#cw-guide'), /15%/, 'no hard-coded 15% draft');
   assert.match(await text(page, '#cw-switch-note'), new RegExp(`메인넷 등록은 ${SW.issue ? '열려' : '꺼져'}.*판매\\(구매 결제\\)는 ${SW.sales ? '열려' : '꺼져'}`));
   assert.equal(await disabled(page, '#cw-start'), true, 'must tick 「읽었어요」');
@@ -223,7 +225,8 @@ async function bookFlow(page, report, tag) {
   assert.match(await text(page, '#cw-kind-letter'), /RV\.B\.」의 B 는 책 칸/);
   await setValue(page, '#cw-asset', 'SEA_BOOK');
   await page.type('#cw-price', '300');
-  assert.match(await text(page, '#cw-fee'), /수수료 일정을 아직 받지 못했어요.*내 받는 주소로 바로.*내 가격 300 RVN 이면 → 무료 기간에는 나 300 RVN · 수수료 0 RVN, 그 뒤 나 285 RVN · 수수료 15 RVN.*보증 500 RVN 과는 다른 돈/);
+  assert.match(await text(page, '#cw-fee'), /이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매\(이용료 1%\)는 「팔기」에서/);
+  assert.doesNotMatch(await text(page, '#cw-fee'), /5%|6개월|무료 기간|창립|수수료 일정을 아직/);
   await page.click('#cw-new-address');
   await page.waitForFunction(a => document.querySelector('#cw-address').value === a, {}, ADDRESS);
   await page.waitForFunction(() => /RV\.B\.SEA_BOOK \(13\/30자\)/.test(document.querySelector('#cw-name-say').textContent));
@@ -237,7 +240,8 @@ async function bookFlow(page, report, tag) {
   await next(page, 5);
   await page.waitForFunction(() => /합계/.test(document.querySelector('#cw-cost').textContent));
   assert.match(await text(page, '#cw-cost'), /보증\(소각\) 500 RVN — 수수료가 아니에요.*네트워크 수수료 약 0\.01 RVN\(추정\).*합계 500\.01 RVN.*잔액이 충분해요.*600 RVN/);
-  assert.match(await text(page, '#cw-cost-fee'), /지금 내는 돈 아님.*그 뒤 나 285 RVN · 수수료 15 RVN.*그 뒤 5%.*1,000,000 RVN/);
+  assert.match(await text(page, '#cw-cost-fee'), /이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매\(이용료 1%\)는 「팔기」에서/);
+  assert.doesNotMatch(await text(page, '#cw-cost-fee'), /5%|6개월|무료 기간|창립|수수료 일정을 아직/);
   await shot(5);
   await next(page, 6);
   assert.match(await text(page, '#cw-pin-holder'), /이 컴퓨터의 IPFS/);
@@ -252,7 +256,8 @@ async function bookFlow(page, report, tag) {
   await page.waitForFunction(() => /비어 있어요/.test(document.querySelector('#cw-c-dup').textContent));
   assert.match(await text(page, '#cw-c-burn'), /500 RVN — 수수료가 아니라 보증/);
   assert.match(await text(page, '#cw-c-burn-check'), /확인 불가/);
-  assert.match(await text(page, '#cw-c-fee'), /수수료 일정을 아직 받지 못했어요.*그 뒤 나 285 RVN · 수수료 15 RVN/);
+  assert.match(await text(page, '#cw-c-fee'), /이 방식의 판매는 아직 열리지 않았어요 · 곡·파일 판매\(이용료 1%\)는 「팔기」에서/);
+  assert.doesNotMatch(await text(page, '#cw-c-fee'), /5%|6개월|무료 기간|창립|수수료 일정을 아직/);
   assert.match(await text(page, '#cw-c-irreversible'), /영영 돌아오지 않아요.*보증.*영구예요.*되돌릴 수 없어요.*판매 책임은 제작자/);
   assert.equal(await disabled(page, '#cw-issue'), true);
   await page.type('#cw-typed', 'RV.B.SEA_BOOK');
