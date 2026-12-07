@@ -330,6 +330,7 @@ import { listen } from "@tauri-apps/api/event";
 
 
 import { copyHtml, setCopyText, t, tf, lang, setLang, LANG_NAMES, startI18n, type CoreLang } from "./i18n";
+import { startCard, startKind, durText, walletWaitText, pctText, type NodeBoot, type NodeSeen, type DiskNow } from "./node-start";
 import { amountProblemText, bindAmountInput, fmtCount, fmtRvn, fmtSats, readAmount, setAmountRvn, setAmountSats } from "./amount-ui";
 import { koreanAmountWords, rvnNumberToSats, satsToRvnNumber } from "./amount-locale";
 import {
@@ -2252,7 +2253,8 @@ function setSyncBar(pct: number | null) {
 function isWarming(err: unknown): boolean {
   const msg = String((err as Error)?.message ?? err ?? "");
   // 「노드가 바빠」 = 짧은 상태 질문에 연결은 됐는데 답이 늦었다(raven.rs BUSY_SAY) — 살아 있다.
-  return /Loading block index|Verifying|Rewinding|Activating|Loading wallet|Rescanning|warming up|-28|노드가 바빠/i.test(
+  // 12-07 — 코어가 「준비 중」이라며 알려 주는 나머지 단계도 살아 있다는 뜻이다(node-start.ts `warmPhase` 와 같은 목록).
+  return /Loading block index|Verifying|Rewinding|Activating|Loading wallet|Rescanning|Pruning|Loading P2P addresses|Loading banlist|Loading addresses|Starting network|Upgrading|Replaying|Reindexing|warming up|-28|노드가 바빠/i.test(
     msg
   );
 }
@@ -2264,30 +2266,28 @@ function isWarming(err: unknown): boolean {
  *    켜졌어요. 기록과 함께 알리기」를 내밀었고 지갑 화면은 「안 열린다」만 말했다. 이제 단계와 시간을
  *    말하고, 알리기는 **기록이 5분 넘게 안 늘 때** 또는 **오류를 남기고 멈췄을 때**만 낸다.
  */
-type NodeBoot = {
-  known?: boolean; booting?: boolean; stalled?: boolean; exited?: boolean; done?: boolean;
-  phase?: string; say?: string; elapsed_secs?: number | null; quiet_secs?: number | null;
-  error?: string | null; error_say?: string | null;
-};
 async function nodeBoot(): Promise<NodeBoot | null> {
   return invoke<NodeBoot>("node_boot_progress").catch(() => null);
 }
-/** 초 → 「3분」·「40초」. */
-function durText(secs: number | null | undefined): string {
-  const n = Math.max(0, Math.floor(Number(secs) || 0));
-  return n >= 60 ? tf("{0}분", Math.floor(n / 60)) : tf("{0}초", n);
+/** 노드가 마지막으로 제대로 답했을 때의 값 — 바빠서 답이 늦는 동안 「블록 몇 / 몇」·연결 수를 말하는 데 쓴다(12-07). */
+let nodeSeen: NodeSeen | null = null;
+function rememberNode(n: any) {
+  const blocks = Number(n?.blocks), headers = Number(n?.headers);
+  if (!Number.isFinite(blocks) || !Number.isFinite(headers)) return;
+  nodeSeen = { at: Date.now(), blocks, headers, peers: typeof n?.peers === "number" ? n.peers : null };
 }
-/** 「노드가 켜지는 중 · 블록 목록 읽는 중 (디스크가 느리면 몇 분 걸려요)」 */
-function bootLine(b: NodeBoot | null, msg = ""): string {
-  const phase = (b?.booting && b.say) ? t(b.say) : t(warmPhase(msg) || "켜기 시작");
-  return tf("노드가 켜지는 중 · {0} (디스크가 느리면 몇 분 걸려요)", phase);
+/** 남은 디스크 — 윈도우에서는 재는 데 시간이 들어 5분에 한 번만 잰다. 못 재면 null(아무 말도 안 한다). */
+let diskSeen: { at: number; v: DiskNow } | null = null;
+async function diskNow(): Promise<DiskNow> {
+  if (diskSeen && Date.now() - diskSeen.at < 5 * 60_000) return diskSeen.v;
+  const v = await invoke<DiskNow>("start_disk_check").catch(() => null);
+  diskSeen = { at: Date.now(), v };
+  return v;
 }
 /** 알리기 단추 — 기록이 멈췄거나 오류로 꺼졌을 때만. 버튼 글자는 한 줄. */
 function bootReportButton(): string {
   return `<button class="ghost" id="nd-stuck" style="margin-top:10px;white-space:nowrap;flex-shrink:0">${copyHtml("기록과 함께 알리기")}</button>`;
 }
-/** 「장부 여는 중」에서 이만큼 기록이 없으면 「장부 다시 만들기」를 내민다(정상이면 몇 분 · 느린 디스크도 30분 안). */
-const BOOT_HEAL_SECS = 30 * 60;
 function bindBootReport(b: NodeBoot) {
   document.getElementById("nd-boot-heal")?.addEventListener("click", async () => {
     const ok = await sure(
@@ -2310,41 +2310,49 @@ function bindBootReport(b: NodeBoot) {
   document.getElementById("nd-stuck")?.addEventListener("click", () => {
     const text = b.exited && b.error_say
       ? tf("노드가 오류를 남기고 멈췄어요: {0}", t(b.error_say))
-      : tf("노드가 켜지다가 「{0}」 단계에서 {1}째 기록이 없어요.", t(b.say || "켜기 시작"), durText(b.quiet_secs));
+      : b.booting
+        ? tf("노드가 켜지다가 「{0}」 단계에서 {1}째 기록이 없어요.", t(b.say || "켜기 시작"), durText(b.quiet_secs))
+        : tf("노드가 켜져 있는데 기록이 {0}째 그대로예요.", durText(b.quiet_secs));
     openReport(text, { category: "install-run", attachLog: true });
   });
 }
-/** 멈춤·오류 설명 칸(없으면 빈 글). */
-function bootTroubleHtml(b: NodeBoot | null): string {
+/** 멈춤·오류 설명 칸(없으면 빈 글). 판단은 node-start.ts 의 `startCard` 가 한다 — 여기는 그리기만. */
+function bootTroubleHtml(b: NodeBoot | null, card?: ReturnType<typeof startCard>): string {
   if (!b) return "";
   if (b.exited && b.error_say) {
     return `<div class="meta" style="margin-top:10px;color:var(--warn)">${escapeHtml(t(b.error_say))}</div>` +
       (b.error ? `<p class="meta" style="opacity:.7">${copyHtml("노드가 남긴 마지막 오류")} — <code class="addr">${escapeHtml(String(b.error).slice(0, 200))}</code></p>` : "") +
       bootReportButton();
   }
-  if (b.booting && b.stalled) {
-    // 11-18 윈도우 신고 2건: 「장부(코인 상태) 여는 중」에서 15~23시간 멈춤 → 30분 넘게 그대로면 장부 다시 만들기를 내민다.
-    const heal = b.phase === "chainstate" && (b.quiet_secs ?? 0) >= BOOT_HEAL_SECS;
-    return `<div class="meta" style="margin-top:10px;color:var(--warn)">${escapeHtml(tf("노드 기록이 {0}째 그대로예요 · 마지막 단계: {1}", durText(b.quiet_secs), t(b.say || "켜기 시작")))}</div>` +
-      (heal
-        ? `<p class="meta">${copyHtml("장부(코인 상태) 파일이 상해서 멈춘 것 같아요. 장부를 다시 만들면 고쳐져요. 블록은 다시 받지 않고 계산만 다시 해요. 몇 시간 걸리고, 지갑과 코인은 그대로예요.")}</p>` +
-          `<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button id="nd-boot-heal" style="white-space:nowrap;flex-shrink:0">${copyHtml("장부 다시 만들기")}</button>${bootReportButton()}</div><span class="meta" id="nd-boot-heal-say"></span>`
-        : `<p class="meta">${copyHtml("느린 디스크라도 보통 몇 분 안에 다음 줄이 나와요. 멈춘 것 같으면 기록과 함께 알려 주세요.")}</p>` + bootReportButton());
+  // 카드 없이 불리는 곳은 「꺼져 있습니다」 화면이다 — 거기서는 켜지다 멈춘 것만 말한다(꺼진 노드의 묵은 기록을 「멈춤」이라 하지 않는다).
+  const c = card ?? (b.booting ? startCard({ boot: b, elapsedSecs: 0, seen: nodeSeen, disk: null, nowMs: Date.now() }) : null);
+  if (!c?.trouble) return "";
+  const say = `<div class="meta" style="margin-top:10px;color:var(--warn)">${escapeHtml(c.troubleSay)}</div>`;
+  // 11-18 윈도우 신고 2건: 「장부(코인 상태) 여는 중」에서 15~23시간 멈춤 → 30분 넘게 그대로면 장부 다시 만들기를 내민다.
+  if (c.trouble === "heal") {
+    return say + `<p class="meta">${copyHtml("장부(코인 상태) 파일이 상해서 멈춘 것 같아요. 장부를 다시 만들면 고쳐져요. 블록은 다시 받지 않고 계산만 다시 해요. 몇 시간 걸리고, 지갑과 코인은 그대로예요.")}</p>` +
+      `<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button id="nd-boot-heal" style="white-space:nowrap;flex-shrink:0">${copyHtml("장부 다시 만들기")}</button>${bootReportButton()}</div><span class="meta" id="nd-boot-heal-say"></span>`;
   }
-  return "";
-}
-
-/** 시작하는 중이면 지금 어느 단계인지(사람 말). 모르면 빈 글. */
-function warmPhase(msg: string): string {
-  if (/Loading block index/i.test(msg)) return "블록 목록을 읽는 중";
-  if (/Verifying/i.test(msg)) return "블록을 확인하는 중";
-  if (/Rewinding|Activating/i.test(msg)) return "장부를 정리하는 중";
-  if (/Loading wallet/i.test(msg)) return "지갑을 여는 중";
-  return "";
+  if (c.trouble === "boot") {
+    return say + `<p class="meta">${copyHtml("느린 디스크라도 보통 몇 분 안에 다음 줄이 나와요. 멈춘 것 같으면 기록과 함께 알려 주세요.")}</p>` + bootReportButton();
+  }
+  // 12-07 — 다 켜진 뒤(장부 받는 중·바쁨)에 기록이 한참 그대로다. 할 일을 한 줄로 주고, 껐다 켜기를 바로 누를 수 있게 한다.
+  return say +
+    `<p class="meta">${copyHtml("확인하실 것 — ① 인터넷 연결 ② 이 컴퓨터의 남은 디스크 공간 ③ 노드 껐다 켜기. 껐다 켜도 받은 데서 이어서 받아요.")}</p>` +
+    `<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap;justify-content:flex-start;align-items:center">
+       <button id="nd-restart" style="white-space:nowrap;flex-shrink:0">${copyHtml("노드 껐다 켜기")}</button>
+       <button class="ghost" id="nd-log" style="white-space:nowrap;flex-shrink:0">${copyHtml("노드가 뭐 하는지 보기")}</button>
+       <button class="ghost" id="nd-stuck" style="white-space:nowrap;flex-shrink:0">${copyHtml("기록과 함께 알리기")}</button>
+     </div>
+     <div class="meta" id="nd-restartsay" style="margin-top:8px"></div>
+     <div id="nd-logbox"></div>`;
 }
 
 /** 「시작하는 중」 화면이 처음 뜬 때(ms). 시작이 끝나면 null — 「켜진 지 몇 분째」를 보여 주려는 것. */
 let warmSince: number | null = null;
+
+/** 「시작하는 중」 카드를 다시 그리지 않고 둔 때(ms) — 사람이 기록을 보거나 껐다 켜는 중. 0 이면 안 붙잡고 있다. */
+let nodeCardHold = 0;
 
 /** 표시등이 「시작하는 중」을 아는가. 라비도 이 값을 본다. */
 let nodeWarming = false;
@@ -2435,6 +2443,7 @@ async function paintStatusDots() {
 
   try {
     const n = await invoke<any>("node_status");
+    rememberNode(n);
     // 켜져 있는 것과 따라잡은 것은 다르다. 동기화 중이면 결제 확인이 늦는다.
     const pct = Math.max(0, Math.min(1, Number(n?.progress ?? 0))) * 100;
     const synced = (n?.progress ?? 0) > 0.9999;
@@ -2451,11 +2460,15 @@ async function paintStatusDots() {
     //    답이 왔다면 그건 살아 있다는 뜻이다.
     nodeWarming = isWarming(e);
     // 11-12 — 막 띄운 노드는 몇 초 동안 포트를 안 연다(닿지 못함). 기록이 「켜는 중」이면 꺼짐이 아니다.
-    if (!nodeWarming) { const b = await nodeBoot(); nodeWarming = !!b?.booting && !b?.stalled; }
-    set("d-node", "d-node-t", nodeLine({ kind: nodeWarming ? "warm" : "down" }));
-    setSyncBar(null);
+    const b = await nodeBoot();
+    if (!nodeWarming) nodeWarming = !!b?.booting && !b?.stalled;
+    // 12-07 — 살아 있는데 바빠서 답이 늦는 노드가 장부를 받는 중이면 「장부 여는 중」이 아니다. 기록에서 읽은 진행률을 보여 준다.
+    const syncPct = nodeWarming && startKind(b, errText(e)) === "sync" ? Math.max(0, Math.min(1, Number(b?.progress ?? 0))) * 100 : null;
+    set("d-node", "d-node-t", nodeLine(syncPct !== null ? { kind: "sync", pct: syncPct } : { kind: nodeWarming ? "warm" : "down" }));
+    setSyncBar(syncPct);
     nodeUp = false;
-    dotSum.node = nodeWarming ? "warm" : "down";
+    dotSum.node = syncPct !== null ? "sync" : nodeWarming ? "warm" : "down";
+    if (syncPct !== null) dotSum.pct = syncPct;
   }
   paintDotSum();
   // 노드 상태가 바뀌면 라비 얼굴도 따라 바뀐다.
@@ -2897,8 +2910,12 @@ async function refreshOverview() {
   const progress = n?.progress;
   // 시작하는 중이면 「확인 못 함」이 아니라 지금 상태를 말한다 — 노드는 살아 있고 장부를 읽는 중이다.
   const warming = node.status === "rejected" && isWarming(node.reason);
+  // 12-07 — 다 켜져서 장부를 받는 노드(바빠서 답이 늦다)를 몇 시간씩 「시작하는 중」이라고 하지 않는다. 기록에서 읽은 진행률을 말한다.
+  const boot = warming ? await nodeBoot() : null;
+  const receiving = warming && startKind(boot, errText(node.status === "rejected" ? node.reason : "")) === "sync";
   setCopyText($("overview-node"), () => n && typeof progress === "number" && Number.isFinite(progress)
     ? progress < 0.9999 ? `${t("동기화")} ${Math.max(0, Math.min(100, progress * 100)).toFixed(1)}%` : t("켜짐")
+    : receiving ? `${t("동기화")} ${pctText(Number(boot?.progress ?? 0))}%`
     : warming ? t("시작하는 중") : nodeUp === false ? t("꺼짐") : t("확인 못 함"));
   $("rv-home-server-state").dataset.tone = !n ? "bad" : typeof progress !== "number" || !Number.isFinite(progress) || progress < 0.9999 ? "warn" : "good";
   const confirmed = wallet.status === "fulfilled" ? wallet.value?.confirmed : undefined;
@@ -2907,7 +2924,7 @@ async function refreshOverview() {
   // 다음 확인 때 돌아오기를 되풀이했다. 한 번 읽은 잔액이 있으면 그대로 둔다(다음 답이 오면 바로 새 값).
   const shown = typeof confirmed === "number" && Number.isFinite(confirmed) && confirmed >= 0 ? confirmed : lastOverviewConfirmed;
   setCopyText($("overview-balance"), () => shown !== null
-    ? fmtRvn(shown) : warming ? t("노드가 시작되면 나와요") : t("확인 못 함"));
+    ? fmtRvn(shown) : receiving ? t("장부를 다 받으면 나와요") : warming ? t("노드가 시작되면 나와요") : t("확인 못 함"));
   $("overview-balance").classList.toggle("unknown", shown === null);
   /* 🔴 0.4.8-B — 방금 받은 10 RVN 이 여기서는 **0** 으로만 보였다(RV3 T04). 확정 잔액에 섞지는
      않는다(확인 전 돈을 쓸 수 있는 돈처럼 보이면 안 된다) — 옆에 「들어오는 중」으로 따로 적는다.
@@ -4430,14 +4447,28 @@ async function paintPartBody(): Promise<void> {
           if (warmSince === null) warmSince = Date.now();
           // 켜진 지: 노드 기록의 시작 시각이 있으면 그것(앱을 다시 열어도 맞다), 없으면 이 화면이 처음 본 때부터.
           const elapsed = typeof boot?.elapsed_secs === "number" && boot.booting ? boot.elapsed_secs : (Date.now() - warmSince) / 1000;
+          // 12-07 「이게 켜진 건가요? 3시간째인데」 — 켜지는 중·장부 받는 중·바빠서 늦음을 가르고 아는 만큼 말한다(node-start.ts).
+          const c = startCard({ boot, msg, elapsedSecs: elapsed, seen: nodeSeen, disk: await diskNow(), nowMs: Date.now() });
+          // 그리는 사이 다른 화면으로 갔으면 그 화면을 덮지 않는다.
+          if (partOpen !== "node" || !document.body.contains(box)) return;
+          // 5초마다 다시 그리면 펼쳐 둔 기록·「다시 켜는 중…」·못 켠 이유가 지워진다 — 그동안은 그대로 둔다(길어도 1분).
+          const busyHere = !!document.getElementById("nd-logbox")?.childElementCount
+            || !!document.querySelector("#nd-restartsay .danger")
+            || (!!(document.getElementById("nd-restart") as HTMLButtonElement | null)?.disabled && !document.querySelector("#nd-restartsay .ok"));
+          if (busyHere && nodeCardHold === 0) nodeCardHold = Date.now();
+          if (!busyHere) nodeCardHold = 0;
+          if (busyHere && Date.now() - nodeCardHold < 60_000) { setTimeout(() => void paintPart(), 5000); return; }
+          nodeCardHold = 0;
           box.innerHTML =
-            `<div class="card">
-               <h3>${copyHtml("노드가 시작하는 중입니다")}</h3>
-               <p class="meta">${escapeHtml(bootLine(boot, msg))}</p>
-               <p class="meta">${escapeHtml(tf("켜진 지 {0}째", durText(elapsed)))}${typeof boot?.quiet_secs === "number" && boot.booting ? ` · ${escapeHtml(tf("마지막 기록 {0} 전", durText(boot.quiet_secs)))}` : ""}</p>
-               <p class="meta">${copyHtml("처음 켜거나 다시 설치한 뒤에는 30분~1시간 넘게 걸릴 수 있어요. 컴퓨터를 끄지 말고 이 앱을 켜 두세요. 끝나면 잔액이 나옵니다.")}</p>
-               ${bootTroubleHtml(boot)}
+            `<div class="card" data-node-start="${c.kind}">
+               <h3>${escapeHtml(c.title)}</h3>
+               ${c.lines.map((l) => `<p class="meta">${escapeHtml(l)}</p>`).join("")}
+               ${c.warns.map((w) => `<p class="meta" style="color:var(--warn)">${escapeHtml(w)}</p>`).join("")}
+               <p class="meta">${escapeHtml(c.guide)}</p>
+               ${bootTroubleHtml(boot, c)}
              </div>`;
+          bindRestart();
+          bindLog();
           if (boot) bindBootReport(boot);
           setTimeout(() => void paintPart(), 5000);
           return;
@@ -4536,6 +4567,11 @@ async function paintPartBody(): Promise<void> {
         return;
       }
       const behind = Number(s?.behind ?? 0);
+      rememberNode(s);
+      // 12-07 — 처음 켠 노드는 장부 끝을 아직 모른다(headers = blocks). 그때 「남은 블록 0 → 지금 바로 됩니다」는 거짓이다.
+      //   맨 끝 블록이 여섯 시간도 넘게 묵었는데 남은 블록이 0이면, 따라잡은 것이 아니라 아직 상대에게서 목록을 못 받은 것이다.
+      const tipAge = typeof s?.tip_time === "number" ? Date.now() / 1000 - s.tip_time : 0;
+      const connecting = behind === 0 && Number(s?.progress ?? 0) < 0.9999 && (Number(s?.blocks ?? 0) === 0 || tipAge > 6 * 3600);
       // 🔴 **어느 노드를 쓰고 있는지 화면에 적는다.**
       //
       //    대표님이 이걸 확인하려고 터미널을 여셔야 했다 —
@@ -4574,7 +4610,7 @@ async function paintPartBody(): Promise<void> {
                   (nv.ok === false ? ` ⚠️` : "")
                 : t("확인 못 함"),
             ],
-            [t("따라잡음"), `${(Number(s?.progress ?? 0) * 100).toFixed(behind > 0 ? 2 : 1)}%`],
+            [t("따라잡음"), `${behind > 0 || connecting ? pctText(Number(s?.progress ?? 0)) : (Number(s?.progress ?? 0) * 100).toFixed(1)}%`],
             // 🔴 **재색인 중에는 「남은 블록」을 적지 않는다.**
             //    그때 headers 는 진짜 체인 끝이 아니라 디스크에서 읽어 나간
             //    만큼이라, 늘 작게 나온다. 대표님 화면에 「남은 블록
@@ -4583,7 +4619,9 @@ async function paintPartBody(): Promise<void> {
             //
             //    대신 **초당 몇 블록인지**를 적는다. 「멈춘 거 아닌가」에
             //    답하는 건 %가 아니라 그 숫자다.
-            behind > 0 && s?.behind_honest === false
+            connecting
+              ? [t("결제 확인"), s?.peers != null ? tf("아직 다른 노드와 연결 중이에요 (연결 {0}곳)", s.peers) : t("아직 다른 노드와 연결 중이에요")]
+              : behind > 0 && s?.behind_honest === false
               ? [t("속도"), rateText]
               : behind > 0 && rate > 0
                 ? [t("남은 시간"), etaText(behind, rate)]
@@ -4594,7 +4632,9 @@ async function paintPartBody(): Promise<void> {
                     : t("지금 바로 됩니다"),
                 ],
           ],
-          behind > 0 && s?.behind_honest === false
+          connecting
+            ? t("장부 끝이 어디인지 아직 몰라요. 다른 노드와 연결되면 받을 양이 나와요. 처음 받는 데는 컴퓨터와 인터넷에 따라 몇 시간에서 하루 넘게 걸려요.")
+            : behind > 0 && s?.behind_honest === false
             ? t(
                 "다시 훑는 중입니다. 남은 양은 아직 알 수 없습니다. 「따라잡음 %」는 초반에 거의 안 움직이는 것이 정상입니다(옛 블록은 거래가 적어서입니다). 도는지 멈췄는지는 위 속도로 보십시오."
               )
@@ -5730,10 +5770,7 @@ async function walletWaitLine(e: unknown): Promise<string | null> {
       if (currentPage === "wallet") void loadWallet();
     }, 10_000);
   }
-  const phase = b?.booting && b.say ? t(b.say) : t(warmPhase(msg) || "켜기 시작");
-  const elapsed = b?.booting && typeof b.elapsed_secs === "number" ? ` · ${tf("{0}째", durText(b.elapsed_secs))}` : "";
-  const stuck = b?.booting && b.stalled ? ` · ${t("기록이 5분 넘게 멈춰 있어요 — 「이 컴퓨터 → RVN 노드」에서 알려 주세요")}` : "";
-  return `${tf("지갑은 노드가 켜지면 열려요 · 지금: {0}", phase)}${elapsed}${stuck}`;
+  return walletWaitText(b, msg, nodeSeen, Date.now());
 }
 async function loadWallet() {
   // 주인 표 줄은 따로 읽는다 — 느려도 잔액·잠금이 기다리지 않게.
