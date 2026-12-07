@@ -1,5 +1,12 @@
 # 변경 기록
 
+## 0.9.81
+
+- 장터에 「중고」 칸이 생겼어요. 폰·웹 지갑에 올라온 중고 물건을 데스크탑에서도 보고, 「웹 지갑에서 보기」로 열어 묻고 살 수 있어요.
+- 중고 물건의 첫 사진도 보여요. 받은 사진이 글에 적힌 지문과 같을 때만 그려요.
+- The Market now has a "Used" section: see second-hand items posted from the phone or web wallet, and open them in the web wallet to ask or buy.
+- Used items show their first photo, drawn only when the downloaded image matches the fingerprint in the post.
+
 ## 0.9.80
 
 - 폰에서 사거나 잠가 둔 곡을 내 데스크탑에도 담아 둘 수 있어요.
