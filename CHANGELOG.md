@@ -1,5 +1,12 @@
 # 변경 기록
 
+## 0.9.82
+
+- RVN 노드가 장부를 받는 동안 진행률(%)·받은 블록·받은 날짜·남은 시간을 보여 줘요. 처음 받기는 컴퓨터·인터넷에 따라 몇 시간에서 하루 넘게 걸려요.
+- 장부 받기가 15분 넘게 멈추면 이유와 「노드 껐다 켜기」를 보여 주고, 디스크가 부족하거나 연결이 없으면 미리 알려 줘요.
+- While the RVN node downloads the ledger, it now shows progress (%), blocks, the date reached and time remaining. The first download can take hours to over a day.
+- If the download stalls for over 15 minutes, you see why and a "Restart node" button; low disk space and zero connections are flagged early.
+
 ## 0.9.81
 
 - 장터에 「중고」 칸이 생겼어요. 폰·웹 지갑에 올라온 중고 물건을 데스크탑에서도 보고, 「웹 지갑에서 보기」로 열어 묻고 살 수 있어요.
