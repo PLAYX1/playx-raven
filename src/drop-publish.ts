@@ -18,6 +18,7 @@ import { THEMES, THEME_IDS, THEME_LABEL, TEMPLATES, defaultTemplate, renderStore
 import { genreLabel, genresFor, parseGenreTags, suggestGenre, type GenreValue } from './drop-genre';
 import { acceptsDrop, dropGates, nextState, type Chip, type DropEvent, type DropState } from './drop-state';
 import { CREATOR_PAUSE_NEXT, CREATOR_PAUSE_SAY, CREATOR_PUBLISH_PAUSED, pauseNotice } from './creator-pause';
+import { withOwnPayAddress } from './pay-address';
 
 /*
  * 「끌어놓기 발행」 — 한 화면 + 단추 하나. 기존 9단계 마법사(creator-publish.ts)는 「자세히(단계별로)」로 남긴다.
@@ -593,7 +594,7 @@ export function wireDropPublish(deps: DropDeps) {
     ai.addEventListener('change', () => { paint(); focusSel('#dp-address'); });
     const an = h('button', { type: 'button', class: 'ghost dp-btn' }, sayRaw('새 주소 받기'));
     an.onclick = async () => { try { const a = await deps.invoke<unknown>('new_address', { label: 'creator' }); fields.address = typeof a === 'string' ? a : String((a as { address?: string })?.address ?? ''); saveDraft(); paint(); } catch (e) { setMessage(sayRaw(`주소를 받지 못했어요(${errText(e)}) → 지갑이 열려 있는지 확인해 주세요.`)); } };
-    arow.append(ai, an); ad.append(arow); body.append(ad);
+    arow.append(ai, an); ad.append(arow, h('p', { class: 'dp-hint' }, say('payAuto'))); body.append(ad);
     // 표지 끌어놓기
     if (type !== 'game') {
       const cz = h('button', { type: 'button', class: 'dp-cover-zone', id: 'dp-cover-zone' });
@@ -714,6 +715,8 @@ export function wireDropPublish(deps: DropDeps) {
       if (!g.canPublish) { busy = false; fire('blocked'); return; }
       let inp = gather();
       if (!published) {
+        // 12-07 받는 주소 자동: 값이 있는 상품은 이 상품만의 받는 주소로(있으면 다시 쓴다). 판매자 주소(서명)는 그대로.
+        try { inp = await withOwnPayAddress(deps.invoke, inp); } catch (e) { busy = false; setMessage(sayRaw(errText(e))); saveDraft(); fire('failed'); return; }
         // 열람 보호: 음악·책·그 밖의 디지털 상품은 파일을 암호화해서 올린다(미리듣기·미리보기만 따로 잘라 평문). 새 상품 정보(v3) 경로는 아직 꺼져 있어 암호화를 지원하지 않는다.
         if (lockableType(inp.type) && !DROP_MANIFEST_V3_ENABLED) { const prep = await lockedInputFor(deps.invoke, inp, { makeClip: deps.makeClip }); inp = prep.input; if (prep.notes.length) setMessage(sayRaw(prep.notes.join(' '))); }
         const onProgress = (p: { done: number; total: number; path: string }) => { progress = p; const bar = stage.querySelector('.dp-progress'); if (bar) { const pct = Math.round(p.done / p.total * 100); bar.setAttribute('aria-valuenow', String(pct)); (bar.firstElementChild as HTMLElement).style.width = pct + '%'; } announce(`${p.done}/${p.total} · ${p.path}`); saveDraft(); };

@@ -1,7 +1,7 @@
 /* 끌어놓기 발행(src/drop-publish.ts) + 판매 페이지 템플릿(src/drop-look.ts). 변수는 drop-tokens.css. */
 
 /* ── 모드: 끌어놓기 화면 / 자세히(마법사) ── */
-#page-creator[data-mode="drop"] > :not(.dp):not(#lk-s-toggle):not(#lk-seller):not(#ad-card):not(#kp-card):not(#om-card) { display: none !important; }
+#page-creator[data-mode="drop"] > :not(.dp):not(#lk-s-toggle):not(#lk-seller):not(#ad-card):not(#sp-card):not(#kp-card):not(#om-card) { display: none !important; }
 #page-creator[data-mode="wizard"] > .dp { display: none !important; }
 #page-creator .dp-to-drop { margin: 8px 0; }
 
@@ -218,3 +218,13 @@
   .dp-progress span { transition: none; }
 }
 @media (prefers-contrast: more) { .dp-chip, .dp button.ghost, .rvs { border-width: 2px; border-color: var(--text); } }
+/* 12-07 집 곡 받는 주소 카드(src/song-payto.ts) — 400px 에서도 단추 한 줄 · 주소는 줄바꿈. */
+#sp-card #sp-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+#sp-card #sp-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; }
+#sp-card #sp-list li strong { min-width: 0; overflow-wrap: anywhere; }
+#sp-card #sp-list li .sp-say { font-size: 13px; opacity: .8; white-space: nowrap; }
+#sp-card #sp-list li[data-state="linked"] .sp-say { opacity: 1; font-weight: 600; }
+#sp-card #sp-list li code { grid-column: 1 / -1; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+#sp-card .sp-actions { margin: 8px 0; }
+#sp-card #sp-go { white-space: nowrap; }
+#sp-card[hidden] { display: none !important; }

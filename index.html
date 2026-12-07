@@ -4418,6 +4418,17 @@
           <details><summary>검증 신청서(선택)</summary><label class="creator-field">「검증됨」을 받으려면 이 신청서를 보내요(보내는 곳은 정해지면 알려 드려요)<textarea id="cw-request" rows="6" readonly></textarea></label></details>
         </div>
 
+        <!-- 12-07 집 곡 받는 주소(src/song-payto.ts · Rust song_payto.rs). 공식 열쇠가 있는 컴퓨터에서만 보인다 — 단추 한 번. -->
+        <div class="card" id="sp-card" hidden>
+          <h2>집 곡 받는 주소</h2>
+          <p class="meta">곡마다 받는 주소를 따로 둬요. 주소는 이 컴퓨터 지갑이 만들고, 공개 주소만 내 이야기 열쇠로 서명해 올려요.</p>
+          <p id="sp-status" role="status"></p>
+          <ul id="sp-list"></ul>
+          <p class="sp-actions"><button type="button" id="sp-go" hidden>주소 만들기</button></p>
+          <p class="creator-note" role="note">돈은 구매자 → 내 지갑으로 곧장 와요. 주소가 바뀌어도 옛 주소로 온 돈은 이 지갑에 그대로 있어요.</p>
+          <p class="meta" id="sp-recovery" hidden></p>
+        </div>
+
         <!-- 12-05 「자고 있어도 팔기」 판매 창구(src/auto-deliver.ts · Rust auto_deliver.rs). 기본 꺼짐 — 사람이 켠다. -->
         <div class="card" id="ad-card">
           <h2>자고 있어도 팔기</h2>

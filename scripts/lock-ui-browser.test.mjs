@@ -88,6 +88,8 @@ function installHarness({ chain }) {
     if (cmd === 'wallet_balance') return { confirmed: 600, unconfirmed: 0 };
     if (cmd === 'receive_address') return { address: window.__sellerAddress, reused: true, mine: true };
     if (cmd === 'new_address') return window.__sellerAddress;
+    // 12-07 받는 주소 자동(song_payto.rs) — 시험은 판매자 주소와 같은 주소를 돌려준다(옛 매니페스트 기대값 그대로).
+    if (cmd === 'work_pay_address') return { address: window.__sellerAddress, label: 'song:' + args.key, made: false, hdIndex: 1, fromWords: true };
     if (cmd === 'issue_asset') { calls.push({ cmd }); return { txid: 'cd'.repeat(32), owner_token: args.name + '!' }; }
     if (cmd === 'market_list_assets') return [];
     if (cmd === 'market_chain_tip') return { chain, height: null, synced: false };

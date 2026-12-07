@@ -9,6 +9,7 @@ import { MARKET_FEE_BPS_CEILING, type FeeSchedule } from '../core/creator/fee-sc
 import { splitPrice } from '../core/game-registry/platform-fee';
 import { LOCK_COPY, lockableType, lockedInputFor, markBackedUp, readBackups, saveKeyFile, type ClipMaker } from './lock-ui';
 import { CREATOR_PAUSE_SAY, CREATOR_PUBLISH_PAUSED, pauseNotice } from './creator-pause';
+import { withOwnPayAddress } from './pay-address';
 
 /** 일정이 받을 수 있는 가장 높은 요율(코드 천장)로 나눠도 판매자 몫이 남는가 — 매니페스트 검사와 같은 기준. */
 const splitsAtCeiling = (atoms: string) => { try { splitPrice(atoms, MARKET_FEE_BPS_CEILING); return true; } catch { return false; } };
@@ -526,7 +527,9 @@ export function wireCreatorPublish(deps: CreatorDeps) {
     busy = true; paintUpload();
     el('cw-upload-say').textContent = pin.real ? '올리는 중… 파일이 많으면 오래 걸려요. 닫아도 다음에 이어서 할 수 있어요.' : '시험 보관소에 올리는 중…';
     try {
+      // 12-07 받는 주소 자동: 값이 있는 상품은 이 상품만의 받는 주소로(있으면 다시 쓴다). 판매자 주소(서명)는 그대로.
       let inp = gather();
+      try { inp = await withOwnPayAddress(deps.invoke, inp); } catch (e) { setError(errText(e)); return; }
       if (lockOn()) {
         const prep = await lockedInputFor(deps.invoke, inp, { makeClip: deps.makeClip });
         inp = prep.input;
