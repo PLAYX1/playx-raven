@@ -5487,6 +5487,7 @@ let arcadeMarket: { enter(): void; refresh(): void; upload(p?: import("./arcade-
 /** 다음에 장터를 열 때 「게임 올리기」부터(「바로 팔기」 안내에서). */
 let arcadeUploadNext = false;
 let majuMarket: { enter(): void; reload(): void; leave(): void } | undefined;
+let usedMarket: { enter(): void; reload(): void } | undefined;
 /** 12-01 경매(src/auction-ui.ts) — 장터 맨 위 「진행 중인 경매」 줄 · 상세 · 입찰 · 결제 · 올리기. */
 let auctionUi: { enter(): void; leave(): void; sell(asset: string): void; open(id: string): void } | undefined;
 /** 다음에 장터를 열 때 할 경매 일(자산 상세 「경매」 → 그 자산으로 올리기). */
@@ -5599,6 +5600,11 @@ function showPage(id: string) {
     majuMarket ??= mountMaju($("page-trade"), $("mj-host"), { ...listingDeps(), openUrl: (url) => openUrl(url) });
     if (currentPage === "trade") majuMarket.enter();
   }).catch(() => { /* 마주 칸은 없어도 장터는 돈다 */ });
+  // 12-07 장터 「중고」 칸(src/used-market.ts) — 폰·웹 지갑이 올린 중고 글을 보기만 한다(읽기 전용 · 누르면 기본 브라우저).
+  if (id === "trade") void import("./used-market").then(({ mountUsedMarket }) => {
+    usedMarket ??= mountUsedMarket($("um-host"), { invoke: (cmd, args) => invoke(cmd, args), errText, openUrl: (url) => openUrl(url) });
+    if (currentPage === "trade") usedMarket.enter();
+  }).catch(() => { /* 중고 칸은 없어도 장터는 돈다 */ });
   if (id === "chain") chainInfo?.enter();
   if (id === "payqr") void import("./pay-qr").then(({ mountPayQr }) => {
     payQrUi ??= mountPayQr($("payqr-host"), {
