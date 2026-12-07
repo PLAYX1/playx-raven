@@ -96,6 +96,8 @@ function installDropHarness({ chain, balance, taken, nameUnknown, cidStore, fake
     if (cmd === 'wallet_balance') return { confirmed: balance, unconfirmed: 0 };
     if (cmd === 'issue_asset') { calls.push({ cmd, args }); return { txid: 'cd'.repeat(32), owner_token: args.name + '!' }; }
     if (cmd === 'new_address') return window.__testAddress;
+    // 12-07 받는 주소 자동(song_payto.rs) — 시험은 판매자 주소와 같은 주소를 돌려준다(옛 매니페스트 기대값 그대로).
+    if (cmd === 'work_pay_address') return { address: window.__testAddress, label: 'song:' + args.key, made: false, hdIndex: 1, fromWords: true };
     // Encryption is on by default for music/book/digital. These legacy-flow tests are not about the key screen, so the product key is accepted and
     // the key-file backup is pre-marked done here (the backup gate itself is covered in lock-ui-browser.test.mjs).
     if (cmd === 'lock_secret_put') {

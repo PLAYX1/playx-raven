@@ -224,6 +224,8 @@ mod keep_together;
 mod arcade_gw;
 // 12-07 폰 「잠근 곡을 내 데스크탑에 두기」(봉함 /api/admin/song-store).
 mod song_store;
+// 12-07 곡 받는 주소 「자동」 — 상품마다 이름표 주소 · 집 곡 주소 표를 서명해 올리기.
+mod song_payto;
 mod arcade_invoice;
 // 11-28 판매자 상태판: 「지금 열려 있다」 신호(kind 31407) 5분마다.
 mod seller_status;
@@ -545,6 +547,9 @@ pub fn run() {
             rewards::reward_distribute,
             rewards::reward_status,
             addrbook::addr_new,
+            song_payto::work_pay_address,
+            song_payto::home_song_payto_state,
+            song_payto::home_song_payto_publish,
             addrbook::addr_label,
             shop::theme_read,
             shop::theme_save,

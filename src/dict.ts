@@ -35,6 +35,7 @@
 import { AUTO_DELIVER_COPY } from "./auto-deliver-copy";
 import { SELLER_TODAY_COPY } from "./seller-today-copy";
 import { USED_MARKET_COPY } from "./used-market-copy";
+import { SONG_PAYTO_COPY } from "./song-payto-copy";
 import { DESKTOP_COPY, PROMO_COPY, SETTINGS_TALK_090_COPY, TALK_RAVI_DISCUSS_COPY } from "./desktop-copy";
 import { CREATE_COPY } from "./create-copy";
 import { CERT_COPY } from "./cert-copy";
@@ -5956,5 +5957,9 @@ for (const [source, values] of Object.entries(SELLER_TODAY_COPY)) {
 }
 // 12-07 장터 「중고」 칸(src/used-market-copy.ts) — 이미 있는 낱말은 그대로.
 for (const [source, values] of Object.entries(USED_MARKET_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-07 곡 받는 주소 「자동」(src/song-payto-copy.ts) — 이미 있는 낱말은 그대로.
+for (const [source, values] of Object.entries(SONG_PAYTO_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }

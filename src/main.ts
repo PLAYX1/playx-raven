@@ -26,6 +26,7 @@ import { wireCreatorPublish, MINE_KEY } from "./creator-publish";
 import { wireLockBuyer, wireLockSeller } from "./lock-ui";
 import { wireSeed } from "./seed-share";
 import { wireAutoDeliver } from "./auto-deliver";
+import { wireHomeSongPayTo } from "./song-payto";
 import { wireListen } from "./listen-grant";
 import { wireKeeper } from "./keeper-ui";
 import { wireOwnMirror } from "./own-mirror-ui";
@@ -21368,6 +21369,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,
     extraServe: () => listenUi.engine.cids(),
     listen: (ev, cb) => listen(ev, () => cb()) });
+  // 12-07 집 곡 받는 주소 카드 — 공식 열쇠가 있는 컴퓨터에서만 보인다(song-payto.ts).
+  wireHomeSongPayTo({ invoke: (cmd, args) => invoke(cmd, args), page: $("page-creator") });
   // 12-06 곡 파일 보관 컴퓨터(지정·돕기) — 상태·설정만. 붙잡기·신호는 러스트 30분 바퀴.
   const keeperUi = wireKeeper({ tf, invoke: (cmd, args) => invoke(cmd, args) });
   setInterval(() => void keeperUi.refresh(), 5 * 60_000);

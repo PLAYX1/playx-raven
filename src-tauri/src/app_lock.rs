@@ -424,6 +424,8 @@ mod tests {
         "ravi_tool", "ravi_agent_chat", "talk_ravi_reply", "ravi_consent_save", "ai_chat", "ai_answer", "voice_transcribe",
         "talk_post", "talk_photo_post", "fan_announce", "nostr_publish", "broadcast_message", "broadcast",
         "pubsub_send", "msg_send", "new_address", "receive_address", "addr_new", "keypool_fill",
+        // 12-07 곡 받는 주소 자동(song_payto.rs) — 새 주소·서명 글 올리기
+        "work_pay_address", "home_song_payto_state", "home_song_payto_publish",
     ];
 
     fn handler_commands() -> Vec<String> {

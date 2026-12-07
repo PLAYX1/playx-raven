@@ -29,6 +29,8 @@ fn is_machine_label(l: &str) -> bool {
         || l.starts_with("pass:")
         // 0.4.8-B 지갑 「받기」가 만든 주소(`receive.rs`). 사람이 붙인 이름이 아니다.
         || l == crate::receive::RECEIVE_LABEL
+        // 12-07 곡·상품마다 자동으로 만든 받는 주소(`song_payto.rs`). 돈이 들어와 있으면 그대로 보인다.
+        || crate::song_payto::is_pay_label(l)
 }
 
 /// 주소 하나에 이름을 붙인다. 이미 있는 이름을 다시 붙여도 된다.
@@ -157,7 +159,7 @@ mod tests {
     /// 묻힌다. 실측: 대표님 지갑 56줄 중 40줄이 `order` 였다.
     #[test]
     fn our_own_labels_are_not_address_book_entries() {
-        for l in ["order", "shop", "sell:PLAYX#ABC", "order-test-1", "pass:1234", crate::receive::RECEIVE_LABEL] {
+        for l in ["order", "shop", "sell:PLAYX#ABC", "order-test-1", "pass:1234", crate::receive::RECEIVE_LABEL, "song:holy-night-party", "work:RV.B.BOOK"] {
             assert!(is_machine_label(l), "{l} 를 기계 이름으로 못 알아본다");
         }
     }
