@@ -1,5 +1,12 @@
 # 변경 기록
 
+## 0.9.83
+
+- 곡을 판매로 올리면 곡마다 받는 주소를 이 컴퓨터 지갑이 자동으로 만들어 넣어요. 둘째 곡부터 앞 곡과 같은 주소가 되던 문제도 고쳤어요.
+- 운영자 컴퓨터에 「집 곡 받는 주소」 카드: 한 번 누르면 집 곡마다 주소를 만들고 공개 주소만 서명해 올려요. 12단어로 되살려도 같은 주소를 다시 찾아요.
+- Publishing a song for sale now creates its own receiving address in this computer's wallet automatically; the second song no longer reuses the first one's address.
+- On the operator's computer, a "House songs receiving addresses" card creates one address per house song in one tap and posts only the public addresses, signed. Restoring from 12 words finds the same addresses again.
+
 ## 0.9.82
 
 - RVN 노드가 장부를 받는 동안 진행률(%)·받은 블록·받은 날짜·남은 시간을 보여 줘요. 처음 받기는 컴퓨터·인터넷에 따라 몇 시간에서 하루 넘게 걸려요.
