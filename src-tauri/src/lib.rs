@@ -982,6 +982,7 @@ pub fn run() {
             market_listing::market_browse,
             // 12-07 장터 「중고」 칸 — 폰·웹 지갑이 올린 중고 글을 읽기만 한다(서명·결제 없음).
             used_listing::used_browse,
+            used_listing::used_photo,
             market_listing::market_my_listings,
             market_listing::market_cancel_listing,
             market_listing::swap_take_listing,

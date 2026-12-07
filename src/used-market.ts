@@ -3,10 +3,13 @@
  *   (대표 보고: 「모바일에는 나오는데 데스크탑에는 안 보이네」 — 데스크탑에는 중고 글을 읽는 길이 없었다.)
  *
  * 러스트 명령(src-tauri/src/used_listing.rs):
- *   used_browse({limit?}) → [{ id, seller, title, priceRvn, giveaway, status:'open'|'reserved', delivery, category, photos, listedAt, url }]
+ *   used_browse({limit?}) → [{ id, seller, title, priceRvn, giveaway, status:'open'|'reserved', delivery, category, photos, photo, listedAt, url }]
+ *   used_photo({hash})    → { dataUrl } — 카드 첫 사진 하나. 러스트가 받은 바이트의 sha256 이 그 지문과 같을 때만 · 3MB 이하 · JPEG/PNG/WebP 만 준다.
  *   서명 확인 · 같은 글은 가장 새 것 하나 · 내린 글·거래 완료 글 제외는 러스트가 한다(운영 지갑과 같은 규칙).
  *
- * 🔴 읽기 전용: 서명·결제·올리기 없음. 사진을 받지 않는다(장수만). 지갑이 잠겨 있어도 보인다.
+ * 🔴 읽기 전용: 서명·결제·올리기 없음. 지갑이 잠겨 있어도 보인다.
+ * 🔴 사진: 화면은 바깥에 직접 닿지 않는다(CSP 그대로) — 러스트가 준 data: 주소만 그린다. 카드가 보일 때 첫 사진 하나만 청하고,
+ *    못 받으면 사진 없는 카드 그대로 둔다(깨진 그림·빈 칸을 두지 않는다). ipfs:// 사진은 지갑도 그리지 않아 여기서도 그리지 않는다.
  * 🔴 누르면 그 글의 공개 주소(https://ravenvault.ex.erci.se/u/<판매자>/<글 번호>)만 기본 브라우저로 연다 —
  *    주소는 답에 적힌 것을 믿지 않고 여기서 판매자·글 번호로 다시 만든다.
  * 🔴 남이 적은 제목은 번역하지 않는다(translate="no") · 글자로만 그린다(esc).
@@ -26,6 +29,8 @@ export interface UsedDeps {
 export interface UsedItem {
   id: string; seller: string; title: string; priceRvn: string; giveaway: boolean;
   status: "open" | "reserved"; delivery: boolean; photos: number; listedAt: number;
+  /** 카드에 그릴 첫 사진의 지문(sha256 64자리 hex) — 없으면 null. */
+  photo: string | null;
 }
 export const USED_SITE = "https://ravenvault.ex.erci.se";
 
@@ -45,7 +50,8 @@ export function normalizeUsed(raw: any): UsedItem | null {
   if (raw.status !== "open" && raw.status !== "reserved") return null;
   const photos = Number.isInteger(raw.photos) && raw.photos >= 0 && raw.photos <= 4 ? raw.photos : 0;
   const listedAt = Number.isSafeInteger(raw.listedAt) && raw.listedAt > 0 ? raw.listedAt : 0;
-  return { id, seller, title: title.trim(), priceRvn, giveaway, status: raw.status, delivery: raw.delivery === true, photos, listedAt };
+  const photo = typeof raw.photo === "string" && /^[a-f0-9]{64}$/.test(raw.photo) ? raw.photo : null;
+  return { id, seller, title: title.trim(), priceRvn, giveaway, status: raw.status, delivery: raw.delivery === true, photos, listedAt, photo };
 }
 export const usedList = (r: unknown): UsedItem[] => (Array.isArray(r) ? r : []).map(normalizeUsed).filter((x): x is UsedItem => !!x);
 /** 그 글의 공개 주소 — 판매자·글 번호로 여기서 만든다(모양은 normalizeUsed 가 이미 봤다). */
@@ -70,7 +76,9 @@ export function usedCardHtml(l: UsedItem, key: string): string {
     l.delivery ? `<span class="um-pill">${copyHtml("택배 가능")}</span>` : "",
   ].join("");
   const when = [whenText(l.listedAt), l.photos ? tf("사진 {0}장", l.photos) : ""].filter(Boolean).map(esc).join(" · ");
+  // 사진 자리는 접어 둔다 — 지문이 맞는 사진을 받았을 때만 편다(wirePhotos).
   return `<li class="card um-card" data-um-item="${esc(l.id)}">` +
+    (l.photo ? `<div class="um-pic" data-um-pic="${esc(l.photo)}" hidden></div>` : "") +
     (pills ? `<div class="um-top">${pills}</div>` : "") +
     `<h4 translate="no">${esc(l.title)}</h4>` +
     `<p class="um-price">${esc(usedPriceText(l))}</p>` +
@@ -78,6 +86,9 @@ export function usedCardHtml(l: UsedItem, key: string): string {
     `<div class="row um-acts"><button type="button" class="ghost" data-um-open="${esc(key)}" title="${esc(t("기본 브라우저에서 열려요"))}">${copyHtml("웹 지갑에서 보기")}</button></div>` +
     `</li>`;
 }
+
+/** 러스트가 준 사진 주소 모양 — data: 사진(JPEG·PNG·WebP)만. 다른 주소는 그리지 않는다. */
+export const usedPhotoOk = (v: unknown): v is string => typeof v === "string" && v.length <= 4_200_000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
 
 export function mountUsedMarket(host: HTMLElement, deps: UsedDeps) {
   const now = deps.now ?? Date.now;
@@ -98,6 +109,41 @@ export function mountUsedMarket(host: HTMLElement, deps: UsedDeps) {
   const FRESH_MS = 60_000;
   let cache: { at: number; items: UsedItem[] } | null = null;
   let seq = 0;
+  // 받은 사진(지문 → data: 주소 · null = 못 받음). 다시 그릴 때 또 묻지 않는다.
+  const pics = new Map<string, string | null>();
+  let watcher: IntersectionObserver | null = null;
+  function showPic(box: HTMLElement, src: string) {
+    const img = document.createElement("img");
+    img.alt = ""; img.decoding = "async"; img.draggable = false;
+    img.onerror = () => { box.hidden = true; box.replaceChildren(); };
+    img.onload = () => { box.hidden = false; };
+    img.src = src;
+    box.replaceChildren(img);
+  }
+  async function loadPic(box: HTMLElement) {
+    const hash = String(box.dataset.umPic || "");
+    if (!/^[a-f0-9]{64}$/.test(hash)) return;
+    let src = pics.get(hash);
+    if (src === undefined) {
+      try { const r = await deps.invoke<{ dataUrl?: unknown }>("used_photo", { hash }); src = usedPhotoOk(r?.dataUrl) ? r.dataUrl : null; } catch { src = null; }
+      pics.set(hash, src);
+    }
+    if (src && box.isConnected) showPic(box, src);
+  }
+  /** 카드가 화면 가까이 왔을 때 첫 사진 하나만 받는다(지연). */
+  function wirePhotos() {
+    watcher?.disconnect(); watcher = null;
+    const boxes = [...list.querySelectorAll<HTMLElement>("[data-um-pic]")];
+    if (!boxes.length) return;
+    if (typeof IntersectionObserver !== "function") { boxes.forEach((b) => void loadPic(b)); return; }
+    // 접힌 사진 자리는 크기가 0 이라 지켜볼 수 없다 — 그 카드를 지켜본다.
+    const byCard = new Map<Element, HTMLElement>();
+    for (const b of boxes) { const card = b.closest(".um-card"); if (card) byCard.set(card, b); }
+    watcher = new IntersectionObserver((entries, o) => {
+      for (const e of entries) if (e.isIntersecting) { o.unobserve(e.target); const b = byCard.get(e.target); if (b) void loadPic(b); }
+    }, { rootMargin: "300px" });
+    byCard.forEach((_b, card) => watcher!.observe(card));
+  }
 
   /** 칸은 물건이 있거나 못 읽었을 때만 보인다 — 물건이 없으면 칸째 접는다(장터에 「없어요」를 또 쌓지 않는다 · 마주 칸과 같은 틀). */
   async function paint(force = false) {
@@ -121,6 +167,7 @@ export function mountUsedMarket(host: HTMLElement, deps: UsedDeps) {
     foot.hidden = !items.length;
     say.textContent = "";
     list.innerHTML = items.map((l, i) => usedCardHtml(l, String(i))).join("");
+    wirePhotos();
     list.querySelectorAll<HTMLButtonElement>("[data-um-open]").forEach((b) => {
       b.onclick = () => {
         const l = items[Number(b.dataset.umOpen)];

@@ -5,7 +5,10 @@
 //!
 //! ## 🔴 읽기 전용
 //!
-//! - 서명·결제·올리기·내리기 없음. 지갑·열쇠를 만지지 않는다. 사진도 받지 않는다(장수만 센다).
+//! - 서명·결제·올리기·내리기 없음. 지갑·열쇠를 만지지 않는다.
+//! - 사진(`used_photo`)은 화면이 카드 첫 사진 하나만 청한다. 운영 지갑과 같은 길(공개 사이트의 사진 창구 → 공용 사진 서버)에서 받아,
+//!   **받은 바이트의 sha256 이 글에 적힌 지문과 같을 때만** · 3MB 이하 · JPEG/PNG/WebP 머리 바이트일 때만 `data:` 주소로 돌려준다.
+//!   웹뷰 CSP 는 넓히지 않는다(화면은 바깥에 직접 닿지 않는다). `ipfs://` 사진은 지갑도 그리지 않아 여기서도 그리지 않는다.
 //! - 묻기·사기는 폰·웹 지갑에서 한다. 화면은 글의 공개 주소(`{SITE}/u/<판매자>/<글 번호>`)를 기본 브라우저로 열 뿐이다.
 //!
 //! ## 운영 지갑과 같은 규칙 (지갑 저장소 `core/market/used/listing.ts` `parseListingEvent` · `relay.ts` `mergeLatest`)
@@ -47,6 +50,8 @@ pub(crate) struct UsedView {
     pub delivery: bool,
     pub category: String,
     pub photos: usize,
+    /// 카드에 그릴 첫 사진의 지문(sha256 64자리 hex). 첫 사진이 `ipfs://` 면 없음(지갑도 그리지 않는다).
+    pub photo: Option<String>,
     /// 목록 정렬 시각(초) — 끌어올린 글은 끌어올린 때, 아니면 처음 올린 때.
     pub listed_at: i64,
 }
@@ -394,6 +399,7 @@ pub(crate) fn parse_used(ev: &Value, now: i64) -> Option<(UsedView, &'static str
             delivery,
             category: cats[0].to_string(),
             photos: photos.len(),
+            photo: photos.first().filter(|p| is_hex64(p)).map(|p| p.to_string()),
             listed_at,
         },
         status,
@@ -450,7 +456,7 @@ pub(crate) fn select_used(events: Vec<Value>, now: i64, limit: usize) -> Vec<Use
 pub(crate) fn view_json(v: &UsedView) -> Value {
     json!({
         "id": v.id, "seller": v.seller, "title": v.title, "priceRvn": v.price_rvn, "giveaway": v.giveaway,
-        "status": v.status, "delivery": v.delivery, "category": v.category, "photos": v.photos, "listedAt": v.listed_at,
+        "status": v.status, "delivery": v.delivery, "category": v.category, "photos": v.photos, "photo": v.photo, "listedAt": v.listed_at,
         // 폰·웹 지갑의 공개 글 주소(release-site `/u/<판매자>/<글 번호>`). 화면은 이 주소만 기본 브라우저로 연다.
         "url": format!("{SITE}/u/{}/{}", v.seller, v.id),
     })
@@ -463,6 +469,103 @@ pub async fn used_browse(limit: Option<u32>) -> Result<Value, String> {
     let events = crate::nostrpub::nostr_query_tag(vec![KIND_LISTING], "t".into(), vec![USED_TAG.into()], 200).await?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     Ok(json!(select_used(events, now, limit).iter().map(view_json).collect::<Vec<_>>()))
+}
+
+// ── 사진(카드 첫 장) ────────────────────────────────────────────────────────
+
+/// 운영 지갑의 공용 사진 서버(지갑 `core/talk/photo.ts` BLOSSOM_SERVER) — 사진 주소는 `<서버>/<지문>.jpg`.
+const BLOSSOM_SERVER: &str = "https://blossom.nostr.build";
+/// 공개 사이트의 사진 창구(웹 지갑이 쓰는 길 — 저장하지 않고 넘긴다 · release-site/api/blob.mjs). 먼저 여기에 묻는다.
+const PHOTO_GATE: &str = "https://ravenvault.ex.erci.se/api/blob";
+/// 사진 한 장 상한. 넘으면 받다가 끊는다.
+pub(crate) const PHOTO_MAX: usize = 3 * 1024 * 1024;
+/// 받아 둔 사진 수(메모리만 · 앱을 끄면 사라진다).
+const PHOTO_KEEP: usize = 24;
+
+/// 받은 바이트가 그 지문의 사진인가 → MIME. 지문(sha256)이 다르거나 · 너무 크거나 · 사진 머리 바이트가 아니면 거절.
+pub(crate) fn check_photo(hash: &str, bytes: &[u8]) -> Result<&'static str, String> {
+    use sha2::{Digest, Sha256};
+    if !is_hex64(hash) {
+        return Err("사진 지문이 맞지 않아요.".into());
+    }
+    if bytes.is_empty() || bytes.len() > PHOTO_MAX {
+        return Err("사진이 너무 커요.".into());
+    }
+    if hex::encode(Sha256::digest(bytes)) != hash {
+        return Err("받은 사진이 글에 적힌 것과 달라요.".into());
+    }
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Ok("image/jpeg")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Ok("image/png")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Ok("image/webp")
+    } else {
+        Err("사진 파일이 아니에요.".into())
+    }
+}
+
+/// 한 주소에서 상한까지만 받는다(넘으면 끊고 None). 성공 답(2xx)만.
+async fn get_photo_bytes(client: &reqwest::Client, url: reqwest::Url) -> Option<Vec<u8>> {
+    let mut r = client.get(url).send().await.ok()?;
+    if !r.status().is_success() || r.content_length().is_some_and(|n| n as usize > PHOTO_MAX) {
+        return None;
+    }
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(c) = r.chunk().await.ok()? {
+        if body.len() + c.len() > PHOTO_MAX {
+            return None;
+        }
+        body.extend_from_slice(&c);
+    }
+    Some(body)
+}
+
+fn photo_cache() -> &'static std::sync::Mutex<Vec<(String, String)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<(String, String)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// 장터 「중고」 카드의 사진 한 장 → `{ dataUrl }`. 지문이 맞는 사진 바이트만 돌려준다(못 받으면 오류 — 화면은 사진 없는 카드로 둔다).
+#[tauri::command]
+pub async fn used_photo(hash: String) -> Result<Value, String> {
+    use base64::Engine as _;
+    if !is_hex64(&hash) {
+        return Err("사진 지문이 맞지 않아요.".into());
+    }
+    if let Some(hit) = photo_cache().lock().ok().and_then(|c| c.iter().find(|(h, _)| *h == hash).map(|(_, d)| d.clone())) {
+        return Ok(json!({ "dataUrl": hit }));
+    }
+    let direct = format!("{BLOSSOM_SERVER}/{hash}.jpg");
+    let mut gate = reqwest::Url::parse(PHOTO_GATE).map_err(|_| "사진 주소 오류")?;
+    gate.query_pairs_mut().append_pair("u", &direct);
+    // 창구는 다시 보내기 없이 · 사진 서버는 세 번까지(창구가 하는 것과 같다). 어느 길로 받든 지문을 다시 잰다.
+    let build = |hops: usize| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .redirect(if hops == 0 { reqwest::redirect::Policy::none() } else { reqwest::redirect::Policy::limited(hops) })
+            .https_only(true)
+            .build()
+            .map_err(|_| "사진을 받을 준비를 하지 못했어요.".to_string())
+    };
+    let mut why = "사진을 받지 못했어요.".to_string();
+    for (client, url) in [(build(0)?, gate), (build(3)?, reqwest::Url::parse(&direct).map_err(|_| "사진 주소 오류")?)] {
+        let Some(bytes) = get_photo_bytes(&client, url).await else { continue };
+        match check_photo(&hash, &bytes) {
+            Ok(mime) => {
+                let data = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+                if let Ok(mut c) = photo_cache().lock() {
+                    if c.len() >= PHOTO_KEEP {
+                        c.remove(0);
+                    }
+                    c.push((hash.clone(), data.clone()));
+                }
+                return Ok(json!({ "dataUrl": data }));
+            }
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
 }
 
 #[cfg(test)]
@@ -535,6 +638,64 @@ mod tests {
         let got = select_used(vec![e], now(), 60);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].price_rvn.as_str(), got[0].giveaway, got[0].status, got[0].delivery, got[0].photos), ("0", true, "reserved", true, 2));
+        assert_eq!(got[0].photo.as_deref(), Some("a".repeat(64).as_str()), "카드에는 첫 사진의 지문");
+        assert_eq!(view_json(&got[0])["photo"], "a".repeat(64));
+        // 첫 사진이 ipfs:// 면 그리지 않는다(지갑과 같다) — 장수는 그대로 센다.
+        let ipfs_first = signed(
+            tags(&[("image", Some(json!([["image", format!("ipfs://Qm{}", "W".repeat(44))], ["image", format!("sha256:{}", "a".repeat(64))]])))]),
+            "",
+            2,
+        );
+        let got = select_used(vec![ipfs_first], now(), 60);
+        assert_eq!((got[0].photo.clone(), got[0].photos), (None, 2));
+        assert!(view_json(&got[0])["photo"].is_null());
+    }
+
+    fn sha(b: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(b))
+    }
+    #[test]
+    fn 사진은_지문이_같을_때만_받는다() {
+        let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], b"synthetic jpeg body"].concat();
+        assert_eq!(check_photo(&sha(&jpeg), &jpeg), Ok("image/jpeg"));
+        let png = [&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a][..], b"x"].concat();
+        assert_eq!(check_photo(&sha(&png), &png), Ok("image/png"));
+        let webp = [&b"RIFF"[..], &[1, 0, 0, 0], b"WEBPVP8 "].concat();
+        assert_eq!(check_photo(&sha(&webp), &webp), Ok("image/webp"));
+        // 지문이 다르면 거절 — 한 바이트만 달라도.
+        let mut other = jpeg.clone();
+        *other.last_mut().unwrap() ^= 1;
+        assert!(check_photo(&sha(&jpeg), &other).is_err(), "바꿔치기한 사진을 받았다");
+        assert!(check_photo(&"0".repeat(64), &jpeg).is_err());
+        // 지문 모양이 틀리면 거절(대문자·길이).
+        assert!(check_photo(&sha(&jpeg).to_uppercase(), &jpeg).is_err());
+        assert!(check_photo("abc", &jpeg).is_err());
+    }
+    #[test]
+    fn 사진_크기와_종류() {
+        // 상한을 1바이트 넘으면 지문이 맞아도 거절, 딱 상한이면 통과.
+        let mut big = vec![0u8; PHOTO_MAX + 1];
+        big[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+        assert!(check_photo(&sha(&big), &big).is_err(), "너무 큰 사진을 받았다");
+        assert_eq!(check_photo(&sha(&big[..PHOTO_MAX]), &big[..PHOTO_MAX]), Ok("image/jpeg"));
+        assert!(check_photo(&sha(b""), b"").is_err());
+        // 지문이 맞아도 사진 머리 바이트가 아니면 거절(HTML·SVG·GIF·아무 바이트).
+        for body in [&b"<!doctype html><script>alert(1)</script>"[..], b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"GIF89a....", b"RIFF\x01\x00\x00\x00WAVEfmt ", b"\x00\x01\x02"] {
+            assert!(check_photo(&sha(body), body).is_err(), "{body:?}");
+        }
+    }
+    #[test]
+    fn 사진은_정해진_두_곳에서만_받는다() {
+        let src = include_str!("used_listing.rs");
+        let body = &src[..src.find("#[cfg(test)]").unwrap()];
+        let hosts: Vec<&str> = body.match_indices("https://").map(|(i, _)| body[i..].split('"').next().unwrap()).collect();
+        for h in &hosts {
+            assert!(h.starts_with("https://ravenvault.ex.erci.se") || h.starts_with("https://blossom.nostr.build"), "모르는 주소 {h}");
+        }
+        let f = &body[body.find("pub async fn used_photo").unwrap()..];
+        assert!(f.find("check_photo(&hash, &bytes)").unwrap() < f.find("dataUrl\": data").unwrap(), "지문 확인 뒤에만 돌려준다");
+        assert!(f.contains("https_only(true)"));
     }
 
     #[test]
