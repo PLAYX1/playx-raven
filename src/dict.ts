@@ -41,6 +41,7 @@ import { CERT_COPY } from "./cert-copy";
 import { PAIRING_COPY } from "./pairing-copy";
 import { MAP_COPY } from "./map-copy";
 import { CHAIN_INFO_COPY } from "./chain-info-copy";
+import { NODE_START_COPY } from "./node-start-copy";
 import { RAVI_LIFECYCLE_COPY } from "./ravi-lifecycle-copy";
 import { RAVI_CHAT_COPY } from "./ravi-chat-copy";
 import { WALLET_LINK_COPY } from "./wallet-link-copy";
@@ -5672,6 +5673,10 @@ for (const [source, values] of Object.entries(PAIRING_COPY)) {
 }
 // 「체인 정보」(chain-info-card.ts) — 같은 한국어가 이미 있으면 그 번역이 이긴다. 유럽어는 영어로 내려간다.
 for (const [source, values] of Object.entries(CHAIN_INFO_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 「RVN 노드」 켜지는 중·장부 받는 중(node-start.ts) — 같은 한국어가 이미 있으면 그 번역이 이긴다. 유럽어는 영어로 내려간다.
+for (const [source, values] of Object.entries(NODE_START_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 // 「지도에 올리기」(map-card.ts) — 같은 한국어가 이미 있으면 그 번역이 이긴다.
