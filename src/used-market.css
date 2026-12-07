@@ -1,0 +1,26 @@
+/* 12-07 장터 「중고」 칸(src/used-market.ts) — 읽기 전용. style 속성 대신 여기(CSP nonce). */
+.um[hidden] { display: none; }
+.um-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 18px 0 0; }
+.um-head h3 { margin: 0; font-size: 19px; }
+.um-head .um-iconbtn { width: 44px; height: 44px; min-height: 44px; min-width: 44px; padding: 0; margin: 0; display: inline-flex;
+  align-items: center; justify-content: center; border-radius: 12px; flex: none; }
+.um-head .um-iconbtn svg { width: 20px; height: 20px; }
+.um-lede { margin: 6px 0 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.um-say { margin: 8px 0 0; }
+.um-say:empty { display: none; }
+.um-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.um-card { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 14px 16px; min-width: 0; }
+.um-card h4 { margin: 0; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+.um-card p { margin: 0; overflow-wrap: anywhere; }
+.um-top { display: flex; gap: 6px; flex-wrap: wrap; }
+.um-pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap;
+  background: color-mix(in srgb, var(--brand, #5874cf) 12%, transparent); color: var(--text); }
+.um-pill.um-hold { background: color-mix(in srgb, var(--warn, #96601A) 16%, transparent); }
+.um-price { font-size: 17px; font-weight: 700; }
+.um-when { font-size: 13px; color: var(--muted); }
+.um-acts { margin-top: auto; padding-top: 8px; }
+/* 🔴 버튼 글자 두 줄 금지 */
+.um-acts button { min-height: 44px; margin: 0; white-space: nowrap; }
+.um-foot { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+/* 게임·공동구매·경매 화면을 보는 동안은 접는다(다른 칸과 같은 틀). */
+#page-trade.ar-focus > #um-host { display: none; }

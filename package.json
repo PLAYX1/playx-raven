@@ -32,6 +32,7 @@
     "test:chain": "node --test scripts/chain-info.test.mjs",
     "test:btc": "node --test scripts/btc-wallet.test.mjs scripts/btc-pay.test.mjs && node --test --test-concurrency=1 scripts/btc-wallet-browser.test.mjs scripts/btc-pay-browser.test.mjs",
     "test:ravi-plus": "node --test scripts/ravi-plus-pay.test.mjs",
+    "test:used-market": "node --test --test-concurrency=1 scripts/used-market-browser.test.mjs",
     "test:listen": "node --test scripts/listen-grant.test.mjs scripts/listen-realtime.test.mjs",
     "test:ravi-plus:browser": "node --test --test-concurrency=1 scripts/ravi-plus-pay-browser.test.mjs",
     "check:i18n": "node scripts/i18n/check-packs.mjs",
