@@ -333,4 +333,9 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "내가 만들었거나 팔 권리가 있어요.": ["I made this or have the right to sell it.", "自分で作ったか、売る権利があります。", "这是我做的，或我有权出售。"],
   "미리보기를 열지 못했어요.": ["Could not open the preview.", "プレビューを開けませんでした。", "无法打开预览。"],
   "미리보기를 열었어요. 게임이 잘 도는지 확인해 주세요.": ["Preview opened. Check that the game runs well.", "プレビューを開きました。ゲームがちゃんと動くか確認してください。", "预览已打开。请确认游戏运行正常。"],
+  "미리보기 다시 열기": ["Open preview again", "プレビューをもう一度開く", "再次打开预览"],
+  "미리보기를 먼저 열어 주세요.": ["Open the preview first.", "先にプレビューを開いてください。", "请先打开预览。"],
+  "체크하면 「올리기」가 켜져요.": ["Tick the box to turn on “Upload”.", "チェックすると「アップロード」が押せます。", "勾选后“上传”即可按下。"],
+  "위 내용을 읽었고, 내가 만들었거나 팔 권리가 있어요.": ["I have read the above, and I made this or have the right to sell it.", "上の内容を読みました。自分で作ったか、売る権利があります。", "我已阅读以上内容，这是我做的，或我有权出售。"],
+  "한 번 공개된 파일은 되돌릴 수 없어요. 내리면 장터 목록에서만 사라져요.": ["Files made public cannot be taken back. Removing the game only takes it off the market list.", "一度公開したファイルは取り消せません。取り下げてもマーケットの一覧から消えるだけです。", "一旦公开的文件无法撤回。下架只会让它从市场列表中消失。"],
 };

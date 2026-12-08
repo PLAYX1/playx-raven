@@ -92,9 +92,13 @@ test('설정 카드: 기본 꺼짐 스위치 · 단추는 한 줄 · style 없�
 test('확인 화면: AI 초안은 미리보기 문 · 권리 체크 · 받는 주소 칸은 AI 글에서 채우지 않는다', () => {
   const up = readFileSync('src/arcade-upload.ts', 'utf8');
   assert.equal((up.match(/wireGate\(go\)/g) || []).length, 2, '두 확인 칸 다');
-  assert.equal((up.match(/aiConfirmHtml\(scan\)/g) || []).length, 2);
+  assert.equal((up.match(/step\.innerHTML = confirmBox\(/g) || []).length, 2, '두 확인 칸이 같은 틀');
   assert.ok(up.includes('goReady({ agree: agree.checked, previewed, fromAi })'));
-  assert.ok(up.includes('frame.onload = () => { previewed = true;'));
+  assert.match(up, /frame\.onload = \(\) => \{\s*previewed = true;/);
+  assert.match(up, /미리보기 다시 열기[\s\S]{0,80}pv\.disabled = false/, '연 뒤에는 보조 단추로 다시 켠다');
+  const css = readFileSync('src/arcade-market.css', 'utf8');
+  assert.match(css, /\.ar-cf-acts \{ position: sticky; bottom: -40px;/);
+  assert.match(css, /\.ar-cf-acts \.row button \{ min-height: 44px; white-space: nowrap;/);
   const fill = up.slice(up.indexOf('function fillPreset'), up.indexOf('function reviewOpen'));
   assert.ok(!/payto/i.test(fill), 'fillPreset 는 받는 주소를 건드리지 않는다');
   const src = readFileSync('src/mcp-local.ts', 'utf8');

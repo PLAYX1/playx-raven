@@ -184,9 +184,14 @@ pub async fn arcade_picked_write(name: String, bytes: Vec<u8>, replace: Option<b
 
 /// 미리보기 칸 주소(이 컴퓨터 127.0.0.1 전용 작은 서버). 고른 폴더가 없으면 오류.
 #[tauri::command]
-pub async fn arcade_preview_open() -> Result<Value, String> {
+/// 12-09 `entry` 를 주면 그 시작 파일이 미리보기 칸이 실제로 내줄 HTML 파일인지 먼저 본다(없거나 링크면 오류 — 빈 칸을 「열었어요」로 치지 않게).
+pub async fn arcade_preview_open(entry: Option<String>) -> Result<Value, String> {
     if crate::app_lock::is_locked() { return Err("앱이 잠겨 있습니다.".into()); }
     let token = preview_token().ok_or("먼저 게임 폴더를 골라 주세요.")?;
+    if let Some(e) = entry {
+        let root = PICKED.lock().map_err(|_| "상태 오류")?.clone().ok_or("먼저 게임 폴더를 골라 주세요.")?;
+        if !is_html(&e) || crate::arcade_preview::resolve_file(&root, &e).is_none() { return Err("미리보기를 열지 못했어요. 시작 파일이 없어요.".into()); }
+    }
     crate::arcade_preview::ensure_started().await?;
     Ok(json!({ "base": crate::arcade_preview::base_url(&token) }))
 }
@@ -292,6 +297,8 @@ mod tests {
 
     #[test]
     fn 미리보기_열쇠는_고를_때마다_바뀌고_틀리면_닫힌다() {
+        // 고른 폴더(PICKED)는 프로세스 하나에 하나 — 그것을 바꾸는 시험(폰·AI 초안 열기)과 줄 세운다.
+        let _g = crate::arcade_phone::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("rv-arcade-token-{}", std::process::id()));
         remember_picked(dir.clone());
         let a = preview_token().unwrap();
@@ -305,6 +312,22 @@ mod tests {
         let b = preview_token().unwrap();
         assert_ne!(a, b);
         assert_eq!(preview_root(&a), None, "옛 열쇠는 죽는다");
+    }
+
+    #[test]
+    fn 미리보기_시작_파일이_없으면_열지_않는다() {
+        // 오류 길만 본다(성공 길은 127.0.0.1:8791 을 실제로 연다).
+        let _g = crate::arcade_phone::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("rv-arcade-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.js"), b"1").unwrap();
+        remember_picked(dir.clone());
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        for e in ["index.html", "a.js", "../x.html", ".h.html"] {
+            assert!(rt.block_on(arcade_preview_open(Some(e.into()))).is_err(), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

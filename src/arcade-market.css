@@ -160,10 +160,49 @@
 .ar-ai-note { margin: 8px 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
 .ar-ai-note .row button { white-space: nowrap; flex-shrink: 0; }
 .ar-ai-badge { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 2px 10px; border-radius: 999px; font-size: 13px; white-space: nowrap; color: var(--ravi, #e7731f); border: 1px solid currentColor; }
-.ar-ai-pv { margin: 8px 0; }
-.ar-ai-pv .row button { white-space: nowrap; flex-shrink: 0; }
-.ar-ai-frame { display: block; width: 100%; max-width: 640px; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 10px; background: #000; }
+.ar-ai-frame { display: block; width: 100%; max-width: 640px; aspect-ratio: 16 / 9; margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; background: #000; }
 .ar-confirm button { white-space: nowrap; }
+/* 12-09 확인 칸 위계 — 큰 요약(이름·한 판 값·소각) → 작은 줄 → 알림 한 덩이 → 미리보기 → 아래에 붙는 띠 */
+.ar-cf { padding: 16px 18px 0; }
+.ar-cf-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ar-cf-head h4 { margin: 0; font-size: 15px; color: var(--muted); font-weight: 600; flex: 1 1 auto; }
+.ar-cf-head .ar-ai-badge { margin: 0; }
+.ar-cf-sum { padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--muted) 8%, transparent); }
+.ar-cf-title { margin: 0 0 10px; font-size: 22px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
+.ar-cf-big { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 20px; }
+.ar-cf-big > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ar-cf-big > div > span { font-size: 13px; color: var(--muted); }
+.ar-cf-big b { font-size: 19px; line-height: 1.35; }
+.ar-cf-big small { font-size: 12.5px; color: var(--muted); }
+.ar-cf-rows { margin: 12px 0 0; }
+.ar-cf-rows .kv { font-size: 14px; margin-bottom: 3px; }
+.ar-cf-rows .kv b { min-width: 96px; font-weight: 500; }
+.ar-cf-rows .kv span, .ar-cf-rows .kv code { min-width: 0; overflow-wrap: anywhere; }
+.ar-cf-note { margin: 12px 0 0; padding: 10px 12px; border-left: 3px solid var(--warn); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--warn) 7%, transparent); font-size: 15px; line-height: 1.55; }
+.ar-cf-note > div + div { margin-top: 6px; color: var(--muted); }
+.ar-cf-note > div:first-child { font-weight: 600; }
+.ar-ai-pv { margin: 14px 0 0; }
+.ar-ai-pvbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ar-ai-pvbar button { white-space: nowrap; flex-shrink: 0; min-height: 44px; }
+.ar-ai-pvbar p { margin: 0; flex: 1 1 200px; min-width: 0; }
+/* main 이 스크롤 칸이고 아래 안쪽 여백이 40px 이라(index.html main) 그만큼 내려 화면 맨 아래에 붙인다. */
+.ar-cf-acts { position: sticky; bottom: -40px; z-index: 3; margin: 14px -18px 0; padding: 10px 18px 12px; background: var(--panel); border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; box-shadow: 0 -6px 16px rgb(0 0 0 / 0.06); }
+.ar-cf-acts .ar-agree { margin: 0 0 8px; padding: 8px 10px; font-size: 14.5px; }
+.ar-cf-acts .row { display: flex; align-items: center; gap: 8px; margin-top: 0; flex-wrap: wrap; }
+.ar-cf-acts .row button { min-height: 44px; white-space: nowrap; flex-shrink: 0; }
+.ar-cf-acts .row button[data-up-go] { min-width: 120px; }
+.ar-cf-hint { flex: 1 1 160px; min-width: 0; font-size: 13px; }
+/* 잠긴 「올리기」도 주 단추로 읽히게 — 빈 칸처럼 옅게 두지 않는다. */
+/* index.html 의 전역 button:disabled(투명 · !important)보다 이 칸만 앞세운다. */
+html body main .ar-cf-acts .row button[data-up-go]:disabled { opacity: 1; background: color-mix(in srgb, var(--muted) 18%, var(--panel)) !important; color: var(--muted) !important; border-color: transparent !important; cursor: not-allowed; }
+.ar-cf-note { font-feature-settings: "halt"; }
+.ar-cf-acts [data-up-say]:empty { display: none; }
+@media (max-width: 480px) {
+  .ar-cf { padding: 12px 12px 0; } .ar-cf-title { font-size: 20px; }
+  .ar-cf-acts { margin: 12px -12px 0; padding: 8px 12px 10px; }
+  .ar-cf-acts .ar-agree { padding-top: 6px; padding-bottom: 6px; margin-bottom: 6px; line-height: 1.4; }
+  .ar-cf-hint { flex-basis: 100%; margin-top: 2px; }
+}
 .mcp-local-body .sx-row { align-items: flex-start; gap: 10px; }
 .mcp-code { display: block; margin-top: 4px; font-size: 12.5px; word-break: break-all; user-select: all; }
 .mcp-btn { white-space: nowrap; flex-shrink: 0; }
