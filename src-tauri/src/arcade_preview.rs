@@ -36,11 +36,14 @@ pub fn router() -> Router {
 }
 
 /// Host 가 정확히 하나 · `127.0.0.1:8791` · 프록시 머리 없음.
-pub fn host_ok(headers: &HeaderMap) -> bool {
+pub fn host_ok(headers: &HeaderMap) -> bool { host_ok_for(headers, PREVIEW_PORT) }
+
+/// 12-09 같은 규칙을 다른 127.0.0.1 전용 창구(mcp_local.rs)도 쓴다 — Host 가 정확히 하나 · `127.0.0.1:<port>` · 프록시 머리 없음.
+pub fn host_ok_for(headers: &HeaderMap, port: u16) -> bool {
     let proxy = headers.keys().any(|h| { let h = h.as_str(); h.starts_with("x-forwarded-") || h.starts_with("cf-") || matches!(h, "forwarded" | "x-real-ip" | "via") });
     if proxy { return false; }
     let mut hosts = headers.get_all("host").iter();
-    matches!((hosts.next(), hosts.next()), (Some(h), None) if h.to_str().ok() == Some(&format!("127.0.0.1:{PREVIEW_PORT}")))
+    matches!((hosts.next(), hosts.next()), (Some(h), None) if h.to_str().ok() == Some(&format!("127.0.0.1:{port}")))
 }
 
 /// 고른 폴더 안의 보통 파일만. safe_path(숨김·..·빈 칸 없음) + 가는 길의 모든 칸이 링크가 아니어야 한다.

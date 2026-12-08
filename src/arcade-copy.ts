@@ -313,4 +313,24 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "게임 한 판": ["One game play", "ゲーム1回", "游戏一局"],
   "닫기": ["Close", "閉じる", "关闭"],
   "아직 올라온 게임이 없어요.": ["No games yet.", "まだゲームはありません。", "还没有游戏。"],
+  // 12-09 AI 연결(MCP)이 넣은 초안 — 「게임 올리기」 확인 칸(src/arcade-upload.ts fromAi)
+  "AI가 넣은 초안": ["Draft from AI", "AIが入れた下書き", "AI 放入的草稿"],
+  "이름·설명·장르·값은 AI가 적은 글이에요. 파일 수·크기·검사 결과는 이 앱이 파일에서 직접 잰 값이에요. 「올리기」를 누르기 전에는 아무것도 공개되지 않아요.": [
+    "The name, description, genre and price were written by the AI. The file count, size and check result were measured by this app from the files. Nothing is made public until you press “Upload”.",
+    "名前・説明・ジャンル・値段はAIが書いたものです。ファイル数・サイズ・検査結果はこのアプリがファイルから直接測った値です。「アップロード」を押すまで何も公開されません。",
+    "名称、说明、类型和价格是 AI 写的。文件数、大小和检查结果是本应用直接从文件测得的。在你按下“上传”之前，什么都不会公开。",
+  ],
+  "초안 버리기": ["Discard draft", "下書きを捨てる", "丢弃草稿"],
+  "이 앱이 직접 잰 값": ["measured by this app", "このアプリが直接測った値", "由本应用直接测得"],
+  "폴더 검사": ["Folder check", "フォルダー検査", "文件夹检查"],
+  "통과": ["Passed", "合格", "通过"],
+  "미리보기 열기": ["Open preview", "プレビューを開く", "打开预览"],
+  "미리보기를 열어 게임이 실제로 도는 것을 본 뒤에 올릴 수 있어요.": [
+    "Open the preview and watch the game actually run before you can upload.",
+    "プレビューを開いてゲームが実際に動くのを見てからアップロードできます。",
+    "打开预览、看到游戏真正运行后才能上传。",
+  ],
+  "내가 만들었거나 팔 권리가 있어요.": ["I made this or have the right to sell it.", "自分で作ったか、売る権利があります。", "这是我做的，或我有权出售。"],
+  "미리보기를 열지 못했어요.": ["Could not open the preview.", "プレビューを開けませんでした。", "无法打开预览。"],
+  "미리보기를 열었어요. 게임이 잘 도는지 확인해 주세요.": ["Preview opened. Check that the game runs well.", "プレビューを開きました。ゲームがちゃんと動くか確認してください。", "预览已打开。请确认游戏运行正常。"],
 };

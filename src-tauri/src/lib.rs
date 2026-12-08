@@ -218,6 +218,7 @@ mod arcade_preview;
 mod arcade_guard;
 mod arcade_listing;
 mod arcade_phone;
+mod mcp_local;
 mod arcade_keep;
 // 11-28 「서로 지켜 주기」 1단계 — HRW 3대 고르기·지킴이 알림·세기·물러서기·곡 파일.
 mod keep_together;
@@ -405,6 +406,11 @@ pub fn run() {
             arcade_phone::arcade_phone_jobs,
             arcade_phone::arcade_phone_take,
             arcade_phone::arcade_phone_report,
+            arcade_phone::arcade_mcp_drafts,
+            arcade_phone::arcade_mcp_reject,
+            mcp_local::mcp_local_state,
+            mcp_local::mcp_local_set,
+            mcp_local::mcp_local_open_inbox,
             arcade_listing::arcade_listing_publish,
             arcade_keep::arcade_mine_round,
             arcade_keep::arcade_mine_state,

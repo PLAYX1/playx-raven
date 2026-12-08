@@ -24,6 +24,7 @@ import { publishListing, runOpenUpload, type OpenStep } from "./arcade-open";
 import type { PhoneMeta } from "./arcade-phone-upload";
 import { mountMaker } from "./arcade-maker";
 import { payoutDefault, payoutLabel, shortAddr, type Payout } from "./money-places";
+import { goReady, previewUrl } from "./mcp-local-rules";
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 export interface UploadDeps { invoke: Invoke; ensureUnlocked: (why: string) => Promise<boolean>; errText: (e: unknown) => string }
@@ -38,14 +39,18 @@ const firstFreeRow = (priceSats: string, on: boolean) => priceSats === "0" ? "" 
   `<div class="kv"><b>${copyHtml("첫 판")}</b><span>${copyHtml(on ? "무료 (사는 사람이 먼저 한 판 해 봐요)" : "유료 (처음부터 한 판 값)")}</span></div>`;
 const fmtSize = (n: number) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 
-/** 폰에서 보낸 게임(가게 이름으로 올리기) — 받은 폴더·글을 채워 연다. 확인 칸·소각은 이 화면 그대로(사람이 눌러야 나간다). */
-export type PhonePreset = { jobId: string; scan: unknown; meta: PhoneMeta; onPublished: (docCid: string) => void };
+/** 폰에서 보낸 게임(가게 이름으로 올리기) — 받은 폴더·글을 채워 연다. 확인 칸·소각은 이 화면 그대로(사람이 눌러야 나간다).
+ *  12-09 fromAi = AI 연결(MCP)이 넣은 초안(src-tauri mcp_local.rs) — 「AI가 넣은 초안」 표시 · 미리보기를 실제로 열어야 · 「내가 만들었거나 팔 권리가 있어요」 체크해야 「올리기」가 켜진다. */
+export type PhonePreset = { jobId: string; scan: unknown; meta: PhoneMeta; onPublished: (docCid: string) => void; fromAi?: boolean };
+/** 「AI가 넣은 초안」 표시 그림(이모지 대신 SVG). */
+const AI_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="7" width="14" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5M2.5 12v3M21.5 12v3"/></svg>`;
 
 export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: readonly ArcadeProduct[]; onBack: () => void; onPublished: () => void; preset?: PhonePreset }) {
   let scan: FolderScan | null = null;
   let places = { shops: [] as string[], products: [] as string[] };
   let busy = false;
   let maker: ReturnType<typeof mountMaker> | null = null;
+  const fromAi = o.preset?.fromAi === true;
 
   host.innerHTML =
     `<div class="ar-head"><button type="button" class="ghost ar-back" data-up-back="1">${copyHtml("장터로")}</button><h3>${copyHtml("게임 올리기")}</h3></div>` +
@@ -53,6 +58,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     `<p class="meta">${copyHtml("게임 폴더(index.html 이 든 폴더)를 고르면, 장터 「바로 해 보는 게임」에 올릴 수 있는지 먼저 살펴봐요. 확인하기 전에는 아무것도 공개되지 않아요.")}</p>` +
     `<div class="row"><button type="button" data-up-pick="1">${copyHtml("게임 폴더 고르기")}</button></div>` +
     `<div data-up-mine="1"></div>` +
+    `<div data-up-ai="1"></div>` +
     `<div data-up-folder="1"></div><div data-up-form="1"></div><div data-up-step="1"></div>` +
     `<div data-up-keep="1"></div>` +
     `</div>`;
@@ -71,7 +77,59 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     void deps.invoke("arcade_phone_take", { id: pre.jobId }).then(() => {
       scan = scanOf(pre.scan);
       if (scan) { setCopyText($("[data-up-folder]"), () => t("폰에서 보낸 게임이에요.")); paintForm(); }
+      if (scan && fromAi) paintAiNote(pre.jobId);
     }).catch((e) => { $("[data-up-folder]").innerHTML = `<p class="danger">${esc(deps.errText(e))}</p>`; });
+  }
+  /** 12-09 AI 초안 알림 — 무엇이 AI 가 적은 것이고 무엇이 앱이 잰 것인지 + 「초안 버리기」. */
+  function paintAiNote(jobId: string) {
+    const box = $("[data-up-ai]");
+    box.innerHTML = `<div class="ar-ai-note"><p class="ar-ai-badge">${AI_SVG}<b>${copyHtml("AI가 넣은 초안")}</b></p>` +
+      `<p class="meta">${copyHtml("이름·설명·장르·값은 AI가 적은 글이에요. 파일 수·크기·검사 결과는 이 앱이 파일에서 직접 잰 값이에요. 「올리기」를 누르기 전에는 아무것도 공개되지 않아요.")}</p>` +
+      `<div class="row"><button type="button" class="ghost" data-up-ai-drop="1">${copyHtml("초안 버리기")}</button></div><p class="meta" data-up-ai-say="1" role="status"></p></div>`;
+    box.querySelector<HTMLButtonElement>("[data-up-ai-drop]")!.onclick = async () => {
+      if (busy) return;
+      try { await deps.invoke("arcade_mcp_reject", { id: jobId }); o.onBack(); }
+      catch (e) { box.querySelector<HTMLElement>("[data-up-ai-say]")!.textContent = deps.errText(e); }
+    };
+  }
+  /** 12-09 AI 초안 확인 칸의 줄 — 앱이 잰 값 · 미리보기 칸. 사람이 고른 폴더면 빈 글. */
+  function aiConfirmHtml(s: FolderScan): string {
+    if (!fromAi) return "";
+    const total = s.files.reduce((n, f) => n + f.size, 0);
+    return `<p class="ar-ai-badge">${AI_SVG}<b>${copyHtml("AI가 넣은 초안")}</b></p>` +
+      `<div class="kv"><b>${copyHtml("파일")}</b><span>${esc(tf("파일 {0}개 · {1}", s.files.length, fmtSize(total)))} · ${copyHtml("이 앱이 직접 잰 값")}</span></div>` +
+      `<div class="kv"><b>${copyHtml("폴더 검사")}</b><span>${copyHtml("통과")}</span></div>` +
+      `<div class="ar-ai-pv"><div class="row"><button type="button" class="ghost" data-up-pv="1">${copyHtml("미리보기 열기")}</button></div>` +
+      `<p class="meta" data-up-pv-say="1" role="status">${copyHtml("미리보기를 열어 게임이 실제로 도는 것을 본 뒤에 올릴 수 있어요.")}</p><div data-up-pv-stage="1"></div></div>`;
+  }
+  const agreeText = () => fromAi ? "내가 만들었거나 팔 권리가 있어요." : "게임과 그 안의 그림·소리는 내가 팔 권리가 있는 것입니다.";
+  /** 확인 칸 「올리기」 문 — 체크(+ AI 초안이면 미리보기를 실제로 연 뒤). */
+  function wireGate(go: HTMLButtonElement) {
+    let previewed = false;
+    const agree = $<HTMLInputElement>("[data-up-agree]");
+    const sync = () => { go.disabled = busy || !goReady({ agree: agree.checked, previewed, fromAi }); };
+    agree.onchange = sync;
+    sync();
+    if (!fromAi) return;
+    const pv = $<HTMLButtonElement>("[data-up-pv]"), pvSay = $("[data-up-pv-say]"), stage = $("[data-up-pv-stage]");
+    pv.onclick = async () => {
+      pv.disabled = true;
+      try {
+        const open = await deps.invoke<{ base?: unknown }>("arcade_preview_open");
+        const url = previewUrl(open?.base, $<HTMLSelectElement>("[data-up-entry]").value);
+        if (!url) throw new Error(t("미리보기를 열지 못했어요."));
+        const frame = document.createElement("iframe");
+        // 남이 만든 코드 — 같은 출처 권한 없이(sandbox allow-scripts 만). 미리보기 칸은 127.0.0.1:8791 열쇠 길만 내준다.
+        frame.setAttribute("sandbox", "allow-scripts");
+        frame.setAttribute("referrerpolicy", "no-referrer");
+        frame.setAttribute("allow", "");
+        frame.setAttribute("title", t("미리보기"));
+        frame.className = "ar-ai-frame";
+        frame.onload = () => { previewed = true; setCopyText(pvSay, () => t("미리보기를 열었어요. 게임이 잘 도는지 확인해 주세요.")); sync(); };
+        stage.replaceChildren(frame);
+        frame.src = url;
+      } catch (e) { pvSay.textContent = deps.errText(e); pv.disabled = false; }
+    };
   }
   function paintMine() {
     const box = $("[data-up-mine]"), mine = myOpen();
@@ -283,11 +341,12 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
       `<div class="kv"><b>${copyHtml("소각")}</b><span><b>${copyHtml("없음 (0 RVN · 체인 거래 없음)")}</b></span></div>` +
       `<p class="meta">${copyHtml("장터에는 「일반 판매자」로 보여요. 사는 사람은 첫 결제 전에 「일반 판매자 게임이에요」 안내를 봐요. 신고가 쌓이면 레이븐볼트가 숨길 수 있어요.")}</p>` +
       `<p class="ar-warn">${copyHtml("「올리기」를 누르면 게임 폴더와 상품 문서가 공개 IPFS 에, 알림 쪽지가 공개 릴레이에 올라가요. 게임 파일은 이 컴퓨터가 지켜요 — 켜 두어야 사람들이 받을 수 있어요.")}</p>` +
-      `<label class="ar-agree"><input type="checkbox" data-up-agree="1" /> <span>${copyHtml("게임과 그 안의 그림·소리는 내가 팔 권리가 있는 것입니다.")} <b>${copyHtml("읽었어요")}</b></span></label>` +
+      aiConfirmHtml(scan) +
+      `<label class="ar-agree"><input type="checkbox" data-up-agree="1" /> <span>${copyHtml(agreeText())} <b>${copyHtml("읽었어요")}</b></span></label>` +
       `<div class="row"><button type="button" data-up-go="1" disabled>${copyHtml("올리기")}</button><button type="button" class="ghost" data-up-stop="1">${copyHtml("그만두기")}</button></div>` +
       `<p class="meta" data-up-say="1" role="status"></p></div>`;
     const go = $<HTMLButtonElement>("[data-up-go]"), stop = $<HTMLButtonElement>("[data-up-stop]"), sayEl = $("[data-up-say]");
-    $<HTMLInputElement>("[data-up-agree]").onchange = (e) => { go.disabled = !(e.target as HTMLInputElement).checked; };
+    wireGate(go);
     stop.onclick = () => { step.innerHTML = ""; };
     const words: Record<OpenStep, string> = { pin: "게임 폴더를 이 컴퓨터 IPFS 에 올리는 중…", sign: "상품 문서에 서명하는 중…", doc: "상품 문서를 IPFS 에 올리는 중…", listing: "알림 쪽지를 공개 릴레이에 올리는 중…", done: "" };
     go.onclick = async () => {
@@ -355,11 +414,12 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
       `<div class="kv"><b>${copyHtml("소각")}</b><span><b>${esc(tf("{0} RVN", tn.burnRvn))}</b> + ${copyHtml("공개 장부 수수료(노드가 정함, 조금)")}</span></div>` +
       `<p class="meta">${copyHtml(target.mode === "new" ? "고유 자산은 이름을 바꾸거나 나중에 다시 가리키게 할 수 없어요. 값을 바꾸려면 새 꼬리표로 다시 올려요." : "재발행은 수량을 늘리지 않고 붙은 상품 문서만 새 판으로 바꿔요.")}</p>` +
       `<p class="ar-warn">${copyHtml("「올리기」를 누르면 게임 폴더와 상품 문서가 공개 IPFS 에 올라가고, 위 RVN 이 소각돼요. 되돌릴 수 없어요.")}</p>` +
-      `<label class="ar-agree"><input type="checkbox" data-up-agree="1" /> <span>${copyHtml("게임과 그 안의 그림·소리는 내가 팔 권리가 있는 것입니다.")} <b>${copyHtml("읽었어요")}</b></span></label>` +
+      aiConfirmHtml(scan) +
+      `<label class="ar-agree"><input type="checkbox" data-up-agree="1" /> <span>${copyHtml(agreeText())} <b>${copyHtml("읽었어요")}</b></span></label>` +
       `<div class="row"><button type="button" data-up-go="1" disabled>${copyHtml("올리기")}</button><button type="button" class="ghost" data-up-stop="1">${copyHtml("그만두기")}</button></div>` +
       `<p class="meta" data-up-say="1" role="status"></p></div>`;
     const go = $<HTMLButtonElement>("[data-up-go]"), stop = $<HTMLButtonElement>("[data-up-stop]"), sayEl = $("[data-up-say]");
-    $<HTMLInputElement>("[data-up-agree]").onchange = (e) => { go.disabled = !(e.target as HTMLInputElement).checked; };
+    wireGate(go);
     stop.onclick = () => { step.innerHTML = ""; };
     go.onclick = async () => {
       if (busy || !scan) return;

@@ -32,7 +32,9 @@ struct Want { path: String, size: u64, sha256: String, got: u64 }
 struct Session { id: String, dir: PathBuf, zip: bool, files: Vec<Want>, at: u64 }
 
 #[derive(Clone, Debug)]
-pub struct Job { pub id: String, pub dir: PathBuf, pub meta: Value, pub scan: Value, pub status: String, pub step: String, pub message: String, pub result: Value, pub at: u64 }
+pub struct Job { pub id: String, pub dir: PathBuf, pub meta: Value, pub scan: Value, pub status: String, pub step: String, pub message: String, pub result: Value, pub at: u64,
+    /// 12-09 어느 입구로 들어왔나 — "phone"(짝 맺은 폰) | "mcp"(이 컴퓨터의 AI 연결 · mcp_local.rs). 폰 일꾼(TS)은 "phone" 만 본다.
+    pub source: &'static str }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
@@ -207,10 +209,14 @@ fn finish(body: &Value) -> (u16, Value) {
         g
     } else { s.dir.join("in") };
     let scan = match crate::arcade_upload::scan_answer(&game) { Ok(v) => v, Err(say) => return fail(&s, "scan", say) };
-    let job = Job { id: s.id.clone(), dir: game, meta, scan, status: "queued".into(), step: "".into(), message: "".into(), result: Value::Null, at: now() };
+    let job = Job { id: s.id.clone(), dir: game, meta, scan, status: "queued".into(), step: "".into(), message: "".into(), result: Value::Null, at: now(), source: "phone" };
     if let Ok(mut j) = JOBS.lock() {
         j.retain(|x| now().saturating_sub(x.at) < 24 * 3600);
-        while j.len() >= MAX_JOBS { let o = j.remove(0); let _ = std::fs::remove_dir_all(o.dir.parent().unwrap_or(&o.dir)); }
+        // 12-09 밀어내기는 폰 일감끼리만 — AI 초안(사람 확인 대기)은 폰이 밀어내지 않는다(그 반대도 없다).
+        while j.iter().filter(|x| x.source == "phone").count() >= MAX_JOBS {
+            let Some(i) = j.iter().position(|x| x.source == "phone") else { break };
+            let o = j.remove(i); let _ = std::fs::remove_dir_all(o.dir.parent().unwrap_or(&o.dir));
+        }
         j.push(job);
     }
     (200, json!({ "ok": true, "status": "queued" }))
@@ -237,14 +243,23 @@ fn cancel(body: &Value) {
 #[tauri::command(async)]
 pub fn arcade_phone_jobs() -> Value {
     let j = JOBS.lock().map(|j| j.clone()).unwrap_or_default();
-    json!(j.iter().filter(|x| x.status == "queued" || x.status == "needs-desktop")
+    // 12-09 AI 초안(source mcp)은 여기 넣지 않는다 — 폰 일꾼은 「일반 판매자」 일감을 사람 손 없이 올리기 때문이다. AI 초안은 arcade_mcp_drafts 로 확인 화면만 연다.
+    json!(j.iter().filter(|x| x.source == "phone" && (x.status == "queued" || x.status == "needs-desktop"))
         .map(|x| json!({ "id": x.id, "status": x.status, "meta": x.meta, "scan": x.scan })).collect::<Vec<_>>())
 }
 
 /// 이 일감의 폴더를 「고른 폴더」로 — arcade_pin_folder 가 그 폴더만 다시 재서 올린다(화면이 경로를 보내지 않는다).
 #[tauri::command(async)]
 pub fn arcade_phone_take(id: String) -> Result<(), String> {
-    let dir = JOBS.lock().map_err(|_| "상태 오류")?.iter().find(|x| x.id == id).map(|x| x.dir.clone()).ok_or("그런 일감이 없어요.")?;
+    let dir = {
+        let mut j = JOBS.lock().map_err(|_| "상태 오류")?;
+        let x = j.iter_mut().find(|x| x.id == id).ok_or("그런 일감이 없어요.")?;
+        if x.source == "mcp" {
+            if !MCP_WAITING.contains(&x.status.as_str()) { return Err("이미 끝난 초안이에요.".into()); }
+            x.at = now(); // 사람이 확인 화면을 연 동안에는 30분 버리기를 미룬다
+        }
+        x.dir.clone()
+    };
     crate::arcade_upload::set_picked(dir);
     Ok(())
 }
@@ -257,6 +272,80 @@ pub fn arcade_phone_report(id: String, status: String, step: String, message: St
     let x = j.iter_mut().find(|x| x.id == id).ok_or("그런 일감이 없어요.")?;
     x.status = status; x.step = step.chars().take(40).collect(); x.message = message.chars().take(600).collect();
     if let Some(r) = result { x.result = json!({ "docCid": r["docCid"].as_str().unwrap_or(""), "key": r["key"].as_str().unwrap_or("") }); }
+    Ok(())
+}
+
+// ── 12-09 AI 연결(MCP) 입구 — mcp_local.rs 가 부른다. 같은 일감 줄에 「사람 확인 대기」로만 넣는다. ─────────────
+// 🔴 AI 는 넣기·상태 보기만. 꺼내 올리기(IPFS 붙잡기·서명·릴레이)는 이 컴퓨터 화면에서 사람이 미리보기를 열고 체크하고 누를 때만.
+// 🔴 한도는 폰 올리기 그대로: 모두 30MB · 파일 500개 · 기다리는 초안 3건 · 30분 지나면 버림.
+
+/// AI 초안이 아직 사람 손을 기다리는 상태(failed = 사람이 눌렀는데 실패 — 다시 누를 수 있다).
+const MCP_WAITING: [&str; 3] = ["needs-confirm", "working", "failed"];
+
+fn expire_mcp(j: &mut [Job], t: u64) {
+    for x in j.iter_mut().filter(|x| x.source == "mcp" && (x.status == "needs-confirm" || x.status == "failed") && t.saturating_sub(x.at) > SESSION_TTL_SECS) {
+        x.status = "expired".into();
+        x.message = "30분 안에 확인하지 않아 버렸어요.".into();
+        let _ = std::fs::remove_dir_all(x.dir.parent().unwrap_or(&x.dir));
+    }
+}
+
+/// 사람 확인을 기다리는 AI 초안 수(30분 지난 것은 먼저 버린다).
+pub(crate) fn mcp_waiting_count() -> usize {
+    let Ok(mut j) = JOBS.lock() else { return MAX_JOBS };
+    expire_mcp(&mut j, now());
+    j.iter().filter(|x| x.source == "mcp" && MCP_WAITING.contains(&x.status.as_str())).count()
+}
+
+/// AI 초안 넣기 — `dir` 은 이미 앱 자리로 옮겨 다시 잰 폴더, `scan` 은 그 폴더를 scan_answer 로 잰 값.
+/// 기다리는 초안이 3건이면 거절(밀어내지 않는다 — 사람이 볼 것을 AI 가 지우지 못하게).
+pub(crate) fn mcp_enqueue(id: &str, dir: PathBuf, meta: Value, scan: Value) -> Result<(), String> {
+    check_meta(&meta).map_err(str::to_string)?;
+    let mut j = JOBS.lock().map_err(|_| "상태 오류".to_string())?;
+    let t = now();
+    expire_mcp(&mut j, t);
+    j.retain(|x| t.saturating_sub(x.at) < 24 * 3600);
+    if j.iter().filter(|x| x.source == "mcp" && MCP_WAITING.contains(&x.status.as_str())).count() >= MAX_JOBS {
+        return Err(format!("확인을 기다리는 초안이 이미 {MAX_JOBS}건이에요. 사람이 확인하거나 버린 뒤 다시 넣어 주세요."));
+    }
+    j.push(Job { id: id.into(), dir, meta, scan, status: "needs-confirm".into(), step: "".into(), message: "".into(), result: Value::Null, at: t, source: "mcp" });
+    Ok(())
+}
+
+/// 일감 줄에 있는 AI 초안 id(앱 자리 청소용 — 줄에 없는 옛 초안 폴더는 지운다).
+pub(crate) fn mcp_ids() -> Vec<String> {
+    JOBS.lock().map(|j| j.iter().filter(|x| x.source == "mcp").map(|x| x.id.clone()).collect()).unwrap_or_default()
+}
+
+/// AI 가 보는 초안 상태 — waiting(대기) · uploaded(올라감) · rejected(거절·버림·시간 지남). 폰 일감은 안 보인다.
+pub(crate) fn mcp_status(id: &str) -> Option<Value> {
+    let mut j = JOBS.lock().ok()?;
+    expire_mcp(&mut j, now());
+    let x = j.iter().find(|x| x.source == "mcp" && x.id == id)?;
+    let status = match x.status.as_str() { "done" => "uploaded", s if MCP_WAITING.contains(&s) => "waiting", _ => "rejected" };
+    let mut v = json!({ "id": x.id, "status": status, "message": x.message });
+    if status == "uploaded" { v["docCid"] = x.result["docCid"].clone(); }
+    Some(v)
+}
+
+/// 이 컴퓨터 화면: 사람 확인을 기다리는 AI 초안(확인 화면에 채울 글·잰 값).
+#[tauri::command(async)]
+pub fn arcade_mcp_drafts() -> Value {
+    let Ok(mut j) = JOBS.lock() else { return json!([]) };
+    expire_mcp(&mut j, now());
+    json!(j.iter().filter(|x| x.source == "mcp" && MCP_WAITING.contains(&x.status.as_str()))
+        .map(|x| json!({ "id": x.id, "status": x.status, "meta": x.meta, "scan": x.scan, "source": "mcp" })).collect::<Vec<_>>())
+}
+
+/// 이 컴퓨터 화면: 사람이 AI 초안을 버린다(아무것도 공개되지 않는다 · 받은 파일도 지운다).
+#[tauri::command(async)]
+pub fn arcade_mcp_reject(id: String) -> Result<(), String> {
+    let mut j = JOBS.lock().map_err(|_| "상태 오류")?;
+    let x = j.iter_mut().find(|x| x.source == "mcp" && x.id == id).ok_or("그런 초안이 없어요.")?;
+    if x.status == "done" { return Err("이미 올라간 초안이에요.".into()); }
+    x.status = "rejected".into();
+    x.message = "사람이 버렸어요.".into();
+    let _ = std::fs::remove_dir_all(x.dir.parent().unwrap_or(&x.dir));
     Ok(())
 }
 

@@ -6121,6 +6121,17 @@
               <h2 class="sx-ptitle" id="sx-h-ravi">라비와 AI</h2>
               <p class="sx-lede">라비에게 무엇을 보여 줄지, 언제 말을 걸지 정해요.</p>
               <div class="sx-slot" data-sx-slot="ravi-agent-settings"></div>
+              <!-- 12-09 AI 연결(MCP) — 기본 꺼짐 · 켤 때마다 새 토큰(src/mcp-local.ts · src-tauri/src/mcp_local.rs). 게임 초안 넣기만 · 올리기는 사람이 확인 화면에서. -->
+              <div class="card sx-group" id="mcp-local-card">
+                <label class="check"><span class="sx-txt"><b>AI 연결(MCP)</b><span class="sx-d">켜면 이 컴퓨터의 AI 도구(Claude Code 등)가 게임 초안을 확인 대기 줄에 넣을 수 있어요. 올리기는 언제나 여기서 내가 미리보기를 보고 눌러야 해요. 서명·보내기·열쇠·잔액·쪽지는 AI에게 열지 않아요.</span></span><input type="checkbox" id="mcp-local-on" class="sx-sw" role="switch" /></label>
+                <div id="mcp-local-body" class="mcp-local-body" hidden>
+                  <div class="sx-row"><span class="sx-txt"><b class="sx-t">연결 주소</b><code id="mcp-local-url" class="mcp-code" translate="no"></code></span></div>
+                  <div class="sx-row"><span class="sx-txt"><b class="sx-t">토큰</b><code id="mcp-local-token" class="mcp-code" translate="no"></code><span class="sx-d">끌 때 버리고, 켤 때마다 새로 만들어요. 다른 사람에게 보여 주지 마세요.</span></span></div>
+                  <div class="sx-row"><span class="sx-txt"><b class="sx-t">Claude Code 등록 명령</b><code id="mcp-local-cmd" class="mcp-code" translate="no"></code></span><button type="button" id="mcp-local-copy" class="mcp-btn">복사</button></div>
+                  <div class="sx-row"><span class="sx-txt"><b class="sx-t">받는 폴더</b><span class="sx-d">AI가 게임 폴더를 이 안에 만들어요.</span><code id="mcp-local-inbox" class="mcp-code" translate="no"></code></span><button type="button" id="mcp-local-open" class="mcp-btn">폴더 열기</button></div>
+                </div>
+                <p id="mcp-local-note" class="sx-d" role="status"></p>
+              </div>
               <div class="card sx-group" id="ravi-voice-kind-card">
                 <div class="sx-row">
                   <span class="sx-txt"><b class="sx-t">라비 목소리</b><span class="sx-d">라비가 답을 읽어 줄 때 쓰는 목소리예요. 「라비 목소리」는 이 컴퓨터 안에서 만드는 AI 음성이고, 인터넷으로 보내지 않아요.</span></span>
