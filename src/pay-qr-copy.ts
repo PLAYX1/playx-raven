@@ -161,5 +161,5 @@ export const PAY_QR_COPY: Record<string, [string, string, string]> = {
   "앞서 서명한 결제와 같은 비트코인 조각으로 내야 두 번 나가지 않아요. 잔액을 다시 확인한 뒤 내 주세요.": ["To avoid paying twice, this must reuse the bitcoin from the earlier signed payment. Check your balance again, then pay.", "二重払いを防ぐため、先に署名した支払いと同じビットコインで支払う必要があります。残高を再確認してから支払ってください。", "为避免重复付款，必须使用先前签名付款中的同一笔比特币。请重新确认余额后再付款。"],
   // 익명 사용 통계(src/usage-ping.ts · 설정)
   "사용 통계 보내기": ["Send usage statistics", "利用統計を送る", "发送使用统计"],
-  "켜진 날과 기기 종류만 세요. 주소·이름은 보내지 않아요.": ["Counts only the days the app is on and the device type. No addresses or names are sent.", "起動した日と端末の種類だけを数えます。アドレスや名前は送りません。", "只统计开启的日期和设备类型。不发送地址或名字。"],
+  "켜진 날과 기기 종류, 달마다 바뀌는 무작위 번호(사람·기기와 연결 안 됨)만 세요. 주소·이름은 보내지 않아요.": ["Counts only the days the app is on, the device type and a random number that changes every month (not linked to you or your device). No addresses or names are sent.", "起動した日と端末の種類、毎月変わるランダムな番号（人や端末とは結び付きません）だけを数えます。アドレスや名前は送りません。", "只统计开启的日期、设备类型和每月更换的随机编号（与个人或设备无关联）。不发送地址或名字。"],
 };
