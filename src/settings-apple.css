@@ -224,3 +224,7 @@
 /* 12-02 레이아웃 관문: 설명 글이 낱말 가운데서 줄이 바뀌었다(「소개」의」) — 한국어는 띄어쓰기에서만 바꾼다 */
 #page-settings button.sx-easy .sx-easytxt, #page-settings button.sx-linkrow .sx-txt { min-width:0; flex:1 1 auto; }
 #page-settings button.sx-easy .sx-easytxt > *, #page-settings button.sx-linkrow .sx-txt > * { word-break:keep-all; overflow-wrap:break-word; }
+
+/* 12-09 AI 연결(MCP) 카드(src/mcp-local.ts) — 다른 켜고 끄는 칸과 같은 스위치 줄 */
+#mcp-local-card label.check { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: var(--rv-row); font-size: var(--rv-fs-body); cursor: pointer; }
+#mcp-local-card label.check input { order: 2; }
