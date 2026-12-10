@@ -2063,13 +2063,7 @@
       /* 0.4.9 복구 단어로 되살리기(words-restore.ts). 첫 질문 위에서도 열린다. */
       #wrs.sheet { z-index: 9500; }
       .hellorestore { margin: 10px 0 18px; font-size: 15px; color: var(--muted); }
-      /* 12-11 첫 화면 「새 지갑 만들기」(src/first-wallet.ts) — 주 단추 하나, 옛 지갑은 작은 줄. */
-      .v2-first { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line, rgba(127,127,127,.25)); }
-      .v2-first[hidden] { display: none; }
-      .v2-first-t { margin: 0 0 10px; font-weight: 600; }
-      #v2-first-new { white-space: nowrap; }
-      .v2-first-note { margin: 8px 0 0; font-size: 14px; }
-      .v2-first-old { margin: 10px 0 0; font-size: 15px; color: var(--muted); }
+      /* 12-11 첫 화면 「새 지갑 만들기」 모양은 src/desk-v2.css(#page-home .v2-money .v2-first) 한 곳. */
       .linkbtn { background: none; border: 0; padding: 4px 2px; min-height: 0; color: var(--brand);
                  font-size: 15px; text-decoration: underline; cursor: pointer; }
       .wrs-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 6px; }
@@ -4134,10 +4128,10 @@
               <!-- 12-11 완전히 새 컴퓨터의 첫 결정(src/first-wallet.ts). 노드 첫 시작은 여기서 정할 때까지 미룬다(boot.rs first_wait) —
                    첫 질문 팝업(#hello)은 10-06 에 없앴으므로 되살리지 않고, 내 돈 카드 안 한 줄로 묻는다. 기다리는 동안에만 보인다. -->
               <div class="v2-first" id="v2-first" role="group" aria-labelledby="v2-first-t" hidden>
-                <p class="v2-first-t" id="v2-first-t">이 컴퓨터에는 아직 지갑이 없어요.</p>
+                <p class="v2-first-t" id="v2-first-t">반가워요. 먼저 지갑을 준비해 볼까요?</p>
                 <button type="button" id="v2-first-new">새 지갑 만들기</button>
                 <!-- 12-11 페이블: 모드는 안 고른다(다 켠다) — 무엇이 켜지는지 한 줄로 말한다. 바깥 연결은 cloudflared 터널로 8790(릴레이 포함)을 인터넷에 연다(tunnel.rs·server.rs relay_only_blocks). -->
-                <p class="meta v2-first-note" id="v2-first-note">대화·가게·파일 보관도 함께 켜져요. 설정에서 지갑만 쓰도록 바꿀 수 있어요. 다른 사람의 대화를 전해 주는 우체국 역할도 해요.</p>
+                <p class="meta v2-first-note" id="v2-first-note">대화·가게·파일 보관도 함께 켜지고, 다른 사람의 대화를 이어 주는 작은 우체국 역할도 해요. 원하시면 설정에서 지갑만 쓰도록 바꿀 수 있어요.</p>
                 <p class="v2-first-old">전에 쓰던 지갑이 있어요 →
                   <button type="button" class="linkbtn" id="v2-first-words">복구 단어 12개로</button> ·
                   <button type="button" class="linkbtn" id="v2-first-file">백업 파일로</button></p>

@@ -83,9 +83,29 @@ test('되살리기로 지갑 파일이 생기면(러스트가 기다림을 끝�
 test('첫 화면 HTML 에 단추가 있고, 첫 질문 팝업(#hello)은 여전히 열지 않는다', () => {
   const html = readFileSync('index.html', 'utf8');
   assert.match(html, /id="v2-first-new"/);
+  // 네온 12-11: 반기는 머리글 · 기술어 없는 대기 문구.
+  assert.match(html, /id="v2-first-t">반가워요\. 먼저 지갑을 준비해 볼까요\?</);
+  const fw = readFileSync('src/first-wallet.ts', 'utf8');
+  assert.match(fw, /새 지갑을 만들고 있어요\. 준비가 끝나면 잔액이 보여요\./);
+  assert.doesNotMatch(fw.replace(/^\s*(\/\/|\*|\/\*).*$/gm, ''), /t\("[^"]*노드/);
   // 페이블 12-11: 모드를 안 고르고 다 켜므로, 무엇이 켜지는지(우체국 포함) 단추 아래에서 말한다.
-  assert.match(html, /id="v2-first-note">대화·가게·파일 보관도 함께 켜져요\. 설정에서 지갑만 쓰도록 바꿀 수 있어요\. 다른 사람의 대화를 전해 주는 우체국 역할도 해요\.</);
+  assert.match(html, /id="v2-first-note">대화·가게·파일 보관도 함께 켜지고, 다른 사람의 대화를 이어 주는 작은 우체국 역할도 해요\. 원하시면 설정에서 지갑만 쓰도록 바꿀 수 있어요\.</);
   const main = readFileSync('src/main.ts', 'utf8');
   assert.match(main, /wireFirstWallet\(/);
   assert.match(main, /startup never opens the chooser/);
+});
+
+test('보라 카드 안 글자는 밝고(대비 4.5:1 이상), 줄 안 글자 단추는 64px 로 안 벌어진다', () => {
+  const css = readFileSync('src/desk-v2.css', 'utf8');
+  const bg = css.match(/--v2-money:\s*#([0-9A-Fa-f]{6})/)[1];
+  const lum = h => { const c = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const mix88 = [0, 2, 4].map(i => Math.round(255 * 0.88 + parseInt(bg.slice(i, i + 2), 16) * 0.12).toString(16).padStart(2, '0')).join('');
+  assert.ok(ratio('ffffff', bg) >= 4.5);
+  assert.ok(ratio(mix88, bg) >= 4.5, `88% 흰 글자 대비 ${ratio(mix88, bg).toFixed(2)}`);
+  const rule = sel => (css.match(new RegExp(sel.replace(/[.#]/g, m => '\\' + m) + '\\s*\\{([^}]*)\\}')) || [])[1] || '';
+  for (const sel of ['.v2-money .v2-first-note', '.v2-money .v2-first-old', '.v2-money .v2-first-t']) assert.match(rule(sel), /color:(#fff|rgba\(255,255,255,\.88\))/, sel);
+  const link = rule('.v2-money .v2-first-old .linkbtn');
+  assert.match(link, /min-height:0 !important/);
+  assert.match(link, /color:#fff !important/);
 });

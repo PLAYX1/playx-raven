@@ -54,7 +54,7 @@ export function wireFirstWallet(d: FirstWalletDeps): { paint: () => Promise<bool
 
   go?.addEventListener("click", async () => {
     go.disabled = true;
-    if (say) say.textContent = t("새 지갑을 만들고 있어요. 노드가 켜지면 잔액이 보여요.");
+    if (say) say.textContent = t("새 지갑을 만들고 있어요. 준비가 끝나면 잔액이 보여요.");
     try {
       await d.invoke("boot_first_go");
       show(false);

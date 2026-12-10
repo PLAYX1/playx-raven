@@ -109,6 +109,17 @@ main #page-home.on { background:var(--v2-page); margin:-0px; }
 #page-home .v2-money .overview-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:auto; }
 #page-home .v2-money .overview-actions button { min-height:52px !important; min-width:0 !important; padding:0 20px !important; border-radius:14px !important; border:0 !important; background:#fff !important; color:var(--v2-money) !important; font-size:17px !important; font-weight:700; white-space:nowrap; flex-shrink:0; order:0 !important; }
 #page-home .v2-money .overview-actions .v2-phone { background:var(--v2-cta) !important; color:#fff !important; }
+/* 12-11 새 컴퓨터 첫 결정(src/first-wallet.ts) — 보라 카드(#4B2A8C) 안이라 글자를 밝게. 대비: #fff 10.4:1 · rgba(255,255,255,.88) 합성 #E9E5F1 8.4:1(기준 4.5:1).
+   🔴 index.html `main :is(button, summary){min-height:64px!important}` 가 줄 안 글자 단추(.linkbtn)를 64px 로 벌린다 — 이 줄만 예외. */
+#page-home .v2-money .v2-first { margin-top:4px; padding-top:14px; border-top:1px solid rgba(255,255,255,.28); }
+#page-home .v2-money .v2-first[hidden] { display:none; }
+#page-home .v2-money .v2-first-t { margin:0 0 12px; font-size:17px !important; font-weight:700; color:#fff; }
+#page-home .v2-money #v2-first-new { min-height:52px !important; padding:0 22px !important; border-radius:14px !important; border:0 !important; background:#fff !important; color:var(--v2-money) !important; font-size:17px !important; font-weight:700; white-space:nowrap; }
+#page-home .v2-money .v2-first-note { margin:10px 0 0; font-size:14px !important; line-height:1.5; color:rgba(255,255,255,.88); }
+#page-home .v2-money .v2-first-old { margin:12px 0 0; font-size:15px !important; line-height:1.6; color:rgba(255,255,255,.88); }
+#page-home .v2-money .v2-first-old .linkbtn { display:inline; min-height:0 !important; padding:2px 2px !important; border:0 !important; background:none !important; color:#fff !important; font-size:15px !important; font-weight:600; text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
+#page-home .v2-money #v2-first-say { margin:8px 0 0; font-size:14px !important; color:rgba(255,255,255,.88); }
+#page-home .v2-money #v2-first-say:empty { display:none; }
 /* 새 자산 만들기 — 첫 화면과 자산 화면이 같은 모양. */
 .v2-create { box-sizing:border-box; padding:22px 24px; border-radius:22px; background:var(--v2-card); }
 .v2-create-assets { margin:14px 0 18px; border:1px solid var(--v2-lilac); }
