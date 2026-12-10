@@ -2688,6 +2688,7 @@ export const DESKTOP_COPY: Record<string, [string, string, string]> = {
   "복구 단어로 지갑 되살리기": ["Restore a wallet with recovery words", "復元用の単語でウォレットを復元", "用恢复单词恢复钱包"],
   "이 컴퓨터에는 아직 지갑이 없어요.": ["This computer doesn't have a wallet yet.", "このパソコンにはまだウォレットがありません。", "这台电脑还没有钱包。"],
   "새 지갑 만들기": ["Create a new wallet", "新しいウォレットを作る", "创建新钱包"],
+  "대화·가게·파일 보관도 함께 켜져요. 설정에서 지갑만 쓰도록 바꿀 수 있어요. 다른 사람의 대화를 전해 주는 우체국 역할도 해요.": ["Chat, shop and file storage turn on too. You can switch to wallet-only in Settings. It also works as a post office that passes along other people's messages.", "チャット・お店・ファイル保管も一緒にオンになります。設定でウォレットだけを使うように変えられます。ほかの人の会話を届ける郵便局の役割もします。", "聊天、店铺和文件保管也会一起开启。可以在设置中改为只用钱包。它也会充当为他人转送对话的邮局。"],
   "새 지갑을 만들고 있어요. 노드가 켜지면 잔액이 보여요.": ["Creating a new wallet. Your balance will appear once the node is up.", "新しいウォレットを作成しています。ノードが起動すると残高が表示されます。", "正在创建新钱包。节点启动后会显示余额。"],
   "지금은 시작하지 못했어요. 잠시 뒤 다시 눌러 주세요.": ["Couldn't start right now. Please try again in a moment.", "今は開始できませんでした。少ししてからもう一度押してください。", "现在无法开始。请稍后再试。"],
   "전에 쓰던 지갑이 있어요 →": ["I already have a wallet →", "以前使っていたウォレットがあります →", "我有以前用过的钱包 →"],

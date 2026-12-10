@@ -2068,6 +2068,7 @@
       .v2-first[hidden] { display: none; }
       .v2-first-t { margin: 0 0 10px; font-weight: 600; }
       #v2-first-new { white-space: nowrap; }
+      .v2-first-note { margin: 8px 0 0; font-size: 14px; }
       .v2-first-old { margin: 10px 0 0; font-size: 15px; color: var(--muted); }
       .linkbtn { background: none; border: 0; padding: 4px 2px; min-height: 0; color: var(--brand);
                  font-size: 15px; text-decoration: underline; cursor: pointer; }
@@ -4135,6 +4136,8 @@
               <div class="v2-first" id="v2-first" role="group" aria-labelledby="v2-first-t" hidden>
                 <p class="v2-first-t" id="v2-first-t">이 컴퓨터에는 아직 지갑이 없어요.</p>
                 <button type="button" id="v2-first-new">새 지갑 만들기</button>
+                <!-- 12-11 페이블: 모드는 안 고른다(다 켠다) — 무엇이 켜지는지 한 줄로 말한다. 바깥 연결은 cloudflared 터널로 8790(릴레이 포함)을 인터넷에 연다(tunnel.rs·server.rs relay_only_blocks). -->
+                <p class="meta v2-first-note" id="v2-first-note">대화·가게·파일 보관도 함께 켜져요. 설정에서 지갑만 쓰도록 바꿀 수 있어요. 다른 사람의 대화를 전해 주는 우체국 역할도 해요.</p>
                 <p class="v2-first-old">전에 쓰던 지갑이 있어요 →
                   <button type="button" class="linkbtn" id="v2-first-words">복구 단어 12개로</button> ·
                   <button type="button" class="linkbtn" id="v2-first-file">백업 파일로</button></p>

@@ -83,6 +83,8 @@ test('되살리기로 지갑 파일이 생기면(러스트가 기다림을 끝�
 test('첫 화면 HTML 에 단추가 있고, 첫 질문 팝업(#hello)은 여전히 열지 않는다', () => {
   const html = readFileSync('index.html', 'utf8');
   assert.match(html, /id="v2-first-new"/);
+  // 페이블 12-11: 모드를 안 고르고 다 켜므로, 무엇이 켜지는지(우체국 포함) 단추 아래에서 말한다.
+  assert.match(html, /id="v2-first-note">대화·가게·파일 보관도 함께 켜져요\. 설정에서 지갑만 쓰도록 바꿀 수 있어요\. 다른 사람의 대화를 전해 주는 우체국 역할도 해요\.</);
   const main = readFileSync('src/main.ts', 'utf8');
   assert.match(main, /wireFirstWallet\(/);
   assert.match(main, /startup never opens the chooser/);
