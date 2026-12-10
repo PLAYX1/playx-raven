@@ -891,6 +891,8 @@ pub fn run() {
             price::rvn_rate,
             price::quote_price,
             boot::boot_report,
+            boot::boot_first_state,
+            boot::boot_first_go,
             upload::ipfs_add_dropped,
             drop_publish::creator_dropped_list,
             drop_publish::creator_dropped_read,
@@ -1201,14 +1203,13 @@ pub fn run() {
                     //    생기고, 「전에 쓰던 지갑이 있어요」를 고른 사람은 그것을 먼저 옆에 둬야 한다.
                     //    미루면 버릴 지갑이 아예 안 생기고 되살린 뒤 재검사가 0에 가깝다(설계서 10절 ④).
                     //    첫 질문에 답하면(모드를 고르면) 곧바로 예전처럼 켠다.
-                    let brand_new = !crate::mode::mode_get()["chosen"].as_bool().unwrap_or(false)
-                        && !crate::paths::has_wallet(&crate::paths::raven_dir())
-                        && !crate::paths::datadir_status()["has_chain"].as_bool().unwrap_or(false);
-                    if brand_new {
-                        while !crate::mode::mode_get()["chosen"].as_bool().unwrap_or(false) {
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                        }
+                    //    🔴 12-11 — 첫 질문 팝업은 10-06 에 없어졌다. 모드만 기다리면 영영 안 켜진다.
+                    //    이제 첫 화면 「새 지갑 만들기」·지갑 파일이 생김(되살리기)·모드 고름 중 하나면
+                    //    끝난다(boot::first_wait — 판단은 거기 한 곳).
+                    while boot::first_wait_now() {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     }
+                    boot::mark_ran();
                     let r = boot::run().await;
                     boot::remember(r);
                 });

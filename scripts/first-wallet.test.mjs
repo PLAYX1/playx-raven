@@ -1,0 +1,89 @@
+// 완전히 새 컴퓨터의 첫 결정(src/first-wallet.ts) — 가짜 DOM·가짜 invoke 만. 노드·지갑·네트워크 없음.
+// 12-11: 첫 질문 팝업이 사라진 뒤 새 컴퓨터에서 노드가 영영 안 켜졌다(boot.rs first_wait). 첫 화면 한 줄이 그 기다림을 푼다.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { build } from 'esbuild';
+
+async function moduleAt(path) {
+  const built = await build({ entryPoints: [path], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent' });
+  const mod = { exports: {} };
+  new Function('require', 'exports', 'module', built.outputFiles[0].text)(createRequire(import.meta.url), mod.exports, mod);
+  return mod.exports;
+}
+const F = await moduleAt('src/first-wallet.ts');
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+function fixture(answers) {
+  const nodes = new Map();
+  const el = id => { const n = { id, hidden: false, disabled: false, textContent: '', on: new Map(), addEventListener(k, f) { this.on.set(k, f); } }; nodes.set(id, n); return n; };
+  for (const id of ['v2-first', 'v2-first-new', 'v2-first-words', 'v2-first-file', 'v2-first-say']) el(id);
+  nodes.get('v2-first').hidden = true;
+  const calls = [], timers = new Map(); let serial = 0, words = 0, file = 0, started = 0;
+  const invoke = async (cmd) => { calls.push(cmd); const a = answers[cmd]; if (a instanceof Error) throw a; return typeof a === 'function' ? a() : a; };
+  const api = F.wireFirstWallet({
+    invoke, words: () => words++, file: () => file++, started: () => started++,
+    doc: { getElementById: id => nodes.get(id) ?? null },
+    every: (f, ms) => { const id = ++serial; timers.set(id, { f, ms }); return id; },
+    stop: id => timers.delete(id),
+  });
+  const click = async id => { await nodes.get(id).on.get('click')(); await flush(); };
+  return { api, nodes, calls, timers, click, counts: () => ({ words, file, started }) };
+}
+
+test('기다리는 중이면 첫 화면에 「새 지갑 만들기」가 보이고, 누르면 boot_first_go 가 기다림을 푼다', async () => {
+  let waiting = true;
+  const f = fixture({ boot_first_state: () => ({ waiting }), boot_first_go: () => { waiting = false; return { ok: true }; } });
+  assert.equal(await f.api.paint(), true);
+  assert.equal(f.nodes.get('v2-first').hidden, false);
+  assert.equal(f.timers.size, 1, '보이는 동안만 가볍게 다시 본다');
+  await f.click('v2-first-new');
+  assert.ok(f.calls.includes('boot_first_go'));
+  assert.equal(f.nodes.get('v2-first').hidden, true);
+  assert.equal(f.timers.size, 0, '사라지면 다시 보기를 멈춘다');
+  assert.equal(f.counts().started, 1);
+});
+
+test('기다리지 않으면(지갑·장부가 있거나 이미 켬) 아무것도 안 보인다', async () => {
+  const f = fixture({ boot_first_state: { waiting: false } });
+  assert.equal(await f.api.paint(), false);
+  assert.equal(f.nodes.get('v2-first').hidden, true);
+  assert.equal(f.timers.size, 0);
+});
+
+test('못 읽으면 「지갑이 없어요」라고 말하지 않는다', async () => {
+  const f = fixture({ boot_first_state: new Error('no') });
+  assert.equal(await f.api.paint(), false);
+  assert.equal(f.nodes.get('v2-first').hidden, true);
+  assert.equal(F.waitingFrom(null), false);
+  assert.equal(F.waitingFrom({ waiting: 'yes' }), false);
+});
+
+test('옛 지갑이 있는 사람은 되살리기로 간다 — 새 지갑을 먼저 만들지 않는다', async () => {
+  const f = fixture({ boot_first_state: { waiting: true } });
+  await f.api.paint();
+  await f.click('v2-first-words');
+  await f.click('v2-first-file');
+  assert.deepEqual(f.counts(), { words: 1, file: 1, started: 0 });
+  assert.ok(!f.calls.includes('boot_first_go'));
+});
+
+test('되살리기로 지갑 파일이 생기면(러스트가 기다림을 끝냄) 다음 다시 보기에서 사라진다', async () => {
+  let waiting = true;
+  const f = fixture({ boot_first_state: () => ({ waiting }) });
+  await f.api.paint();
+  waiting = false;
+  [...f.timers.values()][0].f();
+  await flush();
+  assert.equal(f.nodes.get('v2-first').hidden, true);
+  assert.equal(f.timers.size, 0);
+});
+
+test('첫 화면 HTML 에 단추가 있고, 첫 질문 팝업(#hello)은 여전히 열지 않는다', () => {
+  const html = readFileSync('index.html', 'utf8');
+  assert.match(html, /id="v2-first-new"/);
+  const main = readFileSync('src/main.ts', 'utf8');
+  assert.match(main, /wireFirstWallet\(/);
+  assert.match(main, /startup never opens the chooser/);
+});

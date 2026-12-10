@@ -233,6 +233,62 @@ fn mining_why() -> Value {
     }
 }
 
+// ── 완전히 새 컴퓨터의 첫 노드 시작 ─────────────────────────────────────
+//
+// 🔴 12-11 — **새 컴퓨터에서 노드가 영영 안 켜졌다.**
+//
+//    0.4.9 는 완전히 새 컴퓨터(모드 안 고름·지갑 파일 없음·장부 없음)에서 노드 첫 시작을
+//    「첫 질문(#hello)에 답할 때까지」 미뤘다(설계서 10절 ④ — 켜자마자 켜면 무작위 지갑이
+//    먼저 생겨, 옛 지갑을 되살릴 사람이 그것을 옆에 둬야 한다). 그런데 10-06(04b79ab)에
+//    첫 질문 팝업이 없어졌고, 기다림은 **모드만** 보고 있었다. 모드는 설정 깊은 곳에서만
+//    고른다 — 처음 깐 사람은 노드도 지갑도 없는 화면에 머문다.
+//
+//    이제 기다림은 셋 중 하나로 끝난다(뜻은 그대로 — 버릴 지갑을 먼저 만들지 않는다):
+//    ① 첫 화면의 「새 지갑 만들기」(사람이 정함 → `boot_first_go`)
+//    ② 지갑 파일이 생김(복구 단어·백업 파일 되살리기, 또는 사람이 노드를 직접 켬)
+//    ③ 모드를 고름(설정)
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// 첫 화면에서 「새 지갑 만들기」를 눌렀다(이번 실행 동안만 — 누르면 곧 지갑 파일이 생긴다).
+static FIRST_GO: AtomicBool = AtomicBool::new(false);
+/// `run` 이 시작됐다. 그 뒤로는 기다리는 것이 없다.
+static RAN: AtomicBool = AtomicBool::new(false);
+
+/// 노드 첫 시작을 아직 미뤄야 하나 — **이 판단은 여기 한 곳에만 있다**(순수 함수, 시험이 본다).
+pub fn first_wait(chosen: bool, has_wallet: bool, has_chain: bool, go: bool) -> bool {
+    !chosen && !has_wallet && !has_chain && !go
+}
+
+/// 지금 이 컴퓨터 값으로 [`first_wait`]. 켤 때 기다리는 줄(lib.rs)과 화면(`boot_first_state`)이 같이 쓴다.
+pub fn first_wait_now() -> bool {
+    first_wait(
+        crate::mode::mode_get()["chosen"].as_bool().unwrap_or(false),
+        crate::paths::has_wallet(&crate::paths::raven_dir()),
+        crate::paths::datadir_status()["has_chain"].as_bool().unwrap_or(false),
+        FIRST_GO.load(Ordering::Acquire),
+    )
+}
+
+/// 화면이 묻는다: 첫 지갑 결정을 기다리는 중인가. 그때만 첫 화면에 「새 지갑 만들기」를 보인다.
+#[tauri::command(async)]
+pub fn boot_first_state() -> Value {
+    json!({ "waiting": !RAN.load(Ordering::Acquire) && first_wait_now() })
+}
+
+/// 첫 화면 「새 지갑 만들기」. 기다림을 풀면 켤 때 할 일(`run`)이 노드를 켜고, 노드가 새 지갑을 만든다.
+/// 되살리는 중이면 노드는 여전히 안 켜진다(`words_restore::node_start_hold`).
+#[tauri::command(async)]
+pub fn boot_first_go() -> Value {
+    FIRST_GO.store(true, Ordering::Release);
+    json!({ "ok": true })
+}
+
+/// 켤 때 할 일이 시작됐다고 적는다(lib.rs 가 `run` 바로 앞에서 부른다).
+pub fn mark_ran() {
+    RAN.store(true, Ordering::Release);
+}
+
 /// 앱이 뜨면 **한 번** 부른다.
 ///
 /// 오래 걸릴 수 있으므로 창을 띄우는 길과 떨어뜨려 돌린다. 여기서 막히면
@@ -332,6 +388,44 @@ mod tests {
             body.contains("has_chain") && body.contains("if !has_chain"),
             "장부가 있는지 안 보고 색인을 켜고 있다"
         );
+    }
+
+    /// 🔴 12-11 — 새 컴퓨터 첫 시작. 모드만 보던 기다림은 첫 질문 팝업이 사라진 뒤 영영 안 끝났다.
+    #[test]
+    fn 새_컴퓨터_기다림은_새_지갑_결정이나_지갑_파일로도_끝난다() {
+        use super::first_wait;
+        // 아무것도 없으면 기다린다 — 버릴 무작위 지갑을 먼저 만들지 않는다(설계서 10절 ④).
+        assert!(first_wait(false, false, false, false));
+        // 「새 지갑 만들기」를 누르면 끝난다(모드는 안 골라도).
+        assert!(!first_wait(false, false, false, true));
+        // 되살리기로 지갑 파일이 생기면 끝난다.
+        assert!(!first_wait(false, true, false, false));
+        // 장부가 있거나 모드를 골랐으면 처음부터 안 기다린다.
+        assert!(!first_wait(false, false, true, false));
+        assert!(!first_wait(true, false, false, false));
+    }
+
+    /// 켤 때 기다리는 줄이 다시 「모드만」 보게 되면 같은 사고가 난다.
+    #[test]
+    fn 켤_때_기다림은_한_판단만_본다() {
+        let lib = include_str!("lib.rs");
+        let i = lib.find("노드 첫 시작을 첫 질문 뒤로 미룬다").expect("기다리는 줄의 설명이 있어야 한다");
+        let end = lib[i..].find("boot::run().await").expect("기다린 뒤 run 을 불러야 한다");
+        let body = &lib[i..i + end];
+        assert!(body.contains("boot::first_wait_now()"), "기다림이 첫 지갑 결정을 안 본다");
+        let banned = format!("while !crate::mode::mode_get(){}", "[");
+        assert!(!body.contains(&banned), "모드만 보고 기다리면 새 컴퓨터에서 노드가 영영 안 켜진다");
+        assert!(lib.contains("boot::boot_first_state") && lib.contains("boot::boot_first_go"), "화면이 부를 명령이 등록돼 있지 않다");
+    }
+
+    /// 첫 화면에 결정 단추가 실제로 있고, 그 단추가 기다림을 푼다. 팝업(#hello)은 되살리지 않는다.
+    #[test]
+    fn 첫_화면에_새_지갑_만들기가_있다() {
+        let html = include_str!("../../index.html");
+        assert!(html.contains("id=\"v2-first-new\""), "첫 화면에 「새 지갑 만들기」가 없다");
+        let ts = include_str!("../../src/first-wallet.ts");
+        assert!(ts.contains("\"boot_first_go\"") && ts.contains("\"boot_first_state\""));
+        assert!(!ts.contains("hello"), "첫 질문 팝업을 다시 열면 안 된다");
     }
 
     /// 바깥 접속(UPnP)은 처음 한 번만, 줄이 없을 때만 켠다. 사장이 정한 값을
