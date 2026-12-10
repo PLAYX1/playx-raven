@@ -84,6 +84,7 @@ test('첫 화면 HTML 에 단추가 있고, 첫 질문 팝업(#hello)은 여전�
   const html = readFileSync('index.html', 'utf8');
   assert.match(html, /id="v2-first-new"/);
   // 네온 12-11: 반기는 머리글 · 기술어 없는 대기 문구.
+  assert.match(html, /id="v2-first-sum">받고 보내고 보관하는 내 지갑을 이 컴퓨터에 만들어요\.</);
   assert.match(html, /id="v2-first-t">반가워요\. 먼저 지갑을 준비해 볼까요\?</);
   const fw = readFileSync('src/first-wallet.ts', 'utf8');
   assert.match(fw, /새 지갑을 만들고 있어요\. 준비가 끝나면 잔액이 보여요\./);
@@ -108,4 +109,26 @@ test('보라 카드 안 글자는 밝고(대비 4.5:1 이상), 줄 안 글자 �
   const link = rule('.v2-money .v2-first-old .linkbtn');
   assert.match(link, /min-height:0 !important/);
   assert.match(link, /color:#fff !important/);
+});
+
+test('기다리는 동안 「내 돈」 카드는 첫 카드 하나만 — 전폭 주황 주 단추(대비 4.5 이상) · 지갑이 생기면 받기:보내기 반반', async () => {
+  const css = readFileSync('src/desk-v2.css', 'utf8');
+  const resp = readFileSync('src/responsive.css', 'utf8');
+  assert.match(css, /\.overview\.v2-first-on > :not\(#v2-first\) \{ display:none !important; \}/);
+  assert.match(css, /\.overview:has\(> #v2-first:not\(\[hidden\]\)\) > :not\(#v2-first\) \{ display:none !important; \}/);
+  const btn = (css.match(/#v2-first-new \{([^}]*)\}/) || [])[1] || '';
+  assert.match(btn, /width:100%/); assert.match(btn, /min-height:52px/);
+  const bg = btn.match(/background:#([0-9A-Fa-f]{6})/)[1], fg = btn.match(/color:#([0-9A-Fa-f]{6})/)[1];
+  const lum = h => { const c = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const [x, y] = [lum(bg), lum(fg)].sort((p, q) => q - p);
+  assert.ok((x + 0.05) / (y + 0.05) >= 4.5, `주 단추 대비 ${((x + 0.05) / (y + 0.05)).toFixed(2)}`);
+  for (const src of [css, resp]) assert.match(src, /\.v2-money \.overview-actions \{ display:grid[^}]*grid-template-columns:1fr 1fr; gap:12px/);
+  // 클래스 길: first-wallet.ts 가 카드에 표시를 켜고 끈다.
+  const classes = new Set();
+  const card = { classList: { toggle: (n, on) => on ? classes.add(n) : classes.delete(n) } };
+  const nodes = new Map(['v2-first', 'v2-first-new', 'v2-first-words', 'v2-first-file', 'v2-first-say'].map(id => [id, { id, hidden: true, addEventListener() {}, closest: s => s === '.overview' ? card : null }]));
+  let waiting = true;
+  const api = F.wireFirstWallet({ invoke: async () => ({ waiting }), words() {}, file() {}, doc: { getElementById: id => nodes.get(id) ?? null }, every: () => 1, stop() {} });
+  await api.paint(); assert.ok(classes.has('v2-first-on'));
+  waiting = false; await api.paint(); assert.ok(!classes.has('v2-first-on'));
 });

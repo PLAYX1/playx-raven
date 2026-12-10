@@ -4129,12 +4129,13 @@
                    첫 질문 팝업(#hello)은 10-06 에 없앴으므로 되살리지 않고, 내 돈 카드 안 한 줄로 묻는다. 기다리는 동안에만 보인다. -->
               <div class="v2-first" id="v2-first" role="group" aria-labelledby="v2-first-t" hidden>
                 <p class="v2-first-t" id="v2-first-t">반가워요. 먼저 지갑을 준비해 볼까요?</p>
+                <p class="v2-first-sum" id="v2-first-sum">받고 보내고 보관하는 내 지갑을 이 컴퓨터에 만들어요.</p>
                 <button type="button" id="v2-first-new">새 지갑 만들기</button>
+                <p class="v2-first-old">전에 쓰던 지갑이 있어요 →
+                  <span class="v2-first-links"><button type="button" class="linkbtn" id="v2-first-words">복구 단어 12개로</button> ·
+                  <button type="button" class="linkbtn" id="v2-first-file">백업 파일로</button></span></p>
                 <!-- 12-11 페이블: 모드는 안 고른다(다 켠다) — 무엇이 켜지는지 한 줄로 말한다. 바깥 연결은 cloudflared 터널로 8790(릴레이 포함)을 인터넷에 연다(tunnel.rs·server.rs relay_only_blocks). -->
                 <p class="meta v2-first-note" id="v2-first-note">대화·가게·파일 보관도 함께 켜지고, 다른 사람의 대화를 이어 주는 작은 우체국 역할도 해요. 원하시면 설정에서 지갑만 쓰도록 바꿀 수 있어요.</p>
-                <p class="v2-first-old">전에 쓰던 지갑이 있어요 →
-                  <button type="button" class="linkbtn" id="v2-first-words">복구 단어 12개로</button> ·
-                  <button type="button" class="linkbtn" id="v2-first-file">백업 파일로</button></p>
                 <p class="meta" id="v2-first-say" role="status"></p>
               </div>
               <!-- 11-30 대표 「지갑·모바일 연결은 지갑 탭에 나오는 게 좋지 않을까」 — 보관함 아래 「더 가기」 작은 글자에서 내 돈 카드 바로 아래 한 줄로. -->

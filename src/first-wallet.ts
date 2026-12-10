@@ -40,6 +40,9 @@ export function wireFirstWallet(d: FirstWalletDeps): { paint: () => Promise<bool
 
   const show = (on: boolean) => {
     if (box) box.hidden = !on;
+    // 기다리는 동안 「내 돈」 카드의 다른 줄(잔액·받기·보내기·QR…)을 숨긴다 — CSS :has 를 모르는 웹뷰를 위한 같은 표시(desk-v2.css).
+    const card = typeof box?.closest === "function" ? box.closest(".overview") : null;
+    card?.classList.toggle("v2-first-on", on);
     if (!on && timer !== null) { stop(timer); timer = null; }
   };
 

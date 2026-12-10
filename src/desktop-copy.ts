@@ -2687,6 +2687,7 @@ export const DESKTOP_COPY: Record<string, [string, string, string]> = {
   "아직 끝나지 않았습니다.": ["It hasn't finished yet.", "まだ終わっていません。", "尚未完成。"],
   "복구 단어로 지갑 되살리기": ["Restore a wallet with recovery words", "復元用の単語でウォレットを復元", "用恢复单词恢复钱包"],
   "반가워요. 먼저 지갑을 준비해 볼까요?": ["Welcome. Shall we set up your wallet first?", "ようこそ。まずウォレットを準備しましょうか？", "欢迎。先来准备钱包吧？"],
+  "받고 보내고 보관하는 내 지갑을 이 컴퓨터에 만들어요.": ["Create your own wallet on this computer to receive, send and keep RVN.", "受け取り・送金・保管ができる自分のウォレットをこのパソコンに作ります。", "在这台电脑上创建用于收款、转账和保管的钱包。"],
   "새 지갑 만들기": ["Create a new wallet", "新しいウォレットを作る", "创建新钱包"],
   "대화·가게·파일 보관도 함께 켜지고, 다른 사람의 대화를 이어 주는 작은 우체국 역할도 해요. 원하시면 설정에서 지갑만 쓰도록 바꿀 수 있어요.": ["Chat, shop and file storage turn on too, and it also acts as a small post office that passes along other people's messages. If you like, you can switch to wallet-only in Settings.", "チャット・お店・ファイル保管も一緒にオンになり、ほかの人の会話をつなぐ小さな郵便局の役割もします。ご希望なら設定でウォレットだけを使うように変えられます。", "聊天、店铺和文件保管也会一起开启，它还会充当为他人传递对话的小邮局。如果愿意，可以在设置中改为只用钱包。"],
   "새 지갑을 만들고 있어요. 준비가 끝나면 잔액이 보여요.": ["Creating a new wallet. Your balance will appear when it's ready.", "新しいウォレットを作成しています。準備ができると残高が表示されます。", "正在创建新钱包。准备好后会显示余额。"],
