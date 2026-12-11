@@ -1,5 +1,14 @@
 # 변경 기록
 
+## 0.9.84
+
+- 새 컴퓨터에서 처음 켤 때 노드가 켜지지 않고 기다리기만 하던 문제를 고쳤어요. 첫 화면에서 「새 지갑 만들기」를 누르면 노드와 우체국이 함께 켜지고, 무엇이 켜지는지 한 줄로 알려 줘요.
+- 지갑이 없을 때 첫 카드를 하나로 줄이고 문구·글자 대비를 다듬었어요. 창을 좁게 해도 제목이 낱말 단위로 줄바꿈돼요.
+- 로컬 AI 연결(MCP) 첫 판: 이 컴퓨터의 AI 도구가 게임 초안을 넣을 수 있어요. 서명·올리기는 사람이 확인 단추를 누른 뒤에만 해요.
+- Fixed the node never starting on a new computer: tapping "Create a new wallet" on the first screen now starts the node and post office together, with one line saying what turns on.
+- With no wallet yet, the first card is simplified with clearer wording and contrast; titles wrap by word in narrow windows.
+- Local AI connection (MCP), first version: AI tools on this computer can add a game draft. Signing and publishing only happen after a person taps confirm.
+
 ## 0.9.83
 
 - 곡을 판매로 올리면 곡마다 받는 주소를 이 컴퓨터 지갑이 자동으로 만들어 넣어요. 둘째 곡부터 앞 곡과 같은 주소가 되던 문제도 고쳤어요.
