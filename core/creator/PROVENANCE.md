@@ -43,3 +43,4 @@
 - 자고 있어도 팔기(2026-12-05, 지갑 저장소 `claude/auto-deliver-core`): `core/creator/auto-deliver.ts`(확인 수 1/6 · 이용료 1% 출력 검사 · 대기열 규칙 · 요약 — 순수, 새 암호 없음)와
   알려진 답 벡터 `auto-deliver-vectors.json`, 그리고 지갑 RV-LOCK 벡터 `lock-vectors.json`(데스크탑 복사본 lock.ts 가 같은 바이트를 만드는지 `scripts/auto-deliver.test.mjs` 가 본다)을 바이트 그대로 복사.
   `core/wallet-link/link.ts`·`transport.ts` 에 「팔렸어요」 요약(LinkSold · 'sold')이 같이 들어왔다(wallet-link/vendor-sha256.json). 🔴 암호 조합은 여전히 독립 검수 전.
+- 코인 사고파는 글 막기(2026-12-11, 지갑 `master` PR #46 · 페이블 판정): `core/store/coin-trade.ts`(새 파일) · `core/creator/product-doc.ts`(제목 검사 한 줄)를 바이트 그대로 복사 — 패치 없음. 고정 수 88 → 89.

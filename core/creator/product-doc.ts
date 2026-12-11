@@ -3,6 +3,7 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { b64urlDecode, b64urlEncode, base64Decode, canonicalJson, hex, plain, sha256Hex, utf8, type Loose } from './bytes';
 import { OPERATING_LIST_KEYS } from './operating-keys';
 import { hasClaimWord } from '../store/claim-words';
+import { isCoinTradeText } from '../store/coin-trade';
 import { productLockProblem, type ProductLockSection } from './product-lock-shape';
 import { mediaHashItemProblem, mediaKeyOf, type ProductMedia } from './media-ref';
 import { productPreviewProblem, type ProductPreview } from './product-preview';
@@ -139,6 +140,8 @@ export function validateProductDoc(raw: unknown): ProductDoc {
   if (!text(d.title, 1, 80) || d.title.trim() !== d.title) fail('product-shape', 'title');
   // 제목은 공유 카드(OG)·화면에 그대로 나간다 — 「인증·공식·보증·검증」 계열 주장 단어는 거절(§29, store/claim-words 한 곳).
   if (hasClaimWord(d.title)) fail('product-shape', 'title-claim-word');
+  // 12-11 페이블 — 코인을 사고파는 상품은 받지 않는다(store/coin-trade 한 곳).
+  if (isCoinTradeText(d.title)) fail('product-shape', 'title-coin-trade');
   if (typeof d.price !== 'string' || !ATOMS.test(d.price) || BigInt(d.price) > MAX_PRICE_ATOMS) fail('product-price');
   if (!Array.isArray(d.media) || d.media.length > MAX_MEDIA || d.media.some((c: unknown) => typeof c === 'string' ? !isMediaCid(c) : mediaHashItemProblem(c) !== null) ||
       new Set(d.media.map((c: ProductMedia) => mediaKeyOf(c))).size !== d.media.length) fail('product-media');
