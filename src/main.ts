@@ -51,6 +51,7 @@ import "./desk-v2.css";
 import { paintCards, type CardsInput, type CardOpen } from "./ravi-cards";
 import { wireChainInfoLazy } from "./chain-info-lazy";
 import { installFirstRunBarrier, afterRaviLanding, deferUntilRaviLanding, finishRaviLanding } from "./firstrun";
+import { wireFirstWallet } from "./first-wallet";
 installFirstRunBarrier();
 import { rememberCompanionPage, restoreCompanionPage, mountCompanionBridge } from "./ravi-companion-bridge";
 import { browserPhotoApi, uploadArtistPhoto, photoErrorText, PhotoFailure } from "./artist-photo";
@@ -20850,6 +20851,14 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("w-restore-words").addEventListener("click", () => wordsRestore.open());
   $("w-move").addEventListener("click", () => openWalletMove());
   $("hello-restore-words").addEventListener("click", () => wordsRestore.open());
+  // 12-11 완전히 새 컴퓨터 — 첫 화면 「새 지갑 만들기」가 노드 첫 시작의 기다림을 푼다(src/first-wallet.ts · boot.rs first_wait).
+  //   팝업이 아니라 내 돈 카드 안 한 줄이다. 기다리는 동안에만 보인다.
+  void wireFirstWallet({
+    invoke, t,
+    words: () => wordsRestore.open(),
+    file: () => { showPage("settings"); jumpToEl("rs-pick"); },
+    started: () => { void paintStatusDots(); },
+  }).paint();
   $("hello-restore-file").addEventListener("click", () => {
     // 첫 질문은 그대로 남는다(다음 실행에서 다시 묻는다). 지금은 되돌리기 칸으로 데려간다.
     const hello = document.getElementById("hello");

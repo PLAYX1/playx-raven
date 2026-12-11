@@ -290,7 +290,7 @@ main :is(#lk-s-toggle, #market-open) { max-width:100%; white-space:nowrap !impor
 #page-home .v2-old :is(#rv-home-server-state, #rv-home-games, #rv-home-chat, #rv-home-chain-open) { display:none !important; }
 /* 돈 카드: 「들어오는 중 3.5 RVN · 확인 중」은 한 줄 글(옛 규칙이 strong 을 덩어리로 세워 세 줄이 됐다) · 받기/보내기는 어느 폭이든 반반 */
 #page-home .v2-money #overview-incoming-row strong { display:inline; font-size:inherit; }
-#page-home .v2-money .overview-actions { display:grid !important; grid-template-columns:1fr 1fr; gap:10px; }
+#page-home .v2-money .overview-actions { display:grid !important; grid-template-columns:1fr 1fr; gap:12px; }
 #page-home .v2-money .overview-actions button { min-height:48px !important; height:48px; padding:0 12px !important; }
 
 /* 라비 화면: 라비 대화창이 떠 있으면 그 창 제목 「라비와 대화」·그 안 「+ 홍보 만들기」가 같은 일을 한다 — 화면 위 같은 이름 단추 둘은 감춘다(0.9.48). */

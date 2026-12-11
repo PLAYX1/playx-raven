@@ -106,9 +106,29 @@ main #page-home.on { background:var(--v2-page); margin:-0px; }
 #page-home .v2-money #overview-incoming-row.v2-incoming { display:block; font-size:15px; line-height:1.4; color:rgba(255,255,255,.88); }
 #page-home .v2-money #overview-incoming-row.v2-incoming strong { color:#fff; font-weight:700; }
 #page-home .v2-money .v2-incoming[hidden] { display:none; }
-#page-home .v2-money .overview-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:auto; }
-#page-home .v2-money .overview-actions button { min-height:52px !important; min-width:0 !important; padding:0 20px !important; border-radius:14px !important; border:0 !important; background:#fff !important; color:var(--v2-money) !important; font-size:17px !important; font-weight:700; white-space:nowrap; flex-shrink:0; order:0 !important; }
+#page-home .v2-money .overview-actions { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:auto; }
+#page-home .v2-money .overview-actions button { min-height:48px !important; min-width:0 !important; padding:0 20px !important; border-radius:14px !important; border:0 !important; background:#fff !important; color:var(--v2-money) !important; font-size:17px !important; font-weight:700; white-space:nowrap; flex-shrink:0; order:0 !important; }
 #page-home .v2-money .overview-actions .v2-phone { background:var(--v2-cta) !important; color:#fff !important; }
+/* 12-11 새 컴퓨터 첫 결정(src/first-wallet.ts) — 기다리는 동안 「내 돈」 카드는 **이 카드 하나만** 보인다
+   (확인 못 함·원화·기록·받기·보내기·QR·비트코인·폰 연결 줄은 지갑이 없을 때 할 수 없는 일이라 숨긴다 — 페이블·네온 12-11).
+   :has 와 클래스(first-wallet.ts 가 켬) 두 길로 — 한쪽을 모르는 웹뷰에서도 숨는다. 규칙을 나눈 것은 일부러다(목록에 모르는 선택자가 섞이면 규칙 전체가 버려진다).
+   대비(보라 #4B2A8C 위): #fff 10.4:1 · 88% 흰색(합성 #E9E5F1) 8.4:1 · 주 단추 주황 #E8913A 위 글자 #1A1208 7.5:1(흰 글자는 2.5:1 이라 안 씀).
+   🔴 index.html `main :is(button, summary){min-height:64px!important}` 가 줄 안 글자 단추(.linkbtn)를 64px 로 벌린다 — 이 줄만 예외. */
+#page-home .v2-money .overview.v2-first-on > :not(#v2-first) { display:none !important; }
+#page-home .v2-money .overview:has(> #v2-first:not([hidden])) > :not(#v2-first) { display:none !important; }
+#page-home .v2-money .v2-first { display:flex; flex-direction:column; gap:0; }
+#page-home .v2-money .v2-first[hidden] { display:none; }
+#page-home .v2-money .v2-first-t { margin:0 0 6px; font-size:22px !important; line-height:1.3; font-weight:800; letter-spacing:-0.01em; color:#fff; word-break:keep-all; text-wrap:balance; }
+#page-home .v2-money .v2-first-sum { margin:0 0 18px; font-size:16px !important; line-height:1.5; color:rgba(255,255,255,.88); }
+#page-home .v2-money #v2-first-new { width:100%; min-height:52px !important; padding:0 22px !important; border-radius:14px !important; border:0 !important; background:#E8913A !important; color:#1A1208 !important; font-size:17px !important; font-weight:800; white-space:nowrap; }
+#page-home .v2-money #v2-first-new:hover { background:#F0A055 !important; }
+#page-home .v2-money #v2-first-new:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+#page-home .v2-money .v2-first-old { margin:14px 0 0; font-size:15px !important; line-height:1.6; color:rgba(255,255,255,.88); text-align:center; }
+#page-home .v2-money .v2-first-links { display:inline-block; white-space:nowrap; }
+#page-home .v2-money .v2-first-old .linkbtn { display:inline; min-height:0 !important; padding:2px 2px !important; border:0 !important; background:none !important; color:#fff !important; font-size:15px !important; font-weight:600; text-decoration:underline; text-underline-offset:3px; white-space:nowrap; }
+#page-home .v2-money .v2-first-note { margin:16px 0 0; padding-top:12px; border-top:1px solid rgba(255,255,255,.2); font-size:13px !important; line-height:1.5; color:rgba(255,255,255,.88); }
+#page-home .v2-money #v2-first-say { margin:8px 0 0; font-size:14px !important; color:rgba(255,255,255,.88); }
+#page-home .v2-money #v2-first-say:empty { display:none; }
 /* 새 자산 만들기 — 첫 화면과 자산 화면이 같은 모양. */
 .v2-create { box-sizing:border-box; padding:22px 24px; border-radius:22px; background:var(--v2-card); }
 .v2-create-assets { margin:14px 0 18px; border:1px solid var(--v2-lilac); }
