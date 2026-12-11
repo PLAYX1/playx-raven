@@ -38,7 +38,7 @@
     "core/creator/fee-policy.ts": "7b2f2753764a7fa66c66fb27e61e29cc85fde8cd08f77d641340e5c70be54717",
     "core/creator/fee-track-v2.ts": "280d4432411c27657f6d2392bb5f9936a68cc379673233370933d3fd8d940ad6",
     "core/creator/media-ref.ts": "aa39e471792a01aca8ef9e769776d998396cdf79b1046519a90b42ba1f093ee4",
-    "core/creator/product-doc.ts": "77be1f917c33ab99beed199f228b2fb796d61ab2f2b444aa1ddb65690fcdf396",
+    "core/creator/product-doc.ts": "7cea012040b1713fb218e877dfecedba00bab81b373eb812a43d6b8d594b0172",
     "core/creator/product-lock-shape.ts": "20bef4db74ca9fac250b1874bb83500129e79039a2af2372ac5d9f110563f23c",
     "core/creator/product-preview.ts": "59fe24228ca3ccbb22a6a388fd553274731e9d9855c16fb132ef443f473df4e9",
     "core/creator/trade-primitives.ts": "e0ba06a7be87edbb5b0d22a1656a2f4f3ed009749b5183c88990023094fb868b",
@@ -88,7 +88,8 @@
     "core/creator/auto-deliver-link.ts": "2174e2401e34a115129d77935af885b2bedefd7793b213184b46ba42517f27e5",
     "core/creator/keepers.ts": "3e1f4526450e670de8dddd8844b32b772d58cffc15dc0a251977619ac2ceb0df",
     "core/signed-lists/arcade-block.ts": "f2ca09ae941889e2f55c1a7607c830095bf11979b1cc0d1120359256d9a24cae",
-    "core/creator/arcade-file-check.ts": "ab82dcc9ded5c3fee04e1ff0dfce7609324a7e02aea693ba010040a022204a5f"
+    "core/creator/arcade-file-check.ts": "ab82dcc9ded5c3fee04e1ff0dfce7609324a7e02aea693ba010040a022204a5f",
+    "core/store/coin-trade.ts": "5dcb9e34932eff5459267c6ef848ec4e4fd1db6231148744ad49fbb106619260"
   },
   "note": "0.9.2 통합: 이전의 「스위치 두 줄 패치」는 없다 — 지갑 원본이 mainnet-switches.ts 를 거쳐 core/creator/mainnet-switch.json 을 읽도록 바뀌어 모든 파일이 지갑 원본과 바이트 동일하다(patches 없음). 스위치 JSON(core/creator/mainnet-switch.json)은 enable 커밋이 바꾸는 파일이라 해시를 고정하지 않는다 — 지갑 원본과의 바이트 동일은 지갑 저장소의 scripts/check-mainnet-switches.mjs --desktop 가 확인한다. RV-LOCK v1(2026-10-13): lock.ts · lock-payment.ts · clip.ts 추가, manifest.ts(lock 칸·미리듣기 끔)·publish.ts(lock 옵션) 갱신 — 지갑 저장소 브랜치 claude/rv-wallet-lock 원본과 바이트 동일. 2026-10-14 동기화: 지갑 통합 브랜치 claude/rv-real-integ 25329eb(리뷰 수리 fix1·fix2·fix3 이후) 기준 — publish.ts 갱신(manifest-assemble 로 조립 분리·asset-testnet·brand/legacy-asset 사용), market-catalog.ts 갱신(brand/brand 사용), 새 파일 asset-testnet.ts(노드 망 확인 confirmNodeChain) · manifest-assemble.ts · brand/brand.ts · brand/legacy-asset.ts · legacy-manifest-fixture.ts(시험 전용 — 앱 코드 import 금지, scripts/creator-publish.test.mjs 가 확인). 패치 없음. 2026-10-14 2차 동기화: 지갑 통합 브랜치 claude/rv-real-integ 91aef5a 기준 — lock.ts 갱신(LockHolder 모양·확인 수 FINAL_MIN_CONFIRMATIONS=6 을 core/receipts/params.ts 에서), platform-fee.ts 주석만 갱신, 새 파일 core/receipts/params.ts(lock.ts 의존). 패치 없음. 상품 문서(RAVENVAULT-PRODUCT-V1, product-doc.ts)는 데스크탑이 읽지 않아 복사하지 않는다(scripts/lock-ui.test.mjs 가 고정). 2026-10-14 3차 동기화: 지갑 통합 브랜치 claude/rv-real-integ 6c923e2 기준 — 기기 증서(core/device), CSV 대량 등록(creator/bulk-products), 상점 주문(shop-order) 직원 권한 확대, 영수증(receipts) 합계·복원 연습과 이들이 의존하는 파일 전부. 패치 없음. 데스크탑 전용 어댑터 core/crypto-backend.ts · core/playx-asset-proof/crypto.ts 는 고정하지 않는다(후자에 hexToBytes · utf8Bytes 두 함수만 지갑 본문 그대로 추가). 2026-10-14 4차 동기화: 지갑 통합 브랜치 claude/rv-real-integ 0334229 기준 — 가게 문서 core/store/{store-doc,limits,photo,store-key}.ts 바이트 복사(패치 없음). store-key.ts 가 쓰는 hardened 경로 파생 때문에 core/wallet-keys/derive.ts 를 통합 원본과 같은 파일로 갱신했다(데스크탑 전용 어댑터 crypto-backend.ts·playx-asset-proof/crypto.ts 는 건드리지 않음)."
 }
