@@ -22,6 +22,17 @@ export type OperatingKey = { readonly keyId: string; readonly publicKey: string 
 
 export const OPERATING_LIST_KEYS: readonly OperatingKey[] = Object.freeze([]);
 
+/**
+ * 12-13 수수료 일정(rv-fee-track v2) **전용** 공개키 — 페이블·아스트라·네온 합의.
+ * 이 키는 수수료 일정만 서명한다. 서명된 목록 묶음·제작자 허용 목록·장터 목록·「검증됨」은 OPERATING_LIST_KEYS 만 보므로
+ * 이 키가 새거나 도난당해도 그 자리는 열리지 않는다(피해 범위 = 수수료 일정 하나, 상한은 fee-policy.ts FEE_CANDIDATES 1%).
+ * 🔴 OPERATING_LIST_KEYS 와 같은 keyId 를 넣지 않는다(시험이 막는다). 채우는 법은 위와 같다 — 대표가 오프라인 기기에서 만든 공개키만.
+ */
+export const FEE_TRACK_KEYS: readonly OperatingKey[] = Object.freeze([
+  // 2026-12-14 대표가 만든 이용료 전용 키(공개키 hex f9de08fe…f072db). 비밀키는 대표만 보관.
+  { keyId: '637b441883754c03', publicKey: '-d4I_hIA7u42yTNrCumfR-jrXyVfN0irOtYYlFDwcts' },
+]);
+
 /** 운영 키가 될 수 없는 keyId(개발·시험·초안 키). 운영 키를 채우기 전에 시험이 대조한다. */
 export const DEV_KEY_IDS: readonly string[] = Object.freeze([
   // core/game-registry/allowlist.ts ALLOWLIST_PUBLIC_KEYS 의 개발·초안 키(2026-10-10) — 게임 등록부 전용, 장터 서명에는 쓰지 않는다.

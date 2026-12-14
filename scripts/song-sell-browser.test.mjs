@@ -96,15 +96,17 @@ function fakeRust(opts = {}) {
       case 'lock_tx_info': { if (st.txDelay) await new Promise(r => setTimeout(r, st.txDelay)); const tx = st.txs.get(a.txid); if (!tx) throw new Error('없는 거래'); return tx; }
       case 'creator_dropped_read': { if (st.readDelay?.[a.root]) await new Promise(r => setTimeout(r, st.readDelay[a.root])); const b = st.files.get(a.root); if (!b) throw new Error('방금 창에 놓은 파일·폴더만 읽을 수 있어요.'); return { size: b.length, data: Buffer.from(b).toString('base64') }; }
       case 'auto_deliver_store': st.queue = a.queue; return null;
+      case 'chain_overview': if (st.chain === null) throw new Error('노드 없음'); return st.chain ?? { blocks: S.EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT + 9, synced: true };
       case 'auto_deliver_set': st.autoSet = true; throw new Error('곡 팔기 화면은 자동 보내기를 켜지 않는다');
     }
     return undefined;
   }
   return { st, call };
 }
-const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read'];
-/** 시험용 「서명 확인된」 일정(같은 ZERO 일정). 출하 빌드에는 이 자리가 없다(song-sell-flag songSellTestFee). */
-const TEST_FEE = { track: { format: 'rv-fee-track', version: 2, steps: [{ kind: 'other', bps: 0, announcedHeight: 1, effectiveHeight: 1 }] }, verified: true, launchHeight: 1 };
+const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview'];
+/** 시험 자리(song-sell-flag songSellTestFee): 높이를 모르는 실린 서명 일정(정산 줄은 숫자 없음). 출하 빌드에는 이 자리가 없다.
+ *  fee: null = 출하 길(실린 서명 일정 + 가짜 노드 chain_overview 높이) · { unverified: true } = 확인 전 일정. */
+const TEST_FEE = {};
 
 let work, dist, browser, server, origin, shots, songFile, songFile2, badFile, zeroFile, brokenFile;
 before(async () => {
@@ -232,7 +234,7 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   assert.equal(await page.$eval('#ss-gate', e => !e.hidden && e.offsetParent !== null), true, '잠긴 이유');
   const gate = await rectOf(page, '#ss-gate'), go = await rectOf(page, '#ss-go');
   assert.ok(gate.top < go.top, '이유는 단추 위');
-  assert.match(await textOf(page, '#ss-sum-fee'), /이용료 최대 3%/, '정산 줄 — 문서 상한만');
+  assert.match(await textOf(page, '#ss-sum-fee'), /이용료 최대 1%/, '정산 줄 — 문서 상한만');
   assert.match(await textOf(page, '#ss-sum-get'), /이용료 규칙 확인 뒤 정해져요/, '받을 금액은 지어내지 않음');
   await page.$eval('#ss-go', b => { b.disabled = false; b.click(); });
   await new Promise(r => setTimeout(r, 300));
@@ -467,19 +469,59 @@ test('움직임 줄이기: 큰 도장 없이 제목 옆 작은 인장만 · 같�
 });
 
 /* ── 12-14 3차 ── */
-test('이용료 규칙 확인 전(출하 기본): 단추 잠김 + 「이용료 규칙이 확인된 뒤 올릴 수 있어요」 · 「이용료 최대 3%」 · 서명 0', async () => {
+test('이용료 규칙 확인 전(실린 서명 일정이 운영 키로 확인되지 않을 때): 단추 잠김 + 「이용료 규칙이 확인된 뒤 올릴 수 있어요」 · 「이용료 최대 1%」 · 서명 0', async () => {
   const rust = fakeRust({ publishDelay: 30 });
-  const { page, errors } = await openPage({ width: 1440, rust, fee: null });
+  const { page, errors } = await openPage({ width: 1440, rust, fee: { unverified: true } });
   await addSong(page);
   await page.click('#ss-rights');
   assert.equal(await page.$eval('#ss-go', b => b.disabled), true);
   assert.match(await textOf(page, '#ss-gate'), /이용료 규칙이 확인된 뒤 올릴 수 있어요/);
-  assert.match(await textOf(page, '#ss-sum-fee'), /이용료 최대 3%/);
+  assert.match(await textOf(page, '#ss-sum-fee'), /이용료 최대 1% · 규칙 확인 전/);
   await page.$eval('#ss-go', b => { b.disabled = false; b.click(); });
   await new Promise(r => setTimeout(r, 300));
   assert.equal(rust.st.signs + rust.st.publishes, 0);
   await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-10-fee-unconfirmed.png');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+/* ── 12-14 지갑 #53: 출하 길 = 실린 대표 서명 일정 ── */
+test('출하 길(실린 서명 일정 + 내 노드 높이): 막힘 풀림 · 정산 줄 「0.05 RVN (1%) · 이용료 최대 1%」·「4.95 RVN」 · 맨 아래 「통신판매 당사자 아님」+운영자 정보 · 장터 화면에도', async () => {
+  for (const width of [1440, 400]) {
+    const rust = fakeRust({ publishDelay: 30 });
+    const { page, errors } = await openPage({ width, rust, fee: null });
+    await addSong(page);
+    await page.click('#ss-rights');
+    await page.waitForFunction(() => /1%\)/.test(document.getElementById('ss-sum-fee').textContent), { timeout: 5000 });
+    assert.equal(await textOf(page, '#ss-sum-fee'), '0.05 RVN (1%) · 이용료 최대 1%');
+    assert.equal(await textOf(page, '#ss-sum-get'), '4.95 RVN');
+    assert.equal(await page.$eval('#ss-gate', e => e.hidden), true, '이용료 문 열림');
+    assert.equal(await page.$eval('#ss-go', b => b.disabled), false);
+    const legal = await page.$eval('#ss-legal', e => ({ lines: [...e.querySelectorAll('p')].map(p => p.textContent), visible: e.offsetParent !== null, size: Math.max(...[e, ...e.querySelectorAll('p')].map(x => parseFloat(getComputedStyle(x).fontSize))), over: e.scrollWidth > e.clientWidth + 1 }));
+    assert.deepEqual(legal.lines, [S.INTERMEDIARY_NOTICE_KO, S.OPERATOR_INFO_KO]);
+    assert.ok(legal.visible && legal.size <= 12 && !legal.over, JSON.stringify(legal));
+    assert.equal(await page.$eval('#mk-legal', e => [...e.querySelectorAll('p')].map(p => p.textContent).join('|')), `${S.INTERMEDIARY_NOTICE_KO}|${S.OPERATOR_INFO_KO}`, '장터 화면 맨 아래');
+    for (const w of FORBIDDEN) assert.ok(!legal.lines.join(' ').includes(w), w);
+    await page.$eval('#ss-legal', e => e.scrollIntoView({ block: 'center' }));
+    await shot(page, `ss-${width}-11-fee-embedded.png`);
+    // 도장 → 올라간 문서는 실린 서명 일정을 가리킨다.
+    await page.click('#ss-go');
+    for (let i = 0; i < 150 && rust.st.server.size === 0; i++) await new Promise(r => setTimeout(r, 100));
+    const doc = JSON.parse([...rust.st.server.values()][0]);
+    assert.equal(doc.feeSchedule, S.feeTrackV2Hash(S.EMBEDDED_FEE_TRACK)); assert.equal(doc.feeBps, 100);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  // 노드를 못 읽으면: 올리기는 막지 않고(문서엔 일정 해시·상한만) 받을 금액은 지어내지 않는다.
+  const rust = fakeRust({ publishDelay: 30 }); rust.st.chain = null;
+  const { page, errors } = await openPage({ width: 1440, rust, fee: null });
+  await addSong(page);
+  await page.click('#ss-rights');
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(await textOf(page, '#ss-sum-fee'), '이용료 최대 1%', '확인된 일정 · 높이만 모름');
+  assert.match(await textOf(page, '#ss-sum-get'), /이용료 규칙 확인 뒤 정해져요/);
+  assert.equal(await page.$eval('#ss-go', b => b.disabled), false);
   assert.deepEqual(errors, []);
   await page.close();
 });
@@ -530,6 +572,8 @@ test('받은 구매 요청: 자동 보내기 꺼져 있어도 목록에 보임 �
   await page.click('#ss-inbox-refresh');
   await page.waitForSelector('.ss-inbox-item .ss-inbox-go');
   assert.match(await textOf(page, '.ss-inbox-item'), /밤의신호|밤의 신호/);
+  // 「올렸어요」 알림이 화면 아래 단추를 덮어도 누르는 것은 단추다(알림은 누름을 받지 않는다 · 움직임 줄이기에서도).
+  assert.equal(await page.$eval('.ss-inbox-item .ss-inbox-go', b => { b.scrollIntoView({ block: 'end' }); const r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.bottom - 4) === b; }), true, '알림이 단추를 가로채지 않음');
   await page.click('.ss-inbox-item .ss-inbox-go');
   await page.waitForFunction(() => { const t = document.querySelector('.ss-inbox-item textarea'); return t && !t.hidden && t.value.length > 0; }, { timeout: 20000 });
   // 네온 P2: 보낸 뒤 — 민트 문구 · 단추 「보냄 완료」(잠김) · 「글 복사」 · 글상자 손잡이 없음.

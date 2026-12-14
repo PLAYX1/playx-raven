@@ -23,3 +23,8 @@ export { kindAppliedBps, feeActivation } from '../../core/creator/fee-policy';
 export { autoDeliverEngine, NOTIFY_MIN_GAP_MS } from '../../src/auto-deliver';
 export { manualSummary, evictJunk, evictOldestUnseen, PROBE_PER_TICK } from '../../src/desk-probe';
 export { AUTO_MAX_WAITING } from '../../core/creator/auto-deliver';
+export { EMBEDDED_FEE_TRACK, EMBEDDED_FEE_TRACK_ENVELOPE, EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT } from '../../core/creator/fee-track-embedded';
+export { feeTrackV2Hash, isVerifiedFeeTrackV2 } from '../../core/creator/fee-track-v2';
+export { quoteFee } from '../../core/creator/fee-policy';
+export { intermediaryFooterHtml } from '../../src/intermediary-footer';
+export { INTERMEDIARY_NOTICE_KO, OPERATOR_INFO_KO } from '../../core/store/intermediary-notice';

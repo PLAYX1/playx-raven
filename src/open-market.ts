@@ -13,6 +13,7 @@ import * as T from './market-copy';
 import { LOCK_COPY } from './lock-ui';
 // 12-02 v3: 이 화면의 모든 글은 tr()/tf() — 열쇠는 한국어 원문, 값은 src/open-market-copy.ts(4개 언어).
 import { t as tr, tf } from './i18n';
+import { intermediaryFooterHtml } from './intermediary-footer';
 
 /*
  * 데스크탑 「열린 장터(시험)」 — 구매자 최소 화면: 목록 → 상세(미리듣기·미리보기) → 구매 확인(수수료 분리 금액) → 내 구매 목록.
@@ -491,6 +492,9 @@ export function wireOpenMarket(deps: MarketDeps) {
   el('mk-d-back').onclick = () => view('list');
   const upBtn = document.getElementById('mk-upload'); if (upBtn) upBtn.onclick = () => deps.onUpload?.();
   el('market-back').onclick = deps.back;
+  // 12-14 페이블 법률 조건 ④: 상품이 보이는 장터 화면 맨 아래 「통신판매 당사자 아님」 + 운영자 정보(작은 회색 · 글자는 core 한 곳).
+  const marketPage = document.getElementById('page-market');
+  if (marketPage && !document.getElementById('mk-legal')) marketPage.insertAdjacentHTML('beforeend', intermediaryFooterHtml({}, 'mk-legal'));
   paintPurchases(); paintTabs();
   return { load };
 }

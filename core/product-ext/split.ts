@@ -112,7 +112,7 @@ export function productShareSplit(v: VerifiedProductExt, o: {
   feeBps: number; qty?: number; delivery?: DeliveryMethod; sharer?: string | null; buyer?: string | null;
 } & SplitPolicy): ShareSplit {
   if (!isInt(o.feeBps, 0, MARKET_FEE_BPS_CEILING)) extFail('split', 'fee-bps');
-  const feeBps = Math.min(o.feeBps, candidateCeilingBps(feeKindOf(v.doc.kind)));
+  const feeBps = Math.min(o.feeBps, candidateCeilingBps(feeKindOf(v.doc.kind, v.doc.x)));
   let ship = 0n, delivery: DeliveryMethod | null = null;
   if (v.ext.groupbuy) {
     const methods = v.ext.groupbuy.delivery.methods;

@@ -1,17 +1,18 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { b64urlDecode, b64urlEncode, canonicalJson, plain, sha256Hex, utf8, type Loose } from './bytes';
-import { OPERATING_LIST_KEYS } from './operating-keys';
+import { FEE_TRACK_KEYS } from './operating-keys';
 import {
   FEE_TRACK_FORMAT, FEE_TRACK_SIGNATURE_FORMAT, INCREASE_DELAY_BLOCKS, ProductError, isProductKindShape, productFeeAt, type ProductBody, type ProductErrorCode, type ProductFee, type ProductFeeOpts,
 } from './product-doc';
 import { MARKET_FEE_BPS_CEILING, keyIdOf } from './trade-primitives';
+import { isUniqueLot } from '../market/unique-lot';
 
 /*
  * 수수료 일정 v2(rv-fee-track v2, 종류 칸) — 결정문 §18 Q1 채택안 (b). 순수 함수(네트워크·시계·키 저장소 없음).
  *
  * 서명 문서 하나에 종류별 요율 단계를 모두 싣는다:
  *   { format:'rv-fee-track', version:2, steps:[{ kind, bps, announcedHeight, effectiveHeight }, …] }
- *   · kind = 닫힌 열거형 FEE_KINDS(digital, game, ticket, pos, sdk, groupbuy, used, secondary, transfer, other). 모르는 종류가 하나라도 있으면 문서 전체 거절.
+ *   · kind = 닫힌 열거형 FEE_KINDS(digital, game, ticket, pos, sdk, groupbuy, used, secondary, secondary-fungible, transfer, other). 모르는 종류가 하나라도 있으면 문서 전체 거절.
  *   · 단계는 덧붙이기만 한다(공지 높이가 목록 전체에서 줄지 않음). 상품 문서 feeSchedule 칸은 앞 n 단계의 해시(feeTrackV2Hash) — v1 과 같은 「앞부분 약속」.
  *   · 현재 요율 = 시행된 단계, 예정 요율 = 시행 높이가 아직 안 온 단계. 시행 높이 ≥ 공지 높이.
  *
@@ -22,7 +23,8 @@ import { MARKET_FEE_BPS_CEILING, keyIdOf } from './trade-primitives';
  *     아니면 그 단계는 무시한다(낮은 쪽으로 안전).
  *   · 즉시 인하 뒤 예약돼 있던 인상은 **새 기준(인하된 요율)**에서 다시 판정한다. 인하 전에는 「인하·동결」이던 예약 단계가 새 기준에선 인상이 되면
  *     예고(6개월) 요건을 새로 따져, 못 채우면 무시된다.
- *   · 닫힌 구역(transfer = 단순 송금)은 0 고정 — 0 보다 큰 값이 서명돼 있어도 무시하고 0. used·secondary 는 2026-10-14 대표 결정으로 열림(판매 = 1%).
+ *   · 닫힌 구역(transfer = 단순 송금·교환, secondary-fungible = 수량형 자산 2차 거래)은 0 고정 — 0 보다 큰 값이 서명돼 있어도 무시하고 0.
+ *     used·secondary 는 2026-10-14 대표 결정으로 열림(판매 = 1%). secondary 는 12-14 부터 한 점짜리 자산만(feeKindOf).
  *   · 모르는 종류(열거형 밖)·첫 단계 시행 전 = 0. (상품 kind → 종류 분류는 feeKindOf: 모양이 정상인 모르는 상품 kind 는 'other', 10-14 §33.)
  * 거절(오류 = 호출 측은 유료 계산을 하지 않는다 = 0%): 알 수 없는 version, v1/v2 섞임(v1 문서·v1 칸·v1 서명), 모르는 종류, 천장(5%) 초과, 모양 틀림.
  * 서명: 자기 도메인 RAVENVAULT-FEE-TRACK-V2. 검증 함수는 주입할 수 있고, 운영 키가 비어 있으면(출하 상태) 어떤 일정도 믿지 않는다(기존 정책 유지).
@@ -34,10 +36,14 @@ import { MARKET_FEE_BPS_CEILING, keyIdOf } from './trade-primitives';
 export const FEE_TRACK_V2_VERSION = 2;
 export const FEE_TRACK_V2_DOMAIN = 'RAVENVAULT-FEE-TRACK-V2';
 /** 종류 칸 닫힌 열거형. 새 종류 개방 = 코드 변경 = 대표 결정(§16-3). */
-export const FEE_KINDS = ['digital', 'game', 'ticket', 'pos', 'sdk', 'groupbuy', 'used', 'secondary', 'transfer', 'other'] as const;
+export const FEE_KINDS = ['digital', 'game', 'ticket', 'pos', 'sdk', 'groupbuy', 'used', 'secondary', 'secondary-fungible', 'transfer', 'other'] as const;
 export type FeeKind = (typeof FEE_KINDS)[number];
-/** 닫힌 구역 = 영구 0%(§14-1). 2026-10-14 대표: 중고·2차 거래는 판매라 1%, 단순 송금(transfer)만 무료로 남는다(결정문 §32). */
-export const CLOSED_FEE_KINDS: readonly FeeKind[] = Object.freeze(['transfer'] as FeeKind[]);
+/**
+ * 닫힌 구역 = 영구 0%(§14-1). 2026-10-14 대표: 중고·2차 거래는 판매라 1%, 단순 송금(transfer)만 무료로 남는다(결정문 §32).
+ * 2026-12-14 페이블 법률 조건 ②·③(대표 확정): 교환·맞바꾸기 종류는 transfer(0%)로, 수량형(대체 가능) 자산의 2차 거래는
+ * secondary-fungible(0%)로 닫는다 — 대체 가능 자산 매매에 이용료를 받으면 가상자산 매매 중개로 볼 수 있다(core/market/auction.ts 12-03 규칙과 같다).
+ */
+export const CLOSED_FEE_KINDS: readonly FeeKind[] = Object.freeze(['transfer', 'secondary-fungible'] as FeeKind[]);
 /** 인상은 1회 +2%p 이내(§14-3). */
 export const MAX_INCREASE_STEP_BPS = 200;
 export const MAX_FEE_STEPS = 1000;
@@ -54,6 +60,8 @@ const fail = (code: ProductErrorCode, detail = ''): never => { throw new Product
 const keysAre = (o: Record<string, Loose>, keys: string) => Object.keys(o).sort().join() === keys.split(',').sort().join();
 const int = (n: unknown, min: number, max: number): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+/** 교환·맞바꾸기 성격의 상품 kind(지금 쓰는 곳: core/market/token-swap 토큰 교환 · RVN↔BTC 맞바꾸기 준비). 전부 transfer = 0%. */
+export const EXCHANGE_KINDS: readonly string[] = Object.freeze(['swap', 'exchange', 'token-swap', 'coin-swap', 'btc-swap', 'rvn-swap', 'coin', 'token', 'coin-exchange', 'token-exchange', 'barter', 'otc']);
 
 export const isFeeKind = (k: unknown): k is FeeKind => typeof k === 'string' && (FEE_KINDS as readonly string[]).includes(k);
 export const isClosedFeeKind = (k: FeeKind): boolean => CLOSED_FEE_KINDS.includes(k);
@@ -68,10 +76,29 @@ export const isClosedFeeKind = (k: FeeKind): boolean => CLOSED_FEE_KINDS.include
  */
 const KIND_MAP: Readonly<Record<string, FeeKind>> = Object.freeze({
   digital: 'digital', music: 'digital', book: 'digital', game: 'game', ticket: 'ticket', menu: 'pos', pos: 'pos', sdk: 'sdk',
-  groupbuy: 'groupbuy', used: 'used', secondary: 'secondary', resale: 'secondary', transfer: 'transfer',
+  groupbuy: 'groupbuy', used: 'used', secondary: 'secondary', resale: 'secondary', 'secondary-fungible': 'secondary-fungible', transfer: 'transfer',
+  // 12-14 페이블 법률 조건 ②: 교환·맞바꾸기(RVN↔BTC·토큰 교환 등) 성격의 kind 는 판매가 아니다 → transfer(0%). 'other'(1%)로 새지 않게 표에 박는다.
+  ...Object.fromEntries(EXCHANGE_KINDS.map(k => [k, 'transfer'])),
 });
-export const feeKindOf = (kind: unknown): FeeKind | null =>
-  typeof kind !== 'string' ? null : own(KIND_MAP, kind) ? KIND_MAP[kind] : isProductKindShape(kind) ? 'other' : null;
+/**
+ * 2차 거래(secondary·resale)가 1% 인 경우 = 서명된 문서 x 가 **한 점짜리 자산**을 가리킬 때만(12-14 대표 확정 · 페이블 법률 조건 ③):
+ *   x.asset = 이름에 '#'(맨 앞 아님)인 레이븐 고유 자산, x.assetAmount 없음 또는 정확히 1, x.assetUnits 없음 또는 0(나눌 수 없음).
+ *   판정은 core/market/unique-lot.ts isUniqueLot(경매·BTC 결제와 같은 한 곳). 그 밖의 2차 거래(수량형 토큰·자산 표시 없음)는 secondary-fungible = 0%.
+ *   표시가 없으면 0% 쪽 — 한 점임을 문서가 증명하지 못하면 걷지 않는다(낮은 쪽으로 안전).
+ */
+export const isUniqueSecondary = (x: unknown): boolean => {
+  if (!plain(x)) return false;
+  const { asset, assetAmount, assetUnits } = x as Loose;
+  if (typeof asset !== 'string') return false;
+  if (assetUnits !== undefined && assetUnits !== 0) return false;
+  if (assetAmount !== undefined && assetAmount !== 1) return false;
+  return isUniqueLot(asset, 1);
+};
+/** x = 상품 문서 x 칸(선택). 2차 거래 종류만 x 를 본다 — x 가 없으면 2차 거래는 secondary-fungible(0%). */
+export const feeKindOf = (kind: unknown, x?: unknown): FeeKind | null => {
+  const k = typeof kind !== 'string' ? null : own(KIND_MAP, kind) ? KIND_MAP[kind] : isProductKindShape(kind) ? 'other' : null;
+  return k === 'secondary' && !isUniqueSecondary(x) ? 'secondary-fungible' : k;
+};
 
 /** 들어온 일정 문서의 버전. rv-fee-track 이 아니면 null. */
 export function feeTrackVersionOf(raw: unknown): number | null {
@@ -142,12 +169,12 @@ export function signFeeTrackV2(track: FeeTrackV2, privateKey: Uint8Array): FeeTr
     signature: b64urlEncode(ed25519.sign(signedBytesV2(track), privateKey)) };
 }
 /**
- * 서명 확인. keys 기본 = operating-keys.ts(지금 비어 있음 → 어떤 일정도 믿지 않는다 → 'track-signature').
+ * 서명 확인. keys 기본 = operating-keys.ts FEE_TRACK_KEYS(수수료 일정 전용 · 지금 비어 있음 → 어떤 일정도 믿지 않는다 → 'track-signature').
  * verify 는 주입 가능(기본 ed25519). v1 서명(version 1·V1 도메인)은 'track-mixed'.
  */
 export function verifyFeeTrackV2(track: unknown, signature: unknown,
   opts: { keys?: readonly { keyId: string; publicKey: string }[]; verify?: TrackVerifier } = {}): FeeTrackV2 {
-  const keys = opts.keys ?? OPERATING_LIST_KEYS, verify = opts.verify ?? ed25519Verifier;
+  const keys = opts.keys ?? FEE_TRACK_KEYS, verify = opts.verify ?? ed25519Verifier;
   if (!Array.isArray(keys) || keys.length === 0) return fail('track-signature', 'no-operating-keys');
   const s = signature as Loose;
   if (plain(s) && (s.version === 1 || (typeof s.domain === 'string' && s.domain !== FEE_TRACK_V2_DOMAIN && s.domain.startsWith('RAVENVAULT-FEE-TRACK')))) return fail('track-mixed', 'v1-signature');
@@ -235,7 +262,7 @@ export function nextKindChangeV2(track: FeeTrackV2, kind: unknown, height: numbe
 export function productFeeV2(p: { doc: ProductBody; track: FeeTrackV2; height: number } & ProductFeeOpts): ProductFee & { feeKind: FeeKind | null } {
   validateFeeTrackV2(p.track);
   if (!trackV2Extends(p.track, p.doc.feeSchedule)) fail('track-mismatch');
-  const feeKind = feeKindOf(p.doc.kind);
+  const feeKind = feeKindOf(p.doc.kind, p.doc.x);
   const scheduleBps = feeKind === null ? 0 : kindBpsAtV2(p.track, feeKind, p.height);
   return { ...productFeeAt(p.doc, scheduleBps, { capAtoms: p.capAtoms, minOutputAtoms: p.minOutputAtoms, bps: p.bps, qty: p.qty, shippingAtoms: p.shippingAtoms }), feeKind };
 }

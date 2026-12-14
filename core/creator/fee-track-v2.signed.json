@@ -1,0 +1,82 @@
+{
+  "track": {
+    "format": "rv-fee-track",
+    "version": 2,
+    "steps": [
+      {
+        "kind": "digital",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "game",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "ticket",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "pos",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "sdk",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "groupbuy",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "used",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "secondary",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "secondary-fungible",
+        "bps": 0,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "transfer",
+        "bps": 0,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      },
+      {
+        "kind": "other",
+        "bps": 100,
+        "announcedHeight": 4667761,
+        "effectiveHeight": 4667761
+      }
+    ]
+  },
+  "signature": {
+    "format": "rv-fee-track-signature",
+    "version": 2,
+    "keyId": "637b441883754c03",
+    "algorithm": "Ed25519",
+    "domain": "RAVENVAULT-FEE-TRACK-V2",
+    "signature": "nXZBMEIc2P2vH919asVUmnnMOZuKihgWl_JIZ0bnzsCn6YNcJVwswcCUKyTMrSK0VVr4QVIX-R3GAtQgSPPlBg"
+  }
+}
