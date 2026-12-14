@@ -4243,6 +4243,8 @@
       <!-- 판매자 기능을 켠 사람만. 화면은 src/device-connect.ts · src/bulk-products-ui.ts 가 처음 열 때 그린다. -->
       <section class="page" id="page-devices" data-seller-only hidden inert></section>
       <section class="page" id="page-bulk" data-seller-only hidden inert></section>
+      <!-- 12-14 데스크탑 곡 팔기(src/song-sell.ts) — 판매자 기능 + 스위치. 처음 열 때 그린다. -->
+      <section class="page" id="page-song-sell" data-seller-only hidden inert></section>
       <section class="page" id="page-games">
         <h1>게임</h1>
         <!-- 11-14 라비 스토리는 장터 「바로 해 보는 게임」 맨 앞으로 옮겼다(대표·페이블: 게임 입구는 한 곳). 여기는 판매자 도구만. -->
@@ -4257,6 +4259,12 @@
       <!-- 판매자 기능을 켠 사람만. 규칙은 core/creator, 화면 배선은 src/creator-publish.ts(마법사)·src/open-market.ts(장터) -->
       <section class="page" id="page-creator" data-seller-only hidden inert>
         <h1>내 상품 올리기</h1>
+        <!-- 12-14 데스크탑 곡 팔기 입구(src/song-sell.ts) — 스위치(src/song-sell-flag.ts)가 꺼져 있으면 숨김. 옛 발행 잠금과 별개. -->
+        <div class="card ss-entry" id="ss-entry" hidden>
+          <h2>곡 올려 팔기</h2>
+          <p class="meta">곡 파일을 여기에 놓아 주세요. 이 컴퓨터가 잠그고 서명해서 장터에 올려요.</p>
+          <button type="button" id="ss-open">곡 올려 팔기</button>
+        </div>
         <p class="meta" id="cw-test-note" role="note"></p>
         <ol class="cw-steps" id="cw-steps" aria-label="올리기 단계"></ol>
         <p class="cw-resume" id="cw-resume" role="status" hidden><span id="cw-resume-say"></span> <button type="button" class="ghost" id="cw-resume-go">이어서 하기</button> <button type="button" class="ghost" id="cw-resume-drop">처음부터</button></p>

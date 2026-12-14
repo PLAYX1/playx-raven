@@ -171,6 +171,20 @@ pub(crate) fn accept_product(product_id: &str, doc: &str, key_hex: &str, link_id
         return Err("상품 모양이 올바르지 않아요.".into());
     }
     crate::lockkey::put_product_key(product_id, key_hex)?;
+    register_product(product_id, doc, link_id)
+}
+/// 12-14 데스크탑에서 만든 곡(song_sell.rs): 상품 열쇠는 이미 `p.<상품 ID>` 에 있다 — 문서 글만 폰이 맡긴 상품과 **같은 목록**에 둔다.
+/// 그래서 판매 창구 엔진(src/auto-deliver.ts readDeskProducts)이 폰 곡과 똑같이 판정한다. 열쇠가 없으면 거절.
+pub(crate) fn register_desk_product(product_id: &str, doc: &str) -> Result<bool, String> {
+    if !hex64(product_id) || doc.is_empty() || doc.len() > 16_384 || serde_json::from_str::<Value>(doc).map(|v| !v.is_object()).unwrap_or(true) {
+        return Err("상품 모양이 올바르지 않아요.".into());
+    }
+    if !matches!(crate::lockkey::get_named_key(&format!("p.{product_id}")), Ok(Some(_))) {
+        return Err("이 곡의 잠금 정보가 이 컴퓨터에 없어요. 올리지 않았어요.".into());
+    }
+    register_product(product_id, doc, "desk")
+}
+fn register_product(product_id: &str, doc: &str, link_id: &str) -> Result<bool, String> {
     let _g = GATE.lock().map_err(|_| "x")?;
     let mut list = read_json(PRODUCTS).and_then(|v| v["products"].as_array().cloned()).unwrap_or_default();
     let fresh = !list.iter().any(|p| p["productId"] == product_id && p["doc"] == doc);
@@ -402,6 +416,24 @@ mod tests {
         fn drop(&mut self) { std::env::remove_var("PLAYX_RAVEN_HOME"); let _ = std::fs::remove_dir_all(&self.dir); }
     }
 
+    #[test]
+    fn 데스크탑에서_만든_곡은_열쇠가_있을_때만_같은_목록에_든다() {
+        let _home = Home::new();
+        let pid = "ab".repeat(32);
+        let doc = r#"{"v":1,"kind":"music"}"#;
+        assert!(register_desk_product(&pid, doc).is_err(), "p.<상품 ID> 열쇠가 없으면 거절");
+        crate::lockkey::put_product_key(&pid, &"cd".repeat(32)).unwrap();
+        assert!(register_desk_product("zz", doc).is_err());
+        assert!(register_desk_product(&pid, "[1]").is_err());
+        assert!(register_desk_product(&pid, doc).unwrap(), "처음");
+        assert!(!register_desk_product(&pid, doc).unwrap(), "같은 글은 그대로");
+        let list = products();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["productId"], pid.as_str());
+        assert_eq!(list[0]["linkId"], "desk");
+        // 열쇠는 덮어쓰지 않는다(폰 길과 같은 규칙).
+        assert!(accept_product(&pid, doc, &"ef".repeat(32), "link").unwrap_err().starts_with("EXISTS"));
+    }
     #[test]
     fn 꺼져_있으면_받지_않고_켜면_한_번만_쌓는다() {
         let _home = Home::new();

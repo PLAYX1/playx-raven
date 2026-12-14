@@ -289,6 +289,23 @@ pub fn complete(base: &Path, r: &Ready, added: Result<String, String>, urls: Vec
     }
 }
 
+/// 12-14 데스크탑 곡 팔기: 서명을 취소했거나 열쇠 보관에 실패해 **올리지 않기로 한** 잠근 곡을 목록·내주기에서 뺀다(순수 — 시험이 부른다).
+/// 목록에 있던 곡(song-cipher)만 뺀다. 뺐으면 true. 파일창고 pin 풀기는 부르는 쪽(song_sell.rs)이 뒤에서 한다.
+pub fn forget_in(base: &Path, cid: &str) -> bool {
+    let mut list = read_index(base);
+    let before = list.len();
+    list.retain(|v| !(v["cid"].as_str() == Some(cid) && v["kind"].as_str() == Some(Kind::SongCipher.name())));
+    if list.len() == before { return false; }
+    let tmp = base.join("index.json.tmp");
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(&list).unwrap_or_default()).is_err() || std::fs::rename(&tmp, index_path(base)).is_err() { return false; }
+    if !cfg!(test) { crate::arcade_gw::set_stored_files(&index_cids(&list)); }
+    true
+}
+/// 목록에서 한 CID 의 (크기, sha256) — 화면이 자기가 만든 암호문과 다시 맞춰 본다.
+pub fn indexed_in(base: &Path, cid: &str) -> Option<(u64, String)> {
+    read_index(base).into_iter().find(|v| v["cid"].as_str() == Some(cid)).and_then(|v| Some((v["size"].as_u64()?, v["sha256"].as_str()?.to_string())))
+}
+
 /// 파일창고에 올리기 — CIDv1 · raw-leaves · pin. 답(줄마다 JSON)의 마지막 Hash.
 async fn ipfs_add(file: &Path) -> Result<String, String> {
     let bytes = tokio::fs::read(file).await.map_err(|_| "받은 파일을 읽지 못했어요.".to_string())?;

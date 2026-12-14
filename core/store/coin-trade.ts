@@ -13,6 +13,8 @@ const COIN = String.raw`(?:rvn|ravencoin|레이븐\s?코인|btc|bitcoin|비트\s
 const OTHER = String.raw`(?:btc|bitcoin|비트\s?코인|usdt|usdc|tether|테더|eth|ethereum|이더리움|xrp|doge|bnb|ltc|evr|사토시)`;
 /** 1번 규칙용: 숫자 바로 뒤 RVN 은 가격 표기라 코인 매물로 보지 않는다(「자전거 500 RVN 판매」). */
 const COIN_NOT_PRICE = `(?:(?<!\\d[\\d.,]*\\s*)(?:rvn|ravencoin|레이븐\\s?코인)|${COIN.replace('rvn|ravencoin|레이븐\\s?코인|', '')})`;
+/** 12-13 주소 수집 규칙용: RVN 은 장터 결제 수단이라 「내 RVN 주소로 보내 주세요」는 정상 거래 글 → 뺀다(페이블). */
+const ADDR_COIN = COIN.replace('rvn|ravencoin|레이븐\\s?코인|', '');
 const KO_VERB = String.raw`(?:팝니다|팔아요|팔게요|팔아\s?드려요|팔\s?분|판매|삽니다|사요|살\s?분|구매|구합니다|구해요|매입|매도|교환|환전|바꿔|바꿉니다|바꿀|바꿔요|스왑|급처|처분|양도|otc)`;
 const PARTICLE = String.raw`(?:을|를|이|가|은|는|도|만)?`;
 /** 코인과 동사 사이에 끼어도 되는 것: 띄어쓰기·숫자·단위·통화. 「책」 같은 물건 이름이 끼면 다른 글이다. */
@@ -34,6 +36,10 @@ const RULES: readonly RegExp[] = [
   // 「0.01 BTC」 「BTC 0.5」 「100 USDT」 「1만 사토시」
   new RegExp(`\\d[\\d.,]*\\s*(?:만|천|억|k|m)?\\s*${OTHER}(?![a-z])`, 'u'),
   new RegExp(`(?<![a-z])${OTHER}\\s*[:=]?\\s*\\d`, 'u'),
+  // 12-13 페이블: 토큰 나눔·에어드롭 — 「Free JackdawCash 나눔 · Solana 주소를 남기세요」는 사고판다는 말이 없어 위 규칙을 지나갔다.
+  // 에어드롭이라는 말, 또는 「코인 주소를 남기라/보내라」는 말(주소 수집)을 막는다. 「무료 나눔 자전거」 「솔라나 책 나눔」은 지나간다.
+  new RegExp(`(?<![a-z])(?:airdrop|air\\s?drop)s?(?![a-z])|에어\\s?드[롭랍]`, 'u'),
+  new RegExp(`(?:post|send|drop|paste|leave|enter|comment|reply|share|남겨|적어|올려|보내|댓글)[^.!?\\n]{0,30}?${ADDR_COIN}\\s*(?:wallet\\s*)?(?:address|addr|주소|지갑\\s?주소)`, 'u'),
 ];
 
 const norm = (s: string): string => s.normalize('NFKC').toLowerCase().replace(/[­​-‍⁠﻿]/g, '');

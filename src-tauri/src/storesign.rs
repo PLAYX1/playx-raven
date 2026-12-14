@@ -246,6 +246,20 @@ mod tests {
         assert!(v[2].contains("pos") && v[2].contains("037821115dd0aa76") && v[2].contains("2026-12-20까지") && v[2].contains("일련번호: 3"), "{}", v[2]);
         assert!(v[3].contains("끊긴 기기: 1대") && v[3].contains("목록 번호: 2"), "{}", v[3]);
     }
+    /// 12-14 데스크탑 곡 팔기: 잠금 칸·x 칸(songSource·translations)이 있는 곡 상품 본문도 코어(TS)와 같은 다이제스트 — src/song-sell-core.ts 로 뽑음.
+    const SONG: &str = r#"{"v":1,"kind":"music","seller":"037821115dd0aa762d3a393fa861ce8e784403b9e0ec578bc37e72e6e9e70a1c09","payTo":"RNGDRFWckcucuJ3Yurrq34MazDzMX3QjHB","title":"밤의 신호","price":"500000000","media":[],"feeBps":300,"feeSchedule":"22fee6f2164c43c2b68bf2fa36c8491e0659de65b78f5f95991801db36d4e87f","rev":0,"id":null,"prev":null,"x":{"songSource":{"sha256":"9b46e36714cd80d334bbec74c107471bb599d3e5773322c32fca05d8f70151ae","size":7},"translations":{"ko":{"title":"밤의 신호","description":"고요한 창가"}}},"lock":{"scheme":"rv-lock-v1","chunk":65536,"keyId":"1f8bdeaab50a212cad5e57e611f3198e","wrap":"x25519-hkdf-sha256-xchacha20poly1305","deliver":["manual"],"files":[{"path":"song.wav","cid":"bafkreidswaljfbznz7537duioz3vkkezhh6iwiahdp6shuov5wihpbrp7u","plainSize":7,"plainSha256":"9b46e36714cd80d334bbec74c107471bb599d3e5773322c32fca05d8f70151ae","format":"wav","cipher":{"urls":["https://desk-7.tail1a2b.ts.net/ipfs/bafkreixyz"],"sha256":"72b01692872dcffbbf8e88767755289939fc8b20071bfd23d1d5ed9077862ffd","size":47}}],"downloadDays":90}}"#;
+    const SONG_D: &str = "87e645b118d7c0e96728b32f433ea6cb10240d4381a194ff867342ec84a097aa";
+    #[test]
+    fn locked_song_product_digest_matches_core() {
+        let out = sign_doc_flow(false, "product", &j(SONG), |say| { assert!(say.contains("밤의 신호") && say.contains("5 RVN"), "{say}"); true }, words).unwrap();
+        assert_eq!(out["digest"], SONG_D);
+        assert_eq!(out["store_key"], TS_PUBKEY);
+        assert_eq!(out["sig"].as_str().unwrap().len(), 128, "compact 64바이트 hex — 복구 번호·base64 는 코어 finishSignature 가 붙인다");
+        let other = SONG.replace(TS_PUBKEY, "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5");
+        assert_eq!(sign_doc_flow(false, "product", &j(&other), |_| true, words).unwrap_err(), ERR_SELLER);
+        assert_eq!(sign_doc_flow(true, "product", &j(SONG), |_| true, words).unwrap_err(), ERR_LOCKED);
+        assert_eq!(sign_doc_flow(false, "product", &j(SONG), |_| false, words).unwrap_err(), ERR_DECLINED);
+    }
     #[test]
     fn another_stores_document_is_refused_after_confirm() {
         let other = STORE.replace(TS_PUBKEY, "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5");

@@ -1,5 +1,6 @@
 // 🔴 맨 먼저 — 앱 CSP(Tauri nonce) 가 막는 style="…" 속성을 CSSOM 으로 되살린다(src/style-attrs.ts).
 import "./style-attrs";
+import { songSellOpen } from "./song-sell-flag"; // 12-14 데스크탑 곡 팔기 스위치(출하 기본 꺼짐)
 import "./display-mode"; // 설정 「표시 방식」 칸 + 레이아웃 토큰(docs/design/window-modes.md)
 void import("./settings-nav"); // 0.9.0 설정 왼쪽 목록·주제 바꾸기·바로 가기(src/settings-nav.ts) — 레인A. 시작 묶음 1000KB 예산 때문에 따로 싣는다
 import { applyBadges, badgeSectionHtml, badgesOf, forgetMyAddress, gateChipHtml, gateOfRoom, gateOptionsHtml, loadBadges, paintComposerGate, setRoomGates } from "./talk-badges"; // 11-08 기여 표시
@@ -5110,7 +5111,7 @@ function applySellerMode() {
   const box = document.getElementById("seller-mode") as HTMLInputElement | null;
   if (box) box.checked = on;
   if (!on && document.getElementById("shoptab-today")?.classList.contains("on")) shopTab("orders");
-  if (!on && (currentPage === "sales" || currentPage === "creator" || currentPage === "devices" || currentPage === "bulk" || currentPage === "games")) showPage("settings");
+  if (!on && (currentPage === "sales" || currentPage === "creator" || currentPage === "devices" || currentPage === "bulk" || currentPage === "song-sell" || currentPage === "games")) showPage("settings");
 }
 let lastReceivedHomeTx: string | null = null;
 
@@ -5508,6 +5509,7 @@ function paintHomePhone(st: WalletLinkState) {
 }
 let deviceScreen: ReturnType<typeof import("./device-connect").mountDeviceScreen> | undefined;
 let bulkScreen: ReturnType<typeof import("./bulk-products-ui").mountBulkScreen> | undefined;
+let songSellScreen: ReturnType<typeof import("./song-sell").mountSongSell> | undefined;
 
 /** 11-07 「내 글 지키기」 한 줄 — 거짓 안심 금지: 이름이 폰과 다르거나 아직 못 모았으면 그대로 말한다. */
 function myNotesLine(r: any): string {
@@ -5581,7 +5583,8 @@ function openFeed() {
 function showPage(id: string) {
   // 판매자 기능이 꺼져 있으면 판매 화면은 열리지 않는다(메뉴가 숨겨진 것만으로는 부족하다).
   // 12-02 열린 장터(market)는 손님 화면이 됐다 — 장터 안 「열린 장터」에서 누구나 연다(판매자 기능과 상관없음).
-  if ((id === "sales" || id === "creator" || id === "devices" || id === "bulk") && !sellerModeOn()) return;
+  if ((id === "sales" || id === "creator" || id === "devices" || id === "bulk" || id === "song-sell") && !sellerModeOn()) return;
+  if (id === "song-sell" && !songSellOpen()) return;
   if (id !== currentPage) salesAccount?.hide();
   if (id !== "btc") btcUi?.leave();
   if (id !== "payqr") payQrUi?.leave();
@@ -5716,6 +5719,16 @@ function showPage(id: string) {
     const connected = await key.info().then(i => !!i, () => false);
     bulkScreen = mountBulkScreen($("page-bulk"), { publisher: storeKeyBulkPublisher(key, undefined, connected) });
   }).catch((e) => paintLoadFail($("page-bulk"), () => showPage("bulk"), "bulk-products-ui", e));
+  // 12-14 데스크탑 곡 팔기 — 스위치가 켜졌을 때만 여기까지 온다(위). 흐름은 song-sell-core(지갑 core 그대로).
+  if (id === "song-sell") void Promise.all([import("./song-sell"), import("./device-connect")]).then(([{ mountSongSell, tauriSongSellPorts }, { tauriStoreKey }]) => {
+    if (songSellScreen) { songSellScreen.enter(); return; }
+    const call = (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) as Promise<never>;
+    songSellScreen = mountSongSell($("page-song-sell"), {
+      invoke: call, enabled: songSellOpen(), ports: tauriSongSellPorts(call, tauriStoreKey((cmd, args) => invoke(cmd, args), storeDocId)),
+      ensureUnlocked: (why) => ensureUnlocked(why),
+      openAutoSetting: () => { showPage("creator"); jumpToEl("ad-card"); },
+    });
+  }).catch((e) => paintLoadFail($("page-song-sell"), () => showPage("song-sell"), "song-sell", e));
   if (id === "artist") void artistLoad();
   // 🔴 **여태 모드를 바꿀 때만 그렸다.** 메뉴로 「돕는 중」에 다시 들어오면
   //    빈 화면이었다 — 8초 타이머가 도는 동안만 채워지고, 장사 모드에서는
@@ -21348,6 +21361,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("parts-back").onclick = () => showPage("home");
   $("game-sales-open").onclick = () => showPage("sales");
   $("creator-open").onclick = () => showPage("creator");
+  $("ss-entry").hidden = !songSellOpen();
+  $("ss-open").onclick = () => showPage("song-sell");
   $("bulk-open").onclick = () => showPage("bulk");
   $("devices-open").onclick = () => showPage("devices");
   // 장터 목록(허용·차단·수수료 일정)은 한 곳에서 읽는다 — 마법사의 수수료 안내와 장터 구매 확인이 같은 서명된 일정을 쓴다.

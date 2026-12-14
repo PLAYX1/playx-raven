@@ -43,7 +43,7 @@ export const MAX_GROUPBUY_STOCK = 1_000_000;
 
 /* ── 화면 문구(한국어, §28 표시 합의). 금지 문구 없음. ── */
 export const SHARE_TEXT_KO = Object.freeze({
-  linkNotice: '공유자가 판매 수익을 받습니다',
+  linkNotice: '공유자가 판매 대금의 일부를 받습니다',
   sharerAdLabel: '대가 받은 광고',
   creatorSelfNote: '구매자가 자기 주소를 넣으면 그만큼 할인과 같습니다',
   omitted: '공유 몫 생략됨',

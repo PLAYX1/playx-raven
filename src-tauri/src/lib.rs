@@ -225,6 +225,7 @@ mod keep_together;
 mod arcade_gw;
 // 12-07 폰 「잠근 곡을 내 데스크탑에 두기」(봉함 /api/admin/song-store).
 mod song_store;
+mod song_sell;
 // 12-07 곡 받는 주소 「자동」 — 상품마다 이름표 주소 · 집 곡 주소 표를 서명해 올리기.
 mod song_payto;
 mod arcade_invoice;
@@ -478,6 +479,10 @@ pub fn run() {
             shopkey::shop_pubkey,
             storesign::store_key_info,
             storesign::store_sign_doc,
+            song_sell::song_sell_store,
+            song_sell::song_sell_register,
+            song_sell::song_sell_publish,
+            song_sell::song_sell_readback,
             chain_store::chain_store_issue,
             chain_store::chain_store_join,
             chain_store::chain_store_status,
