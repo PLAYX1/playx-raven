@@ -25,7 +25,7 @@ import {
 import { readDeskProducts, type DeskProduct } from "../core/creator/auto-deliver-product";
 import { readAutoQueue } from "../core/creator/auto-deliver";
 import { validateFeeTrackV2 } from "../core/creator/fee-track-v2";
-import { withDeskQueue } from "./desk-queue-lock";
+import { DESK_QUEUE_EVENT, withDeskQueue } from "./desk-queue-lock";
 import { decodeProductLockRequest } from "../core/creator/product-lock";
 import { base64Decode, base64Encode, sha256Hex } from "../core/creator/bytes";
 import type { StoreKeyPort } from "./device-connect";
@@ -114,7 +114,7 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
     readback: async hash => {
       const r = await invoke<{ status?: number; productId?: string; tipHash?: string }>("song_sell_readback", { hash });
       if (r?.productId && r?.tipHash) return { productId: r.productId, tipHash: r.tipHash };
-      if (Number(r?.status) === 404 || Number(r?.status) === 200) return null;
+      if (Number(r?.status) === 404) return null;   // 200 인데 상품 링크가 없음 = 본문을 잃음 → 모름(다시 보내지 않는다)
       throw new Error("readback-unknown");
     },
     stale: {
@@ -352,7 +352,11 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     const w = $("ss-wave"); w.setAttribute("aria-valuemax", String(Math.round(duration()))); w.setAttribute("aria-valuenow", String(Math.round(at))); w.setAttribute("aria-valuetext", `${mmss(at)} / ${mmss(duration())}`);
   }
   function stopAudio() { audio?.pause(); $("ss-play").innerHTML = PLAY; $("ss-play").setAttribute("aria-pressed", "false"); host.classList.remove("is-playing"); }
+  /** 12-14 6차(아스트라 P2): 앞 곡 해독이 늦게 끝나도 새 곡 길이·파형을 덮지 않는다(곡마다 번호). */
+  let decodeGen = 0;
   async function waveOf(bytes: Uint8Array) {
+    const g = ++decodeGen;
+    const mine = () => g === decodeGen && song?.bytes === bytes;
     let raw: number[] = Array.from({ length: BARS }, () => 0);
     let ok = false;
     try {
@@ -361,6 +365,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
         const ctx = new Ctx();
         try {
           const buf = await ctx.decodeAudioData(bytes.slice().buffer as ArrayBuffer);
+          if (!mine()) return;
           seconds = buf.duration;
           ok = Number.isFinite(buf.duration) && buf.duration >= 1;
           const ch = buf.getChannelData(0), span = Math.max(1, Math.floor(ch.length / BARS));
@@ -368,11 +373,12 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
         } finally { void ctx.close?.(); }
       }
     } catch { /* 읽지 못하는 형식은 낮은 막대 */ }
+    if (!mine()) return;
     // 가장 큰 봉우리에 맞춰 늘린다(작은 소리도 모양이 보이게).
     const peak = Math.max(...raw);
     const level = (m: number) => (peak > 0 ? 0.16 + 0.84 * (m / peak) : 0.16);
     $("ss-wave").innerHTML = raw.map(m => `<i data-h="${Math.max(1, Math.min(10, Math.round(level(m) * 10)))}"></i>`).join("");
-    if (song?.bytes === bytes) { audioOk = ok; paint(); }
+    audioOk = ok; paint();
     paintProgress();
   }
 
@@ -591,11 +597,15 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
    * 보내기는 자동 엔진과 같은 대기열·장부·자물쇠(manualDeliverQueue · withDeskQueue) — 열쇠 글은 주문에 한 번만, 판매자 문이 산 사람에게 준다.
    * 글은 요청(주문)마다 그 줄 안에만 보인다 — 다른 곡·다른 주문으로 넘어가면 남지 않는다. */
   type DeskState = { on?: boolean; queue?: string | null; products?: DeskProduct[]; inbox?: Array<{ id: string; text: string; at: number }> };
-  type Sent = { sayEl: HTMLElement; outEl: HTMLTextAreaElement; goEl: HTMLButtonElement | null; copyEl: HTMLButtonElement | null };
+  type Sent = { sayEl: HTMLElement; outEl: HTMLTextAreaElement; goEl: HTMLButtonElement | null; copyEl: HTMLButtonElement | null; stateEl?: HTMLElement | null };
   /* 12-14 4차(아스트라 P1): 늦게 온 답이 다른 곡·다른 줄에 글을 다시 띄우지 않게 — 그릴 때마다 번호를 올리고, 답이 올 때 번호가 같을 때만 그린다. */
   let inboxGen = 0, handGen = 0;
+  /** 이 화면에서 보낸 줄(주문 키 → 보낼 글) — 엔진 변화로 목록을 다시 그려도 「보냄 완료」·글·복사가 남는다. 다른 곡으로 가면 비운다. */
+  const sentRows = new Map<string, string>();
+  const rowKey = (r: { asset: string; txid: string; lockPub: string }) => `${r.asset}|${r.txid}|${r.lockPub}`;
   function clearHand() {
     handGen++;
+    sentRows.clear();
     $<HTMLTextAreaElement>("ss-hand-in").value = ""; const out = $<HTMLTextAreaElement>("ss-hand-out"); out.value = ""; out.hidden = true;
     $("ss-hand-say").textContent = ""; $("ss-hand-say").className = "ss-say"; $("ss-hand-copy").hidden = true;
     const go = $<HTMLButtonElement>("ss-hand-go"); go.disabled = false; go.textContent = t("결제 확인하고 보내기");
@@ -608,7 +618,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   });
   /** 한 요청을 보낸다. 대기열에 먼저 적고(장부·열쇠 글) 나서야 글을 보여 준다. alive() 가 거짓이면(다른 곡·다시 그림) 결과를 그리지 않는다. */
   async function sendRequest(text: string, ui: Sent, inboxId: string | null, alive: () => boolean) {
-    const { sayEl, outEl, goEl, copyEl } = ui;
+    const { sayEl, outEl, goEl, copyEl, stateEl } = ui;
     const show = (msg: string, ok = false) => { if (!alive()) return false; sayEl.textContent = msg; sayEl.className = ok ? "ss-say ss-ok" : "ss-say"; return true; };
     outEl.hidden = true; outEl.value = ""; if (copyEl) copyEl.hidden = true;
     const req = decodeProductLockRequest(text.trim());
@@ -639,6 +649,9 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
           if (!show(t("보냈어요. 산 사람이 판매자 문에서 받아요. 직접 전하려면 아래 글을 보내 주세요."), true)) return;
           outEl.value = r.grant; outEl.hidden = false; done = true;
           if (goEl) goEl.textContent = t("보냄 완료");
+          // 12-14 6차(네온 P2): 보냈다 = 결제가 확인됐다 — 줄 상태도 같은 말로.
+          if (stateEl) { stateEl.textContent = t("결제 확인됨"); stateEl.classList.add("ss-ok"); sentRows.set(rowKey(req.request), r.grant); }
+          if (goEl) goEl.classList.add("ss-done");
           if (copyEl) copyEl.hidden = false;
         } else show(r.wait ? t("아직 결제가 확인되지 않았어요. 조금 뒤 다시 눌러 주세요.") : t("이 결제로는 보낼 수 없어요. 결제 금액과 이용료를 확인해 주세요."));
       });
@@ -678,23 +691,35 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       if (seen.has(k)) return;
       seen.add(k); rows.push({ text, inboxId, code, d });
     };
-    for (const o of readAutoQueue(st?.queue ?? null).orders) if (o.state === "waiting") add(o.request, null, o.code ?? "");
+    for (const o of readAutoQueue(st?.queue ?? null).orders) {
+      if (o.state === "waiting") add(o.request, null, o.code ?? "");
+      else if (o.state === "delivered" && sentRows.has(`${o.asset}|${o.txid}|${o.lockPub}`)) add(o.request, null, "sent");
+    }
     for (const it of Array.isArray(st?.inbox) ? st.inbox : []) add(String(it?.text ?? ""), String(it?.id ?? "") || null);
     if (!rows.length) { list.innerHTML = `<li class="ss-inbox-empty">${esc(t("아직 받은 구매 요청이 없어요."))}</li>`; return; }
     list.innerHTML = rows.map(({ d, code }, n) => {
       const p = products.get(d.productId)!;
-      return `<li class="ss-inbox-item" data-n="${n}"><div class="ss-inbox-row"><span class="ss-inbox-what"><strong>${esc(p.doc.title)}</strong> <span class="mono">${esc(atomsText(String(d.order.priceAtoms ?? p.doc.price)))} RVN · ${esc(d.request.txid.slice(0, 8))}…</span> <span class="ss-inbox-state${code === "paid" ? " ss-ok" : ""}">${esc(rowState(code))}</span></span>`
-        + `<button type="button" class="ss-btn ss-ghost ss-inbox-go">${esc(t("결제 확인하고 보내기"))}</button></div><p class="ss-say" role="status"></p>`
-        + `<textarea rows="3" readonly hidden aria-label="${esc(t("산 사람에게 보낼 글"))}"></textarea><button type="button" class="ss-btn ss-ghost ss-copy" hidden>${esc(t("글 복사"))}</button></li>`;
+      const sent = code === "sent", grant = sent ? sentRows.get(rowKey(d.request)) ?? "" : "";
+      return `<li class="ss-inbox-item" data-n="${n}"><div class="ss-inbox-row"><span class="ss-inbox-what"><strong>${esc(p.doc.title)}</strong> <span class="mono">${esc(atomsText(String(d.order.priceAtoms ?? p.doc.price)))} RVN · ${esc(d.request.txid.slice(0, 8))}…</span> <span class="ss-inbox-state${code === "paid" || sent ? " ss-ok" : ""}">${esc(sent ? t("결제 확인됨") : rowState(code))}</span></span>`
+        + `<button type="button" class="ss-btn ss-ghost ss-inbox-go${sent ? " ss-done" : ""}"${sent ? " disabled" : ""}>${esc(sent ? t("보냄 완료") : t("결제 확인하고 보내기"))}</button></div>`
+        + `<p class="ss-say${sent ? " ss-ok" : ""}" role="status">${sent ? esc(t("보냈어요. 산 사람이 판매자 문에서 받아요. 직접 전하려면 아래 글을 보내 주세요.")) : ""}</p>`
+        + `<textarea rows="3" readonly${sent ? "" : " hidden"} aria-label="${esc(t("산 사람에게 보낼 글"))}">${esc(grant)}</textarea><button type="button" class="ss-btn ss-ghost ss-copy"${sent ? "" : " hidden"}>${esc(t("글 복사"))}</button></li>`;
     }).join("");
     list.querySelectorAll<HTMLLIElement>(".ss-inbox-item").forEach(li => {
       const x = rows[Number(li.dataset.n)];
       const outEl = li.querySelector<HTMLTextAreaElement>("textarea")!, copyEl = li.querySelector<HTMLButtonElement>(".ss-copy")!, goEl = li.querySelector<HTMLButtonElement>(".ss-inbox-go")!;
-      goEl.onclick = () => { void sendRequest(x.text, { sayEl: li.querySelector<HTMLElement>(".ss-say")!, outEl, goEl, copyEl }, x.inboxId, () => g === inboxGen && li.isConnected); };
+      goEl.onclick = () => { void sendRequest(x.text, { sayEl: li.querySelector<HTMLElement>(".ss-say")!, outEl, goEl, copyEl, stateEl: li.querySelector<HTMLElement>(".ss-inbox-state") }, x.inboxId, () => g === inboxGen && li.isConnected); };
       copyEl.onclick = () => { void copyOut(outEl, copyEl); };
     });
   }
   $("ss-inbox-refresh").onclick = () => { void paintInbox(); };
+  // 12-14 6차(아스트라 P2): 판매 창구 엔진이 대기열을 바꾸면 열린 요청함을 다시 그린다(묻지 않음 · 이 화면이 보일 때만 ·
+  // 보내는 중인 줄이 있으면 그 줄을 지우지 않게 건너뛴다 — 다음 변화나 「새로 보기」 때 그린다).
+  (host.ownerDocument ?? document).addEventListener(DESK_QUEUE_EVENT, () => {
+    if (!host.checkVisibility?.() && host.offsetParent === null) return;
+    if ($("ss-inbox-list").querySelector(".ss-inbox-go:disabled:not(.ss-done)")) return;
+    void paintInbox();
+  });
   $("ss-peek").onclick = () => {
     const c = $("ss-confirm"), open = !c.classList.contains("ss-peeking");
     c.classList.toggle("ss-peeking", open); $("ss-peek").setAttribute("aria-expanded", String(open));

@@ -1,5 +1,5 @@
 import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '../core/creator/lock';
-import { withDeskQueue } from './desk-queue-lock';
+import { DESK_QUEUE_EVENT, withDeskQueue } from './desk-queue-lock';
 import { applyProbe, deskProductIds, enqueueKeeping, manualSummary, probeProductOrder, PROBE_PER_TICK } from './desk-probe';
 import { decodeProductLockRequest } from '../core/creator/product-lock';
 import { lockCipherSize, verifyManifest, type CreatorManifest } from '../core/creator/manifest';
@@ -54,6 +54,8 @@ export type AutoDeps = {
   productKey?: (asset: string) => Promise<Uint8Array | null>;
   store?: AutoStore;
   now?: () => number; rng?: Rng;
+  /** 12-14 6차(아스트라 P2): 대기열이 바뀌면(저장 뒤) 부른다 — 열린 곡 팔기 요청함이 묻지 않고 다시 그린다. */
+  onQueueChange?: () => void;
   /** 시험 전용(regtest): 이용료 출력 스크립트. 운영은 core 고정 주소. */
   feeScriptHex?: string;
 };
@@ -121,6 +123,8 @@ export function invokeTxInfo(invoke: Invoke) {
 
 export const SUMMARY_WINDOW_MS = 86_400_000;
 export const NOTIFY_MIN_GAP_MS = 2 * 60_000;
+/** 12-14 6차: 자동 꺼짐 동안 받은 함에 두는 남의 몫 요청(폰 상품 · 내 매니페스트 곡)의 최대 기간. */
+export const INBOX_KEEP_MS = 7 * 86_400_000;
 export const NOTIFY_HEARTBEAT_MS = 30 * 60_000;
 
 export function autoDeliverEngine(d: AutoDeps) {
@@ -219,18 +223,21 @@ export function autoDeliverEngine(d: AutoDeps) {
     view = { on, locked, lastCheck: q.lastCheck, waiting: q.orders.filter(o => o.state === 'waiting').length, summary: autoSummary(q, t - SUMMARY_WINDOW_MS), recent };
   }
 
-  /** manual = 자동 꺼짐 + 내 곡(desk) 요약(결제 확인된 것만 팔림 · 결제 전 요청은 requests 로 따로). 같은 알림 길 · 같은 간격 규칙. */
-  async function maybeNotify(q: AutoQueue, desk: ReadonlySet<string> | null = null) {
+  /**
+   * 폰 「팔렸어요」 요약. 12-14 6차(페이블 P1): 본문 모양은 예전 그대로(since·sold·delivered·waiting·problems·sellerAtoms·checked·ids) —
+   * 옛 폰은 모르는 칸이 있으면 본문 전체를 버린다(core wallet-link soldShapeOk). 결제 확인 전 요청 수는 보내지 않는다(폰 후속 작업).
+   * 숫자: 결제가 확인된 것만 팔림 — 열쇠 없이 확인된 paid 도 켜짐·꺼짐 상관없이 같은 식으로 센다(모드를 바꿔도 1→0→1 로 흔들리지 않는다).
+   */
+  async function maybeNotify(q: AutoQueue) {
     const t = now();
-    const s = desk ? manualSummary(q, t - SUMMARY_WINDOW_MS, desk) : { ...autoSummary(q, t - SUMMARY_WINDOW_MS), requests: undefined as number | undefined };
-    const sig = [s.sold, s.delivered, s.waiting, s.problems, s.sellerAtoms, s.requests ?? ''].join('|');
+    const m = manualSummary(q, t - SUMMARY_WINDOW_MS, new Set());
+    const s: AutoSummary = { since: m.since, sold: m.sold, delivered: m.delivered, waiting: m.waiting, problems: m.problems, sellerAtoms: m.sellerAtoms };
+    const sig = [s.sold, s.delivered, s.waiting, s.problems, s.sellerAtoms].join('|');
     const changed = sig !== last.sig;
     if ((changed && t - last.at >= NOTIFY_MIN_GAP_MS) || t - last.at >= NOTIFY_HEARTBEAT_MS) {
-      const body = { ...s, checked: q.lastCheck, ids: autoSoldIds(q, t - SUMMARY_WINDOW_MS) };
-      if (body.requests === undefined) delete body.requests;
-      await store.notify(body).catch(() => 0);
+      await store.notify({ ...s, checked: q.lastCheck, ids: autoSoldIds(q, t - SUMMARY_WINDOW_MS) }).catch(() => 0);
       last = { sig, at: t };
-      manualLive = !!desk && (s.waiting > 0 || (s.requests ?? 0) > 0);
+      manualLive = s.waiting > 0;
     }
   }
   /** 마지막 내 곡 알림에 기다리는 것이 있었나(0 으로 줄어든 것도 한 번 알린다). */
@@ -243,21 +250,28 @@ export function autoDeliverEngine(d: AutoDeps) {
   async function manualTick(inbox: InboxItem[], q0: AutoQueue, desk: ReadonlySet<string>): Promise<{ ran: boolean; delivered: number; refused: number; waiting: number }> {
     let q = q0, dirty = false;
     const moved: string[] = [];
+    const stale = (it: InboxItem) => Number.isFinite(it.at) && it.at > 0 && now() - it.at > INBOX_KEEP_MS;
     for (const it of inbox) {
       const pd = decodeProductLockRequest(String(it.text ?? ''));
-      if (!pd) { if (!decodeLockRequest(it.text)) moved.push(it.id); continue; }       // 읽을 수 없는 글만 버린다 · 매니페스트 곡 요청은 그대로(켜지면 본다)
+      if (!pd) {
+        // 12-14 6차(페이블 P1-2): 읽을 수 없는 글 · 내 곡(매니페스트)이 아닌 RVLQ1 은 바로 버린다. 내 매니페스트 곡 요청은 7일까지 받은 함에 둔다(켜지면 본다).
+        const lr = decodeLockRequest(it.text);
+        if (!lr || !allMine().some(m => m.asset === lr.asset) || stale(it)) moved.push(it.id);
+        continue;
+      }
       if (!products.has(pd.productId)) {                                                 // 이 컴퓨터 상품이 아님 → 못 줌으로 적고 받은 함에서 뺀다
         const r = enqueueAutoRequest(q, it.text, now());
         if (r.id) q = applyAutoStep(r.queue, r.id, { kind: 'refuse', code: 'not-mine' }, now());
         moved.push(it.id); dirty = true; continue;
       }
-      if (!desk.has(pd.productId)) continue;                                             // 폰이 맡긴 상품은 예전처럼(켜지면 본다)
+      if (!desk.has(pd.productId)) { if (stale(it)) moved.push(it.id); continue; }         // 폰이 맡긴 상품은 7일까지 받은 함에(켜지면 본다)
       const next = enqueueKeeping(q, it.text, products, desk, now());
       if (next) { q = next; moved.push(it.id); dirty = true; }                           // 가득이면 받은 함에 남긴다(잃지 않는다)
     }
     // 열쇠 없이 보기(한 바퀴 최대 PROBE_PER_TICK) — 쓰레기는 빠지고 진짜 결제는 「결제 확인됨」.
     let probes = 0;
-    for (const o of dueAutoOrders(q, now())) {
+    // 12-14 6차(아스트라 P2): 가장 오래 안 본 주문부터(nextAt 순) — 확인 수를 기다리는 주문 20건이 새 결제를 굶기지 않는다.
+    for (const o of dueAutoOrders(q, now()).sort((a, b) => (a.code ? 1 : 0) - (b.code ? 1 : 0) || a.nextAt - b.nextAt || a.received - b.received)) {   // 한 번도 안 본 주문 먼저
       if (probes >= PROBE_PER_TICK) break;
       if (!isProductAsset(o.asset) || !desk.has(productIdOfAsset(o.asset))) continue;
       const product = products.get(productIdOfAsset(o.asset));
@@ -268,11 +282,11 @@ export function autoDeliverEngine(d: AutoDeps) {
       q = applyProbe(q, o.id, probeProductOrder(o, product, tx, ledgerOfQueue(q), Math.floor(now() / 1000), nodeErr), now());
       dirty = true;
     }
-    if (dirty) { q = pruneAutoQueue(q); await store.save(q); }
+    if (dirty) { q = pruneAutoQueue(q); await store.save(q); d.onQueueChange?.(); }
     if (moved.length) await store.drop(moved);
     paint(q, false);
     const m = manualSummary(q, now() - SUMMARY_WINDOW_MS, desk);
-    if (moved.length || m.waiting > 0 || m.requests > 0 || manualLive) await maybeNotify(q, desk);
+    if (moved.length || m.waiting > 0 || manualLive) await maybeNotify(q);
     return { ran: false, delivered: 0, refused: 0, waiting: view.waiting };
   }
 
@@ -304,7 +318,8 @@ export function autoDeliverEngine(d: AutoDeps) {
         // 12-14 5차(아스트라 P1): 대기열이 가득 차 못 넣은 **진짜 요청**(RVLQ1·RVPQ1)은 받은 함에 남긴다 — 읽을 수 없는 글만 버린다.
         if (r.id || (!decodeLockRequest(it.text) && !decodeProductLockRequest(it.text))) moved.push(it.id);
       }
-      q = { ...q, lastCheck: now() };
+      // 12-14 6차(아스트라 P2): 꺼져 있을 때 열쇠 없이 「결제 확인됨」이 된 주문은 켜자마자 바로 본다(10분 기다리지 않는다).
+      q = { ...q, orders: q.orders.map(o => o.state === 'waiting' && o.code === 'paid' && o.nextAt > now() ? { ...o, nextAt: now() } : o), lastCheck: now() };
       await store.save(q);
       await store.drop(moved);
       await serveFiles();
@@ -322,6 +337,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       }
       q = { ...pruneAutoQueue(q), lastCheck: now() };
       await store.save(q);
+      if (moved.length || delivered || refused) d.onQueueChange?.();
       paint(q, true);
       await maybeNotify(q);
       return { ran: true, delivered, refused, waiting: view.waiting };
@@ -344,7 +360,7 @@ const byId = <T extends HTMLElement = HTMLElement>(doc: Document, id: string) =>
 
 export function wireAutoDeliver(deps: AutoUiDeps) {
   const doc = deps.doc ?? document;
-  const engine = autoDeliverEngine(deps);
+  const engine = autoDeliverEngine({ ...deps, onQueueChange: deps.onQueueChange ?? (() => { doc.dispatchEvent(new CustomEvent(DESK_QUEUE_EVENT)); }) });
   const now = () => deps.now?.() ?? Date.now();
   const sw = byId<HTMLInputElement>(doc, 'ad-on'), login = byId<HTMLInputElement>(doc, 'ad-login');
   const say = (t: string, cls = '') => { const e = byId(doc, 'ad-say'); if (e) { e.textContent = t; e.className = cls; } };

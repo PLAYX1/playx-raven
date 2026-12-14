@@ -87,6 +87,7 @@ function fakeRust(opts = {}) {
       }
       case 'song_sell_readback': {
         if (st.readbackOff) return { status: 0 };
+        if (st.readbackNoLink) return { status: 200 };
         const doc = st.server.get(a.hash); if (!doc) return { status: 404 };
         const v = S.verifyProductLock(JSON.parse(doc)); return { status: 200, productId: v.productId, tipHash: v.docHash };
       }
@@ -168,7 +169,7 @@ async function enterSongSell(page) {
   await page.click('#ss-open');
   await page.waitForSelector('#page-song-sell.on #ss-go', { timeout: 20000 });
 }
-const shot = (page, name) => page.screenshot({ path: join(shots, name.replace(/\.png$/, '-r5.png')), fullPage: false });
+const shot = (page, name) => page.screenshot({ path: join(shots, name.replace(/\.png$/, '-r6.png')), fullPage: false });
 const textOf = (page, sel) => page.$eval(sel, e => e.textContent.trim());
 const rectOf = (page, sel) => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { top: r.top + window.scrollY, left: r.left + window.scrollX, w: r.width, h: r.height, cx: r.left + window.scrollX + r.width / 2, cy: r.top + window.scrollY + r.height / 2 }; });
 async function noOverflowAndOneLineButtons(page, width) {
@@ -278,7 +279,7 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
     await shot(page, `ss-1440-stamp-${String(ms).padStart(4, '0')}ms.png`);
   }
   // 아스트라 P2(5차): 착지부터 인장 자리로 돌아갈 때까지(120~880ms) 어느 순간에도 상태 글을 가리지 않는다.
-  const hits = [];
+  const hits = [], doubles = [], outs = [];
   for (let ms = 120; ms <= 880; ms += 20) {
     await page.evaluate(t => document.getAnimations().forEach(a => { a.currentTime = t; }), ms);
     const h = await page.evaluate(() => {
@@ -287,9 +288,21 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
       const w = wax.querySelector('svg').getBoundingClientRect(), pad = Math.min(w.width, w.height) * 0.12;
       return ['ss-confirm-title', 'ss-confirm-sub'].filter(id => { const r = document.createRange(); r.selectNodeContents(document.getElementById(id)); const t = r.getBoundingClientRect(); return t.right > w.left + pad && t.left < w.right - pad && t.bottom > w.top + pad && t.top < w.bottom - pad; });
     });
-    if (h.length) hits.push(`${ms}:${h.join(',')}`);
+    if (h.length) hits.push(`${ms}:${h.join(',')}:` + await page.evaluate(() => { const w = document.querySelector('#ss-confirm .ss-wax svg').getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(document.getElementById('ss-confirm-title')); const t = r.getBoundingClientRect(); return JSON.stringify([w.left, w.top, w.right, w.bottom, t.left, t.top, t.right, t.bottom].map(Math.round)); }));
+    // 네온 P2(6차): 쌍도장 없음(제목 옆 인장이 켜질 때 날아오는 도장은 이미 그 자리에 있거나 사라짐) · 금고 테두리 밖으로 안 나감.
+    const v = await page.evaluate(() => {
+      const wax = document.querySelector('#ss-confirm .ss-wax'), seal = document.getElementById('ss-head-seal'), grid = document.querySelector('#page-song-sell .ss-grid');
+      const wo = Number(getComputedStyle(wax).opacity), so = Number(getComputedStyle(seal).opacity);
+      const w = wax.querySelector('svg').getBoundingClientRect(), sr = seal.getBoundingClientRect(), g = grid.getBoundingClientRect();
+      const apart = Math.hypot((w.left + w.width / 2) - (sr.left + sr.width / 2), (w.top + w.height / 2) - (sr.top + sr.height / 2));
+      return { double: wo > 0.3 && so > 0.5 && apart > 6, out: wo > 0.1 && w.top + w.height * 0.1 < g.top };   // (처음 위에서 내려오는 0~200ms 는 원래 금고 위에서 떨어지는 모습 — 돌아가는 길만 본다)
+    });
+    if (v.double) doubles.push(ms);
+    if (v.out && ms >= 400) outs.push(ms);
   }
   assert.deepEqual(hits, [], '도장이 상태 글을 가린 순간');
+  assert.deepEqual(doubles, [], '도장 두 개가 따로 보인 순간');
+  assert.deepEqual(outs, [], '도장이 금고 테두리 밖으로 나간 순간');
   await page.evaluate(() => document.getAnimations().forEach(a => { a.currentTime = 0; }));
   await page.evaluate(() => document.getAnimations().forEach(a => a.play()));
   await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료 · 장터에 올라감'), { timeout: 5000 });
@@ -521,6 +534,12 @@ test('받은 구매 요청: 자동 보내기 꺼져 있어도 목록에 보임 �
   const fb = await page.$eval('.ss-inbox-item', li => ({ ok: li.querySelector('.ss-say').classList.contains('ss-ok'), go: li.querySelector('.ss-inbox-go').textContent, dis: li.querySelector('.ss-inbox-go').disabled,
     copy: !li.querySelector('.ss-copy').hidden, resize: getComputedStyle(li.querySelector('textarea')).resize, out: li.querySelector('textarea').value }));
   assert.deepEqual({ ok: fb.ok, go: fb.go, dis: fb.dis, copy: fb.copy, resize: fb.resize }, { ok: true, go: '보냄 완료', dis: true, copy: true, resize: 'none' });
+  assert.equal(await textOf(page, '.ss-inbox-item .ss-inbox-state'), '결제 확인됨', '보낸 줄의 상태도 같은 말(네온 P2)');
+  // 판매 창구 엔진이 대기열을 바꿨다는 소식(이벤트) → 목록을 다시 그려도 보낸 줄은 「보냄 완료」·글 그대로.
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('rv-desk-queue')));
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(await textOf(page, '.ss-inbox-item .ss-inbox-go'), '보냄 완료');
+  assert.equal(await page.$eval('.ss-inbox-item textarea', t => !t.hidden && t.value.startsWith('RVLG1')), true);
   await page.click('.ss-inbox-item .ss-copy');
   await page.waitForFunction(() => document.querySelector('.ss-inbox-item .ss-copy').textContent === '복사했어요', { timeout: 3000 });
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fb.out, '글 복사 = 보낼 글 그대로');
@@ -761,6 +780,51 @@ test('아스트라 P2: 긴 곡은 전체 길이 그대로(30초로 자르지 않
   assert.ok(Number(await page.$eval('#ss-wave', e => e.getAttribute('aria-valuenow'))) >= 40, '끝까지 옮길 수 있다');
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot(page, 'ss-1440-17-long-song.png');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+/* ── 12-14 6차 ── */
+test('아스트라 P2: 곡을 빨리 바꿔도 앞 곡 해독이 새 곡 길이를 덮지 않는다 · 열린 요청함은 엔진 소식(이벤트)으로 새로 그린다(묻지 않음)', async () => {
+  const long = join(work, '긴곡6.wav'); writeFileSync(long, wav(42, 4000));
+  const rust = fakeRust({ publishDelay: 30 });
+  const { page, errors } = await openPage({ width: 1440, rust, reduced: true });
+  await (await page.$('#ss-file')).uploadFile(long);
+  await (await page.$('#ss-file')).uploadFile(songFile);
+  await page.waitForFunction(() => document.querySelectorAll('#ss-wave i').length > 0);
+  await new Promise(r => setTimeout(r, 1500));
+  assert.match(await textOf(page, '#ss-time'), /\/ 0:03$/, '마지막에 고른 곡 길이');
+  assert.equal(await page.$eval('#ss-file-name', e => e.textContent), '밤의신호.wav');
+  // 요청함: 곡을 올린 뒤 대기열에 새 주문이 생기면 — 「새로 보기」 없이 이벤트만으로 보인다.
+  await page.$eval('#ss-price', e => { e.value = ''; }); await page.type('#ss-price', '5');
+  await page.click('#ss-rights');
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
+  const req = await buyRequest(rust, '7a'.repeat(32), 'd1'.repeat(16));
+  rust.st.queue = JSON.stringify(S.enqueueAutoRequest(S.readAutoQueue(rust.st.queue), req, Date.now()).queue);
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(await page.$$eval('.ss-inbox-item', l => l.length), 0, '이벤트 전에는 그대로(묻지 않는다)');
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('rv-desk-queue')));
+  await page.waitForFunction(() => document.querySelectorAll('.ss-inbox-item').length === 1, { timeout: 3000 });
+  await page.$eval('#ss-inbox', e => e.scrollIntoView({ block: 'center' }));
+  await shot(page, 'ss-1440-18-inbox-event.png');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('아스트라 P2: 다시 읽기 200 인데 상품 링크가 없음(본문을 잃음) = 모름 → 다시 보내지 않는다', async () => {
+  const rust = fakeRust({ publishDelay: 30 });
+  rust.st.lostPublish = 1;
+  const { page, errors } = await openPage({ width: 1440, rust, reduced: true });
+  await addSong(page);
+  await page.click('#ss-rights');
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('답을 받지 못했어요'), { timeout: 20000 });
+  rust.st.readbackNoLink = true;
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('확인하지 못했어요'), { timeout: 20000 });
+  assert.equal(rust.st.publishes, 1);
+  assert.equal(await textOf(page, '#ss-go'), '장터 확인 다시 하기');
   assert.deepEqual(errors, []);
   await page.close();
 });

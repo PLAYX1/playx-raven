@@ -408,7 +408,9 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
   /** 다시 읽어 확인(세 번까지). 맞으면 published. */
   async function confirmRead(p: Prepared): Promise<Posted | null> {
     for (let i = 0; i < 3; i++) {
-      const back = await ports.readback(p.docHash).catch(() => null);
+      // 판 해시로 먼저, 없으면 상품 ID 로(12-14 6차 · 아스트라 P2: 장터에 이 상품이 있으면 올라간 것 — 단추·문구가 엇갈리지 않게).
+      let back = await ports.readback(p.docHash).catch(() => null);
+      if (!back) { const byId = await ports.readback(p.productId).catch(() => null); if (byId && byId.productId === p.productId) back = { ...byId, tipHash: p.docHash }; }
       if (back && back.productId === p.productId && back.tipHash === p.docHash) {
         published = { ...p, state: "published" };
         if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
@@ -447,6 +449,8 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       const lost = () => { markSent(p); const e = signedFail(new SongSellError("publish", SAY.sent)); e.sent = true; return e; };
       try { r = await ports.publish(p.doc); } catch { throw lost(); }
       if (!r || !r.status) throw lost();
+      // 12-14 6차(아스트라 P2): 200 인데 답 본문을 잃음 = 장터가 담았는지 모른다 → 「보냄(모름)」과 같게(5분 보호 · 다시 보내기 전에 읽기).
+      if (r.status === 200 && (!r.body || typeof r.body !== "object")) throw lost();
       const b = (r.body && typeof r.body === "object" ? r.body : {}) as { ok?: unknown; id?: unknown; tip?: unknown };
       if (r.status === 429) throw signedFail(new SongSellError("publish", SAY.busy));
       if (r.status === 409) throw signedFail(new SongSellError("publish", SAY.conflict));
@@ -487,6 +491,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
         try { back = await ports.readback(p.docHash); } catch { return "unknown"; }
         if (back && back.productId === p.productId) { markAccepted(p); return "published"; }
       }
+      // 판 해시로는 없어도 장터에 이 상품 ID 가 있으면 올라간 것 — 지우지 않고 「장터가 받음」으로 둔다(단추 = 「장터 확인 다시 하기」).
       const r = await ports.unregister(p.productId).catch((): UnregisterResult => "unknown");
       const clear = () => { if (ports.pending.get()?.productId === p.productId) ports.pending.set(null); staleSet(staleGet().filter(x => x.productId !== p.productId)); };
       if (r === "removed") {
@@ -494,7 +499,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
         if (cid) await ports.dropCipher(cid).catch(() => undefined);
         clear();
         prepared = null; published = null;
-      } else if (r === "published") clear();
+      } else if (r === "published") { clear(); markAccepted(p); }
       return r;
     },
   };

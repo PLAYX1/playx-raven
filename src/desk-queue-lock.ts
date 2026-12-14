@@ -9,3 +9,5 @@ export function withDeskQueue<T>(fn: () => Promise<T>): Promise<T> {
   tail = run.catch(() => undefined);
   return run;
 }
+/** 12-14 6차: 판매 창구 엔진이 대기열을 바꾸면 document 에 쏘는 이벤트 — 곡 팔기 요청함이 묻지 않고(폴링 없이) 다시 그린다. */
+export const DESK_QUEUE_EVENT = 'rv-desk-queue';

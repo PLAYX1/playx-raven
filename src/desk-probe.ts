@@ -72,11 +72,24 @@ export function evictJunk(q: AutoQueue, products: ReadonlyMap<string, VerifiedPr
   return out;
 }
 
-/** 받은 함 글 하나를 대기열에 넣는다. 가득 찼으면 쓰레기를 먼저 빼고 한 번 더. 그래도 가득이면 null(받은 함에 그대로 둔다 — 잃지 않는다). */
+/**
+ * 12-14 6차(페이블 P2-3): 쓰레기를 빼도 가득이면 — 거래가 한 번도 보이지 않은(tx-missing · 확인 0) 가장 오래된 내 곡 주문 하나를 「못 줌」으로.
+ * 결제가 보인 주문(paid · 확인 수 기다림)은 건드리지 않는다. 그런 주문이 없으면 그대로.
+ */
+export function evictOldestUnseen(q: AutoQueue, desk: ReadonlySet<string>, nowMs: number): AutoQueue {
+  const old = q.orders.filter(o => o.state === 'waiting' && o.code === 'tx-missing' && !o.conf && isProductAsset(o.asset) && desk.has(productIdOfAsset(o.asset)))
+    .sort((a, b) => a.received - b.received)[0];
+  return old ? applyAutoStep(q, old.id, { kind: 'refuse', code: 'tx-missing' }, nowMs) : q;
+}
+
+/** 받은 함 글 하나를 대기열에 넣는다. 가득 찼으면 쓰레기 → 거래가 안 보인 가장 오래된 주문 순으로 비우고 다시. 그래도 가득이면 null(받은 함에 그대로 둔다 — 잃지 않는다). */
 export function enqueueKeeping(q: AutoQueue, text: string, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number): AutoQueue | null {
   let r = enqueueAutoRequest(q, text, nowMs);
   if (r.id) return r.queue;
-  const cleared = evictJunk(q, products, desk, nowMs);
+  let cleared = evictJunk(q, products, desk, nowMs);
+  r = enqueueAutoRequest(cleared, text, nowMs);
+  if (r.id) return r.queue;
+  cleared = evictOldestUnseen(cleared, desk, nowMs);
   r = enqueueAutoRequest(cleared, text, nowMs);
   return r.id ? r.queue : null;
 }
