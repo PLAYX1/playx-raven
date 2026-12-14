@@ -21,13 +21,14 @@ import { buildLockSection, newProductKey, sealLockedFile, lockKeyId, type Rng } 
 import { attachProductLock, productLockAsset, verifyProductLock, withCipherLocation, withDownloadTerms, type VerifiedProductLock } from "../core/creator/product-lock";
 import { encodeProductDoc, productDocHash, productIdOf, signProductDoc, validateProductDoc, ProductError, FEE_TRACK_FORMAT, type ProductBody, type ProductDoc } from "../core/creator/product-doc";
 import { feeKindOf, feeTrackV2Hash, validateFeeTrackV2, type FeeTrackV2 } from "../core/creator/fee-track-v2";
-import { candidateCeilingBps } from "../core/creator/fee-policy";
+import { candidateCeilingBps, feeActivation, kindAppliedBps } from "../core/creator/fee-policy";
 import { ProductExtError, validateProductExt, verifyProductDocExt } from "../core/product-ext/ext";
 import { DOWNLOAD_DAY_CHOICES, DOWNLOAD_DEFAULT_DAYS, isDownloadDays, songFormatOf, type SongFormat } from "../core/creator/download-terms";
 import { cidV1RawOf } from "../core/creator/media-ref";
 import { songSourceOf, withProductExt } from "../core/creator/product-translations";
 import { magicProblem, songUploadProblem } from "../core/creator/upload-limits";
 import { judgeProductAuto } from "../core/creator/auto-deliver-product";
+import { applyAutoStep, enqueueAutoRequest, ledgerOfQueue, type AutoQueue } from "../core/creator/auto-deliver";
 import { splitPrice } from "../core/game-registry/platform-fee";
 import type { LedgerEntry, LockLedger, LockTx } from "../core/creator/lock";
 import type { SignDigest } from "../core/signer/signmessage";
@@ -43,7 +44,7 @@ export type SongFile = { name: string; mime: string; bytes: Uint8Array };
 export type SongSellInput = { title: string; priceText: string; downloadDays: number; intro?: string; song: SongFile | null; rights: boolean };
 
 /* ── 수수료 일정(폰과 같은 자리 · 같은 대체값) ─────────────────────────── */
-export type FeeContext = { track: FeeTrackV2; verified: boolean; launchHeight: number };
+export type FeeContext = { track: FeeTrackV2; verified: boolean; launchHeight: number; /** 지금 체인 높이(알면). 정산 줄은 이 높이에 **적용 중인** 단계로 계산한다. */ height?: number };
 /**
  * 폰 network/real/index.ts feeTrack: 서명 확인된 일정이 없으면(연결 전·서명 없음) 「수수료 0 의 확인 안 된 일정」을 쓴다 — 수수료를 지어내지 않는다.
  * 데스크탑에는 아직 일정 주소가 없다(폰도 설정값 없음) → 이 값 그대로. 상품 문서의 feeSchedule = 이 일정의 해시, feeBps = 종류의 후보 상한(core).
@@ -51,20 +52,21 @@ export type FeeContext = { track: FeeTrackV2; verified: boolean; launchHeight: n
 export const ZERO_TRACK = { format: FEE_TRACK_FORMAT, version: 2, steps: [{ kind: "other", bps: 0, announcedHeight: 1, effectiveHeight: 1 }] };
 export const unsignedZeroFee = (): FeeContext => ({ track: validateFeeTrackV2(ZERO_TRACK), verified: false, launchHeight: 1 });
 
+/** 서명 문서에 적히는 이용료 상한(문서 feeBps = 종류의 후보 상한 · core). 화면은 「이용료 최대 N%」로만 쓴다. */
+export const feeCeilingBps = (): number => candidateCeilingBps(feeKindOf(MUSIC_KIND));
 /**
- * 정산 한 줄(판매가 · 이용료 · 받을 금액). 문서와 같은 수수료 일정에서만 계산한다 — 일정이 서명 확인 전이면 숫자를 지어내지 않고 「확인 전」.
- * (지금 데스크탑은 늘 확인 전이다 — 폰과 같다. 확인된 일정이 오면 그 종류의 마지막 단계 요율로 core splitPrice.)
+ * 정산 한 줄(판매가 · 이용료 · 받을 금액). 문서와 같은 수수료 일정 · **지금 높이에 적용 중인** 단계(core kindAppliedBps · feeActivation —
+ * 폰 구매 견적 quoteFee 와 같은 함수)에서만 계산한다. 일정이 서명 확인 전이거나 높이를 모르면 숫자를 지어내지 않는다.
  */
 export type Settlement = { verified: false } | { verified: true; feeBps: number; feeAtoms: string; sellerAtoms: string };
 export function settlementOf(fee: FeeContext | null, atoms: string | null): Settlement {
-  if (!fee || !fee.verified || !atoms) return { verified: false };
-  const kind = feeKindOf(MUSIC_KIND);
-  const steps = fee.track.steps.filter(s => s.kind === kind);
-  const pickFrom = steps.length ? steps : fee.track.steps.filter(s => s.kind === "other");
-  const step = pickFrom.reduce<(typeof pickFrom)[number] | null>((a, s) => (!a || s.effectiveHeight >= a.effectiveHeight ? s : a), null);
-  if (!step) return { verified: false };
-  try { const sp = splitPrice(atoms, step.bps); return { verified: true, feeBps: step.bps, feeAtoms: String(sp.feeAtoms), sellerAtoms: String(sp.sellerAtoms) }; }
-  catch { return { verified: false }; }
+  if (!fee || !fee.verified || !atoms || !Number.isSafeInteger(fee.height)) return { verified: false };
+  const height = fee.height as number;
+  try {
+    const bps = kindAppliedBps({ kind: feeKindOf(MUSIC_KIND), track: fee.track, height, activation: feeActivation({ height, launchHeight: fee.launchHeight }) });
+    const sp = splitPrice(atoms, bps);
+    return { verified: true, feeBps: bps, feeAtoms: String(sp.feeAtoms), sellerAtoms: String(sp.sellerAtoms) };
+  } catch { return { verified: false }; }
 }
 
 /* ── 칸 검사(폰 music-adapter songProblems 와 같은 말) ─────────────────── */
@@ -155,7 +157,7 @@ export function songLockSection(l: LockedSong, cid: string, urls: readonly strin
 export type StoredCipher = { cid: string; urls: string[]; sha256: string; size: number };
 export type PublishReply = { status: number; body: unknown };
 /** 서명·등록은 했지만 아직 장터에서 확인 못 한 판(공개 값만 — 재시작해도 남는다). 다음 준비 때 치우거나(장터에 없을 때만) 그대로 둔다. */
-export type PendingDraft = { productId: string; storeCid: string };
+export type PendingDraft = { productId: string; storeCid: string; /** /api/publish 가 200 ok 로 받았다(다시 읽기가 늦어도 올라간 것으로 본다 — 절대 치우지 않는다). */ accepted?: boolean };
 export type UnregisterResult = "removed" | "published" | "unknown";
 export type SongSellPorts = {
   /** 가게 열쇠 공개키(Rust store_key_info). 없으면 null. */
@@ -186,12 +188,16 @@ export type SongSellPorts = {
 
 export const productKeyName = (productId: string) => `p.${productId}`;
 export class SongSellError extends Error {
-  constructor(readonly code: "closed" | "problems" | "seller" | "store" | "store-urls" | "key" | "key-exists" | "sign" | "verify" | "register" | "publish" | "readback" | "signed", message: string, readonly problems: string[] = []) { super(message); }
+  constructor(readonly code: "closed" | "problems" | "fee" | "seller" | "store" | "store-urls" | "key" | "key-exists" | "sign" | "verify" | "register" | "publish" | "readback" | "signed", message: string, readonly problems: string[] = []) { super(message); }
   /** 서명·보관·등록이 이미 끝난 뒤의 실패인가(다시 누르면 같은 문서를 다시 올린다 — 다시 서명하지 않는다). */
   signed = false;
+  /** 장터가 이미 받았다(200 ok) — 다시 읽기만 늦어지는 중. 「안 올라갔어요」라고 쓰지 않는다. */
+  accepted = false;
 }
 export const SAY = {
   closed: "곡 팔기는 아직 열리지 않았어요.",
+  fee: "이용료 규칙이 확인된 뒤 올릴 수 있어요.",
+  accepted: "장터가 받았어요 · 확인이 늦어지고 있어요",
   seller: "가게 서명을 준비하지 못했어요. 지갑과 노드가 켜져 있는지 확인해 주세요.",
   payTo: "받는 주소를 만들지 못했어요. 지갑과 노드가 켜져 있는지 확인한 뒤 다시 눌러 주세요.",
   store: "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.",
@@ -247,6 +253,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
   async function sweepStale(currentId: string) {
     const old = ports.pending.get();
     if (!old || old.productId === currentId) return;
+    if (old.accepted) { ports.pending.set(null); return; }       // 장터가 받은 판은 치우지 않는다(올라간 것)
     const r = await ports.unregister(old.productId).catch((): UnregisterResult => "unknown");
     if (r === "unknown") return;
     if (r === "removed" && old.storeCid) await ports.dropCipher(old.storeCid).catch(() => undefined);
@@ -258,6 +265,12 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     const problems = songProblems(input.song, input.rights, input.downloadDays);
     if (problems.length || !input.song || !input.rights) throw new SongSellError("problems", problems[0] ?? RIGHTS_PROBLEM, problems);
     const song = input.song;
+    // 12-14 3차(아스트라 P1-1): 수수료 일정이 서명 확인 전이면 올리지 않는다. 확인 전 일정에서는 폰 구매 견적이 0% 주문을 만드는데
+    // (core fee-policy kindAppliedBps → 0), 데스크탑 판매 창구 판정은 늘 1% 를 요구한다(core auto-deliver-product judgeProductAuto
+    // feeBps:[OWNER_FEE_BPS] · minFeeBps:OWNER_FEE_BPS) — 산 사람이 돈을 내고도 못 받는다. core 는 고치지 않는다(지갑 원본 그대로).
+    let fee: FeeContext;
+    try { fee = await ports.fee(); } catch { throw new SongSellError("fee", SAY.fee); }
+    if (!fee.verified) throw new SongSellError("fee", SAY.fee);
     const fp = inputFingerprint(input);
     if (prepared) {
       if (prepared.fingerprint === fp) return prepared;
@@ -269,7 +282,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     if (!seller) throw new SongSellError("seller", SAY.seller);
     let payTo: string;
     try { payTo = await ports.payTo(`desk/${sha256Hex(song.bytes).slice(0, 24)}`); } catch { throw new SongSellError("seller", SAY.payTo); }
-    const c = draftSongBody(input, { seller, payTo, fee: await ports.fee() });
+    const c = draftSongBody(input, { seller, payTo, fee });
     if (!c.ok) throw new SongSellError("problems", c.problems[0], c.problems);
     let draft: ProductBody;
     try { draft = withSongExt(c.value, song, (input.intro ?? "").slice(0, INTRO_MAX)); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
@@ -320,17 +333,17 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     } finally { locked.key.fill(0); }
   }
 
-  /** 올리기 + 다시 읽기. 같은 바이트를 몇 번 보내도 서버는 한 번만 담는다(내용 주소). 성공해야만 「published」. 실패는 모두 「서명 뒤 실패」로 표시된다. */
-  async function publish(p: Prepared): Promise<Posted> {
-    if (!enabled) throw new SongSellError("closed", SAY.closed);
-    if (published && published.docHash === p.docHash) return published;
-    let r: PublishReply;
-    try { r = await ports.publish(p.doc); } catch { throw signedFail(new SongSellError("publish", SAY.unavailable)); }
-    const b = (r.body && typeof r.body === "object" ? r.body : {}) as { ok?: unknown; id?: unknown; tip?: unknown };
-    if (r.status === 429) throw signedFail(new SongSellError("publish", SAY.busy));
-    if (r.status === 409) throw signedFail(new SongSellError("publish", SAY.conflict));
-    if (r.status === 400 || r.status === 413 || r.status === 422) throw signedFail(new SongSellError("publish", SAY.invalid));
-    if (r.status !== 200 || b.ok !== true || typeof b.id !== "string" || !HEX64.test(b.id) || b.id !== p.productId || b.tip !== p.docHash) throw signedFail(new SongSellError("publish", SAY.unavailable));
+  const accepted = new Set<string>();
+  const markAccepted = (p: Prepared) => {
+    accepted.add(p.docHash);
+    const pend = ports.pending.get();
+    if (pend?.productId === p.productId) ports.pending.set({ ...pend, accepted: true });
+    else if (!pend) ports.pending.set({ productId: p.productId, storeCid: p.storeCid, accepted: true });
+  };
+  const isAccepted = (p: Prepared) => accepted.has(p.docHash) || (ports.pending.get()?.productId === p.productId && !!ports.pending.get()?.accepted);
+
+  /** 다시 읽어 확인(세 번까지). 맞으면 published. */
+  async function confirmRead(p: Prepared): Promise<Posted | null> {
     for (let i = 0; i < 3; i++) {
       const back = await ports.readback(p.docHash).catch(() => null);
       if (back && back.productId === p.productId && back.tipHash === p.docHash) {
@@ -340,7 +353,30 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       }
       if (i < 2) await sleep(1500);
     }
-    throw signedFail(new SongSellError("readback", SAY.readback));
+    return null;
+  }
+
+  /**
+   * 올리기 + 다시 읽기. 같은 바이트를 몇 번 보내도 서버는 한 번만 담는다(내용 주소). 다시 읽어 확인돼야만 「published」.
+   * 12-14 3차(페이블 P1): 올리기가 200 ok(상품 ID·판 해시 일치)면 그 즉시 「장터가 받음(accepted)」으로 적는다 — 그 뒤 다시 읽기가 늦으면
+   * 「장터가 받았어요 · 확인이 늦어지고 있어요」(accepted 오류)이고, 다시 누르면 올리지 않고 다시 읽기만 한다. 받은 판은 치우지 않는다.
+   */
+  async function publish(p: Prepared): Promise<Posted> {
+    if (!enabled) throw new SongSellError("closed", SAY.closed);
+    if (published && published.docHash === p.docHash) return published;
+    if (!isAccepted(p)) {
+      let r: PublishReply;
+      try { r = await ports.publish(p.doc); } catch { throw signedFail(new SongSellError("publish", SAY.unavailable)); }
+      const b = (r.body && typeof r.body === "object" ? r.body : {}) as { ok?: unknown; id?: unknown; tip?: unknown };
+      if (r.status === 429) throw signedFail(new SongSellError("publish", SAY.busy));
+      if (r.status === 409) throw signedFail(new SongSellError("publish", SAY.conflict));
+      if (r.status === 400 || r.status === 413 || r.status === 422) throw signedFail(new SongSellError("publish", SAY.invalid));
+      if (r.status !== 200 || b.ok !== true || typeof b.id !== "string" || !HEX64.test(b.id) || b.id !== p.productId || b.tip !== p.docHash) throw signedFail(new SongSellError("publish", SAY.unavailable));
+      markAccepted(p);
+    }
+    const done = await confirmRead(p);
+    if (done) return done;
+    const e = signedFail(new SongSellError("readback", SAY.accepted)); e.accepted = true; throw e;
   }
 
   return {
@@ -349,6 +385,8 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     async post(input: SongSellInput): Promise<Posted> { return publish(await prepare(input)); },
     current: () => prepared,
     isPublished: () => !!published,
+    /** 장터가 받았지만 아직 다시 읽기로 확인 못 한 판인가. */
+    isAccepted: () => !!prepared && !published && isAccepted(prepared),
     /** 다음 곡: 올라간 판은 그대로 두고 화면 상태만 비운다. */
     reset() { prepared = null; published = null; },
     /**
@@ -358,6 +396,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     async discard(): Promise<UnregisterResult> {
       if (!prepared || published) { prepared = null; published = null; return "removed"; }
       const p = prepared;
+      if (isAccepted(p)) return "published";                  // 장터가 받은 판은 버리지 않는다
       const r = await ports.unregister(p.productId).catch((): UnregisterResult => "unknown");
       if (r === "removed") {
         if (p.storeCid) await ports.dropCipher(p.storeCid).catch(() => undefined);
@@ -383,4 +422,22 @@ export function handDeliver(p: { requestText: string; product: VerifiedProductLo
   if (step.kind === "judged" && step.verdict.ok) return { ok: true, grant: step.verdict.grant, payer: step.verdict.payer ?? null, entry: step.verdict.entry };
   if (step.kind === "judged" && !step.verdict.ok) return { ok: false, code: step.verdict.code, wait: !!step.verdict.wait };
   return { ok: false, code: "code" in step ? String(step.code) : step.kind, wait: false };
+}
+
+/**
+ * 12-14 3차(페이블 P2 · 아스트라 P1-4): 「내가 보고 보내기」를 자동 엔진과 **같은 대기열**로 — 요청을 대기열 주문으로 넣고(같은 주문은 한 번),
+ * 대기열 장부로 다시 판정하고(judgeProductAuto), 결과를 applyAutoStep 으로 적는다. 열쇠 글은 주문에 **한 번만** 적히고,
+ * 판매자 문(GET /lock/grant)·Nostr 문이 산 사람에게 그대로 준다. 부르는 쪽은 desk-queue-lock 안에서 읽기 → 이 함수 → 쓰기를 한다.
+ */
+export function manualDeliverQueue(p: { queue: AutoQueue; requestText: string; product: VerifiedProductLock; key: Uint8Array; tx: LockTx | null; nowMs: number; rng?: Rng }):
+  { queue: AutoQueue; id: string | null; grant: string | null; wait: boolean; code: string | null } {
+  const en = enqueueAutoRequest(p.queue, p.requestText, p.nowMs);
+  if (!en.id) return { queue: p.queue, id: null, grant: null, wait: false, code: "queue" };
+  const before = en.queue.orders.find(o => o.id === en.id)!;
+  if (before.state === "delivered") return { queue: en.queue, id: en.id, grant: before.grant ?? null, wait: false, code: null };
+  if (before.state === "refused") return { queue: en.queue, id: en.id, grant: null, wait: false, code: before.code ?? "refused" };
+  const step = judgeProductAuto({ order: { request: p.requestText.trim() }, product: p.product, key: p.key, tx: p.tx, ledger: ledgerOfQueue(en.queue), now: Math.floor(p.nowMs / 1000), rng: p.rng });
+  const queue = applyAutoStep(en.queue, en.id, step, p.nowMs);
+  const after = queue.orders.find(o => o.id === en.id)!;
+  return { queue, id: en.id, grant: after.state === "delivered" ? after.grant ?? null : null, wait: after.state === "waiting", code: after.code ?? null };
 }

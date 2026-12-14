@@ -192,7 +192,8 @@ pub fn plan_push(queue: &Value, door: &Door, now: i64) -> Vec<Planned> {
 
 /// 켜져 있을 때 1분마다(그리고 대기열이 바뀔 때) 부른다. 돌려주는 값 = { pulled, pushed }.
 pub async fn tick() -> Result<Value, String> {
-    if !crate::auto_deliver::is_on() { return Ok(json!({ "pulled": 0, "pushed": 0, "off": true })); }
+    // 12-14 3차: 받기는 자동 보내기와 따로(auto_deliver::receiving_on — 켜짐 또는 이 컴퓨터에서 올린 곡이 있을 때).
+    if !crate::auto_deliver::receiving_on() { return Ok(json!({ "pulled": 0, "pushed": 0, "off": true })); }
     if BUSY.swap(true, Ordering::SeqCst) { return Ok(json!({ "busy": true })); }
     let r = run().await;
     BUSY.store(false, Ordering::SeqCst);
@@ -270,7 +271,7 @@ async fn push_with_as(sk: &[u8; 32], door: &mut Door, handed: bool) -> usize {
 /// 대기열이 막 바뀌었을 때(화면 엔진이 저장한 직후) 기다리지 않고 올리기만 한다(받기는 1분 바퀴).
 /// 다른 바퀴가 돌고 있으면 건너뛴다 — 그 바퀴 또는 다음 바퀴(1분)가 올린다.
 pub fn kick() {
-    if !crate::auto_deliver::is_on() || load().replies.is_empty() { return; }
+    if !crate::auto_deliver::receiving_on() || load().replies.is_empty() { return; }
     tauri::async_runtime::spawn(async {
         if BUSY.swap(true, Ordering::SeqCst) { return; }
         if let Ok(sk) = crate::arcade_listing::nostr_key() {

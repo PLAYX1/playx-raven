@@ -63,6 +63,30 @@ pub fn drop_allowed(drafts: &[String], mentioned: impl Fn(&str) -> bool, cid: &s
     drafts.iter().any(|c| c == cid) && !mentioned(cid)
 }
 
+/* ── 장터가 받은 상품(12-14 3차 · 페이블 P1) ──────────────────────────────── */
+//
+// /api/publish 가 200 ok 로 이 상품 ID 를 받았다고 답하면 여기 적는다. 적힌 상품은 다시 읽기가 늦어도
+// **절대** 판매 목록에서 빼지 않는다(song_sell_unregister 가 "published" 로 답한다) — 산 사람이 있을 수 있다.
+const ACCEPTED: &str = "song-sell-accepted.json";
+const ACCEPTED_MAX: usize = 2000;
+fn accepted_path() -> std::path::PathBuf { crate::paths::app_file(ACCEPTED) }
+fn read_accepted() -> Vec<String> {
+    std::fs::read(accepted_path()).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default()
+}
+fn note_accepted(id: &str) {
+    let mut list = read_accepted();
+    if list.iter().any(|c| c == id) { return; }
+    list.push(id.to_string());
+    if list.len() > ACCEPTED_MAX { let cut = list.len() - ACCEPTED_MAX; list.drain(..cut); }
+    let tmp = accepted_path().with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::to_vec(&list).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, accepted_path()); }
+}
+/// 올리기 답에서 「장터가 받았다」고 볼 상품 ID(200 · ok:true · id 64hex). 아니면 None.
+pub fn accepted_id(status: u16, body: &Value) -> Option<String> {
+    let id = body["id"].as_str()?;
+    (status == 200 && body["ok"] == true && hex64(id)).then(|| id.to_string())
+}
+
 async fn pin_rm(cid: String) {
     let _ = reqwest::Client::new().post(format!("{}/pin/rm?arg={cid}", crate::ports::IPFS_API)).timeout(std::time::Duration::from_secs(30)).send().await;
 }
@@ -123,6 +147,7 @@ pub async fn song_sell_publish(doc: Value) -> Result<Value, String> {
     let status = r.status().as_u16();
     let text = r.text().await.unwrap_or_default();
     let body = if text.len() <= 4096 { serde_json::from_str::<Value>(&text).unwrap_or(Value::Null) } else { Value::Null };
+    if let Some(id) = accepted_id(status, &body) { note_accepted(&id); }
     Ok(json!({ "status": status, "body": body }))
 }
 
@@ -162,19 +187,34 @@ pub fn unregister_verdict(status: u16, html: &str, product_id: &str) -> &'static
     }
 }
 
-/// 서명했지만 장터에 못 올린 데스크탑 곡을 판매 목록에서 뺀다 — 장터(/r/<상품 ID>)에 **없다고 확인될 때만**.
-/// 답: "removed" · "published"(올라가 있어 그대로 둠) · "unknown"(확인 못 함 · 그대로 둠).
+/// 두 번 물은 답을 합친다: 장터가 받은 적 있으면 늘 "published" · 두 번 다 404 일 때만 "absent" · 한 번이라도 올라가 있으면 "published" · 나머지 "unknown".
+pub fn unregister_decision(accepted: bool, first: &str, second: Option<&str>) -> &'static str {
+    if accepted { return "published"; }
+    match (first, second) {
+        ("published", _) | (_, Some("published")) => "published",
+        ("absent", Some("absent")) => "absent",
+        _ => "unknown",
+    }
+}
+async fn ask_r(product_id: &str) -> &'static str {
+    let Ok(c) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build() else { return "unknown" };
+    let Ok(r) = c.get(format!("{SHARE_ORIGIN}/r/{product_id}")).header("Cache-Control", "no-cache").send().await else { return "unknown" };
+    let status = r.status().as_u16();
+    let html = r.text().await.unwrap_or_default();
+    unregister_verdict(status, &html, product_id)
+}
+
+/// 서명했지만 장터에 못 올린 데스크탑 곡을 판매 목록에서 뺀다 — 장터가 받은 적이 **없고**(accepted 목록),
+/// /r/<상품 ID> 가 몇 초 간격으로 **두 번 다** 404 일 때만. 답: "removed" · "published"(그대로 둠) · "unknown"(그대로 둠).
 #[tauri::command(async)]
 pub async fn song_sell_unregister(product_id: String) -> Result<Value, String> {
     open(SONG_SELL_ENABLED)?;
     if !hex64(&product_id) { return Err("상품 모양이 올바르지 않아요.".into()); }
-    let r = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()
-        .map_err(|_| "unavailable".to_string())?
-        .get(format!("{SHARE_ORIGIN}/r/{product_id}")).header("Cache-Control", "no-cache").send().await;
-    let Ok(r) = r else { return Ok(json!({ "result": "unknown" })) };
-    let status = r.status().as_u16();
-    let html = r.text().await.unwrap_or_default();
-    let result = match unregister_verdict(status, &html, &product_id) {
+    let accepted = read_accepted().iter().any(|c| c == &product_id);
+    if accepted { return Ok(json!({ "result": "published" })); }
+    let first = ask_r(&product_id).await;
+    let second = if first == "absent" { tokio::time::sleep(std::time::Duration::from_secs(4)).await; Some(ask_r(&product_id).await) } else { None };
+    let result = match unregister_decision(read_accepted().iter().any(|c| c == &product_id), first, second) {
         "absent" => if crate::auto_deliver::unregister_desk_product(&product_id)? { "removed" } else { "unknown" },
         v => v,
     };
@@ -256,6 +296,24 @@ mod tests {
         assert_eq!(unregister_verdict(0, "", &id), "unknown");
         assert_eq!(unregister_verdict(503, "", &id), "unknown");
         assert_eq!(unregister_verdict(200, &format!("ravenvault://product/{}?hash={tip}", "c".repeat(64)), &id), "unknown");
+    }
+
+    #[test]
+    fn accepted_products_are_never_unregistered_and_absent_needs_two_404s() {
+        assert_eq!(accepted_id(200, &json!({ "ok": true, "id": "a".repeat(64) })), Some("a".repeat(64)));
+        assert_eq!(accepted_id(200, &json!({ "ok": false, "id": "a".repeat(64) })), None);
+        assert_eq!(accepted_id(503, &json!({ "ok": true, "id": "a".repeat(64) })), None);
+        assert_eq!(accepted_id(200, &json!({ "ok": true, "id": "zz" })), None);
+        assert_eq!(unregister_decision(true, "absent", Some("absent")), "published", "장터가 받은 상품은 빼지 않는다");
+        assert_eq!(unregister_decision(false, "absent", Some("absent")), "absent");
+        assert_eq!(unregister_decision(false, "absent", None), "unknown", "한 번 404 로는 빼지 않는다");
+        assert_eq!(unregister_decision(false, "absent", Some("unknown")), "unknown");
+        assert_eq!(unregister_decision(false, "absent", Some("published")), "published");
+        assert_eq!(unregister_decision(false, "unknown", None), "unknown");
+        // 올리기 명령이 받은 답을 적는다(첫 줄 스위치 다음).
+        let me = include_str!("song_sell.rs");
+        let body = &me[..me.find("#[cfg(test)]").unwrap()];
+        assert!(body.contains("if let Some(id) = accepted_id(status, &body) { note_accepted(&id); }"));
     }
 
     #[test]

@@ -19,8 +19,16 @@ const inlineLaneCss = {
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
+// 🔴 12-14 곡 팔기 시험 값(VITE_RV_SONG_SELL_TEST)은 시험 빌드(--mode song-sell-test)에만. 출하(production) 빌드에 이 값이 있으면 멈춘다
+//    — 스위치(src/song-sell-flag.ts)를 우회하게 된다. build-app.sh 도 같은 문을 따로 둔다.
+// @ts-expect-error process is a nodejs global
+const songSellTest: string | undefined = process.env.VITE_RV_SONG_SELL_TEST;
+export function songSellBuildGuard(command: string, mode: string, value: string | undefined): void {
+  if (command === "build" && mode === "production" && value) throw new Error("VITE_RV_SONG_SELL_TEST 가 설정되어 있어 출하 빌드를 멈춥니다(시험 빌드 전용 값 · --mode song-sell-test 로만).");
+}
+
 // https://vite.dev/config/
-export default defineConfig(async () => ({
+export default defineConfig(async ({ command, mode }) => (songSellBuildGuard(command, mode, songSellTest), {
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

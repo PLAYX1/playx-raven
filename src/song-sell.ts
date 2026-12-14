@@ -19,11 +19,13 @@
 import "./song-sell.css";
 import { copyHtml, t, tf } from "./i18n";
 import {
-  DAY_CHOICES, DEFAULT_DAYS, INTRO_MAX, TITLE_MAX, SongSellError, atomsText, handDeliver, priceAtoms, priceProblem, productKeyName, settlementOf, songProblems, songSellSession, unsignedZeroFee,
+  DAY_CHOICES, DEFAULT_DAYS, INTRO_MAX, SAY, TITLE_MAX, SongSellError, atomsText, feeCeilingBps, manualDeliverQueue, priceAtoms, priceProblem, productKeyName, settlementOf, songProblems, songSellSession, unsignedZeroFee,
   type FeeContext, type PendingDraft, type SongFile, type SongSellInput, type SongSellPorts, type UnregisterResult,
 } from "./song-sell-core";
 import { readDeskProducts, type DeskProduct } from "../core/creator/auto-deliver-product";
-import { ledgerOfQueue, readAutoQueue } from "../core/creator/auto-deliver";
+import { readAutoQueue } from "../core/creator/auto-deliver";
+import { validateFeeTrackV2 } from "../core/creator/fee-track-v2";
+import { withDeskQueue } from "./desk-queue-lock";
 import { decodeProductLockRequest } from "../core/creator/product-lock";
 import { base64Decode, base64Encode, sha256Hex } from "../core/creator/bytes";
 import type { StoreKeyPort } from "./device-connect";
@@ -37,7 +39,7 @@ const PENDING_KEY = "rv-song-sell-pending-v1";
 const browserStorage = (): Storage | null => { try { return localStorage; } catch { return null; } };
 
 /* ── Rust 연결(포트) ──────────────────────────────────────────── */
-export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null } = {}): SongSellPorts {
+export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null; /** 시험 빌드 전용(song-sell-flag songSellTestFee). 출하 = 늘 확인 전 일정. */ fee?: () => Promise<unknown> } = {}): SongSellPorts {
   const sleep = opt.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)));
   const storage = opt.storage === undefined ? browserStorage() : opt.storage;
   const store = async (body: Record<string, unknown>) => {
@@ -54,7 +56,9 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
       if (!RVN_ADDRESS.test(a)) throw new Error("address");
       return a;
     },
-    fee: async () => unsignedZeroFee(),
+    fee: opt.fee
+      ? async () => { const f = (await opt.fee!()) as FeeContext; return { ...f, track: validateFeeTrackV2(f.track) }; }
+      : async () => unsignedZeroFee(),
     async putCipher(cipher) {
       const started = await store({ action: "start", kind: "song-cipher", mime: "", size: cipher.length, sha256: sha256Hex(cipher) });
       if (started.status !== 200 || typeof started.body.id !== "string") throw said(started.body, "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.");
@@ -133,6 +137,8 @@ const AUDIO_PATH = /\.(wav|flac|mp3|m4a|ogg|opus|aiff?)$/i;
 const dayLabel = (n: number) => (n % 365 === 0 ? tf("{0}년", n / 365) : tf("{0}일", n));
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const PREVIEW_SECONDS = 30;
+const AUDIO_PROBLEM = "이 파일을 소리로 읽지 못했어요. 1초 이상 재생되는 곡 파일을 골라 주세요.";
+const AUDIO_READING = "곡을 읽는 중이에요.";
 const BARS = 52;
 
 const sealSvg = (gid: string) => `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><radialGradient id="${gid}" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#f6dc9c"/><stop offset=".55" stop-color="#c9973f"/><stop offset="1" stop-color="#7d5a1f"/></radialGradient></defs>
@@ -193,7 +199,7 @@ const MARKUP = `
           <div class="ss-confirm-words"><div class="ss-confirm-title" id="ss-confirm-title">${copyHtml("내 컴퓨터에서 확인하고 도장 찍기")}</div>
           <div class="ss-confirm-sub" id="ss-confirm-sub">${copyHtml("가게 서명으로 바로 올라가요")}</div></div>
         </div>
-        <p class="ss-collapsed-meta" id="ss-collapsed-meta"></p>
+        <div class="ss-collapsed-meta"><span id="ss-collapsed-meta"></span><button type="button" class="ss-btn ss-ghost ss-peek" id="ss-peek" aria-expanded="false" aria-controls="ss-sum">${copyHtml("내용 보기")}</button></div>
         <dl class="ss-sum" id="ss-sum">
           <div><dt>${copyHtml("품목")}</dt><dd id="ss-sum-item">—</dd></div>
           <div><dt>${copyHtml("판매가")}</dt><dd class="mono" id="ss-sum-price">—</dd></div>
@@ -202,7 +208,7 @@ const MARKUP = `
           <div><dt>${copyHtml("산 뒤 다시 받기")}</dt><dd id="ss-sum-days">—</dd></div>
         </dl>
         <label class="ss-rights"><input type="checkbox" id="ss-rights" /> <span>${copyHtml("이 노래는 내가 만들었거나 팔 권리가 있어요")}</span></label>
-        <p class="ss-gate-hint" id="ss-gate" hidden>${copyHtml("바로 위 권리 확인 칸을 한 번 눌러 주세요")}</p>
+        <p class="ss-gate-hint" id="ss-gate" hidden></p>
         <button type="button" class="ss-btn ss-stamp-btn" id="ss-go" disabled>${copyHtml("잠금 풀고 도장 찍기")}</button>
         <p class="ss-say" id="ss-say" role="status" aria-live="polite"></p>
         <ul class="ss-problems" id="ss-problems"></ul>
@@ -212,15 +218,20 @@ const MARKUP = `
         </div>
       </section>
       <section class="ss-delivery" id="ss-delivery" hidden aria-label="${esc(t("팔리면 어떻게 보낼까요"))}">
-        <div class="ss-head"><span class="ss-head-title">${copyHtml("팔리면 어떻게 보낼까요")}</span><span class="ss-pill ss-mint">${copyHtml("장터에 올라감")}</span></div>
+        <div class="ss-head"><span class="ss-head-title">${copyHtml("팔리면 어떻게 보낼까요")}</span><span class="ss-pill ss-mint" id="ss-delivery-pill">${copyHtml("장터에 올라감")}</span></div>
         <div class="ss-radios" role="radiogroup" aria-describedby="ss-auto-now">
           <button type="button" class="ss-radio" id="ss-mode-manual" role="radio" aria-checked="false"><span class="ss-dot"></span><span><strong>${copyHtml("내가 보고 보내기")} <em>${copyHtml("(기본)")}</em></strong><span>${copyHtml("팔리면 알림, 내가 눌러야 산 사람이 받아요")}</span></span></button>
           <button type="button" class="ss-radio" id="ss-mode-auto" role="radio" aria-checked="false"><span class="ss-dot"></span><span><strong>${copyHtml("자동으로 보내기")}</strong><span>${copyHtml("이 컴퓨터가 켜져 있고 잠금이 풀려 있는 동안만 바로, 꺼져 있으면 산 사람이 기다려요")}</span></span></button>
         </div>
         <p class="ss-auto-now" id="ss-auto-now" role="status"></p>
         <p class="ss-auto-go" id="ss-auto-go" hidden><span id="ss-auto-why"></span> <button type="button" class="ss-btn ss-ghost" id="ss-auto-open">${copyHtml("설정 칸으로 가기")}</button></p>
+      </section>
+      <section class="ss-inbox" id="ss-inbox" aria-label="${esc(t("받은 구매 요청"))}">
+        <div class="ss-head"><span class="ss-head-title">${copyHtml("받은 구매 요청")}</span><button type="button" class="ss-btn ss-ghost" id="ss-inbox-refresh">${copyHtml("새로 보기")}</button></div>
+        <p class="ss-note">${copyHtml("자동으로 보내기가 꺼져 있어도 요청은 여기에 쌓여요. 결제를 확인한 뒤 내가 눌러 보내요.")}</p>
+        <ul class="ss-inbox-list" id="ss-inbox-list"></ul>
         <details class="ss-hand" id="ss-hand">
-          <summary>${copyHtml("받은 구매 요청 직접 보내기")}</summary>
+          <summary>${copyHtml("요청 글 붙여 넣어 보내기")}</summary>
           <p class="ss-note">${copyHtml("산 사람이 보낸 요청 글을 붙여 넣으면, 결제를 확인한 뒤 전곡을 여는 글을 만들어요.")}</p>
           <textarea id="ss-hand-in" rows="3" aria-label="${esc(t("구매 요청 글"))}"></textarea>
           <button type="button" class="ss-btn" id="ss-hand-go">${copyHtml("결제 확인하고 보내기")}</button>
@@ -240,7 +251,9 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   const session = songSellSession(deps.ports, { enabled: deps.enabled });
   const reduced = () => deps.reducedMotion?.() ?? (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   let song: SongFile | null = null, days = DEFAULT_DAYS, busy = false, done = false, audio: HTMLAudioElement | null = null, url = "", seconds = 0;
-  let fee: FeeContext | null = null, autoOn: boolean | null = null, toastTimer = 0, landing = false;
+  let fee: FeeContext | null = null, autoOn: boolean | null = null, toastTimer = 0, landing = false, recheckTimer = 0, rechecks = 0;
+  /** 곡을 소리로 읽었나(null = 읽는 중). 1초 이상 재생되는 곡만 도장을 찍을 수 있다(아스트라 P1-5: 0초·깨진 WAV). */
+  let audioOk: boolean | null = null;
   void deps.ports.fee().then(f => { fee = f; paint(); }).catch(() => undefined);
 
   const say = (text: string, cls = "") => { const e = $("ss-say"); e.textContent = text; e.className = `ss-say ${cls}`; };
@@ -249,6 +262,8 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   const fieldsInput = (): SongSellInput => frozen ?? ({ title: $<HTMLInputElement>("ss-title").value, priceText: $<HTMLInputElement>("ss-price").value, downloadDays: days, intro: $<HTMLTextAreaElement>("ss-intro").value, song, rights: $<HTMLInputElement>("ss-rights").checked });
   /** 서명까지 끝났지만 아직 장터 확인 전(다시 누르면 같은 문서를 다시 올린다). */
   const signed = () => !!session.current() && !session.isPublished();
+  /** 장터가 이미 받았다(다시 읽기 확인만 남음). */
+  const acceptedOnly = () => session.isAccepted();
   /** 도장을 누른 순간부터 · 서명한 뒤 · 끝난 뒤에는 칸을 잠근다(서명한 값 = 보이는 값). */
   const locked = () => busy || done || !!session.current();
 
@@ -270,31 +285,45 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     const title = i.title.trim();
     $("ss-sum-item").textContent = title ? `${title} (${t("곡")})` : "—";
     $("ss-sum-price").textContent = atoms ? `${atomsText(atoms)} RVN` : "—";
+    // 이용료: 서명 문서에 적히는 상한(feeBps)을 「최대 N%」로 · 실제 금액은 확인된 일정 + 지금 높이일 때만(지어내지 않는다).
     const st = settlementOf(fee, atoms);
-    if (!atoms) { $("ss-sum-fee").textContent = "—"; $("ss-sum-get").textContent = "—"; }
-    else if (!st.verified) { $("ss-sum-fee").textContent = t("이용료 규칙 확인 전"); $("ss-sum-get").textContent = t("이용료 규칙 확인 뒤 정해져요"); }
-    else { $("ss-sum-fee").textContent = `${atomsText(st.feeAtoms)} RVN (${st.feeBps / 100}%)`; $("ss-sum-get").textContent = `${atomsText(st.sellerAtoms)} RVN`; }
+    const maxFee = tf("이용료 최대 {0}%", feeCeilingBps() / 100);
+    if (!atoms) { $("ss-sum-fee").textContent = maxFee; $("ss-sum-get").textContent = "—"; }
+    else if (!st.verified) { $("ss-sum-fee").textContent = `${maxFee}${fee?.verified ? "" : ` · ${t("규칙 확인 전")}`}`; $("ss-sum-get").textContent = t("이용료 규칙 확인 뒤 정해져요"); }
+    else { $("ss-sum-fee").textContent = `${atomsText(st.feeAtoms)} RVN (${st.feeBps / 100}%) · ${maxFee}`; $("ss-sum-get").textContent = `${atomsText(st.sellerAtoms)} RVN`; }
     $("ss-sum-days").textContent = dayLabel(days);
     $("ss-collapsed-meta").textContent = [title, atoms ? `${atomsText(atoms)} RVN` : "", dayLabel(days)].filter(Boolean).join(" · ");
     const problems = song ? songProblems(song, true, days) : [];
     if (song && !title) problems.push("제목을 적어 주세요.");
     const pp = song ? priceProblem(i.priceText) : null;
     if (pp) problems.push(pp);
+    if (song && audioOk === false) problems.push(AUDIO_PROBLEM);
+    if (song && audioOk === null) problems.push(AUDIO_READING);
     const isSigned = signed();
+    const isAccepted = acceptedOnly();
+    const feeOk = !!fee?.verified;
     $("ss-problems").innerHTML = isSigned ? "" : problems.map(p => `<li>${esc(t(p))}</li>`).join("");
     // 권리 확인이 꺼져 있으면 단추는 잠긴다(서명은 불리지 않는다) — 이유는 단추 바로 위에.
     const go = $<HTMLButtonElement>("ss-go");
-    go.disabled = !deps.enabled || busy || done || !song || (!isSigned && (!i.rights || problems.length > 0));
-    go.textContent = isSigned ? t("장터에 다시 올리기") : t("잠금 풀고 도장 찍기");
-    $("ss-gate").hidden = !(deps.enabled && song && !busy && !done && !isSigned && !i.rights && problems.length === 0);
-    $("ss-discard").hidden = !(isSigned && !busy && !done);
+    go.disabled = !deps.enabled || busy || done || !song || !feeOk || (!isSigned && (!i.rights || problems.length > 0));
+    go.textContent = isAccepted ? t("장터 확인 다시 하기") : isSigned ? t("장터에 다시 올리기") : t("잠금 풀고 도장 찍기");
+    // 단추가 왜 잠겼는지 바로 위에: 이용료 규칙 확인 전 → 권리 확인.
+    const gate = $("ss-gate");
+    const gateText = !deps.enabled || !song || busy || done || isSigned ? "" : !feeOk ? SAY.fee : !i.rights && problems.length === 0 ? "바로 위 권리 확인 칸을 한 번 눌러 주세요" : "";
+    gate.textContent = gateText ? t(gateText) : ""; gate.hidden = !gateText;
+    // 장터가 받은 판은 버리지 않는다 — 「처음부터 다시」를 보이지 않는다.
+    $("ss-discard").hidden = !(isSigned && !isAccepted && !busy && !done);
     // 「다음 곡 올리기」 자리는 도장 전에 미리 잡아 둔다(보이지만 않게) — 도장 뒤에 아래 카드가 밀리지 않게.
     $("ss-next").hidden = !(done || landing);
     $("ss-next").classList.toggle("ss-invisible", !done || busy);
-    $("ss-state-pill").textContent = done ? t("도장 완료") : isSigned ? t("올리기 전") : song ? t("도장 대기") : t("파일 놓기 대기");
+    // 도장이 내려앉는 동안(landing)은 왼쪽도 「도장 찍는 중」 — 오른쪽 「장터에 올라감」은 완료 뒤에만.
+    $("ss-state-pill").textContent = done ? t("도장 완료") : landing ? t("도장 찍는 중") : isAccepted ? t("장터 확인 중") : isSigned ? t("올리기 전") : song ? t("도장 대기") : t("파일 놓기 대기");
     const badge = $("ss-storage-badge");
-    badge.textContent = done ? t("원본 보관 완료") : isSigned ? t("서명·보관 끝 · 올리기 전") : t("도장 전");
-    badge.classList.toggle("ss-ok", done);
+    badge.textContent = done || landing ? t("원본 보관 완료") : isAccepted ? t("장터가 받음 · 확인 중") : isSigned ? t("서명·보관 끝 · 올리기 전") : t("도장 전");
+    badge.classList.toggle("ss-ok", done || landing);
+    $("ss-delivery-pill").hidden = !done;
+    const priceInput = $<HTMLInputElement>("ss-price");
+    priceInput.size = Math.max(2, Math.min(14, priceInput.value.trim().length + 1));
     applyLock();
   }
 
@@ -309,6 +338,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   function stopAudio() { audio?.pause(); $("ss-play").innerHTML = PLAY; $("ss-play").setAttribute("aria-pressed", "false"); host.classList.remove("is-playing"); }
   async function waveOf(bytes: Uint8Array) {
     let raw: number[] = Array.from({ length: BARS }, () => 0);
+    let ok = false;
     try {
       const Ctx = (globalThis as unknown as { AudioContext?: new () => AudioContext }).AudioContext;
       if (Ctx && bytes.length <= 80 * 1024 * 1024) {
@@ -316,6 +346,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
         try {
           const buf = await ctx.decodeAudioData(bytes.slice().buffer as ArrayBuffer);
           seconds = buf.duration;
+          ok = Number.isFinite(buf.duration) && buf.duration >= 1;
           const ch = buf.getChannelData(0), span = Math.max(1, Math.floor(Math.min(ch.length, buf.sampleRate * PREVIEW_SECONDS) / BARS));
           raw = Array.from({ length: BARS }, (_, b) => { let m = 0; for (let k = b * span; k < (b + 1) * span && k < ch.length; k += 8) m = Math.max(m, Math.abs(ch[k])); return m; });
         } finally { void ctx.close?.(); }
@@ -325,12 +356,16 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     const peak = Math.max(...raw);
     const level = (m: number) => (peak > 0 ? 0.16 + 0.84 * (m / peak) : 0.16);
     $("ss-wave").innerHTML = raw.map(m => `<i data-h="${Math.max(1, Math.min(10, Math.round(level(m) * 10)))}"></i>`).join("");
+    if (song?.bytes === bytes) { audioOk = ok; paint(); }
     paintProgress();
   }
 
   function resetDraft(keepSay = false) {
     stopAudio(); if (url) URL.revokeObjectURL(url); url = ""; audio = null; seconds = 0;
-    song = null; done = false; landing = false; days = DEFAULT_DAYS; frozen = null;
+    song = null; done = false; landing = false; days = DEFAULT_DAYS; frozen = null; audioOk = null;
+    clearTimeout(recheckTimer); rechecks = 0;
+    clearHand(); void paintInbox();                          // 앞 곡의 요청·보낸 글을 남기지 않는다
+    $("ss-confirm").classList.remove("ss-peeking"); $("ss-peek").setAttribute("aria-expanded", "false"); $("ss-peek").textContent = t("내용 보기");
     session.reset();
     for (const id of ["ss-title", "ss-price", "ss-intro"]) $<HTMLInputElement>(id).value = "";
     $<HTMLInputElement>("ss-rights").checked = false;
@@ -357,7 +392,8 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     if (bad.length) { say(t(bad[0]), "ss-bad"); return; }     // 곡이 아니면 앞의 곡을 그대로 둔다
     if (done) resetDraft();                                   // 올린 뒤 새 곡을 놓으면 = 다음 곡
     stopAudio(); if (url) URL.revokeObjectURL(url);
-    song = next; session.reset(); seconds = 0; frozen = null;
+    song = next; session.reset(); seconds = 0; frozen = null; audioOk = null;
+    clearHand(); void paintInbox();
     url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: next.mime }));
     audio = new Audio(url);
     audio.ontimeupdate = () => { if (!audio) return; if (audio.currentTime >= PREVIEW_SECONDS) { audio.pause(); audio.currentTime = 0; stopAudio(); } paintProgress(); };
@@ -447,17 +483,19 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     $("ss-confirm-title").textContent = t("도장 완료 · 장터에 올라감");
     $("ss-confirm-sub").textContent = tf("내 서명으로 올라감 · {0}", `${productId.slice(0, 6)}…${productId.slice(-4)}`);
     say("");
+    void paintInbox();
     const toast = $("ss-toast"); toast.hidden = false;
     clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { toast.hidden = true; }, 6000);
   }
-  $("ss-go").onclick = async () => {
+  async function goPress() {
     if (busy || done) return;
-    const again = signed();
+    clearTimeout(recheckTimer);
+    const again = signed(), recheck = acceptedOnly();
     const input = fieldsInput();
     if (!again && !input.rights) { paint(); return; }       // 권리 확인 없이는 아무것도 부르지 않는다
     frozen = input;
     busy = true; paint();                                    // ← 이 순간부터 칸이 잠긴다
-    say(again ? t("같은 문서를 다시 올리는 중") : t("도장 찍는 중"), "ss-working");
+    say(recheck ? t("장터에서 확인하는 중") : again ? t("같은 문서를 다시 올리는 중") : t("도장 찍는 중"), "ss-working");
     try {
       if (!again && !(await deps.ensureUnlocked(t("곡에 도장을 찍으려면 지갑을 열어야 해요.")))) { say(t("도장을 찍지 않았어요. 아무것도 올라가지 않았어요."), "ss-bad"); return; }
       const posted = await session.post(input);
@@ -467,6 +505,12 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       await landed;
       confirmDone(posted.productId);
     } catch (e) {
+      // 장터가 이미 받았다(200 ok) — 「안 올라갔어요」라고 쓰지 않는다. 잠시 뒤 스스로 다시 확인한다.
+      if (e instanceof SongSellError && e.accepted) {
+        say(t(SAY.accepted), "ss-working");
+        if (rechecks < 6) { rechecks++; recheckTimer = window.setTimeout(() => { if (acceptedOnly() && !busy) void goPress(); }, 20_000); }
+        return;
+      }
       const msg = e instanceof SongSellError ? e.message : /잠겨/.test(String((e as Error)?.message ?? e)) ? "앱 잠금을 풀고 다시 눌러 주세요." : "도장을 찍지 못했어요. 다시 눌러 주세요.";
       // 서명·보관·등록이 이미 끝났으면 그렇다고 적는다(「도장 전」이 아니다). 다시 누르면 같은 문서를 다시 올린다.
       if (signed()) say(`${t("서명과 보관은 끝났어요. 장터에는 아직 안 올라갔어요.")} ${t(msg)}`, "ss-bad");
@@ -476,7 +520,8 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       if (!session.current()) frozen = null;                // 서명 전에 멈췄으면 다시 고칠 수 있다
       paint();
     }
-  };
+  }
+  $("ss-go").onclick = () => { void goPress(); };
   $("ss-discard").onclick = async () => {
     if (busy || !signed()) return;
     busy = true; paint(); say(t("장터에 있는지 확인하는 중"), "ss-working");
@@ -484,7 +529,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     try { r = await session.discard(); } catch { r = "unknown"; }
     busy = false;
     if (r === "removed") { resetDraft(true); say(t("올리지 않은 문서를 이 컴퓨터 목록에서 뺐어요. 처음부터 다시 할 수 있어요.")); }
-    else if (r === "published") { say(t("이 곡은 이미 장터에 있어요. 「장터에 다시 올리기」로 확인해 주세요."), "ss-bad"); paint(); }
+    else if (r === "published") { say(t("이 곡은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요."), "ss-working"); paint(); }
     else { say(t("장터에 있는지 확인하지 못해서 그대로 두었어요. 인터넷을 확인하고 다시 눌러 주세요."), "ss-bad"); paint(); }
   };
   $("ss-next").onclick = () => { if (!busy) resetDraft(); };
@@ -508,42 +553,79 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   $("ss-mode-auto").onclick = () => explain(true);
   $("ss-auto-open").onclick = () => deps.openAutoSetting();
 
-  /* 받은 구매 요청 직접 보내기 — 판매 창구 자동 판정과 같은 규칙(handDeliver) · 같은 기록(대기열 파일의 ledger). */
-  type DeskState = { on?: boolean; queue?: string | null; products?: DeskProduct[] };
-  $("ss-hand-go").onclick = async () => {
-    const text = $<HTMLTextAreaElement>("ss-hand-in").value.trim(), out = $<HTMLTextAreaElement>("ss-hand-out"), hs = $("ss-hand-say");
-    out.hidden = true; out.value = "";
-    const req = decodeProductLockRequest(text);
-    if (!req) { hs.textContent = t("구매 요청 글이 아니에요. 받은 글 전체를 붙여 넣어 주세요."); return; }
+  /* 받은 구매 요청 — 자동 보내기가 꺼져 있어도 늘 보인다(Rust 받기 문은 이 컴퓨터에서 올린 곡이 있으면 열려 있다).
+   * 보내기는 자동 엔진과 같은 대기열·장부·자물쇠(manualDeliverQueue · withDeskQueue) — 열쇠 글은 주문에 한 번만, 판매자 문이 산 사람에게 준다.
+   * 글은 요청(주문)마다 그 줄 안에만 보인다 — 다른 곡·다른 주문으로 넘어가면 남지 않는다. */
+  type DeskState = { on?: boolean; queue?: string | null; products?: DeskProduct[]; inbox?: Array<{ id: string; text: string; at: number }> };
+  function clearHand() {
+    $<HTMLTextAreaElement>("ss-hand-in").value = ""; const out = $<HTMLTextAreaElement>("ss-hand-out"); out.value = ""; out.hidden = true;
+    $("ss-hand-say").textContent = ""; ($("ss-hand") as HTMLDetailsElement).open = false;
+  }
+  $("ss-hand-in").addEventListener("input", () => { const out = $<HTMLTextAreaElement>("ss-hand-out"); out.value = ""; out.hidden = true; $("ss-hand-say").textContent = ""; });
+  /** 한 요청을 보낸다. 대기열에 먼저 적고(장부·열쇠 글) 나서야 글을 보여 준다. */
+  async function sendRequest(text: string, sayEl: HTMLElement, outEl: HTMLTextAreaElement, inboxId: string | null) {
+    outEl.hidden = true; outEl.value = "";
+    const req = decodeProductLockRequest(text.trim());
+    if (!req) { sayEl.textContent = t("구매 요청 글이 아니에요. 받은 글 전체를 붙여 넣어 주세요."); return; }
+    sayEl.textContent = t("결제를 확인하는 중");
     try {
-      const st = await deps.invoke<DeskState>("auto_deliver_state");
-      const product = readDeskProducts(st?.products ?? []).get(req.productId);
-      if (!product) { hs.textContent = t("이 컴퓨터에서 올린 곡의 요청이 아니에요."); return; }
-      const kr = await deps.invoke<{ hex?: string | null }>("lock_secret_get", { name: productKeyName(req.productId) });
-      if (!kr?.hex) { hs.textContent = t("이 곡의 잠금 정보가 이 컴퓨터에 없어요."); return; }
-      const key = Uint8Array.from(kr.hex.match(/../g) ?? [], h => parseInt(h, 16));
-      let tx: LockTx | null = null;
-      try {
-        const r = await deps.invoke<{ txid: string; confirmations: number; blockHeight: number | null; inputAddresses: string[]; outputs: Array<{ atoms: string; scriptHex: string }> }>("lock_tx_info", { txid: req.request.txid });
-        tx = r?.txid === req.request.txid ? { txid: r.txid, confirmations: Number(r.confirmations) || 0, blockHeight: r.blockHeight ?? null, inputAddresses: r.inputAddresses ?? [], outputs: r.outputs ?? [] } : null;
-      } catch { tx = null; }
-      const g = handDeliver({ requestText: text, product, key, tx, ledger: ledgerOfQueue(readAutoQueue(st?.queue ?? null)), now: Math.floor((deps.now?.() ?? Date.now()) / 1000) });
-      key.fill(0);
-      if (!g.ok) { hs.textContent = g.wait ? t("아직 결제가 확인되지 않았어요. 조금 뒤 다시 눌러 주세요.") : t("이 결제로는 보낼 수 없어요. 결제 금액과 이용료를 확인해 주세요."); return; }
-      // 자동 엔진과 같은 기록에 먼저 적는다(같은 결제로 두 번 못 받게) — 적지 못하면 글을 내주지 않는다.
-      const now = await deps.invoke<DeskState>("auto_deliver_state");
-      const q = readAutoQueue(now?.queue ?? null);
-      if (!q.ledger.some(e => e.asset === g.entry.asset && e.txid === g.entry.txid && e.lockPub === g.entry.lockPub)) q.ledger.push(g.entry);
-      await deps.invoke("auto_deliver_store", { queue: JSON.stringify(q) });
-      out.value = g.grant; out.hidden = false;
-      hs.textContent = t("산 사람에게 아래 글을 보내 주세요. 이 글로 전곡을 열 수 있어요.");
-    } catch { hs.textContent = t("확인하지 못했어요. 다시 눌러 주세요."); }
+      await withDeskQueue(async () => {
+        const st = await deps.invoke<DeskState>("auto_deliver_state");
+        const product = readDeskProducts(st?.products ?? []).get(req.productId);
+        if (!product) { sayEl.textContent = t("이 컴퓨터에서 올린 곡의 요청이 아니에요."); return; }
+        const kr = await deps.invoke<{ hex?: string | null }>("lock_secret_get", { name: productKeyName(req.productId) });
+        if (!kr?.hex) { sayEl.textContent = t("이 곡의 잠금 정보가 이 컴퓨터에 없어요."); return; }
+        const key = Uint8Array.from(kr.hex.match(/../g) ?? [], h => parseInt(h, 16));
+        let tx: LockTx | null = null;
+        try {
+          const r = await deps.invoke<{ txid: string; confirmations: number; blockHeight: number | null; inputAddresses: string[]; outputs: Array<{ atoms: string; scriptHex: string }> }>("lock_tx_info", { txid: req.request.txid });
+          tx = r?.txid === req.request.txid ? { txid: r.txid, confirmations: Number(r.confirmations) || 0, blockHeight: r.blockHeight ?? null, inputAddresses: r.inputAddresses ?? [], outputs: r.outputs ?? [] } : null;
+        } catch { tx = null; }
+        let r: ReturnType<typeof manualDeliverQueue>;
+        try { r = manualDeliverQueue({ queue: readAutoQueue(st?.queue ?? null), requestText: text, product, key, tx, nowMs: deps.now?.() ?? Date.now() }); }
+        finally { key.fill(0); }
+        if (!r.id) { sayEl.textContent = t("기다리는 요청이 너무 많아요. 잠시 뒤 다시 눌러 주세요."); return; }
+        await deps.invoke("auto_deliver_store", { queue: JSON.stringify(r.queue) });   // 장부·열쇠 글을 먼저 적는다
+        if (r.grant) {
+          if (inboxId) await deps.invoke("auto_deliver_inbox_drop", { ids: [inboxId] }).catch(() => undefined);
+          outEl.value = r.grant; outEl.hidden = false;
+          sayEl.textContent = t("보냈어요. 산 사람이 판매자 문에서 받아요. 직접 전하려면 아래 글을 보내 주세요.");
+        } else sayEl.textContent = r.wait ? t("아직 결제가 확인되지 않았어요. 조금 뒤 다시 눌러 주세요.") : t("이 결제로는 보낼 수 없어요. 결제 금액과 이용료를 확인해 주세요.");
+      });
+    } catch { sayEl.textContent = t("확인하지 못했어요. 다시 눌러 주세요."); }
+  }
+  $("ss-hand-go").onclick = () => { void sendRequest($<HTMLTextAreaElement>("ss-hand-in").value, $("ss-hand-say"), $<HTMLTextAreaElement>("ss-hand-out"), null); };
+  async function paintInbox() {
+    const list = $("ss-inbox-list");
+    let st: DeskState;
+    try { st = await deps.invoke<DeskState>("auto_deliver_state"); }
+    catch { list.innerHTML = `<li class="ss-inbox-empty">${esc(t("받은 요청을 읽지 못했어요. 「새로 보기」를 눌러 주세요."))}</li>`; return; }
+    const products = readDeskProducts(st?.products ?? []);
+    const items = (Array.isArray(st?.inbox) ? st.inbox : []).map(it => ({ it, d: decodeProductLockRequest(String(it?.text ?? "").trim()) }))
+      .filter((x): x is { it: { id: string; text: string; at: number }; d: NonNullable<ReturnType<typeof decodeProductLockRequest>> } => !!x.d && products.has(x.d.productId));
+    if (!items.length) { list.innerHTML = `<li class="ss-inbox-empty">${esc(t("아직 받은 구매 요청이 없어요."))}</li>`; return; }
+    list.innerHTML = items.map(({ d }, n) => {
+      const p = products.get(d.productId)!;
+      return `<li class="ss-inbox-item" data-n="${n}"><div class="ss-inbox-row"><span class="ss-inbox-what"><strong>${esc(p.doc.title)}</strong> <span class="mono">${esc(atomsText(String(d.order.priceAtoms ?? p.doc.price)))} RVN · ${esc(d.request.txid.slice(0, 8))}…</span></span>`
+        + `<button type="button" class="ss-btn ss-ghost ss-inbox-go">${esc(t("결제 확인하고 보내기"))}</button></div><p class="ss-say" role="status"></p><textarea rows="3" readonly hidden aria-label="${esc(t("산 사람에게 보낼 글"))}"></textarea></li>`;
+    }).join("");
+    list.querySelectorAll<HTMLLIElement>(".ss-inbox-item").forEach(li => {
+      const x = items[Number(li.dataset.n)];
+      li.querySelector<HTMLButtonElement>(".ss-inbox-go")!.onclick = () => { void sendRequest(x.it.text, li.querySelector<HTMLElement>(".ss-say")!, li.querySelector<HTMLTextAreaElement>("textarea")!, x.it.id); };
+    });
+  }
+  $("ss-inbox-refresh").onclick = () => { void paintInbox(); };
+  $("ss-peek").onclick = () => {
+    const c = $("ss-confirm"), open = !c.classList.contains("ss-peeking");
+    c.classList.toggle("ss-peeking", open); $("ss-peek").setAttribute("aria-expanded", String(open));
+    $("ss-peek").textContent = open ? t("내용 접기") : t("내용 보기");
   };
 
   paint();
+  void paintInbox();
   return {
     /** 화면에 다시 들어올 때 — 설정 칸에서 자동 보내기를 바꾸고 돌아와도 실제 상태로 다시 그린다. */
-    enter() { paint(); if (!$("ss-delivery").hidden) void paintAuto(); },
+    enter() { paint(); void paintInbox(); if (!$("ss-delivery").hidden) void paintAuto(); },
     dropPaths,
     /** 시험용: 지금 상태. */
     state: () => ({ done, busy, hasSong: !!song, signed: signed() }),

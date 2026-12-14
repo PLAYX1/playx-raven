@@ -18,3 +18,4 @@ export { addressOfPublicKey } from '../../core/creator/trade-primitives';
 export { sha256Hex } from '../../core/creator/bytes';
 export { cidV1RawOf } from '../../core/creator/media-ref';
 export const compressedPubHex = (key: Uint8Array): string => Array.from(secp256k1.getPublicKey(key, true), b => b.toString(16).padStart(2, '0')).join('');
+export { kindAppliedBps, feeActivation } from '../../core/creator/fee-policy';

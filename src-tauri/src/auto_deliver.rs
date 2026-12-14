@@ -66,6 +66,11 @@ fn hex64(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit(
 
 /// 「자고 있어도 팔기」가 켜져 있나. 파일이 없거나 깨졌으면 꺼짐(기본 꺼짐 — 사람이 켠다).
 pub fn is_on() -> bool { read_json(SETTINGS).and_then(|v| v["on"].as_bool()).unwrap_or(false) }
+/// 12-14 3차(아스트라 P1-4): **받기**(구매 요청 받는 문 · Nostr 받기)는 자동 보내기와 따로 —
+/// 자동 보내기가 켜져 있거나, 이 컴퓨터에서 올린 곡(song_sell · linkId "desk")이 하나라도 있으면 받는다.
+/// 「내가 보고 보내기」(기본)여도 산 사람 요청이 쌓여 화면 목록에 보인다. **보내기**(엔진 판정·열쇠 글 만들기)는 여전히 켜졌을 때만.
+pub(crate) fn receiving(on: bool, desk_products: bool) -> bool { on || desk_products }
+pub fn receiving_on() -> bool { receiving(is_on(), products().iter().any(|p| p["linkId"] == "desk")) }
 
 fn set_on(on: bool) -> Result<bool, String> {
     let _g = GATE.lock().map_err(|_| "x")?;
@@ -111,7 +116,7 @@ pub(crate) fn rate_ok(map: &mut HashMap<String, Vec<i64>>, client: &str, at: i64
 /// 요청 한 장을 받는다. 돌려주는 값 = 요청 id(같은 글이면 같은 id — 두 번 쌓지 않는다).
 /// 오류 = (HTTP 상태, 짧은 이유): 꺼짐 503 off · 모양 400 bad-request · 한도 429 rate · 가득 503 busy.
 pub(crate) fn inbox_add(text: &str, client: &str) -> Result<String, (u16, &'static str)> {
-    if !is_on() { return Err((503, "off")); }
+    if !receiving_on() { return Err((503, "off")); }
     if !request_shape_ok(text) { return Err((400, "bad-request")); }
     let id = request_id(text);
     let _g = GATE.lock().map_err(|_| (500, "internal"))?;
@@ -260,7 +265,7 @@ pub fn start(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async {
         loop {
             // 12-06 Nostr 문: 릴레이에서 요청을 받아 오고(받은 칸) 상태·열쇠 글을 올린다 — 나가기만 한다(들어오는 포트 없음).
-            if is_on() { let _ = crate::auto_deliver_door::tick().await; wake(); }
+            if receiving_on() { let _ = crate::auto_deliver_door::tick().await; if is_on() { wake(); } }
             tokio::time::sleep(std::time::Duration::from_secs(TICK_SECS)).await;
         }
     });
@@ -495,6 +500,19 @@ mod tests {
         assert_eq!(grant_status("zz", &"3".repeat(64)), Err((400, "bad-request")));
         assert_eq!(auto_deliver_inbox_drop(vec![id.clone()]).unwrap(), 1);
         assert!(inbox_items().is_empty());
+        // 12-14 3차: 꺼져 있어도 이 컴퓨터에서 올린 곡이 있으면 받는다(내가 보고 보내기) — 보내기 판정은 여전히 켜졌을 때만(엔진).
+        set_on(false).unwrap();
+        assert_eq!(inbox_add(&text, "ip:8"), Err((503, "off")), "올린 곡이 없으면 받지 않는다");
+        let pid = "ab".repeat(32);
+        crate::lockkey::put_product_key(&pid, &"cd".repeat(32)).unwrap();
+        register_desk_product(&pid, r#"{"v":1,"rev":0}"#).unwrap();
+        assert!(receiving_on() && !is_on());
+        assert_eq!(inbox_add(&text, "ip:8").unwrap(), id, "꺼져 있어도 받는다");
+        assert_eq!(inbox_items().len(), 1);
+        assert!(receiving(true, false) && receiving(false, true) && !receiving(false, false));
+        auto_deliver_inbox_drop(vec![id.clone()]).unwrap();
+        unregister_desk_product(&pid).unwrap();
+        set_on(true).unwrap();
         // 대기열 저장: 모양이 틀리면 옛 파일을 그대로 둔다.
         assert!(auto_deliver_store("{bad".into()).is_err());
         assert!(auto_deliver_store(json!({ "v": 2, "orders": [] }).to_string()).is_err());

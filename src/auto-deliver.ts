@@ -1,4 +1,5 @@
 import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '../core/creator/lock';
+import { withDeskQueue } from './desk-queue-lock';
 import { lockCipherSize, verifyManifest, type CreatorManifest } from '../core/creator/manifest';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
 import {
@@ -231,8 +232,12 @@ export function autoDeliverEngine(d: AutoDeps) {
   async function tick(): Promise<{ ran: boolean; delivered: number; refused: number; waiting: number }> {
     if (running) return { ran: false, delivered: 0, refused: 0, waiting: 0 };
     running = true;
+    // 12-14 3차: 곡 팔기 화면의 「내가 보고 보내기」와 같은 자물쇠(한 번에 하나만 대기열을 읽고 쓴다).
+    try { return await withDeskQueue(tickLocked); } finally { running = false; }
+  }
+  async function tickLocked(): Promise<{ ran: boolean; delivered: number; refused: number; waiting: number }> {
     let delivered = 0, refused = 0;
-    try {
+    {
       let st: Awaited<ReturnType<AutoStore['load']>>;
       try { st = await store.load(); } catch (e) { locked = isLockErr(e); view = { ...view, locked }; return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
       locked = false;
@@ -268,7 +273,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       paint(q, true);
       await maybeNotify(q);
       return { ran: true, delivered, refused, waiting: view.waiting };
-    } finally { running = false; }
+    }
   }
   return { tick, status: (): AutoStatus => view, summaryLine: () => autoSummaryLine(view.summary) };
 }

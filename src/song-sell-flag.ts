@@ -12,3 +12,15 @@ export function songSellOpen(): boolean {
   try { test = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_RV_SONG_SELL_TEST === "1"; } catch { test = false; }
   return SONG_SELL_ENABLED || test;
 }
+
+/**
+ * 시험 빌드에서만: 가짜 「서명 확인된」 수수료 일정을 넣는 자리(window.__ssTestFee). 출하 빌드에서는 늘 undefined —
+ * import.meta.env 값이 빌드 때 비어 있는 글자로 바뀌어 이 길은 통째로 죽은 코드가 된다(vite.config.ts 가 출하 빌드에 시험 값을 막는다).
+ */
+export function songSellTestFee(): (() => Promise<unknown>) | undefined {
+  let test = false;
+  try { test = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_RV_SONG_SELL_TEST === "1"; } catch { test = false; }
+  if (!test) return undefined;
+  const w = globalThis as unknown as { __ssTestFee?: unknown };
+  return w.__ssTestFee ? async () => w.__ssTestFee : undefined;
+}

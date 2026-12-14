@@ -2,14 +2,35 @@
  * 12-14 2차: 네온 1차 실화면 채점(neon-real1.md) 값 그대로 — 앱 전역 규칙(64px 단추·16px !important·주황 hover·물결)을 이 화면 안에서만 풀고,
  * 표지 + 18% LP · 촘촘한 파형 · 도장은 접힌 확인 카드의 마지막 자리 위에서. */
 .ss-page {
-  --ss-ink: #ece6da; --ss-ink-2: #b7ae9f; --ss-ink-3: #8b8478;
+  --ss-ink: #ece6da; --ss-ink-2: #b7ae9f; --ss-ink-3: #9e9688;
   --ss-card: #17181c; --ss-card-2: #1e2025; --ss-line: #2c2e35;
   --ss-brass: #e8b86d; --ss-brass-2: #a77a2f; --ss-mint: #58d6a3; --ss-bad: #ff8f7a;
   --ss-paper: #241f17; --ss-paper-line: #4a3c25;
+  --ss-vault: #0b0c10; --ss-input: #101114; --ss-toast-bg: #1d1f24;
+  --ss-paper-top: #211e1a; --ss-paper-bot: #181613; --ss-recess: rgba(14, 11, 8, 0.42);
   position: relative;
 }
+/* 밝은 테마(앱 기본 · 다른 css 파일과 같은 두 갈래) — 표지·도장 금속은 그대로, 바탕·글자·황동만 밝은 결로 */
+:root[data-theme="light"] .ss-page {
+  --ss-ink: #15161d; --ss-ink-2: #464b59; --ss-ink-3: #5a6070;
+  --ss-vault: #ece8df; --ss-card: #ffffff; --ss-card-2: #f4f1ea; --ss-input: #ffffff;
+  --ss-line: rgba(20, 22, 30, 0.14); --ss-brass: #8a5c17; --ss-brass-2: #9c6a1f;
+  --ss-mint: #126b48; --ss-bad: #b32b22;
+  --ss-paper-top: #fbf7ed; --ss-paper-bot: #f3ecdc; --ss-paper-line: rgba(138, 92, 23, 0.34);
+  --ss-recess: rgba(138, 92, 23, 0.06); --ss-toast-bg: #1b1d24;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .ss-page {
+    --ss-ink: #15161d; --ss-ink-2: #464b59; --ss-ink-3: #5a6070;
+    --ss-vault: #ece8df; --ss-card: #ffffff; --ss-card-2: #f4f1ea; --ss-input: #ffffff;
+    --ss-line: rgba(20, 22, 30, 0.14); --ss-brass: #8a5c17; --ss-brass-2: #9c6a1f;
+    --ss-mint: #126b48; --ss-bad: #b32b22;
+    --ss-paper-top: #fbf7ed; --ss-paper-bot: #f3ecdc; --ss-paper-line: rgba(138, 92, 23, 0.34);
+    --ss-recess: rgba(138, 92, 23, 0.06); --ss-toast-bg: #1b1d24;
+  }
+}
 .ss-page h1 { margin-bottom: 4px; }
-.ss-page .meta { color: var(--ss-ink-2); }
+.ss-page .meta { color: var(--muted, var(--ss-ink-2)); }
 .ss-page button:not(.ss-radio) { white-space: nowrap; }
 .ss-page button::after { display: none; }
 #page-song-sell [hidden] { display: none !important; }
@@ -17,7 +38,7 @@
 /* 흑단 금고 + 1px 황동 헤어라인 */
 .ss-grid {
   position: relative; display: grid; grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 12px;
-  max-width: 980px; padding: 16px; border-radius: 20px; background: #0b0c10; border: 1px solid rgba(255, 255, 255, 0.10);
+  max-width: 980px; padding: 16px; border-radius: 20px; background: var(--ss-vault); border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .ss-grid::before {
@@ -50,7 +71,12 @@ main #page-song-sell .ss-stamp-btn { min-height: 48px !important; font-size: 15.
 main #page-song-sell .ss-swap,
 main #page-song-sell #ss-auto-open,
 main #page-song-sell .ss-after .ss-btn { min-height: 38px !important; padding: 0 12px !important; font-size: 13.5px !important; }
-main #page-song-sell .ss-hand > summary { min-height: 44px !important; display: flex; align-items: center; font-size: 14px !important; }
+main #page-song-sell .ss-hand { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--ss-line); }
+main #page-song-sell .ss-hand > summary { min-height: 44px !important; display: flex; align-items: center; gap: 8px; font-size: 14px !important; font-weight: 600; color: var(--ss-ink-2); list-style: none; cursor: pointer; }
+main #page-song-sell .ss-hand > summary::-webkit-details-marker { display: none; }
+main #page-song-sell .ss-hand > summary::before { content: "▸"; color: var(--ss-brass); font-size: 13px; transition: transform 160ms ease; }
+main #page-song-sell .ss-hand[open] > summary::before { transform: rotate(90deg); }
+main #page-song-sell .ss-hand > summary:hover { color: var(--ss-ink); }
 main #page-song-sell .ss-storage-head { font-size: 14px; }
 main #page-song-sell .ss-title { font-size: 18px !important; min-height: 44px; }
 main #page-song-sell .ss-price input { font-size: 16px !important; min-height: 44px; }
@@ -104,7 +130,7 @@ main #page-song-sell .ss-stamp-btn:disabled {
 .ss-page.is-playing .ss-cover-disc { transform: translateX(4px); animation: ss-spin 9s linear infinite; }
 @keyframes ss-spin { to { transform: translateX(4px) rotate(360deg); } }
 .ss-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.ss-title, .ss-price input, .ss-intro, .ss-hand textarea { width: 100%; box-sizing: border-box; background: #101114; color: var(--ss-ink); border: 1px solid var(--ss-line); border-radius: 8px; padding: 7px 10px; font: inherit; }
+.ss-title, .ss-price input, .ss-intro, .ss-hand textarea, .ss-inbox textarea { width: 100%; box-sizing: border-box; background: var(--ss-input); color: var(--ss-ink); border: 1px solid var(--ss-line); border-radius: 8px; padding: 7px 10px; font: inherit; }
 .ss-title { font-weight: 700; }
 .ss-page :is(.ss-title, .ss-price input, .ss-intro, .ss-hand textarea):focus-visible { outline: none; border-color: #e8b86d; box-shadow: 0 0 0 3px rgba(232, 184, 109, 0.22); }
 .ss-price { display: flex; align-items: center; gap: 8px; max-width: 200px; }
@@ -116,7 +142,10 @@ main #page-song-sell .ss-play { flex: 0 0 auto; width: 44px; height: 44px; min-h
 /* 가느다란 파형 + 황동 재생 진행(눌러서 옮기기) */
 .ss-wave { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 2.5px; height: 36px; padding: 3px 0; cursor: pointer; }
 .ss-wave i { flex: 1 1 0; max-width: 3px; min-height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.18); transition: background-color 140ms ease; height: 16%; }
-.ss-wave i.ss-played { background: #e8b86d; }
+.ss-wave i.ss-played { background: var(--ss-brass); }
+:root[data-theme="light"] .ss-page .ss-wave i:not(.ss-played) { background: rgba(20, 22, 30, 0.24); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .ss-page .ss-wave i:not(.ss-played) { background: rgba(20, 22, 30, 0.24); } }
+:root[data-theme="light"] main #page-song-sell .ss-stamp-btn:disabled { background: var(--ss-card-2) !important; color: var(--ss-ink-3) !important; border-color: var(--ss-line) !important; }
 .ss-wave i[data-h="1"] { height: 10%; } .ss-wave i[data-h="2"] { height: 20%; } .ss-wave i[data-h="3"] { height: 30%; } .ss-wave i[data-h="4"] { height: 40%; }
 .ss-wave i[data-h="5"] { height: 50%; } .ss-wave i[data-h="6"] { height: 60%; } .ss-wave i[data-h="7"] { height: 70%; } .ss-wave i[data-h="8"] { height: 80%; }
 .ss-wave i[data-h="9"] { height: 90%; } .ss-wave i[data-h="10"] { height: 100%; }
@@ -130,9 +159,15 @@ main #page-song-sell .ss-play { flex: 0 0 auto; width: 44px; height: 44px; min-h
 .ss-chip[aria-checked="true"] { border-color: var(--ss-brass); color: var(--ss-brass); background: rgba(232, 184, 109, 0.1); }
 .ss-swap { margin-left: auto; }
 /* 도장을 누른 뒤 · 끝난 뒤: 칸은 읽기만 */
-.ss-page.ss-locked :is(.ss-title, .ss-price input, .ss-intro) { background: transparent; border-color: transparent; padding-left: 0; }
+.ss-page.ss-locked :is(.ss-title, .ss-price input, .ss-intro) { background: transparent; border-color: transparent; padding: 0; min-height: 0; pointer-events: none; }
+.ss-page.ss-locked .ss-price { gap: 5px; max-width: none; }
+.ss-page.ss-locked .ss-price input { width: auto; min-width: 1ch; field-sizing: content; }
+.ss-page.ss-locked .ss-intro { resize: none; overflow: hidden; field-sizing: content; height: auto; }
+.ss-page.ss-locked .ss-intro:placeholder-shown { display: none; }
 .ss-page.ss-locked .ss-chip:not([aria-checked="true"]), .ss-page.ss-locked .ss-swap { display: none; }
-.ss-page.ss-locked .ss-chip[aria-checked="true"] { cursor: default; opacity: 1; }
+main #page-song-sell.ss-locked .ss-chip[aria-checked="true"]:disabled {
+  border-color: var(--ss-brass) !important; color: var(--ss-brass) !important; background: rgba(232, 184, 109, 0.1) !important; opacity: 1; cursor: default;
+}
 
 .ss-storage { margin-top: 14px; padding: 12px; border-radius: 10px; background: var(--ss-card-2); border: 1px solid var(--ss-line); }
 .ss-storage-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
@@ -143,7 +178,7 @@ main #page-song-sell .ss-play { flex: 0 0 auto; width: 44px; height: 44px; min-h
 /* 확인·도장 카드(웜 페이퍼) */
 .ss-confirm {
   position: relative; overflow: hidden;
-  background: radial-gradient(280px 160px at 88% 8%, rgba(232, 184, 109, 0.15), transparent 72%), linear-gradient(180deg, #211e1a 0%, #181613 100%);
+  background: radial-gradient(280px 160px at 88% 8%, rgba(232, 184, 109, 0.15), transparent 72%), linear-gradient(180deg, var(--ss-paper-top) 0%, var(--ss-paper-bot) 100%);
   border-color: rgba(232, 184, 109, 0.28);
   box-shadow: inset 0 1px 0 rgba(244, 207, 145, 0.16), 0 12px 26px rgba(0, 0, 0, 0.34);
 }
@@ -154,13 +189,13 @@ main #page-song-sell .ss-play { flex: 0 0 auto; width: 44px; height: 44px; min-h
 .ss-confirm-title { font-weight: 800; font-size: 16px; }
 .ss-confirm-sub { font-size: 13px; color: var(--ss-ink-2); margin-top: 2px; }
 .ss-sum { margin: 14px 0 10px; display: grid; gap: 6px; }
-.ss-sum, .ss-rights { padding: 9px 11px; border-radius: 11px; background: rgba(14, 11, 8, 0.42); border: 1px solid rgba(232, 184, 109, 0.14); }
+.ss-sum, .ss-rights { padding: 9px 11px; border-radius: 11px; background: var(--ss-recess); border: 1px solid rgba(232, 184, 109, 0.14); }
 .ss-sum div { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding-bottom: 6px; border-bottom: 1px dashed rgba(232, 184, 109, 0.18); }
 .ss-sum div:last-child { border-bottom: 0; padding-bottom: 0; }
 .ss-sum dt { color: var(--ss-ink-2); white-space: nowrap; } .ss-sum dd { margin: 0; font-weight: 700; text-align: right; }
 .ss-rights { display: flex; gap: 10px; margin: 10px 0 12px; cursor: pointer; }
 .ss-rights input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 auto; margin: 0; accent-color: #e8b86d; }
-.ss-gate-hint { margin: 0 0 8px; padding: 8px 11px; border-radius: 10px; background: rgba(232, 184, 109, 0.09); border: 1px solid rgba(232, 184, 109, 0.36); color: #e8b86d; font-size: 13.5px !important; font-weight: 600; }
+.ss-gate-hint { margin: 0 0 8px; padding: 8px 11px; border-radius: 10px; background: rgba(232, 184, 109, 0.09); border: 1px solid rgba(232, 184, 109, 0.36); color: var(--ss-brass); font-size: 13.5px !important; font-weight: 600; }
 .ss-gate-hint[hidden] { display: none; }
 .ss-stamp-btn { width: 100%; }
 .ss-say { margin: 10px 0 0; color: var(--ss-ink-2); }
@@ -173,17 +208,20 @@ main #page-song-sell .ss-play { flex: 0 0 auto; width: 44px; height: 44px; min-h
 .ss-after:not(:has(button:not([hidden]))) { display: none; }
 .ss-after .ss-invisible { visibility: hidden; }
 .ss-collapsed-meta { display: none; }
+.ss-collapsed-meta > span { flex: 1 1 auto; min-width: 0; }
 /* 접힌 확인 카드: 제목 + 한 줄 요약(+ 다음 곡) — 인장 자리는 펼친 때와 같다 */
 .ss-collapsed :is(.ss-sum, .ss-rights, .ss-stamp-btn, .ss-problems, .ss-gate-hint, .ss-say) { display: none !important; }
+.ss-collapsed.ss-peeking .ss-sum { display: grid !important; }
+main #page-song-sell .ss-peek { min-height: 32px !important; padding: 0 10px !important; font-size: 13px !important; }
 .ss-collapsed .ss-collapsed-meta {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 0; padding: 7px 10px; border-radius: 10px;
-  background: rgba(14, 11, 8, 0.38); border: 1px solid rgba(232, 184, 109, 0.16); font-size: 13px !important; color: #e8b86d; font-weight: 700;
+  background: var(--ss-recess); border: 1px solid rgba(232, 184, 109, 0.16); font-size: 13px !important; color: var(--ss-brass); font-weight: 700;
 }
 
 /* 도장 — 접힌 서명장 위 한 자리 좌표: 기울어 내려옴 → 착지(180ms)·반동·황동 링 → 제목 옆 인장 자리로 줄어듦(88%) → 넘김(100%). 900ms. */
 .ss-stamp-layer { position: absolute; inset: 0; pointer-events: none; display: none; z-index: 3; }
 .ss-stamping .ss-stamp-layer { display: block; }
-.ss-confirm.ss-stamping { overflow: visible; z-index: 2; animation: ss-recoil 280ms 150ms cubic-bezier(0.16, 1, 0.3, 1); }
+.ss-confirm.ss-stamping { overflow: visible; z-index: 2; animation: ss-recoil 280ms 180ms cubic-bezier(0.16, 1, 0.3, 1); }
 @keyframes ss-recoil { 0% { transform: translateY(0); } 38% { transform: translateY(3px) scale(0.996); } 100% { transform: none; } }
 .ss-wax { position: absolute; left: 37px; top: 37px; width: 132px; height: 132px; margin: -66px 0 0 -66px; transform-origin: 50% 50%;
   animation: ss-drop 900ms linear both; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45)); }
@@ -197,8 +235,12 @@ main #page-song-sell .ss-play { flex: 0 0 auto; width: 44px; height: 44px; min-h
   100% { opacity: 0;    transform: translate(0px, 0px)     scale(0.32) rotate(0deg); }
 }
 .ss-ring { position: absolute; left: 157px; top: 53px; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 1.5px solid #e8b86d; opacity: 0;
-  animation: ss-ring 560ms 180ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  animation: ss-ring 560ms 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+/* 착지(180ms) 전에는 링이 없다 — 채움을 forwards 로만(시작 전 0% 프레임을 미리 그리지 않는다) */
 @keyframes ss-ring { 0% { opacity: 0.9; transform: scale(0.5); } 100% { opacity: 0; transform: scale(1.4); } }
+/* 도장이 내려앉는 동안 아래 보내는 방식 카드는 흐리게 자리만 — 안착 직전(720ms)에 밝힌다 */
+.ss-right:has(#ss-confirm.ss-stamping) .ss-delivery { opacity: 0.16; pointer-events: none; animation: ss-delivery-in 260ms 720ms ease-out forwards; }
+@keyframes ss-delivery-in { from { opacity: 0.16; } to { opacity: 1; } }
 /* 제목 옆 인장: 78%→90% 사이에 떠오른다(도장이 사라지는 순간과 겹쳐 빈 틈이 없다) */
 .ss-stamping .ss-head-seal.ss-sealed { opacity: 0.14; animation: ss-dock-in 900ms linear both; }
 @keyframes ss-dock-in { 0%, 78% { opacity: 0.14; transform: scale(0.92); } 90% { opacity: 1; transform: scale(1.05); } 100% { opacity: 1; transform: scale(1); } }
@@ -225,13 +267,16 @@ main #page-song-sell .ss-radio { white-space: normal; overflow: visible; min-hei
 
 /* 알림 — 창 아래 오른쪽 · 한 줄 */
 .ss-toast { position: fixed; right: 16px; bottom: 14px; z-index: 50; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px;
-  background: #1d1f24; color: var(--ss-ink); border: 1px solid var(--ss-paper-line); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35); font-size: 13.5px; white-space: nowrap;
+  background: var(--ss-toast-bg); color: #ece6da; border: 1px solid var(--ss-paper-line); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35); font-size: 13.5px; white-space: nowrap;
   animation: ss-toast-in 220ms ease-out both; }
 .ss-toast[hidden] { display: none; }
 .ss-toast-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ss-brass); flex: 0 0 auto; }
 @keyframes ss-toast-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (max-width: 780px) {
-  .ss-toast { left: calc(var(--rv-rail-w, 64px) + 12px); right: 12px; white-space: normal; word-break: keep-all; }
+  .ss-toast { left: auto; right: 12px; max-width: calc(100vw - 224px); white-space: normal; word-break: keep-all; }
+}
+@media (max-width: 520px) {
+  .ss-toast { left: calc(var(--rv-rail-w, 76px) + 12px); max-width: none; }
 }
 @media (max-width: 520px) {
   .ss-cover-wrap { width: 78px; height: 64px; } .ss-cover { width: 64px; height: 64px; } .ss-cover-disc { width: 56px; height: 56px; top: 4px; }
@@ -245,9 +290,25 @@ main #page-song-sell .ss-radio { white-space: normal; overflow: visible; min-hei
 /* 움직임 줄이기: 큰 도장·링·반동·LP 회전 없이 제목 옆 작은 인장만 */
 @media (prefers-reduced-motion: reduce) {
   .ss-stamp-layer, .ss-stamping .ss-stamp-layer { display: none !important; }
-  .ss-confirm.ss-stamping, .ss-head-seal.ss-sealed, .ss-stamping .ss-head-seal.ss-sealed, .ss-toast, .ss-page.is-playing .ss-cover-disc { animation: none; opacity: 1; }
+  .ss-confirm.ss-stamping, .ss-head-seal.ss-sealed, .ss-stamping .ss-head-seal.ss-sealed, .ss-toast, .ss-page.is-playing .ss-cover-disc,
+  .ss-right:has(#ss-confirm.ss-stamping) .ss-delivery { animation: none; opacity: 1; pointer-events: auto; }
 }
 
 /* 「내 상품 올리기」 안 입구 */
 .ss-entry h2 { margin-top: 0; }
 .ss-entry[hidden] { display: none; }
+
+/* 받은 구매 요청 — 자동 보내기가 꺼져 있어도 늘 보인다 */
+.ss-inbox { background: var(--ss-card); color: var(--ss-ink); border: 1px solid var(--ss-line); border-radius: 14px; padding: 16px; }
+.ss-inbox .ss-head { margin-bottom: 6px; }
+.ss-inbox-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.ss-inbox-empty { color: var(--ss-ink-3); font-size: 13.5px; }
+.ss-inbox-item { padding: 10px 12px; border-radius: 10px; background: var(--ss-card-2); border: 1px solid var(--ss-line); }
+.ss-inbox-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ss-inbox-what { min-width: 0; word-break: keep-all; font-size: 14px; }
+.ss-inbox-what .mono { color: var(--ss-ink-2); font-size: 13px; }
+.ss-inbox textarea { margin-top: 6px; font-size: 13px; font-family: ui-monospace, monospace; }
+.ss-confirm-title { word-break: keep-all; text-wrap: balance; }
+.ss-confirm-sub { word-break: keep-all; }
+.ss-wave:hover i:not(.ss-played) { background: rgba(255, 255, 255, 0.28); }
+main #page-song-sell :is(.ss-inbox textarea, .ss-hand textarea) { font-size: 13px !important; }

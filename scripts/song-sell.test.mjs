@@ -64,7 +64,8 @@ function fakeDesk(over = {}) {
     seller: async () => over.seller ?? SHOP_PUB,
     signerFor: (kind, body) => rust.port.signerFor(kind, body),
     payTo: async k => { st.payToKeys.push(k); return PAY_TO; },
-    fee: async () => S.unsignedZeroFee(),
+    // 시험용 「서명 확인된」 일정(같은 ZERO 일정 · 확인 표시만 켬). 확인 전이면 올리지 않는 규칙은 아래 시험이 본다.
+    fee: async () => (over.fee ? over.fee() : { ...S.unsignedZeroFee(), verified: true }),
     putCipher: async cipher => {
       st.puts++;
       if (over.putFails) throw new Error('이 컴퓨터 파일창고(IPFS)가 꺼져 있어요.');
@@ -91,7 +92,7 @@ function fakeDesk(over = {}) {
     },
     registered: async id => st.registered.get(id) ?? null,
     // Rust song_sell_unregister 와 같은 규칙: 장터(/r/<상품 ID>)에 없다고 확인될 때만 뺀다.
-    unregister: async id => { if (over.unregister) return over.unregister(id, st); if (st.byId.has(id)) return 'published'; return st.registered.delete(id) ? 'removed' : 'unknown'; },
+    unregister: async id => { st.unregisters = (st.unregisters ?? 0) + 1; if (over.unregister) return over.unregister(id, st); if (st.byId.has(id)) return 'published'; return st.registered.delete(id) ? 'removed' : 'unknown'; },
     pending: { get: () => st.pending, set: p => { st.pending = p; } },
     publish: async doc => {
       st.publishes++;
@@ -140,7 +141,12 @@ test('① 스위치 꺼짐(출하 기본) → 아무것도 부르지 않음 · �
   assert.match(main, /\$\("ss-entry"\)\.hidden = !songSellOpen\(\);/);
   assert.match(main, /if \(id === "song-sell" && !songSellOpen\(\)\) return;/);
   // 출하 빌드는 시험 값을 주지 않는다 — build-app.sh 는 그 값이 있으면 멈춘다.
-  for (const f of ['package.json', 'vite.config.ts']) assert.doesNotMatch(readFileSync(f, 'utf8'), /VITE_RV_SONG_SELL_TEST/, f);
+  assert.doesNotMatch(readFileSync('package.json', 'utf8'), /VITE_RV_SONG_SELL_TEST/);
+  // vite.config.ts: 출하(production) 빌드에 시험 값이 있으면 멈춘다 · 시험 빌드는 --mode song-sell-test.
+  const vite = readFileSync('vite.config.ts', 'utf8');
+  assert.match(vite, /if \(command === "build" && mode === "production" && value\) throw new Error/);
+  assert.match(vite, /defineConfig\(async \(\{ command, mode \}\) => \(songSellBuildGuard\(command, mode, songSellTest\),/);
+  assert.match(readFileSync('scripts/song-sell-browser.test.mjs', 'utf8'), /'build', '--mode', 'song-sell-test'/);
   assert.match(readFileSync('build-app.sh', 'utf8'), /if \[ -n "\$\{VITE_RV_SONG_SELL_TEST:-\}" \]; then echo "[^"]*"; exit 1; fi/);
   assert.ok(readFileSync('build-app.sh', 'utf8').indexOf('VITE_RV_SONG_SELL_TEST') < readFileSync('build-app.sh', 'utf8').indexOf('npx tauri build'), '빌드 전에 멈춘다');
   // 기본(끌어놓기) 모드에서도 입구가 숨겨지지 않는다(아스트라 P1).
@@ -475,7 +481,61 @@ test('가격: 「12,5」 는 125 가 아니다(쉼표 거절) · 정산 줄은 �
   await assert.rejects(S.songSellSession({ ...d.ports, rng: seededRng() }, on).post({ ...INPUT, priceText: '12,5' }), e => e.code === 'problems' && e.problems.includes(S.PRICE_COMMA_PROBLEM));
   assert.equal(d.rust.calls.length + d.st.puts, 0);
   assert.deepEqual(S.settlementOf(S.unsignedZeroFee(), '500000000'), { verified: false }, '확인 전');
-  const verified = { ...S.unsignedZeroFee(), verified: true, track: { ...S.unsignedZeroFee().track, steps: [{ kind: 'digital', bps: 100, announcedHeight: 1, effectiveHeight: 1 }] } };
+  // 확인된 일정 + 지금 높이 → 그 높이에 적용 중인 단계(core kindAppliedBps — 서명 확인 표시가 없는 일정이면 core 가 0 으로 본다).
+  const verified = { ...S.unsignedZeroFee(), verified: true, height: 10, track: { ...S.unsignedZeroFee().track, steps: [{ kind: 'digital', bps: 100, announcedHeight: 1, effectiveHeight: 1 }] } };
   const st = S.settlementOf(verified, '500000000');
-  assert.equal(st.verified, true); assert.equal(BigInt(st.feeAtoms) + BigInt(st.sellerAtoms), 500000000n);
+  assert.equal(st.verified, true); assert.equal(st.feeBps, S.kindAppliedBps({ kind: 'digital', track: verified.track, height: 10, activation: S.feeActivation({ height: 10, launchHeight: 1 }) }));
+  assert.equal(BigInt(st.feeAtoms) + BigInt(st.sellerAtoms), 500000000n);
+});
+
+/* ── 12-14 3차 ── */
+test('아스트라 P1-1 이용료: 확인 전 일정이면 올리지 않는다(아무것도 부르지 않음) — 폰 0% 주문을 데스크탑 판정(1%)이 거절하는 어긋남을 재현', async () => {
+  const d = fakeDesk({ fee: async () => S.unsignedZeroFee() });
+  await assert.rejects(S.songSellSession({ ...d.ports, rng: seededRng() }, on).post(INPUT), e => e.code === 'fee' && e.message === '이용료 규칙이 확인된 뒤 올릴 수 있어요.');
+  assert.equal(d.rust.calls.length + d.st.puts + d.st.keys.size + d.st.publishes + d.st.payToKeys.length + d.st.registers, 0);
+  // 어긋남 재현(core 그대로): 확인 전 일정에서 폰 구매 견적(kindAppliedBps)은 0% → 그 주문을 데스크탑 판정은 이용료 부족으로 거절.
+  const ok = fakeDesk();
+  const p = await S.songSellSession({ ...ok.ports, rng: seededRng() }, on).post(INPUT);
+  const pv = S.verifyProductLock(JSON.parse(ok.st.registered.get(p.productId)), { expectedId: p.productId });
+  assert.equal(S.kindAppliedBps({ kind: 'digital', track: S.unsignedZeroFee().track, height: 10, activation: S.feeActivation({ height: 10, launchHeight: 1 }) }), 0, '확인 전 일정 → 폰 견적 0%');
+  const BUYER = unhex('44'.repeat(32)), payer = S.addressOfPublicKey(unhex(S.compressedPubHex(BUYER)));
+  const split = S.productShareSplit(pv, { feeBps: 0, sharer: null, buyer: payer });
+  const order = S.shareSplitOrder(pv, split, { buyerKeyHash: sha('bk'), nonce: 'ef'.repeat(16) });
+  const outs = S.shareSplitOutputs(pv, split, order, S.encodeOrderMemo(S.orderHash(order)));
+  const txid = '7c'.repeat(32);
+  const tx = { txid, confirmations: 6, blockHeight: 100, inputAddresses: [payer], outputs: outs.map(o => ({ atoms: o.atoms, scriptHex: o.scriptHex ?? S.p2pkhScriptHex(o.address) })) };
+  const kp = S.newLockKeypair();
+  const req = S.encodeProductLockRequest(await S.createLockRequest({ asset: pv.holder.asset, txid, lockPub: kp.pub, at: 1_796_000_000, sign: async m => S.signMessageForTest(m, BUYER) }), order);
+  const g = S.handDeliver({ requestText: req, product: pv, key: unhex(ok.st.keys.get(`p.${p.productId}`)), tx, ledger: realLedger(), now: 1_796_000_100 });
+  assert.equal(g.ok, false, '0% 주문은 데스크탑 판정이 받지 않는다 — 그래서 확인 전에는 올리지 않는다');
+  assert.equal(S.feeCeilingBps(), JSON.parse(ok.st.registered.get(p.productId)).feeBps, '화면 「이용료 최대 N%」 = 서명 문서 feeBps');
+  assert.deepEqual(S.settlementOf({ ...S.unsignedZeroFee(), verified: true }, '500000000'), { verified: false }, '높이를 모르면 숫자를 만들지 않는다');
+});
+
+test('페이블 P1 장터가 받은 판(200 ok): 다시 읽기가 늦어도 「받았어요 · 늦어지고 있어요」 · 치우지 않음 · 다시 누르면 올리지 않고 읽기만', async () => {
+  let readable = false;
+  const d = fakeDesk({ readback: async (h, st) => (readable && st.server.has(h) ? { productId: [...st.byId.keys()][0], tipHash: h } : null) });
+  const s1 = S.songSellSession({ ...d.ports, rng: seededRng() }, on);
+  await assert.rejects(s1.post(INPUT), e => e.code === 'readback' && e.accepted === true && e.signed === true && e.message === S.SAY.accepted);
+  assert.equal(d.st.pending.accepted, true, '받은 즉시 accepted');
+  assert.equal(s1.isAccepted(), true);
+  // 「처음부터 다시」도, 다음 곡 준비도 받은 판을 치우지 않는다(unregister 자체를 부르지 않음).
+  assert.equal(await s1.discard(), 'published');
+  await S.songSellSession({ ...d.ports, rng: seededRng('b') }, on).post({ ...INPUT, title: '새벽 신호' }).catch(() => {});
+  assert.equal(d.st.unregisters ?? 0, 0);
+  assert.ok(d.st.registered.has(s1.current().productId)); assert.equal(d.st.dropped.length, 0);
+  // 다시 누름: POST 없이 다시 읽기만 → 확인되면 올라감.
+  const before = d.st.publishes;
+  readable = true;
+  const p = await s1.post(INPUT);
+  assert.equal(d.st.publishes, before, '다시 올리지 않음');
+  assert.equal(p.docHash, s1.current().docHash); assert.equal(s1.isPublished(), true);
+  // 재시작 뒤에도(pending.accepted) 같은 규칙.
+  const e = fakeDesk({ readback: async () => null });
+  await assert.rejects(S.songSellSession({ ...e.ports, rng: seededRng() }, on).post(INPUT));
+  const pubs = e.st.publishes;
+  const s2 = S.songSellSession({ ...e.ports, rng: seededRng('restart') }, on);
+  await assert.rejects(s2.post(INPUT), x => x.accepted === true);
+  assert.equal(e.st.publishes, pubs, '재시작 뒤에도 다시 올리지 않고 읽기만');
+  assert.equal(await s2.discard(), 'published'); assert.equal(e.st.unregisters ?? 0, 0);
 });
