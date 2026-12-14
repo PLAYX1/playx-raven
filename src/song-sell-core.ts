@@ -19,7 +19,7 @@
 import { sha256Hex } from "../core/creator/bytes";
 import { buildLockSection, newProductKey, sealLockedFile, lockKeyId, type Rng } from "../core/creator/lock";
 import { attachProductLock, productLockAsset, verifyProductLock, withCipherLocation, withDownloadTerms, type VerifiedProductLock } from "../core/creator/product-lock";
-import { encodeProductDoc, productDocHash, productIdOf, signProductDoc, validateProductDoc, ProductError, FEE_TRACK_FORMAT, type ProductBody, type ProductDoc } from "../core/creator/product-doc";
+import { encodeProductDoc, productDocHash, productIdOf, signProductDoc, validateProductDoc, orderFee, MIN_FEE_OUTPUT_ATOMS, PRODUCT_FEE_CAP_ATOMS, ProductError, FEE_TRACK_FORMAT, type ProductBody, type ProductDoc } from "../core/creator/product-doc";
 import { feeKindOf, feeTrackV2Hash, validateFeeTrackV2, type FeeTrackV2 } from "../core/creator/fee-track-v2";
 import { candidateCeilingBps, feeActivation, kindAppliedBps } from "../core/creator/fee-policy";
 import { ProductExtError, validateProductExt, verifyProductDocExt } from "../core/product-ext/ext";
@@ -29,7 +29,6 @@ import { songSourceOf, withProductExt } from "../core/creator/product-translatio
 import { magicProblem, songUploadProblem } from "../core/creator/upload-limits";
 import { judgeProductAuto } from "../core/creator/auto-deliver-product";
 import { applyAutoStep, enqueueAutoRequest, ledgerOfQueue, type AutoQueue } from "../core/creator/auto-deliver";
-import { splitPrice } from "../core/game-registry/platform-fee";
 import type { LedgerEntry, LockLedger, LockTx } from "../core/creator/lock";
 import type { SignDigest } from "../core/signer/signmessage";
 import { SONG_SELL_ENABLED } from "./song-sell-flag";
@@ -59,13 +58,21 @@ export const feeCeilingBps = (): number => candidateCeilingBps(feeKindOf(MUSIC_K
  * 폰 구매 견적 quoteFee 와 같은 함수)에서만 계산한다. 일정이 서명 확인 전이거나 높이를 모르면 숫자를 지어내지 않는다.
  */
 export type Settlement = { verified: false } | { verified: true; feeBps: number; feeAtoms: string; sellerAtoms: string };
+/**
+ * 12-14 4차(아스트라 P2): 장터 주문 분할과 같은 식(product-ext/split.ts computeShareSplit → orderFee) — 올림·상한·
+ * 최소 출력(0.01 RVN 미만이면 이용료 0) 그대로. 예: 0.5 RVN·1% → 0.005 < 0.01 이라 이용료 0, 받을 금액 0.5.
+ */
+export function settlementAtBps(atoms: string, bps: number): { feeBps: number; feeAtoms: string; sellerAtoms: string } {
+  const { amounts, fee: f } = orderFee(BigInt(atoms), bps, {}, { capAtoms: PRODUCT_FEE_CAP_ATOMS, minOutputAtoms: MIN_FEE_OUTPUT_ATOMS });
+  return { feeBps: bps, feeAtoms: String(f.actualAtoms), sellerAtoms: String(amounts.totalAtoms - f.actualAtoms) };
+}
 export function settlementOf(fee: FeeContext | null, atoms: string | null): Settlement {
   if (!fee || !fee.verified || !atoms || !Number.isSafeInteger(fee.height)) return { verified: false };
   const height = fee.height as number;
   try {
-    const bps = kindAppliedBps({ kind: feeKindOf(MUSIC_KIND), track: fee.track, height, activation: feeActivation({ height, launchHeight: fee.launchHeight }) });
-    const sp = splitPrice(atoms, bps);
-    return { verified: true, feeBps: bps, feeAtoms: String(sp.feeAtoms), sellerAtoms: String(sp.sellerAtoms) };
+    const kind = feeKindOf(MUSIC_KIND);
+    const bps = Math.min(kindAppliedBps({ kind, track: fee.track, height, activation: feeActivation({ height, launchHeight: fee.launchHeight }) }), candidateCeilingBps(kind));
+    return { verified: true, ...settlementAtBps(atoms, bps) };
   } catch { return { verified: false }; }
 }
 
@@ -246,7 +253,10 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     const has = !!back && back.length > 0; back?.fill(0);
     if (!has) throw new SongSellError("key", SAY.key);
     const f = lock.files?.[0];
-    return { productId, doc, docHash: productDocHash(doc), bytes: encodeProductDoc(doc), verified, cid: String(f?.cid ?? ""), storeCid: "", urls: f?.cipher?.urls ?? [], fingerprint: fp, downloadDays: input.downloadDays, reused: true };
+    // 12-14 4차(아스트라 P2): 재시작 전에 보관해 둔 암호문 자리를 이어받는다 — 그래야 「처음부터 다시」가 그 암호문도 치운다.
+    const pend = ports.pending.get();
+    const storeCid = pend && pend.productId === productId && !pend.accepted ? pend.storeCid : "";
+    return { productId, doc, docHash: productDocHash(doc), bytes: encodeProductDoc(doc), verified, cid: String(f?.cid ?? ""), storeCid, urls: f?.cipher?.urls ?? [], fingerprint: fp, downloadDays: input.downloadDays, reused: true };
   }
 
   /** 지난번(재시작 전 포함)에 서명·등록만 하고 장터에 못 올린 판 — 장터에 없다고 확인되면 목록에서 빼고 보관한 곡도 뺀다. 확인 못 하면 그대로 둔다. */
@@ -334,6 +344,8 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
   }
 
   const accepted = new Set<string>();
+  /** 올리기를 한 번이라도 보낸 판(답을 못 받았어도). */
+  const posted = new Set<string>();
   const markAccepted = (p: Prepared) => {
     accepted.add(p.docHash);
     const pend = ports.pending.get();
@@ -365,6 +377,17 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     if (!enabled) throw new SongSellError("closed", SAY.closed);
     if (published && published.docHash === p.docHash) return published;
     if (!isAccepted(p)) {
+      // 12-14 4차(아스트라 P2): 앞서 보낸 올리기의 답만 잃었을 수 있다(보냈는데 연결이 끊김 · 재시작 뒤 다시 누름) — 다시 보내기 전에 한 번 읽어 본다.
+      if (posted.has(p.docHash) || p.reused) {
+        const back = await ports.readback(p.docHash).catch(() => null);
+        if (back && back.productId === p.productId && back.tipHash === p.docHash) {
+          markAccepted(p);
+          published = { ...p, state: "published" };
+          if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
+          return published;
+        }
+      }
+      posted.add(p.docHash);
       let r: PublishReply;
       try { r = await ports.publish(p.doc); } catch { throw signedFail(new SongSellError("publish", SAY.unavailable)); }
       const b = (r.body && typeof r.body === "object" ? r.body : {}) as { ok?: unknown; id?: unknown; tip?: unknown };

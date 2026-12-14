@@ -539,3 +539,68 @@ test('페이블 P1 장터가 받은 판(200 ok): 다시 읽기가 늦어도 「�
   assert.equal(e.st.publishes, pubs, '재시작 뒤에도 다시 올리지 않고 읽기만');
   assert.equal(await s2.discard(), 'published'); assert.equal(e.st.unregisters ?? 0, 0);
 });
+
+/* ── 12-14 4차 ── */
+test('아스트라 P2 받을 금액 = 장터 주문 분할 식(orderFee: 최소 출력 0.01 RVN 미만이면 이용료 0 · 올림) — 0.5 RVN·1% 는 0.5 를 받는다', async () => {
+  const half = S.settlementAtBps('50000000', 100);
+  assert.equal(half.feeAtoms, '0', '0.005 RVN < 최소 출력 0.01 RVN → 이용료 없음');
+  assert.equal(half.sellerAtoms, '50000000', '0.495 가 아니라 0.5');
+  assert.deepEqual(S.settlementAtBps('500000000', 100), { feeBps: 100, feeAtoms: '5000000', sellerAtoms: '495000000' }, '5 RVN → 0.05 · 4.95');
+  // 같은 값이 core 주문 분할(산 사람이 실제로 내는 출력)과 칸 하나까지 같다.
+  for (const price of ['0.5', '0.99', '1', '5', '12.34567891', '100000']) {
+    const d = fakeDesk();
+    const p = await S.songSellSession({ ...d.ports, rng: seededRng(price) }, on).post({ ...INPUT, priceText: price });
+    const pv = S.verifyProductLock(p.doc, { expectedId: p.productId });
+    for (const bps of [0, 100]) {
+      const split = S.productShareSplit(pv, { feeBps: bps, sharer: null, buyer: null });
+      const st = S.settlementAtBps(S.priceAtoms(price), bps);
+      assert.equal(st.feeAtoms, split.feeAtoms, `${price} RVN · ${bps} 이용료`);
+      assert.equal(st.sellerAtoms, split.creatorAtoms, `${price} RVN · ${bps} 받을 금액`);
+    }
+  }
+  // settlementOf 는 이 식을 쓴다(확인 전 일정 = 0 단계).
+  const z = S.settlementOf({ ...S.unsignedZeroFee(), verified: true, height: 10 }, '50000000');
+  assert.deepEqual(z, { verified: true, ...S.settlementAtBps('50000000', z.feeBps) });
+});
+
+test('아스트라 P2 올리기 답을 잃음(서버는 담음) → 다시 누르면 먼저 읽어 보고, 있으면 다시 보내지 않는다', async () => {
+  let lose = true;
+  // 서버는 담고 나서 답이 끊긴다(연결 끊김 = 던짐).
+  const d = fakeDesk({ publish: async (doc, st) => { if (!lose) return null; const v = S.verifyProductLock(doc); const h = S.productDocHash(doc); st.server.set(h, JSON.stringify(doc)); st.byId.set(v.productId, h); throw new Error('network'); } });
+  const s1 = S.songSellSession({ ...d.ports, rng: seededRng() }, on);
+  await assert.rejects(s1.post(INPUT), e => e.code === 'publish' && e.signed === true);
+  assert.equal(d.st.publishes, 1);
+  lose = false;
+  const p = await s1.post(INPUT);
+  assert.equal(d.st.publishes, 1, '다시 POST 하지 않음 — 읽어 보니 이미 있다');
+  assert.equal(p.docHash, s1.current().docHash); assert.equal(s1.isPublished(), true); assert.equal(d.st.pending, null);
+  // 재시작 뒤(같은 문서를 목록에서 다시 씀)에도 먼저 읽는다.
+  lose = true;
+  const e = fakeDesk({ publish: async (doc, st) => { if (!lose) return null; const v = S.verifyProductLock(doc); const h = S.productDocHash(doc); st.server.set(h, JSON.stringify(doc)); st.byId.set(v.productId, h); throw new Error('network'); } });
+  await assert.rejects(S.songSellSession({ ...e.ports, rng: seededRng() }, on).post(INPUT));
+  lose = false;
+  await S.songSellSession({ ...e.ports, rng: seededRng('restart') }, on).post(INPUT);
+  assert.equal(e.st.publishes, 1, '재시작 뒤에도 POST 한 번');
+  // 서버에 없으면(정말 못 감) 읽어 본 뒤 그대로 보낸다.
+  const f = fakeDesk({ publish: async () => (lose ? { status: 503, body: null } : null) });
+  lose = true;
+  const sf = S.songSellSession({ ...f.ports, rng: seededRng() }, on);
+  await assert.rejects(sf.post(INPUT));
+  lose = false;
+  await sf.post(INPUT);
+  assert.equal(f.st.publishes, 2); assert.equal(f.st.server.size, 1);
+});
+
+test('아스트라 P2 503 → 재시작 → 503 → 「처음부터 다시」: 처음 보관한 암호문도 치운다(하나도 남지 않음)', async () => {
+  const d = fakeDesk({ publish: async () => ({ status: 503, body: null }) });
+  await assert.rejects(S.songSellSession({ ...d.ports, rng: seededRng() }, on).post(INPUT));
+  const A = { ...d.st.pending };
+  assert.ok(A.storeCid && d.st.stored.has(A.storeCid));
+  const s2 = S.songSellSession({ ...d.ports, rng: seededRng('restart') }, on);
+  await assert.rejects(s2.post(INPUT), e => e.code === 'publish');
+  assert.equal(d.st.puts, 1, '재시작 뒤에는 다시 보관하지 않음');
+  assert.equal(s2.current().storeCid, A.storeCid, '지난번 보관 자리를 이어받음');
+  assert.equal(await s2.discard(), 'removed');
+  assert.ok(d.st.dropped.includes(A.storeCid)); assert.equal(d.st.stored.size, 0, '암호문 0개');
+  assert.equal(d.st.registered.size, 0); assert.equal(d.st.pending, null);
+});

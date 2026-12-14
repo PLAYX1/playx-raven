@@ -230,3 +230,34 @@ test('화면·문구·잠금: 금지어 없음 · 「검수 전」이 보인다 
   assert.match(readFileSync('src-tauri/src/awake.rs', 'utf8'), /crate::auto_deliver::is_on\(\)/);
   assert.match(readFileSync('src/main.ts', 'utf8'), /wireAutoDeliver\(/);
 });
+
+test('12-14 4차: 자동 보내기가 꺼져 있어도 받은 요청은 같은 대기열로 옮기고(판정·전달은 안 함) 새 요청 알림은 같은 길(notify)로 간다', async () => {
+  const rust = fakeRust(), clock = { t: 5_000_000 }, chain = new Map();
+  const A = buyer(0x51);
+  chain.set(A.txid, () => A.tx(6));
+  const e = engineOf(rust, chain, clock);
+  // 아무것도 없을 때는 쓰지도 알리지도 않는다.
+  assert.equal((await e.tick()).ran, false); assert.equal(rust.s.saves, 0); assert.equal(rust.s.notifies.length, 0);
+  rust.post(await A.request());
+  const r = await e.tick();
+  assert.equal(r.ran, false, '꺼져 있으면 판정하지 않음');
+  assert.equal(rust.s.inbox.length, 0, '받은 함 → 대기열');
+  const o = grantOf(rust, A);
+  assert.equal(o.state, 'waiting'); assert.equal(o.grant, undefined, '꺼져 있으면 열쇠 글을 만들지 않음');
+  assert.equal(rust.s.notifies.length, 1, '새 요청 알림'); assert.equal(rust.s.notifies[0].waiting, 1);
+  // 같은 요청이 다시 와도 주문은 하나 · 알림도 다시 안 감(옮긴 것이 없으면 조용).
+  rust.post(await A.request()); clock.t += 60_000;
+  await e.tick();
+  assert.equal(JSON.parse(rust.s.queue).orders.length, 1);
+  await e.tick();
+  assert.equal(rust.s.notifies.length, 1, '옮긴 것이 없는 바퀴는 알리지 않음');
+  // 다른 사람의 새 요청 → 알림 간격(2분)이 지났으면 다시 알린다(기다림 2).
+  const B = buyer(0x52); chain.set(B.txid, () => B.tx(6));
+  rust.post(await B.request()); clock.t += ad.NOTIFY_MIN_GAP_MS;
+  await e.tick();
+  assert.equal(rust.s.notifies.length, 2); assert.equal(rust.s.notifies[1].waiting, 2);
+  // 켜면 기다리던 주문을 그대로 이어서 판정한다.
+  rust.s.on = true;
+  assert.equal((await e.tick()).delivered, 2);
+  assert.equal(grantOf(rust, A).state, 'delivered');
+});

@@ -91,7 +91,7 @@ function fakeRust(opts = {}) {
       }
       case 'auto_deliver_state': return { on: st.autoOn, queue: st.queue, inbox: st.inbox, products: st.products };
       case 'auto_deliver_inbox_drop': { const n = st.inbox.length; st.inbox = st.inbox.filter(x => !a.ids.includes(x.id)); return n - st.inbox.length; }
-      case 'lock_tx_info': { const tx = st.txs.get(a.txid); if (!tx) throw new Error('없는 거래'); return tx; }
+      case 'lock_tx_info': { if (st.txDelay) await new Promise(r => setTimeout(r, st.txDelay)); const tx = st.txs.get(a.txid); if (!tx) throw new Error('없는 거래'); return tx; }
       case 'creator_dropped_read': { const b = st.files.get(a.root); if (!b) throw new Error('방금 창에 놓은 파일·폴더만 읽을 수 있어요.'); return { size: b.length, data: Buffer.from(b).toString('base64') }; }
       case 'auto_deliver_store': st.queue = a.queue; return null;
       case 'auto_deliver_set': st.autoSet = true; throw new Error('곡 팔기 화면은 자동 보내기를 켜지 않는다');
@@ -131,10 +131,12 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); if (work && !process.env.RV_KEEP_WORK) rmSync(work, { recursive: true, force: true }); });
 
-async function openPage({ width, height = 900, rust, reduced = false, fee = TEST_FEE, theme = 'dark' }) {
+async function openPage({ width, height = 900, rust, reduced = false, fee = TEST_FEE, theme = 'dark', colorScheme = null }) {
+  await browser.defaultBrowserContext().overridePermissions(origin, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
   const page = await browser.newPage();
   await page.setViewport({ width, height, deviceScaleFactor: 1 });
   if (reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  if (colorScheme) await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: colorScheme }]);
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.exposeFunction('__ssRust', async (cmd, args) => JSON.stringify((await rust.call(cmd, JSON.parse(args))) ?? null));
@@ -165,7 +167,7 @@ async function enterSongSell(page) {
   await page.click('#ss-open');
   await page.waitForSelector('#page-song-sell.on #ss-go', { timeout: 20000 });
 }
-const shot = (page, name) => page.screenshot({ path: join(shots, name.replace(/\.png$/, '-r3.png')), fullPage: false });
+const shot = (page, name) => page.screenshot({ path: join(shots, name.replace(/\.png$/, '-r4.png')), fullPage: false });
 const textOf = (page, sel) => page.$eval(sel, e => e.textContent.trim());
 const rectOf = (page, sel) => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { top: r.top + window.scrollY, left: r.left + window.scrollX, w: r.width, h: r.height, cx: r.left + window.scrollX + r.width / 2, cy: r.top + window.scrollY + r.height / 2 }; });
 async function noOverflowAndOneLineButtons(page, width) {
@@ -173,7 +175,9 @@ async function noOverflowAndOneLineButtons(page, width) {
     const host = document.getElementById('page-song-sell');
     const seen = e => (e.checkVisibility ? e.checkVisibility() : e.offsetParent !== null);
     const buttons = [...host.querySelectorAll('button')].filter(seen);
-    const wrapped = buttons.filter(b => getComputedStyle(b).whiteSpace !== 'nowrap' && !b.classList.contains('ss-radio')).map(b => b.textContent.trim());
+    const wrapped = buttons.filter(b => getComputedStyle(b).whiteSpace !== 'nowrap' && !b.classList.contains('ss-link-row')).map(b => b.textContent.trim());
+    // 설정 줄: 굵은 제목은 한 줄(설명만 줄바꿈).
+    const linkTitles = [...host.querySelectorAll('.ss-link-row strong')].filter(seen);
     // 글자가 두 줄로 갈라졌나(단추 높이가 아니라 글자 줄 수를 센다).
     const lines = b => {
       // 글자 마디(텍스트 노드)의 줄만 센다 — 감싼 span 상자의 위치는 글자 줄과 몇 px 다를 수 있다.
@@ -182,9 +186,9 @@ async function noOverflowAndOneLineButtons(page, width) {
       tops.sort((a, b) => a - b);
       return tops.reduce((k, t, i) => k + (i && t - tops[i - 1] > 6 ? 1 : 0), tops.length ? 1 : 0);
     };
-    const tall = buttons.filter(b => !b.classList.contains('ss-radio') && b.textContent.trim() && lines(b) > 1).map(b => b.textContent.trim());
+    const tall = [...buttons.filter(b => !b.classList.contains('ss-link-row')), ...linkTitles].filter(b => b.textContent.trim() && lines(b) > 1).map(b => b.textContent.trim());
     // 보내는 방식 설명: 잘리지 않는다(가로·세로 모두).
-    const cut = [...host.querySelectorAll('.ss-radio')].filter(seen).flatMap(b => [b, ...b.querySelectorAll('span')])
+    const cut = [...host.querySelectorAll('.ss-link-row')].filter(seen).flatMap(b => [b, ...b.querySelectorAll('span')])
       .filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map(e => e.textContent.trim().slice(0, 30));
     return { sw: document.documentElement.scrollWidth, wrapped, tall, cut, text: host.innerText };
   });
@@ -255,9 +259,20 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   assert.equal(await page.$eval('#ss-delivery', e => !e.hidden), true, '보내는 방식 카드가 먼저 자리에');
   const confirmAt = await rectOf(page, '#ss-confirm'), sealAt = await rectOf(page, '#ss-head-seal'), deliveryAt = await rectOf(page, '#ss-delivery');
   assert.ok(deliveryAt.top > confirmAt.top, '보내는 방식 카드는 확인 카드 아래');
-  for (const ms of [0, 120, 340]) {
+  // 도장 비행 중: 상태 글 = 지금 하는 일 · [내용 보기]는 눌리지 않음.
+  assert.equal(await textOf(page, '#ss-confirm-sub'), '내 서명을 찍고 있어요');
+  assert.equal(await page.$eval('#ss-peek', e => getComputedStyle(e).pointerEvents), 'none', '도장 중 [내용 보기] 잠금');
+  for (const ms of [0, 120, 340, 760]) {
     await page.evaluate(t => document.getAnimations().forEach(a => { a.currentTime = t; }), ms);
     assert.doesNotMatch(await textOf(page, '#ss-confirm-title'), /도장 완료/, `${ms}ms 에는 아직 완료 아님`);
+    // 아스트라 P2: 내려앉는 도장(착지 180ms~안착 전)이 「도장 찍는 중 · 내 서명을 찍고 있어요」 글을 가리지 않는다.
+    if (ms >= 120 && ms <= 340) {
+      const hit = await page.evaluate(() => {
+        const w = document.querySelector('#ss-confirm .ss-wax svg').getBoundingClientRect();
+        return ['ss-confirm-title', 'ss-confirm-sub'].map(id => { const r = document.createRange(); r.selectNodeContents(document.getElementById(id)); const t = r.getBoundingClientRect(); return t.right > w.left + 6 && t.left < w.right - 6 && t.bottom > w.top + 6 && t.top < w.bottom - 6 ? id : null; }).filter(Boolean);
+      });
+      assert.deepEqual(hit, [], `${ms}ms 도장이 상태 글을 가림`);
+    }
     await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
     await shot(page, `ss-1440-stamp-${String(ms).padStart(4, '0')}ms.png`);
   }
@@ -274,18 +289,15 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   await new Promise(r => setTimeout(r, Math.max(0, 480 - (Date.now() - landedAt))));
   await shot(page, 'ss-1440-stamp-1480ms.png');
   assert.equal(await page.$eval('#ss-toast', e => !e.hidden), true, '알림');
-  assert.match(await textOf(page, '#ss-toast'), /장터에 올렸어요 · 팔리면 어떻게 보낼지 위에서 골라 주세요/);
+  assert.match(await textOf(page, '#ss-toast'), /장터에 올렸어요 · 팔리면 알림이 오고 아래 받은 구매 요청에 떠요/);
   // 서명된 문서 가격 = 보인 가격(5).
   const doc = JSON.parse(rust.st.products[0].doc);
   assert.equal(doc.price, '500000000', '서명한 값 = 누를 때 보인 값');
-  // 보내는 방식: 실제 꺼짐 → 「내가 보고 보내기」만 고름 · 자동을 눌러도 고름은 그대로, 설명만 펼침.
-  assert.equal(await page.$eval('#ss-mode-manual', e => e.getAttribute('aria-checked')), 'true');
-  assert.equal(await page.$eval('#ss-mode-auto', e => e.getAttribute('aria-checked')), 'false');
-  assert.match(await textOf(page, '#ss-auto-now'), /꺼져 있어요/);
-  await page.click('#ss-mode-auto');
-  assert.equal(await page.$eval('#ss-mode-auto', e => e.getAttribute('aria-checked')), 'false', '눌러도 바뀌지 않음');
-  assert.equal(await page.$eval('#ss-mode-manual', e => e.getAttribute('aria-checked')), 'true');
-  assert.equal(await page.$eval('#ss-auto-go', e => !e.hidden), true, '설정 칸 안내 펼침');
+  // 보내는 방식(아스트라 P2): 고르는 척하는 둘 대신 — 지금 상태 한 줄 + 「자동으로 보내기 설정 열기」 줄 하나.
+  assert.equal(await textOf(page, '#ss-auto-now'), '지금: 내가 보고 보내기');
+  assert.equal(await page.$eval('#ss-auto-now', e => e.getClientRects().length === 1 && e.getBoundingClientRect().height < 30), true, '한 줄');
+  assert.equal(await page.$$eval('#ss-delivery [role="radio"], #ss-delivery [role="radiogroup"]', l => l.length), 0, '고를 수 있어 보이는 칸 없음');
+  assert.match(await textOf(page, '#ss-auto-open'), /^자동으로 보내기 설정 열기/);
   assert.equal(rust.st.autoSet, undefined, '자동 보내기 스위치는 건드리지 않음');
   await page.evaluate(() => window.scrollTo(0, 0));
   assert.ok(await page.$eval('#page-song-sell h1', e => e.getBoundingClientRect().top >= 0), '제목이 보인다');
@@ -311,25 +323,20 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   await page.close();
 });
 
-test('보내는 방식: 실제 켜짐이면 「자동으로 보내기」가 골라져 있고 · 「내가 보고」를 눌러도 그대로 · 설정에서 끄고 돌아오면 다시 그림', async () => {
+test('보내는 방식: 실제 켜짐이면 「지금: 자동으로 보내기」 · 설정 열기 줄은 설정 칸으로만 데려감 · 설정에서 끄고 돌아오면 다시 그림', async () => {
   const rust = fakeRust({ publishDelay: 30, autoOn: true });
   const { page, errors } = await openPage({ width: 1440, rust, reduced: true });
   await addSong(page);
   await page.click('#ss-rights');
   await page.click('#ss-go');
   await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
-  await page.waitForFunction(() => document.getElementById('ss-mode-auto').getAttribute('aria-checked') === 'true');
-  assert.equal(await page.$eval('#ss-mode-manual', e => e.getAttribute('aria-checked')), 'false');
-  await page.click('#ss-mode-manual');
-  assert.equal(await page.$eval('#ss-mode-manual', e => e.getAttribute('aria-checked')), 'false', '눌러도 바뀌지 않음');
-  assert.match(await textOf(page, '#ss-auto-why'), /꺼 주세요/);
+  await page.waitForFunction(() => document.getElementById('ss-auto-now').textContent === '지금: 자동으로 보내기');
   // 설정 칸으로 갔다가(거기서 끔) 다시 들어오면 실제 상태로.
   await page.click('#ss-auto-open');
   await page.waitForSelector('#page-creator.on');
   rust.st.autoOn = false;
   await enterSongSell(page);
-  await page.waitForFunction(() => document.getElementById('ss-mode-manual').getAttribute('aria-checked') === 'true');
-  assert.equal(await page.$eval('#ss-mode-auto', e => e.getAttribute('aria-checked')), 'false');
+  await page.waitForFunction(() => document.getElementById('ss-auto-now').textContent === '지금: 내가 보고 보내기');
   assert.equal(rust.st.autoSet, undefined);
   assert.deepEqual(errors, []);
   await page.close();
@@ -405,9 +412,9 @@ test('400 좁은 창: 넘침 없음 · 단추 한 줄 · 보내는 방식 설명
   await page.$eval('#ss-delivery', e => e.scrollIntoView({ block: 'start' }));
   await noOverflowAndOneLineButtons(page, 400);
   await shot(page, 'ss-400-04-done.png');
-  await page.click('#ss-mode-auto');
-  await noOverflowAndOneLineButtons(page, 400);
-  await shot(page, 'ss-400-05-auto-explained.png');
+  assert.equal(await textOf(page, '#ss-auto-now'), '지금: 내가 보고 보내기');
+  await page.$eval('#ss-auto-open', e => e.scrollIntoView({ block: 'center' }));
+  await shot(page, 'ss-400-05-auto-link.png');
   assert.deepEqual(errors, []);
   await page.close();
 });
@@ -495,6 +502,13 @@ test('받은 구매 요청: 자동 보내기 꺼져 있어도 목록에 보임 �
   assert.match(await textOf(page, '.ss-inbox-item'), /밤의신호|밤의 신호/);
   await page.click('.ss-inbox-item .ss-inbox-go');
   await page.waitForFunction(() => { const t = document.querySelector('.ss-inbox-item textarea'); return t && !t.hidden && t.value.length > 0; }, { timeout: 20000 });
+  // 네온 P2: 보낸 뒤 — 민트 문구 · 단추 「보냄 완료」(잠김) · 「글 복사」 · 글상자 손잡이 없음.
+  const fb = await page.$eval('.ss-inbox-item', li => ({ ok: li.querySelector('.ss-say').classList.contains('ss-ok'), go: li.querySelector('.ss-inbox-go').textContent, dis: li.querySelector('.ss-inbox-go').disabled,
+    copy: !li.querySelector('.ss-copy').hidden, resize: getComputedStyle(li.querySelector('textarea')).resize, out: li.querySelector('textarea').value }));
+  assert.deepEqual({ ok: fb.ok, go: fb.go, dis: fb.dis, copy: fb.copy, resize: fb.resize }, { ok: true, go: '보냄 완료', dis: true, copy: true, resize: 'none' });
+  await page.click('.ss-inbox-item .ss-copy');
+  await page.waitForFunction(() => document.querySelector('.ss-inbox-item .ss-copy').textContent === '복사했어요', { timeout: 3000 });
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fb.out, '글 복사 = 보낼 글 그대로');
   const q = JSON.parse(rust.st.queue);
   assert.equal(q.orders.length, 1); assert.equal(q.orders[0].state, 'delivered', '같은 대기열에 전달로 적힘(판매자 문이 준다)');
   assert.equal(q.ledger.length, 1, '같은 장부');
@@ -561,6 +575,127 @@ test('밝은 테마: 글자·카드가 읽힌다(설명 글 대비)', async () =
   assert.ok(c.meta >= 4.5, `설명 글 대비 ${c.meta}`); assert.ok(c.card >= 7, `카드 글자 대비 ${c.card}`);
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot(page, 'ss-1440-13-light.png');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+/* ── 12-14 4차 ── */
+/** 시험 산 사람 하나: 판매자 몫 + 이용료 1% + 메모 → 요청 글(RVPQ1). */
+async function buyRequest(rust, txid, nonce) {
+  const { productId, doc } = rust.st.products[0];
+  const pv = S.verifyProductLock(JSON.parse(doc), { expectedId: productId });
+  const BUYER = Uint8Array.from(Buffer.from('44'.repeat(32), 'hex')), payer = S.addressOfPublicKey(Uint8Array.from(Buffer.from(S.compressedPubHex(BUYER), 'hex')));
+  const split = S.productShareSplit(pv, { feeBps: 100, sharer: null, buyer: payer });
+  const order = S.shareSplitOrder(pv, split, { buyerKeyHash: sha('bk'), nonce });
+  const outs = S.shareSplitOutputs(pv, split, order, S.encodeOrderMemo(S.orderHash(order)));
+  rust.st.txs.set(txid, { txid, confirmations: 1, blockHeight: 100, inputAddresses: [payer], outputs: outs.map(o => ({ atoms: o.atoms, scriptHex: o.scriptHex ?? S.p2pkhScriptHex(o.address) })) });
+  const kp = S.newLockKeypair();
+  return S.encodeProductLockRequest(await S.createLockRequest({ asset: pv.holder.asset, txid, lockPub: kp.pub, at: Math.floor(Date.now() / 1000), sign: async m => S.signMessageForTest(m, BUYER) }), order);
+}
+
+test('아스트라 P1: 자동 꺼짐 + 대기열에 기다리는 주문(받은 함은 비었음) → 요청함에 보인다 · 늦게 온 답은 다른 곡·다시 그린 줄에 글을 띄우지 않는다', async () => {
+  const rust = fakeRust({ publishDelay: 30, autoOn: false });
+  const { page, errors } = await openPage({ width: 1440, rust, reduced: true });
+  await addSong(page);
+  await page.click('#ss-rights');
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
+  // 판매 창구가 받은 함 → 대기열로 옮긴 뒤(자동 꺼짐 · 판정 전)의 모양 = 켜짐→꺼짐 전환 때 남은 주문과 같다.
+  const reqA = await buyRequest(rust, '6a'.repeat(32), 'a1'.repeat(16));
+  const d = S.decodeProductLockRequest(reqA);
+  rust.st.queue = JSON.stringify(S.enqueueAutoRequest(S.readAutoQueue(null), reqA, Date.now()).queue);
+  assert.equal(rust.st.inbox.length, 0);
+  const reqB = await buyRequest(rust, '6b'.repeat(32), 'b1'.repeat(16));
+  rust.st.inbox.push({ id: 'inB', text: reqB, at: Date.now() });
+  rust.st.inbox.push({ id: 'inA', text: reqA, at: Date.now() });   // 같은 주문이 받은 함에도 → 한 줄만
+  await page.click('#ss-inbox-refresh');
+  await page.waitForFunction(() => document.querySelectorAll('.ss-inbox-item').length === 2);
+  assert.match(await textOf(page, '.ss-inbox-item'), new RegExp(d.request.txid.slice(0, 8)));
+  assert.equal(await textOf(page, '#ss-auto-now'), '지금: 내가 보고 보내기');
+  await page.$eval('#ss-inbox', e => e.scrollIntoView({ block: 'center' }));
+  await shot(page, 'ss-1440-14-inbox-pending-auto-off.png');
+  // 늦은 답 ①: 첫 줄을 누르고(결제 확인이 느림) 바로 「새로 보기」 → 다시 그린 목록에 앞 답의 글이 뜨지 않는다.
+  rust.st.txDelay = 900;
+  await page.click('.ss-inbox-item .ss-inbox-go');
+  await page.click('#ss-inbox-refresh');
+  await new Promise(r => setTimeout(r, 1500));
+  assert.equal(await page.$$eval('.ss-inbox-item textarea', l => l.filter(t => !t.hidden || t.value).length), 0, '다시 그린 줄에 늦은 글 없음');
+  assert.equal(await page.$$eval('.ss-inbox-item .ss-say', l => l.filter(e => e.textContent).length), 0);
+  assert.ok(JSON.parse(rust.st.queue).orders.some(o => o.state === 'delivered'), '장부·대기열에는 적혔다(판매자 문이 준다)');
+  // 늦은 답 ②: 붙여 넣어 보내기 → 답 오기 전에 「다음 곡 올리기」 → 새 곡 화면에 앞 곡 글이 다시 뜨지 않는다.
+  const reqC = await buyRequest(rust, '6c'.repeat(32), 'c1'.repeat(16));
+  await page.$eval('#ss-hand', e => { e.open = true; });
+  await page.$eval('#ss-hand-in', (e, v) => { e.value = v; }, reqC);
+  await page.click('#ss-hand-go');
+  await page.click('#ss-next');
+  await new Promise(r => setTimeout(r, 1500));
+  assert.deepEqual(await page.evaluate(() => ({ out: document.getElementById('ss-hand-out').value, hidden: document.getElementById('ss-hand-out').hidden, say: document.getElementById('ss-hand-say').textContent, copy: document.getElementById('ss-hand-copy').hidden })),
+    { out: '', hidden: true, say: '', copy: true }, '앞 곡의 늦은 답이 다시 뜨지 않음');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('네온 P2 밝은 테마 1440: 다크 고정색 없음(재생 단추·놓는 자리 글·끌어 놓기·흐린 도장 단추) · 요청함 그림자 · 화면 사진', async () => {
+  const rust = fakeRust({ publishDelay: 30 });
+  for (const mode of ['attr', 'media']) {
+    const { page, errors } = await openPage({ width: 1440, rust, theme: mode === 'attr' ? 'light' : 'auto', colorScheme: mode === 'media' ? 'light' : null });
+    // 두 갈래 다: [data-theme="light"] · 속성 없이 기기 설정(prefers-color-scheme: light).
+    if (mode === 'media') await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    const ratio = () => page.evaluate(() => {
+      const rgb = s => s.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number);
+      const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+      const cs = id => getComputedStyle(document.querySelector(id));
+      const out = { sub: ratio(rgb(cs('.ss-drop-sub').color), rgb(cs('#ss-drop').backgroundColor)), inboxShadow: cs('#ss-inbox').boxShadow };
+      document.getElementById('ss-work').classList.add('ss-dragging');
+      out.drag = lum(rgb(cs('#ss-drop').backgroundColor));
+      document.getElementById('ss-work').classList.remove('ss-dragging');
+      return out;
+    });
+    const a = await ratio();
+    assert.ok(a.sub >= 4.5, `${mode} 놓는 자리 둘째 줄 대비 ${a.sub}`);
+    assert.ok(a.drag > 0.6, `${mode} 끌어 놓는 중 바탕이 밝다(${a.drag})`);
+    assert.notEqual(a.inboxShadow, 'none', '요청함 그림자');
+    if (mode === 'attr') { await page.evaluate(() => window.scrollTo(0, 0)); await shot(page, 'ss-1440-13-light-drop.png'); }
+    await addSong(page);
+    const b = await page.evaluate(() => {
+      const rgb = s => s.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number);
+      const lum = ([r, g, bb]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bb); };
+      const ratio = (x, y) => { const [p, q] = [lum(x), lum(y)].sort((m, n) => n - m); return (p + 0.05) / (q + 0.05); };
+      const play = getComputedStyle(document.getElementById('ss-play')), go = getComputedStyle(document.getElementById('ss-go'));
+      return { play: ratio(rgb(play.color), rgb(play.backgroundColor)), playBg: lum(rgb(play.backgroundColor)), goBg: lum(rgb(go.backgroundColor)), goDisabled: document.getElementById('ss-go').disabled };
+    });
+    assert.ok(b.play >= 4.5, `${mode} 재생 단추 대비 ${b.play}`); assert.ok(b.playBg > 0.6, `${mode} 재생 단추 바탕이 밝다`);
+    assert.equal(b.goDisabled, true); assert.ok(b.goBg > 0.6, `${mode} 잠긴 도장 단추 바탕이 밝다(${b.goBg})`);
+    if (mode === 'attr') {
+      await page.click('#ss-rights');
+      await page.click('#ss-go');
+      await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
+      await new Promise(r => setTimeout(r, 1700));
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await shot(page, 'ss-1440-15-light-done.png');
+      await noOverflowAndOneLineButtons(page, 1440);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+test('네온 P3 파형: 키보드로 재생 위치 옮기기(→ 5초 · Home) · 짧은 ID 는 한 덩어리', async () => {
+  const rust = fakeRust({ publishDelay: 30 });
+  const { page, errors } = await openPage({ width: 400, rust, reduced: true });
+  await addSong(page, songFile, '2');
+  assert.deepEqual(await page.$eval('#ss-wave', e => [e.getAttribute('role'), e.tabIndex, e.getAttribute('aria-label'), e.hasAttribute('aria-hidden')]), ['slider', 0, '재생 위치', false]);
+  await page.focus('#ss-wave');
+  await page.keyboard.press('ArrowRight');
+  assert.ok(Number(await page.$eval('#ss-wave', e => e.getAttribute('aria-valuenow'))) >= 2, '앞으로 옮김');
+  await page.keyboard.press('Home');
+  assert.equal(await page.$eval('#ss-wave', e => e.getAttribute('aria-valuenow')), '0');
+  await page.click('#ss-rights');
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
+  assert.equal(await page.$eval('#ss-confirm-sub .ss-id', e => getComputedStyle(e).whiteSpace), 'nowrap');
+  assert.match(await textOf(page, '#ss-confirm-sub'), /^내 서명으로 올라감 · [0-9a-f]{6}…[0-9a-f]{4}$/);
   assert.deepEqual(errors, []);
   await page.close();
 });

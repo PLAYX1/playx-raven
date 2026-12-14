@@ -217,9 +217,17 @@ export function autoDeliverEngine(d: AutoDeps) {
     view = { on, locked, lastCheck: q.lastCheck, waiting: q.orders.filter(o => o.state === 'waiting').length, summary: autoSummary(q, t - SUMMARY_WINDOW_MS), recent };
   }
 
-  async function maybeNotify(q: AutoQueue) {
+  async function maybeNotify(q: AutoQueue, manual = false) {
     const t = now();
-    const s = autoSummary(q, t - SUMMARY_WINDOW_MS);
+    let s = autoSummary(q, t - SUMMARY_WINDOW_MS);
+    // 12-14 4차: 자동 보내기가 꺼져 있으면 주문은 판정 전(code 없음)이라 core 요약의 「확인 중」에 안 잡힌다 —
+    // 내가 보고 보낼 주문(기다림)을 그대로 세어 새 요청마다 알림 모양이 바뀌게 한다(같은 알림 길 · 같은 간격 규칙).
+    if (manual) {
+      const since = t - SUMMARY_WINDOW_MS;
+      const done = new Set(q.orders.filter(o => o.state === 'delivered').map(o => `${o.asset}\n${o.txid}`));
+      const waiting = new Set(q.orders.filter(o => o.state === 'waiting' && o.received >= since && !done.has(`${o.asset}\n${o.txid}`)).map(o => `${o.asset}\n${o.txid}`)).size;
+      s = { ...s, waiting, sold: s.delivered + waiting };
+    }
     const sig = [s.sold, s.delivered, s.waiting, s.problems, s.sellerAtoms].join('|');
     const changed = sig !== last.sig;
     if ((changed && t - last.at >= NOTIFY_MIN_GAP_MS) || t - last.at >= NOTIFY_HEARTBEAT_MS) {
@@ -244,13 +252,20 @@ export function autoDeliverEngine(d: AutoDeps) {
       products = readDeskProducts(st.products ?? []);
       handed = st.handedMine ?? [];
       let q = readAutoQueue(st.queue);
-      if (!st.on) { paint(q, false); return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
       // ① 받은 요청 → 대기열(먼저 저장한 뒤에 받은 함에서 지운다 — 그 사이에 꺼져도 같은 주문이라 두 번 안 생긴다).
+      // 12-14 4차: 자동 보내기가 꺼져 있어도 대기열(한 곳)에 넣는다 — 곡 팔기 「받은 요청함」이 켜짐·꺼짐과 상관없이
+      // 같은 목록을 보고, 새 요청 알림도 같은 길(store.notify)로 간다. 꺼져 있을 때는 판정·전달은 하지 않는다.
       const moved: string[] = [];
       for (const it of st.inbox) {
         const r = enqueueAutoRequest(q, it.text, now());
         q = r.queue;
         if (r.id || !decodeLockRequest(it.text)) moved.push(it.id);   // 대기열이 가득 차 못 넣은 것은 받은 함에 남긴다
+      }
+      if (!st.on) {
+        if (moved.length) { await store.save(q); await store.drop(moved); }
+        paint(q, false);
+        if (moved.length) await maybeNotify(q, true);
+        return { ran: false, delivered: 0, refused: 0, waiting: view.waiting };
       }
       q = { ...q, lastCheck: now() };
       await store.save(q);
