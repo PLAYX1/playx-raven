@@ -33,6 +33,8 @@ function wav(seconds = 1, rate = 8000) {
   for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(8000 * Math.sin(i / 8)), 44 + i * 2);
   return new Uint8Array(b);
 }
+/** 실린 대표 서명 일정의 출시 높이 + 10(이용료 1% 적용 중인 높이 · 폰 견적 높이와 같은 식). */
+const LAUNCH = S.EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT, NOW_H = LAUNCH + 10;
 const SONG = { name: '밤의신호.wav', mime: 'audio/wav', bytes: wav(2) };
 const INPUT = { title: '밤의 신호', priceText: '5', downloadDays: 90, intro: '고요한 창가 위로 밤의 공기가 내려앉아', song: SONG, rights: true };
 /** 같은 씨앗 → 같은 바이트(폰·데스크탑 두 쪽에 따로 준다). */
@@ -64,8 +66,8 @@ function fakeDesk(over = {}) {
     seller: async () => over.seller ?? SHOP_PUB,
     signerFor: (kind, body) => rust.port.signerFor(kind, body),
     payTo: async k => { st.payToKeys.push(k); return PAY_TO; },
-    // 시험용 「서명 확인된」 일정(같은 ZERO 일정 · 확인 표시만 켬). 확인 전이면 올리지 않는 규칙은 아래 시험이 본다.
-    fee: async () => (over.fee ? over.fee() : { ...S.unsignedZeroFee(), verified: true }),
+    // 출하와 같은 길: 앱에 실린 대표 서명 일정(embeddedFee) + 지금 높이. 확인 전이면 올리지 않는 규칙은 아래 시험이 본다.
+    fee: async () => (over.fee ? over.fee() : S.embeddedFee(NOW_H)),
     putCipher: async cipher => {
       st.puts++;
       if (over.putFails) throw new Error('이 컴퓨터 파일창고(IPFS)가 꺼져 있어요.');
@@ -187,12 +189,13 @@ test('서명 형식: Rust store_sign_doc 은 compact 64바이트 hex(r‖s) → 
 const W = process.env.RV_WALLET_DIR;
 test('③ 데스크탑이 서명한 문서 = 지갑 폰 postSong 순서로 만든 문서(같은 가짜 열쇠·같은 곡·같은 rng) · core verifyProductDoc 통과', { skip: W && existsSync(`${W}/phone/ui/store/music-adapter.ts`) ? false : 'RV_WALLET_DIR(지갑 master 체크아웃)이 없어 폰 대조는 건너뜀 — 데스크탑 쪽 검증은 아래 시험들이 본다' }, async () => {
   // 지갑의 core 와 데스크탑 복사본이 같은 바이트인지 먼저(다르면 대조 자체가 뜻이 없다).
-  for (const f of ['core/creator/product-doc.ts', 'core/creator/product-lock.ts', 'core/creator/lock.ts', 'core/creator/fee-policy.ts', 'core/creator/fee-track-v2.ts', 'core/creator/product-translations.ts', 'core/product-ext/ext.ts'])
+  for (const f of ['core/creator/product-doc.ts', 'core/creator/product-lock.ts', 'core/creator/lock.ts', 'core/creator/fee-policy.ts', 'core/creator/fee-track-v2.ts', 'core/creator/fee-track-embedded.ts', 'core/creator/fee-track-v2.signed.json', 'core/creator/operating-keys.ts', 'core/product-ext/split.ts', 'core/creator/product-translations.ts', 'core/product-ext/ext.ts'])
     assert.equal(sha(readFileSync(f)), sha(readFileSync(`${W}/${f}`)), `지갑과 다른 core: ${f}`);
-  const P = await moduleOf({ stdin: { contents: `export * from '${W}/phone/ui/store/music-adapter.ts'; export { draftProduct, signProduct, readFeeTrack } from '${W}/phone/ui/store/adapter.ts'; export { signMessageWithKeyForTest } from '${W}/core/signer/test-key.ts'; export { cidV1RawOf } from '${W}/core/creator/media-ref.ts'; export { sha256Hex } from '${W}/core/creator/bytes.ts';`, resolveDir: process.cwd(), loader: 'ts' } });
+  const P = await moduleOf({ stdin: { contents: `export * from '${W}/phone/ui/store/music-adapter.ts'; export { draftProduct, signProduct, readFeeTrack } from '${W}/phone/ui/store/adapter.ts'; export { signMessageWithKeyForTest } from '${W}/core/signer/test-key.ts'; export { cidV1RawOf } from '${W}/core/creator/media-ref.ts'; export { sha256Hex } from '${W}/core/creator/bytes.ts'; export { EMBEDDED_FEE_TRACK_ENVELOPE, EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT } from '${W}/core/creator/fee-track-embedded.ts'; export { feeTrackV2Hash } from '${W}/core/creator/fee-track-v2.ts'; export { quoteFee, feeActivation } from '${W}/core/creator/fee-policy.ts';`, resolveDir: process.cwd(), loader: 'ts' } });
   // 폰: musicSession.postSong 의 순서 그대로(번역은 입력으로 준 것 · 곡은 내 데스크탑 보관 자리 · registerSellerLocations 의 cid = cidV1RawOf(암호문 sha256)).
-  const ZERO = { format: 'rv-fee-track', version: 2, steps: [{ kind: 'other', bps: 0, announcedHeight: 1, effectiveHeight: 1 }] };
-  const fee = P.readFeeTrack({ track: ZERO, signature: null, launchHeight: 1 });
+  // 폰 network/real/index.ts feeTrack 바닥 = 지갑에 실린 대표 서명 일정(지갑 #53).
+  const fee = P.readFeeTrack({ track: P.EMBEDDED_FEE_TRACK_ENVELOPE.track, signature: P.EMBEDDED_FEE_TRACK_ENVELOPE.signature, launchHeight: P.EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT });
+  assert.equal(fee.verified, true, '폰도 운영 키로 확인');
   const c = P.draftProduct({ title: INPUT.title, priceText: INPUT.priceText, kind: 'music', sharePct: 0, media: [] }, { seller: SHOP_PUB, payTo: PAY_TO, fee, locale: 'ko' });
   assert.ok(c.ok, JSON.stringify(c));
   let draft = P.withProductExt(c.value, 'songSource', P.songSourceOf(SONG.bytes));
@@ -211,6 +214,10 @@ test('③ 데스크탑이 서명한 문서 = 지갑 폰 postSong 순서로 만�
   assert.equal(hex(posted.bytes), hex(phone.bytes));
   assert.equal(S.verifyProductDoc(posted.bytes).productId, productId);
   assert.equal(d.st.keys.get(`p.${productId}`), hex(locked.key), '같은 K 가 p.<상품 ID> 에');
+  // 지갑 #53: 데스크탑 문서 feeSchedule = 폰이 쓰는 일정 해시 → 폰 구매 견적(지갑 core quoteFee)이 track-mismatch 없이 1%.
+  assert.equal(posted.doc.feeSchedule, P.feeTrackV2Hash(fee.track));
+  const q = P.quoteFee({ doc: posted.doc, track: fee.track, height: NOW_H, activation: P.feeActivation({ height: NOW_H, launchHeight: fee.launchHeight }) });
+  assert.equal(q.appliedBps, 100, '폰 견적 1% — 데스크탑 판정 바닥(1%)과 같다');
 });
 
 test('③ 데스크탑 문서 자체: core verifyProductDoc·verifyProductDocExt·verifyProductLock 통과 · 판매자 = 가게 열쇠 · 잠금은 사람 손 전달 · 미리듣기 칸 없음', async () => {
@@ -482,11 +489,15 @@ test('가격: 「12,5」 는 125 가 아니다(쉼표 거절) · 정산 줄은 �
   await assert.rejects(S.songSellSession({ ...d.ports, rng: seededRng() }, on).post({ ...INPUT, priceText: '12,5' }), e => e.code === 'problems' && e.problems.includes(S.PRICE_COMMA_PROBLEM));
   assert.equal(d.rust.calls.length + d.st.puts, 0);
   assert.deepEqual(S.settlementOf(S.unsignedZeroFee(), '500000000'), { verified: false }, '확인 전');
-  // 확인된 일정 + 지금 높이 → 그 높이에 적용 중인 단계(core kindAppliedBps — 서명 확인 표시가 없는 일정이면 core 가 0 으로 본다).
-  const verified = { ...S.unsignedZeroFee(), verified: true, height: 10, track: { ...S.unsignedZeroFee().track, steps: [{ kind: 'digital', bps: 100, announcedHeight: 1, effectiveHeight: 1 }] } };
-  const st = S.settlementOf(verified, '500000000');
-  assert.equal(st.verified, true); assert.equal(st.feeBps, S.kindAppliedBps({ kind: 'digital', track: verified.track, height: 10, activation: S.feeActivation({ height: 10, launchHeight: 1 }) }));
-  assert.equal(BigInt(st.feeAtoms) + BigInt(st.sellerAtoms), 500000000n);
+  // 확인 표시만 켠 일정(core 표식 없음)은 확인된 것이 아니다 — 숫자를 만들지 않는다.
+  const flagOnly = { ...S.unsignedZeroFee(), verified: true, height: 10, track: { ...S.unsignedZeroFee().track, steps: [{ kind: 'digital', bps: 100, announcedHeight: 1, effectiveHeight: 1 }] } };
+  assert.deepEqual(S.settlementOf(flagOnly, '500000000'), { verified: false }, '표시만 켠 일정');
+  // 실린 대표 서명 일정 + 지금 높이 → 그 높이에 적용 중인 단계 = 1%(core kindAppliedBps).
+  const st = S.settlementOf(S.embeddedFee(NOW_H), '500000000');
+  assert.deepEqual(st, { verified: true, feeBps: 100, feeAtoms: '5000000', sellerAtoms: '495000000' }, '5 RVN → 이용료 0.05 · 받을 금액 4.95');
+  assert.equal(st.feeBps, S.kindAppliedBps({ kind: 'digital', track: S.EMBEDDED_FEE_TRACK, height: NOW_H, activation: S.feeActivation({ height: NOW_H, launchHeight: LAUNCH }) }));
+  // 출시 높이 전이면 그 높이의 적용 요율(0) 그대로 — 지어내지 않는다.
+  assert.equal(S.settlementOf(S.embeddedFee(LAUNCH - 5), '500000000').feeBps, 0);
 });
 
 /* ── 12-14 3차 ── */
@@ -511,6 +522,49 @@ test('아스트라 P1-1 이용료: 확인 전 일정이면 올리지 않는다(�
   assert.equal(g.ok, false, '0% 주문은 데스크탑 판정이 받지 않는다 — 그래서 확인 전에는 올리지 않는다');
   assert.equal(S.feeCeilingBps(), JSON.parse(ok.st.registered.get(p.productId)).feeBps, '화면 「이용료 최대 N%」 = 서명 문서 feeBps');
   assert.deepEqual(S.settlementOf({ ...S.unsignedZeroFee(), verified: true }, '500000000'), { verified: false }, '높이를 모르면 숫자를 만들지 않는다');
+  assert.deepEqual(S.settlementOf(S.embeddedFee(), '500000000'), { verified: false }, '실린 일정이라도 높이를 모르면 숫자를 만들지 않는다');
+  // 확인 표시만 켠 일정(운영 키 서명 확인 없음)도 올리지 않는다.
+  const f = fakeDesk({ fee: async () => ({ ...S.unsignedZeroFee(), verified: true }) });
+  await assert.rejects(S.songSellSession({ ...f.ports, rng: seededRng() }, on).post(INPUT), e => e.code === 'fee');
+  assert.equal(f.st.puts + f.st.publishes + f.st.registers, 0);
+});
+
+/* ── 12-14 지갑 #53: 실린 대표 서명 일정 ── */
+test('실린 서명 일정: 운영 키로 확인됨 · 문서 feeSchedule = 그 일정 해시 · feeBps = 1% · 폰 견적(quoteFee)은 track-mismatch 없이 1% · 그 1% 결제를 데스크탑 판정이 받는다', async () => {
+  assert.ok(S.EMBEDDED_FEE_TRACK && S.isVerifiedFeeTrackV2(S.EMBEDDED_FEE_TRACK), '운영 키(637b441883754c03)로 확인된 일정');
+  assert.equal(S.embeddedFee(NOW_H).verified, true); assert.equal(S.embeddedFee(NOW_H).launchHeight, LAUNCH);
+  assert.equal(S.feeCeilingBps(), 100, '화면 「이용료 최대 1%」');
+  const d = fakeDesk();
+  const p = await S.songSellSession({ ...d.ports, rng: seededRng('emb') }, on).post(INPUT);
+  assert.equal(p.doc.feeSchedule, S.feeTrackV2Hash(S.EMBEDDED_FEE_TRACK), '문서는 실린 서명 일정을 가리킨다');
+  assert.notEqual(p.doc.feeSchedule, S.feeTrackV2Hash(S.unsignedZeroFee().track));
+  assert.equal(p.doc.feeBps, 100);
+  const pv = S.verifyProductLock(p.doc, { expectedId: p.productId });
+  // 폰 구매 견적(core quoteFee — 폰 adapter.ts 와 같은 함수 · 같은 실린 일정 · 높이 = 팁 + 1).
+  const q = S.quoteFee({ doc: pv.doc, track: S.EMBEDDED_FEE_TRACK, height: NOW_H, activation: S.feeActivation({ height: NOW_H, launchHeight: LAUNCH }) });
+  assert.equal(q.appliedBps, 100); assert.equal(q.fee.feeAtoms, '5000000');
+  assert.deepEqual(S.settlementOf(S.embeddedFee(NOW_H), pv.doc.price), { verified: true, feeBps: 100, feeAtoms: q.fee.feeAtoms, sellerAtoms: String(500000000n - 5000000n) }, '정산 줄 = 폰 견적');
+  // 그 1% 결제 → 데스크탑 판정(judgeProductAuto 1% 바닥)이 받아 열람 허가를 만든다.
+  const BUYER = unhex('55'.repeat(32)), payer = S.addressOfPublicKey(unhex(S.compressedPubHex(BUYER)));
+  const split = S.productShareSplit(pv, { feeBps: q.appliedBps, sharer: null, buyer: payer });
+  const order = S.shareSplitOrder(pv, split, { buyerKeyHash: sha('bk-emb'), nonce: 'ab'.repeat(16) });
+  const outs = S.shareSplitOutputs(pv, split, order, S.encodeOrderMemo(S.orderHash(order)));
+  const txid = '7d'.repeat(32);
+  const tx = { txid, confirmations: 6, blockHeight: NOW_H, inputAddresses: [payer], outputs: outs.map(o => ({ atoms: o.atoms, scriptHex: o.scriptHex ?? S.p2pkhScriptHex(o.address) })) };
+  const kp = S.newLockKeypair();
+  const req = S.encodeProductLockRequest(await S.createLockRequest({ asset: pv.holder.asset, txid, lockPub: kp.pub, at: 1_796_000_000, sign: async m => S.signMessageForTest(m, BUYER) }), order);
+  const g = S.handDeliver({ requestText: req, product: pv, key: unhex(d.st.keys.get(`p.${p.productId}`)), tx, ledger: realLedger(), now: 1_796_000_100 });
+  assert.equal(g.ok, true, JSON.stringify(g));
+});
+
+test('「통신판매 당사자 아님」 + 운영자 정보: core 글자 그대로 · 곡 팔기 화면 · 장터 화면 · 번역 있음', () => {
+  const html = S.intermediaryFooterHtml({}, 'x-legal');
+  assert.ok(html.includes(S.INTERMEDIARY_NOTICE_KO) && html.includes(S.OPERATOR_INFO_KO), '두 줄');
+  assert.match(html, /^<footer class="rv-legal" id="x-legal" role="note">/);
+  assert.match(readFileSync('src/song-sell.ts', 'utf8'), /intermediaryFooterHtml\(\{\}, "ss-legal"\)/);
+  assert.match(readFileSync('src/open-market.ts', 'utf8'), /intermediaryFooterHtml\(\{\}, 'mk-legal'\)/);
+  const copy = readFileSync('src/song-sell-copy.ts', 'utf8');
+  for (const k of [S.INTERMEDIARY_NOTICE_KO, S.OPERATOR_INFO_KO]) assert.ok(copy.includes(JSON.stringify(k) + ': ['), `번역: ${k.slice(0, 12)}`);
 });
 
 test('페이블 P1 장터가 받은 판(200 ok): 다시 읽기가 늦어도 「받았어요 · 늦어지고 있어요」 · 치우지 않음 · 다시 누르면 올리지 않고 읽기만', async () => {
@@ -559,9 +613,9 @@ test('아스트라 P2 받을 금액 = 장터 주문 분할 식(orderFee: 최소 
       assert.equal(st.sellerAtoms, split.creatorAtoms, `${price} RVN · ${bps} 받을 금액`);
     }
   }
-  // settlementOf 는 이 식을 쓴다(확인 전 일정 = 0 단계).
-  const z = S.settlementOf({ ...S.unsignedZeroFee(), verified: true, height: 10 }, '50000000');
-  assert.deepEqual(z, { verified: true, ...S.settlementAtBps('50000000', z.feeBps) });
+  // settlementOf 는 이 식을 쓴다(실린 서명 일정 = 1% · 0.5 RVN 이면 이용료 0).
+  const z = S.settlementOf(S.embeddedFee(NOW_H), '50000000');
+  assert.deepEqual(z, { verified: true, ...S.settlementAtBps('50000000', 100) });
 });
 
 test('아스트라 P2 올리기 답을 잃음(서버는 담음) → 다시 누르면 먼저 읽어 보고, 있으면 다시 보내지 않는다', async () => {

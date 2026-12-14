@@ -56,18 +56,25 @@ export type FeeCandidate = {
   label: string;
 };
 
-/** §14-3 「재검토 통과 후 후보」 = 서명된 일정이 넘을 수 없는 상한(낮추기만, §18 Q1). 지금 적용값이 아니다. */
+/**
+ * §14-3 「재검토 통과 후 후보」 = 서명된 일정이 넘을 수 없는 상한(낮추기만, §18 Q1). 지금 적용값이 아니다.
+ * 12-13 합의: 9종 모두 1%(100bps)로 내림 — 수수료 일정 키가 도난당해도 예고 없이 1%를 넘길 수 없게(공지 높이는 서명자가 적는 값이라
+ * 「183일 예고」만으로는 못 막는다). 올리려면 이 표를 고쳐 앱을 새로 내야 한다.
+ */
 export const FEE_CANDIDATES: Readonly<Record<FeeKind, Readonly<FeeCandidate>>> = Object.freeze({
-  digital: Object.freeze({ minBps: 300, maxBps: 300, closed: false, label: '디지털' }),
-  game: Object.freeze({ minBps: 300, maxBps: 300, closed: false, label: '게임·앱' }),
-  ticket: Object.freeze({ minBps: 300, maxBps: 300, closed: false, label: '티켓·한정판 1차' }),
+  digital: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '디지털' }),
+  game: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '게임·앱' }),
+  ticket: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '티켓·한정판 1차' }),
   pos: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '상점 POS' }),
   sdk: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '개발자 SDK' }),
-  groupbuy: Object.freeze({ minBps: 100, maxBps: 200, closed: false, label: '공동구매' }),
+  groupbuy: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '공동구매' }),
   // 2026-10-14 대표: 중고·2차 거래도 판매 = 1%(결정문 §32, 옛 「used/transfer 0%」 대체). 송금만 닫힌 구역.
   used: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '중고·동네' }),
-  secondary: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '2차 거래' }),
-  transfer: Object.freeze({ minBps: 0, maxBps: 0, closed: true, label: '송금' }),
+  // 12-14 대표 확정(페이블 법률 조건 ③): 2차 거래 1% 는 한 점짜리 자산(고유 '#'·수량 1·나눌 수 없음)만. 수량형 토큰 2차 거래는 아래 닫힌 구역.
+  secondary: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '2차 거래(한 점짜리)' }),
+  'secondary-fungible': Object.freeze({ minBps: 0, maxBps: 0, closed: true, label: '수량형 자산 2차 거래' }),
+  // 단순 송금 + 12-14 교환·맞바꾸기 종류(fee-track-v2 EXCHANGE_KINDS)도 여기로 온다.
+  transfer: Object.freeze({ minBps: 0, maxBps: 0, closed: true, label: '송금·교환' }),
   // 2026-10-14 대표: 기타도 판매 = 1%(결정문 §33). 표에 없는 정상 상품 kind 는 feeKindOf 가 기타로 분류한다.
   other: Object.freeze({ minBps: 100, maxBps: 100, closed: false, label: '기타' }),
 });
@@ -273,7 +280,7 @@ export type FeeQuote = {
  * 오류는 productFeeV2 와 같다(track-mismatch · track-mixed · track-version · price-too-small) + 배송 줄 오류(order-shipping).
  */
 export function quoteFee(p: { doc: ProductBody; track: FeeTrackV2; height: number; activation: FeeActivation; order?: QuoteOrderLine }): FeeQuote {
-  const feeKind = feeKindOf(p.doc.kind);
+  const feeKind = feeKindOf(p.doc.kind, p.doc.x);
   const ceiling = candidateCeilingBps(feeKind);
   const verified = isVerifiedFeeTrackV2(p.track);
   const open = verified && !!p.activation && p.activation.phase === 'active';
@@ -338,6 +345,11 @@ export function kindAppliedBps(p: { kind: FeeKind | null; track: FeeTrackV2 | nu
 }
 
 const pct = (bps: number) => `${bps / 100}%`;
+/**
+ * 12-14 대표 확정(일반과세자) · 페이블 법률 조건 ①: 이용료는 부가가치세 포함 금액이다(구매자에게 따로 더 받지 않는다).
+ * 예: 「이용료 1%는 부가가치세 포함」. 고지문(docs/fee-schedule/README.md 5단계)·구매 화면(feeNoticeKo) 같은 글자.
+ */
+export const feeVatNoticeKo = (bps: number): string => `이용료 ${pct(bps)}는 부가가치세 포함`;
 
 /** 영수증 한 줄(한국어). 예: 「요율 1%, 산출 0.12 RVN, 면제, 실제 0 RVN」 / 「요율 1%, 산출 0.12 RVN, 실제 0.12 RVN」. */
 export function feeReceiptKo(r: FeeReceipt): string {
@@ -352,7 +364,7 @@ export function feeNoticeKo(q: FeeQuote): string {
   const now = `지금 ${pct(q.appliedBps)}${q.fee.feeAtoms === '0' ? ' 면제' : ''}`;
   if (q.scheduledBps !== null && q.scheduledBps > q.appliedBps) {
     const why = q.activation.phase === 'postponed' ? '(판매자 30명 모집 중이라 연기)' : q.activation.phase === 'notice' ? '(판매자 30명 도달, 예고 중)' : '';
-    return `수수료 ${pct(q.scheduledBps)} 예정${why} → ${now}`;
+    return `수수료 ${pct(q.scheduledBps)} 예정${why} → ${now} · ${feeVatNoticeKo(q.scheduledBps)}`;
   }
-  return now;
+  return q.appliedBps > 0 ? `${now} · ${feeVatNoticeKo(q.appliedBps)}` : now;
 }

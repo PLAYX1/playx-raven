@@ -291,7 +291,7 @@ main #page-song-sell .ss-link-row { white-space: normal; overflow: visible; min-
 .ss-hand textarea[hidden] { display: none; }
 
 /* 알림 — 창 아래 오른쪽 · 한 줄 */
-.ss-toast { position: fixed; right: 16px; bottom: 14px; z-index: 50; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px;
+.ss-toast { position: fixed; right: 16px; bottom: 14px; z-index: 50; pointer-events: none; /* 알림만 — 아래 단추(받은 구매 요청 「보내기」 등)를 가리지 않는다 */ display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px;
   background: var(--ss-toast-bg); color: #ece6da; border: 1px solid var(--ss-paper-line); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35); font-size: 13.5px; white-space: nowrap;
   animation: ss-toast-in 220ms ease-out both; }
 .ss-toast[hidden] { display: none; }
@@ -317,6 +317,7 @@ main #page-song-sell .ss-link-row { white-space: normal; overflow: visible; min-
   .ss-stamp-layer, .ss-stamping .ss-stamp-layer { display: none !important; }
   .ss-confirm.ss-stamping, .ss-head-seal.ss-sealed, .ss-stamping .ss-head-seal.ss-sealed, .ss-toast, .ss-page.is-playing .ss-cover-disc,
   .ss-right:has(#ss-confirm.ss-stamping) .ss-delivery { animation: none; opacity: 1; pointer-events: auto; }
+  .ss-toast { pointer-events: none; }
 }
 
 /* 「내 상품 올리기」 안 입구 */

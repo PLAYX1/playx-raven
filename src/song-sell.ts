@@ -19,12 +19,12 @@
 import "./song-sell.css";
 import { copyHtml, t, tf } from "./i18n";
 import {
-  DAY_CHOICES, DEFAULT_DAYS, INTRO_MAX, SAY, TITLE_MAX, SongSellError, atomsText, feeCeilingBps, manualDeliverQueue, priceAtoms, priceProblem, productKeyName, settlementOf, songProblems, songSellSession, unsignedZeroFee,
+  DAY_CHOICES, DEFAULT_DAYS, INTRO_MAX, SAY, TITLE_MAX, SongSellError, atomsText, feeCeilingBps, manualDeliverQueue, priceAtoms, priceProblem, productKeyName, settlementOf, songProblems, songSellSession, unsignedZeroFee, embeddedFee, feeVerified,
   type FeeContext, type PendingDraft, type SongFile, type SongSellInput, type SongSellPorts, type DiscardResult,
 } from "./song-sell-core";
 import { readDeskProducts, type DeskProduct } from "../core/creator/auto-deliver-product";
 import { readAutoQueue } from "../core/creator/auto-deliver";
-import { validateFeeTrackV2 } from "../core/creator/fee-track-v2";
+import { intermediaryFooterHtml } from "./intermediary-footer";
 import { DESK_QUEUE_EVENT, withDeskQueue } from "./desk-queue-lock";
 import { decodeProductLockRequest } from "../core/creator/product-lock";
 import { base64Decode, base64Encode, sha256Hex } from "../core/creator/bytes";
@@ -40,7 +40,18 @@ const STALE_KEY = "rv-song-sell-stale-v1";
 const browserStorage = (): Storage | null => { try { return localStorage; } catch { return null; } };
 
 /* ── Rust 연결(포트) ──────────────────────────────────────────── */
-export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null; /** 시험 빌드 전용(song-sell-flag songSellTestFee). 출하 = 늘 확인 전 일정. */ fee?: () => Promise<unknown> } = {}): SongSellPorts {
+/**
+ * 정산 줄 높이 = 내 노드 팁 + 1(폰 구매 견적 quoteFee 와 같은 높이). 노드가 따라잡는 중이거나 못 읽으면 undefined —
+ * 그때 정산 줄은 숫자를 지어내지 않는다(올리기는 막지 않는다: 문서에는 일정 해시와 상한만 적힌다).
+ */
+export async function chainNextHeight(invoke: Invoke): Promise<number | undefined> {
+  try {
+    const o = await invoke<{ blocks?: unknown; synced?: unknown }>("chain_overview");
+    const b = o?.blocks;
+    return o?.synced === true && typeof b === "number" && Number.isSafeInteger(b) && b > 0 ? b + 1 : undefined;
+  } catch { return undefined; }
+}
+export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null; /** 시험 빌드 전용(song-sell-flag songSellTestFee) — { unverified: true } 면 확인 전 일정, 아니면 실린 서명 일정 + 준 높이. 출하 = 실린 서명 일정 + 내 노드 높이. */ fee?: () => Promise<unknown> } = {}): SongSellPorts {
   const sleep = opt.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)));
   const storage = opt.storage === undefined ? browserStorage() : opt.storage;
   const store = async (body: Record<string, unknown>) => {
@@ -58,8 +69,8 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
       return a;
     },
     fee: opt.fee
-      ? async () => { const f = (await opt.fee!()) as FeeContext; return { ...f, track: validateFeeTrackV2(f.track) }; }
-      : async () => unsignedZeroFee(),
+      ? async () => { const f = ((await opt.fee!()) ?? {}) as { unverified?: boolean; height?: number }; return f.unverified ? unsignedZeroFee() : embeddedFee(f.height); }
+      : async () => embeddedFee(await chainNextHeight(invoke)),
     async putCipher(cipher) {
       const started = await store({ action: "start", kind: "song-cipher", mime: "", size: cipher.length, sha256: sha256Hex(cipher) });
       if (started.status !== 200 || typeof started.body.id !== "string") throw said(started.body, "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.");
@@ -230,6 +241,7 @@ const MARKUP = `
           <button type="button" class="ss-btn ss-ghost" id="ss-discard" hidden>${copyHtml("처음부터 다시")}</button>
           <button type="button" class="ss-btn ss-ghost" id="ss-next" hidden>${copyHtml("다음 곡 올리기")}</button>
         </div>
+        ${intermediaryFooterHtml({}, "ss-legal")}
       </section>
       <section class="ss-delivery" id="ss-delivery" hidden aria-label="${esc(t("팔리면 어떻게 보낼까요"))}">
         <div class="ss-head"><span class="ss-head-title">${copyHtml("팔리면 어떻게 보낼까요")}</span><span class="ss-pill ss-mint" id="ss-delivery-pill">${copyHtml("장터에 올라감")}</span></div>
@@ -301,7 +313,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     const st = settlementOf(fee, atoms);
     const maxFee = tf("이용료 최대 {0}%", feeCeilingBps() / 100);
     if (!atoms) { $("ss-sum-fee").textContent = maxFee; $("ss-sum-get").textContent = "—"; }
-    else if (!st.verified) { $("ss-sum-fee").textContent = `${maxFee}${fee?.verified ? "" : ` · ${t("규칙 확인 전")}`}`; $("ss-sum-get").textContent = t("이용료 규칙 확인 뒤 정해져요"); }
+    else if (!st.verified) { $("ss-sum-fee").textContent = `${maxFee}${feeVerified(fee) ? "" : ` · ${t("규칙 확인 전")}`}`; $("ss-sum-get").textContent = t("이용료 규칙 확인 뒤 정해져요"); }
     else { $("ss-sum-fee").textContent = st.feeAtoms === "0" && st.feeBps > 0 ? `${t("0 RVN (적은 금액이라 이용료 없음)")} · ${maxFee}` : `${atomsText(st.feeAtoms)} RVN (${st.feeBps / 100}%) · ${maxFee}`; $("ss-sum-get").textContent = `${atomsText(st.sellerAtoms)} RVN`; }
     $("ss-sum-days").textContent = dayLabel(days);
     $("ss-collapsed-meta").textContent = [title, atoms ? `${atomsText(atoms)} RVN` : "", dayLabel(days)].filter(Boolean).join(" · ");
@@ -315,7 +327,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     const isAccepted = acceptedOnly();
     // 12-14 5차(아스트라 P2): 보냈는데 답을 못 받은 판 = 「장터 확인 다시 하기」(다시 누르면 장터부터 본다 — 단추 글·상태 글이 같은 말).
     const isSent = session.isSent();
-    const feeOk = !!fee?.verified;
+    const feeOk = feeVerified(fee);
     $("ss-problems").innerHTML = isSigned ? "" : problems.map(p => `<li>${esc(t(p))}</li>`).join("");
     // 권리 확인이 꺼져 있으면 단추는 잠긴다(서명은 불리지 않는다) — 이유는 단추 바로 위에.
     const go = $<HTMLButtonElement>("ss-go");

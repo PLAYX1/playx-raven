@@ -108,3 +108,7 @@ html body main #page-market .mk-tabs button[aria-pressed="true"] { border: 2px s
 @media (max-width: 719px) {
   html body #page-market .mk-tabs::after { padding-left: 44px !important; background: linear-gradient(90deg, transparent, var(--bg) 40%) !important; }
 }
+
+/* 12-14 「통신판매 당사자 아님」 + 운영자 정보 — 장터·곡 팔기 맨 아래 작은 회색 글(src/intermediary-footer.ts). */
+html body .rv-legal { margin: 18px 0 4px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--muted, #888) 22%, transparent); color: var(--muted, #888); font-size: 12px; line-height: 1.55; }
+html body .rv-legal p { margin: 0 0 2px; font-size: 12px !important; /* index.html main p 16px !important 를 이 작은 고지 줄만 이긴다 */ line-height: 1.55; color: inherit; font-weight: 400; overflow-wrap: anywhere; word-break: keep-all; }

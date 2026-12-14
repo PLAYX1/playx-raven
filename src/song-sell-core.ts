@@ -20,7 +20,8 @@ import { sha256Hex } from "../core/creator/bytes";
 import { buildLockSection, newProductKey, sealLockedFile, lockKeyId, type Rng } from "../core/creator/lock";
 import { attachProductLock, productLockAsset, verifyProductLock, withCipherLocation, withDownloadTerms, type VerifiedProductLock } from "../core/creator/product-lock";
 import { encodeProductDoc, productDocHash, productIdOf, signProductDoc, validateProductDoc, orderFee, MIN_FEE_OUTPUT_ATOMS, PRODUCT_FEE_CAP_ATOMS, ProductError, FEE_TRACK_FORMAT, type ProductBody, type ProductDoc } from "../core/creator/product-doc";
-import { feeKindOf, feeTrackV2Hash, validateFeeTrackV2, type FeeTrackV2 } from "../core/creator/fee-track-v2";
+import { feeKindOf, feeTrackV2Hash, isVerifiedFeeTrackV2, validateFeeTrackV2, type FeeTrackV2 } from "../core/creator/fee-track-v2";
+import { EMBEDDED_FEE_TRACK, EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT } from "../core/creator/fee-track-embedded";
 import { candidateCeilingBps, feeActivation, kindAppliedBps } from "../core/creator/fee-policy";
 import { ProductExtError, validateProductExt, verifyProductDocExt } from "../core/product-ext/ext";
 import { DOWNLOAD_DAY_CHOICES, DOWNLOAD_DEFAULT_DAYS, isDownloadDays, songFormatOf, type SongFormat } from "../core/creator/download-terms";
@@ -45,11 +46,23 @@ export type SongSellInput = { title: string; priceText: string; downloadDays: nu
 /* ── 수수료 일정(폰과 같은 자리 · 같은 대체값) ─────────────────────────── */
 export type FeeContext = { track: FeeTrackV2; verified: boolean; launchHeight: number; /** 지금 체인 높이(알면). 정산 줄은 이 높이에 **적용 중인** 단계로 계산한다. */ height?: number };
 /**
- * 폰 network/real/index.ts feeTrack: 서명 확인된 일정이 없으면(연결 전·서명 없음) 「수수료 0 의 확인 안 된 일정」을 쓴다 — 수수료를 지어내지 않는다.
- * 데스크탑에는 아직 일정 주소가 없다(폰도 설정값 없음) → 이 값 그대로. 상품 문서의 feeSchedule = 이 일정의 해시, feeBps = 종류의 후보 상한(core).
+ * 폰 network/real/index.ts feeTrack: 실린 대표 서명 일정조차 운영 키로 확인되지 않을 때만 「수수료 0 의 확인 안 된 일정」 — 수수료를 지어내지 않는다.
+ * 그때는 올리기를 막는다(아래 prepare). 상품 문서의 feeSchedule = 쓰는 일정의 해시, feeBps = 종류의 후보 상한(core).
  */
 export const ZERO_TRACK = { format: FEE_TRACK_FORMAT, version: 2, steps: [{ kind: "other", bps: 0, announcedHeight: 1, effectiveHeight: 1 }] };
 export const unsignedZeroFee = (): FeeContext => ({ track: validateFeeTrackV2(ZERO_TRACK), verified: false, launchHeight: 1 });
+/**
+ * 12-14 지갑 #53(페이블 판정): 앱에 실린 대표 서명 이용료 일정(core fee-track-embedded — 운영 키 637b441883754c03 로 확인된 것)을 쓴다.
+ * 폰 network/real/index.ts feeTrack 의 바닥과 같은 일정 → 데스크탑 문서 feeSchedule = 폰이 구매 때 확인하는 일정(track-mismatch 없음).
+ * 실린 일정이 운영 키로 확인되지 않으면 예전처럼 확인 전 일정(올리기 막힘). height = 지금 팁 + 1(폰 구매 견적과 같은 높이) · 모르면 비움.
+ */
+export function embeddedFee(height?: number): FeeContext {
+  if (!EMBEDDED_FEE_TRACK || EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT === null) return unsignedZeroFee();
+  const h = typeof height === "number" && Number.isSafeInteger(height) && height > 0 ? { height } : {};
+  return { track: EMBEDDED_FEE_TRACK, verified: true, launchHeight: EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT, ...h };
+}
+/** 일정이 정말 운영 키로 확인된 것인가(core 표식). 화면 표시 flag 만 켠 일정은 올리지 않는다. */
+export const feeVerified = (fee: FeeContext | null): boolean => !!fee && fee.verified && isVerifiedFeeTrackV2(fee.track);
 
 /** 서명 문서에 적히는 이용료 상한(문서 feeBps = 종류의 후보 상한 · core). 화면은 「이용료 최대 N%」로만 쓴다. */
 export const feeCeilingBps = (): number => candidateCeilingBps(feeKindOf(MUSIC_KIND));
@@ -67,7 +80,7 @@ export function settlementAtBps(atoms: string, bps: number): { feeBps: number; f
   return { feeBps: bps, feeAtoms: String(f.actualAtoms), sellerAtoms: String(amounts.totalAtoms - f.actualAtoms) };
 }
 export function settlementOf(fee: FeeContext | null, atoms: string | null): Settlement {
-  if (!fee || !fee.verified || !atoms || !Number.isSafeInteger(fee.height)) return { verified: false };
+  if (!fee || !feeVerified(fee) || !atoms || !Number.isSafeInteger(fee.height)) return { verified: false };
   const height = fee.height as number;
   try {
     const kind = feeKindOf(MUSIC_KIND);
@@ -322,9 +335,10 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     // 12-14 3차(아스트라 P1-1): 수수료 일정이 서명 확인 전이면 올리지 않는다. 확인 전 일정에서는 폰 구매 견적이 0% 주문을 만드는데
     // (core fee-policy kindAppliedBps → 0), 데스크탑 판매 창구 판정은 늘 1% 를 요구한다(core auto-deliver-product judgeProductAuto
     // feeBps:[OWNER_FEE_BPS] · minFeeBps:OWNER_FEE_BPS) — 산 사람이 돈을 내고도 못 받는다. core 는 고치지 않는다(지갑 원본 그대로).
+    // 지갑 #53 뒤로는 앱에 실린 대표 서명 일정(embeddedFee)이 기본이라 이 문은 실린 일정이 운영 키로 확인되지 않을 때만 닫힌다.
     let fee: FeeContext;
     try { fee = await ports.fee(); } catch { throw new SongSellError("fee", SAY.fee); }
-    if (!fee.verified) throw new SongSellError("fee", SAY.fee);
+    if (!feeVerified(fee)) throw new SongSellError("fee", SAY.fee);
     const fp = inputFingerprint(input);
     if (prepared) {
       if (prepared.fingerprint === fp) return prepared;

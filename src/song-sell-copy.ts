@@ -119,6 +119,9 @@ export const SONG_SELL_COPY: Record<string, [string, string, string]> = {
   "새로 보기": ["Refresh", "更新", "刷新"],
   "자동으로 보내기가 꺼져 있어도 요청은 여기에 쌓여요. 결제를 확인한 뒤 내가 눌러 보내요.": ["Requests collect here even with automatic sending off. Check the payment, then send it yourself.", "自動送信がオフでもリクエストはここに届きます。支払いを確認してから自分で送ります。", "即使关闭自动发送，请求也会在这里累积。确认付款后由你亲自发送。"],
   "요청 글 붙여 넣어 보내기": ["Paste a request to send", "リクエスト文を貼り付けて送る", "粘贴请求文本发送"],
+  // 12-14 지갑 core/store/intermediary-notice.ts 글자(번역은 지갑 phone/i18n/{en,ja,zh}-mobile.json 과 같은 말).
+  "레이븐볼트는 통신판매 당사자가 아니며 거래 책임은 판매자에게 있습니다": ["RavenVault is not a party to the sale; the seller is responsible for the transaction.", "RavenVaultは通信販売の当事者ではなく、取引の責任は販売者にあります", "RavenVault 不是通信销售的当事方，交易责任由卖家承担"],
+  "운영: 엑서사이즈 · 대표 김무송 · 사업자등록번호 138-13-13265 · 통신판매업 신고 2018-경기의왕-0032호 · 경기도 의왕시 내손동 계원대학로 34 신우프라자 4층 · 031-421-8585": ["Operator: EXERCISE · CEO Kim Musong · Business reg. no. 138-13-13265 · Mail-order business report no. 2018-Gyeonggi Uiwang-0032 · 4F Sinwoo Plaza, 34 Gyewondaehak-ro, Naeson-dong, Uiwang-si, Gyeonggi-do · 031-421-8585", "運営: EXERCISE · 代表 Kim Musong · 事業者登録番号 138-13-13265 · 通信販売業申告 2018-Gyeonggi Uiwang-0032 · 4F Sinwoo Plaza, 34 Gyewondaehak-ro, Naeson-dong, Uiwang-si, Gyeonggi-do · 031-421-8585", "运营方: EXERCISE · 代表 Kim Musong · 营业执照号 138-13-13265 · 通信销售业申报 2018-Gyeonggi Uiwang-0032 · 4F Sinwoo Plaza, 34 Gyewondaehak-ro, Naeson-dong, Uiwang-si, Gyeonggi-do · 031-421-8585"],
   "이용료 최대 {0}%": ["Fee up to {0}%", "利用料 最大{0}%", "使用费最高 {0}%"],
   "규칙 확인 전": ["rules not confirmed", "ルール確認前", "规则尚未确认"],
   "장터 확인 다시 하기": ["Check the market again", "マーケットをもう一度確認", "再次确认市场"],
