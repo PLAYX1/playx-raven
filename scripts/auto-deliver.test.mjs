@@ -230,3 +230,17 @@ test('화면·문구·잠금: 금지어 없음 · 「검수 전」이 보인다 
   assert.match(readFileSync('src-tauri/src/awake.rs', 'utf8'), /crate::auto_deliver::is_on\(\)/);
   assert.match(readFileSync('src/main.ts', 'utf8'), /wireAutoDeliver\(/);
 });
+
+test('12-14 5차(페이블 P1-a): 꺼져 있고 이 컴퓨터에서 올린 곡(desk)이 없으면 3차 이전과 똑같다 — 옮기지 않고 · 쓰지 않고 · 알리지 않는다', async () => {
+  const rust = fakeRust(), clock = { t: 5_000_000 }, chain = new Map();
+  const A = buyer(0x51);
+  chain.set(A.txid, () => A.tx(6));
+  const e = engineOf(rust, chain, clock);
+  rust.post(await A.request());
+  for (let i = 0; i < 3; i++) { clock.t += ad.NOTIFY_MIN_GAP_MS; assert.equal((await e.tick()).ran, false); }
+  assert.equal(rust.s.inbox.length, 1, '받은 함 그대로(산 사람 상태 = 접수됨 · on:false)');
+  assert.equal(rust.s.queue, null); assert.equal(rust.s.saves, 0); assert.equal(rust.s.notifies.length, 0);
+  // 켜면 예전처럼 옮겨서 판정한다.
+  rust.s.on = true;
+  assert.equal((await e.tick()).delivered, 1);
+});

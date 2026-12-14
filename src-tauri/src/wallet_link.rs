@@ -1402,6 +1402,19 @@ mod tests {
         confirm_in(&d, &sess, "1000", "폰", v["now"].as_i64().unwrap()).unwrap();
         d
     }
+    /// 12-14 6차(페이블 P1): 「sold」 본문 모양은 예전 그대로 — 옛 폰(core wallet-link soldShapeOk)은 모르는 칸이 하나라도 있으면 버린다.
+    /// 요약에 다른 칸(requests 등)이 섞여 와도 본문에는 싣지 않는다.
+    #[test]
+    fn sold_body_keeps_the_old_shape_exactly() {
+        let base = json!({ "since": 0, "checked": 5, "sold": 1, "delivered": 0, "waiting": 1, "problems": 0, "sellerAtoms": "0" });
+        let mut extra = base.clone(); extra["requests"] = json!(2); extra["foo"] = json!(1);
+        let a = sold_body("l", &base, 10).unwrap();
+        let b = sold_body("l", &extra, 10).unwrap();
+        assert_eq!(a, b, "섞인 칸은 본문에 안 실린다");
+        let mut keys: Vec<&String> = b.as_object().unwrap().keys().filter(|k| k.as_str() != "mirror").collect();
+        keys.sort();
+        assert_eq!(keys, ["at", "checked", "delivered", "linkId", "problems", "sellerAtoms", "since", "sold", "v", "waiting"]);
+    }
     /// 12-05 자고 있어도 팔기: 「팔렸어요」 요약을 연결마다 서명해 두고, 보내면 지우고, 끊긴 연결엔 안 보낸다. 모양이 틀리면 거절.
     #[test]
     fn sold_summary_is_signed_per_link_sent_once_and_never_to_a_cut_link() {

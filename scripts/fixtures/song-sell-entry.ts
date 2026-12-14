@@ -1,0 +1,25 @@
+// Test-only entry: 데스크탑 곡 팔기(src/song-sell-core.ts) + 구매자 쪽 core 부품(시험 키만 · 네트워크·체인 없음).
+import { secp256k1 } from '@noble/curves/secp256k1';
+export * from '../../src/song-sell-core';
+export { SONG_SELL_ENABLED } from '../../src/song-sell-flag';
+export { CREATOR_PUBLISH_PAUSED } from '../../src/creator-pause';
+export { storeKeyBulkPublisher } from '../../src/bulk-products-ui';
+export { tauriStoreKey } from '../../src/device-connect';
+export { signDigestWithKeyForTest, keyDigestSignerForTest, signMessageWithKeyForTest } from '../../core/signer/test-key';
+export { signMessageDigest, finishSignature } from '../../core/signer/signmessage';
+export { productSigningMessage, productDocHash, productIdOf, verifyProductDoc, verifyRevisionChain, encodeOrderMemo, orderHash, sellerAddressOf, encodeProductDoc } from '../../core/creator/product-doc';
+export { verifyProductLock, encodeProductLockRequest, openProductLockGrant, productLockAsset, decodeProductLockRequest } from '../../core/creator/product-lock';
+export { enqueueAutoRequest, readAutoQueue } from '../../core/creator/auto-deliver';
+export { verifyProductDocExt } from '../../core/product-ext/ext';
+export { productShareSplit, shareSplitOrder, shareSplitOutputs } from '../../core/product-ext/split';
+export { createLockRequest, newLockKeypair, decryptToMemory } from '../../core/creator/lock';
+export { p2pkhScriptHex } from '../../core/creator/lock-payment';
+export { signMessageForTest } from '../../core/creator/manifest';
+export { addressOfPublicKey } from '../../core/creator/trade-primitives';
+export { sha256Hex } from '../../core/creator/bytes';
+export { cidV1RawOf } from '../../core/creator/media-ref';
+export const compressedPubHex = (key: Uint8Array): string => Array.from(secp256k1.getPublicKey(key, true), b => b.toString(16).padStart(2, '0')).join('');
+export { kindAppliedBps, feeActivation } from '../../core/creator/fee-policy';
+export { autoDeliverEngine, NOTIFY_MIN_GAP_MS } from '../../src/auto-deliver';
+export { manualSummary, evictJunk, evictOldestUnseen, PROBE_PER_TICK } from '../../src/desk-probe';
+export { AUTO_MAX_WAITING } from '../../core/creator/auto-deliver';

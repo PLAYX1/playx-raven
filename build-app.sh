@@ -14,6 +14,8 @@
 # 한 번에 열린다. 그 전까지는 이게 최선이다.
 set -e
 cd "$(dirname "$0")"
+# 🔴 12-14 곡 팔기 시험 값(VITE_RV_SONG_SELL_TEST)은 시험 빌드에만 — 이 값이 있으면 출하 빌드를 만들지 않는다(스위치 src/song-sell-flag.ts 를 우회하게 된다).
+if [ -n "${VITE_RV_SONG_SELL_TEST:-}" ]; then echo "🔴 VITE_RV_SONG_SELL_TEST 가 설정되어 있어 출하 빌드를 멈춥니다(시험 빌드 전용 값)."; exit 1; fi
 MODE="${1:-debug}"
 [ "$MODE" = "release" ] && FLAG="" || FLAG="--debug"
 

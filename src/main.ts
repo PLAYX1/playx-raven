@@ -1,5 +1,6 @@
 // 🔴 맨 먼저 — 앱 CSP(Tauri nonce) 가 막는 style="…" 속성을 CSSOM 으로 되살린다(src/style-attrs.ts).
 import "./style-attrs";
+import { songSellOpen, songSellTestFee } from "./song-sell-flag"; // 12-14 데스크탑 곡 팔기 스위치(출하 기본 꺼짐)
 import "./display-mode"; // 설정 「표시 방식」 칸 + 레이아웃 토큰(docs/design/window-modes.md)
 void import("./settings-nav"); // 0.9.0 설정 왼쪽 목록·주제 바꾸기·바로 가기(src/settings-nav.ts) — 레인A. 시작 묶음 1000KB 예산 때문에 따로 싣는다
 import { applyBadges, badgeSectionHtml, badgesOf, forgetMyAddress, gateChipHtml, gateOfRoom, gateOptionsHtml, loadBadges, paintComposerGate, setRoomGates } from "./talk-badges"; // 11-08 기여 표시
@@ -5110,7 +5111,7 @@ function applySellerMode() {
   const box = document.getElementById("seller-mode") as HTMLInputElement | null;
   if (box) box.checked = on;
   if (!on && document.getElementById("shoptab-today")?.classList.contains("on")) shopTab("orders");
-  if (!on && (currentPage === "sales" || currentPage === "creator" || currentPage === "devices" || currentPage === "bulk" || currentPage === "games")) showPage("settings");
+  if (!on && (currentPage === "sales" || currentPage === "creator" || currentPage === "devices" || currentPage === "bulk" || currentPage === "song-sell" || currentPage === "games")) showPage("settings");
 }
 let lastReceivedHomeTx: string | null = null;
 
@@ -5508,6 +5509,22 @@ function paintHomePhone(st: WalletLinkState) {
 }
 let deviceScreen: ReturnType<typeof import("./device-connect").mountDeviceScreen> | undefined;
 let bulkScreen: ReturnType<typeof import("./bulk-products-ui").mountBulkScreen> | undefined;
+let songSellScreen: ReturnType<typeof import("./song-sell").mountSongSell> | undefined;
+let songSellLoading: Promise<NonNullable<typeof songSellScreen>> | undefined;
+/** 곡 팔기 화면을 한 번만 그린다(처음 열 때 · 입구에 곡을 놓았을 때). */
+function songSellMount(): Promise<NonNullable<typeof songSellScreen>> {
+  songSellLoading ??= Promise.all([import("./song-sell"), import("./device-connect")]).then(([{ mountSongSell, tauriSongSellPorts }, { tauriStoreKey }]) => {
+    const call = (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) as Promise<never>;
+    songSellScreen = mountSongSell($("page-song-sell"), {
+      invoke: call, enabled: songSellOpen(), ports: tauriSongSellPorts(call, tauriStoreKey((cmd, args) => invoke(cmd, args), storeDocId), { fee: songSellTestFee() }),
+      ensureUnlocked: (why) => ensureUnlocked(why),
+      openAutoSetting: () => { showPage("creator"); jumpToEl("ad-card"); },
+    });
+    return songSellScreen;
+  });
+  songSellLoading.catch(() => { songSellLoading = undefined; });
+  return songSellLoading;
+}
 
 /** 11-07 「내 글 지키기」 한 줄 — 거짓 안심 금지: 이름이 폰과 다르거나 아직 못 모았으면 그대로 말한다. */
 function myNotesLine(r: any): string {
@@ -5581,7 +5598,8 @@ function openFeed() {
 function showPage(id: string) {
   // 판매자 기능이 꺼져 있으면 판매 화면은 열리지 않는다(메뉴가 숨겨진 것만으로는 부족하다).
   // 12-02 열린 장터(market)는 손님 화면이 됐다 — 장터 안 「열린 장터」에서 누구나 연다(판매자 기능과 상관없음).
-  if ((id === "sales" || id === "creator" || id === "devices" || id === "bulk") && !sellerModeOn()) return;
+  if ((id === "sales" || id === "creator" || id === "devices" || id === "bulk" || id === "song-sell") && !sellerModeOn()) return;
+  if (id === "song-sell" && !songSellOpen()) return;
   if (id !== currentPage) salesAccount?.hide();
   if (id !== "btc") btcUi?.leave();
   if (id !== "payqr") payQrUi?.leave();
@@ -5716,6 +5734,8 @@ function showPage(id: string) {
     const connected = await key.info().then(i => !!i, () => false);
     bulkScreen = mountBulkScreen($("page-bulk"), { publisher: storeKeyBulkPublisher(key, undefined, connected) });
   }).catch((e) => paintLoadFail($("page-bulk"), () => showPage("bulk"), "bulk-products-ui", e));
+  // 12-14 데스크탑 곡 팔기 — 스위치가 켜졌을 때만 여기까지 온다(위). 흐름은 song-sell-core(지갑 core 그대로).
+  if (id === "song-sell") void songSellMount().then((s) => s.enter()).catch((e) => paintLoadFail($("page-song-sell"), () => showPage("song-sell"), "song-sell", e));
   if (id === "artist") void artistLoad();
   // 🔴 **여태 모드를 바꿀 때만 그렸다.** 메뉴로 「돕는 중」에 다시 들어오면
   //    빈 화면이었다 — 8초 타이머가 도는 동안만 채워지고, 장사 모드에서는
@@ -6191,6 +6211,8 @@ function dropJob(): DropJob {
         why: t("PDF·한글·워드·사진 파일을 놓으면 지문만 만들어 적어요. 파일은 어디에도 올리지 않아요."),
         ok: true,
       };
+    case "song-sell":
+      return { title: t("곡을 작품 카드에 올려요"), why: t("WAV·FLAC·MP3·M4A 파일 하나를 놓아 주세요. 놓기만 해서는 아무 데도 올라가지 않아요."), ok: true };
     case "creator":
       // 끌어놓기 발행: 놓기만 하면 상품 미리보기가 만들어진다(아직 아무 데도 안 올린다 — 「발행」을 눌러야 올라간다).
       if (dropPublish && $("page-creator").dataset.mode !== "wizard") return dropPublish.overlayCopy();
@@ -6270,6 +6292,18 @@ async function onDropped(paths: string[]) {
   // 0.8.8a — 「원본 파일 대조하기」를 누른 뒤 1분 안에 놓은 파일은 진짜인지 확인에만 쓴다(src/asset-keep.ts).
   if (keep.acceptsDrop()) { await keep.handleDrop(paths); return; }
 
+  // 12-14 곡 올려 팔기 화면: 놓은 곡은 작품 카드로만 간다(증명서·옛 상품 만들기로 새지 않는다 · 읽기는 drop_publish.rs 와 같은 「방금 놓은 것」 규칙).
+  if (currentPage === "song-sell") {
+    await (await songSellMount()).dropPaths(paths);
+    return;
+  }
+  // 12-14 3차(아스트라 P1-6): 입구 카드가 「곡 파일을 여기에 놓아 주세요」라고 하니, 스위치가 켜져 있으면 「내 상품 올리기」에 놓은 곡 파일은
+  // 옛 편집기(발행 잠금)가 아니라 곡 팔기 화면으로 보낸다. 곡이 아닌 파일·폴더는 예전 길 그대로.
+  if (currentPage === "creator" && songSellOpen() && paths.length && paths.every((p) => /\.(wav|flac|mp3|m4a|ogg|opus|aiff?)$/i.test(p))) {
+    showPage("song-sell");
+    await (await songSellMount()).dropPaths(paths);
+    return;
+  }
   // 끌어놓기 발행 화면: 놓은 파일·폴더를 그대로 상품으로(러스트가 「방금 놓은 것」만 읽는다 — drop_publish.rs).
   if (currentPage === "creator") {
     if (dropPublish && $("page-creator").dataset.mode !== "wizard") await dropPublish.dropPaths(paths);
@@ -21348,6 +21382,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("parts-back").onclick = () => showPage("home");
   $("game-sales-open").onclick = () => showPage("sales");
   $("creator-open").onclick = () => showPage("creator");
+  $("ss-entry").hidden = !songSellOpen();
+  $("ss-open").onclick = () => showPage("song-sell");
   $("bulk-open").onclick = () => showPage("bulk");
   $("devices-open").onclick = () => showPage("devices");
   // 장터 목록(허용·차단·수수료 일정)은 한 곳에서 읽는다 — 마법사의 수수료 안내와 장터 구매 확인이 같은 서명된 일정을 쓴다.
