@@ -702,12 +702,12 @@ async function buy5(pv, n, { badSig = false } = {}) {
 /** 옛 폰이 받는 「sold」 요약 칸(이 밖의 칸은 넣지 않는다 — core wallet-link soldShapeOk). */
 const SOLD_KEYS = ['checked', 'delivered', 'ids', 'problems', 'sellerAtoms', 'since', 'sold', 'waiting'];
 function deskEngine({ products, chain = new Map(), clock = { t: 1_800_000_000_000 }, on: isOn = false, key = null, mine = [] }) {
-  const s = { on: isOn, queue: null, inbox: [], notifies: [], saves: 0 };
+  const s = { on: isOn, queue: null, inbox: [], notifies: [], notes: [], saves: 0 };
   const store = {
     async load() { return { on: s.on, queue: s.queue, inbox: s.inbox.map(x => ({ ...x })), products }; },
     async save(q) { s.saves++; s.queue = JSON.stringify(q); },
     async drop(ids) { s.inbox = s.inbox.filter(x => !ids.includes(x.id)); },
-    async note() {}, async notify(sum) { s.notifies.push(sum); return 1; },
+    async note(l) { s.notes.push(l); }, async notify(sum) { s.notifies.push(sum); return 1; },
   };
   const changes = { n: 0 };
   const e = S.autoDeliverEngine({ invoke: async () => { throw new Error('no invoke'); }, store, fetch: async () => null, mine: () => mine, txInfo: async txid => chain.get(txid)?.() ?? null,
@@ -774,6 +774,7 @@ test('페이블 P1-b·c·d: 결제 확인 전 요청은 「팔림」이 아니�
   for (let i = 0; i < 3; i++) { k.clock.t += 31 * 60_000; await k.e.tick(); }
   assert.equal(k.q().orders.find(o => o.txid === A.txid).state, 'refused');
   assert.equal(k.q().orders.find(o => o.txid === A.txid).code, 'tx-missing');
+  assert.ok(k.s.notes.some(l => l.kind === 'expired' && l.code === 'tx-missing' && A.txid.length && l.order.length === 16), '기한이 지나 못 줌이 되면 기록 한 줄(kind: expired)');
 });
 
 test('아스트라 P1: 기다림 500건일 때 501번째 진짜 요청은 사라지지 않는다 — 쓰레기부터 빼고 넣고, 그래도 가득이면 받은 함에 남긴다', async () => {
@@ -807,23 +808,18 @@ test('아스트라 P1: 기다림 500건일 때 501번째 진짜 요청은 사라
 });
 
 /* ── 12-14 6차 ── */
-test('페이블 P1-2: 꺼짐 동안 내 곡이 아닌 RVLQ1 쓰레기 500건은 바로 버려지고 진짜 내 곡 요청은 막히지 않는다 · 남의 몫(폰 상품·내 매니페스트)은 7일까지만', async () => {
+test('페이블 7차 P1: 꺼짐 + 내 곡 — 남의 몫 요청은 Rust 문이 503 off 로 막고(rust 시험), 켜져 있을 때 들어와 남은 것은 손대지 않는다(7일 보관 없음) · 진짜 내 곡 요청은 그대로 받힌다', async () => {
   const { p, doc, pv } = await deskShop();
   const phoneShop = await deskShop('폰 곡');
   const k = deskEngine({ products: [{ productId: p.productId, doc, linkId: 'desk' }, { productId: phoneShop.p.productId, doc: phoneShop.doc, linkId: 'phone-1' }], mine: [{ asset: 'RV.M.MINE' }] });
-  for (let i = 0; i < 500; i++) k.post(await S.createLockRequest({ asset: 'RV.M.JUNK', txid: sha(`junk${i}`), lockPub: LOCK5.pub, at: 1_796_000_000, sign: async m => S.signMessageForTest(m, BUYER5) }));
   const mineReq = await S.createLockRequest({ asset: 'RV.M.MINE', txid: sha('mine'), lockPub: LOCK5.pub, at: 1_796_000_000, sign: async m => S.signMessageForTest(m, BUYER5) });
-  k.post(mineReq);
   const phoneReq = (await buy5(phoneShop.pv, 77)).text;
-  k.post(phoneReq);
+  k.post(mineReq, k.clock.t - 30 * 86_400_000); k.post(phoneReq, k.clock.t - 30 * 86_400_000);
   const real = await buy5(pv, 1); k.chain.set(real.txid, () => real.tx(6));
   k.post(real.text);
   await k.e.tick();
-  assert.deepEqual(k.s.inbox.map(x => x.text).sort(), [mineReq, phoneReq].sort(), '쓰레기 500건은 버림 · 남의 몫 둘은 받은 함에');
-  assert.equal(k.q().orders.find(o => o.txid === real.txid).code, 'paid', '진짜 요청은 막히지 않음');
-  k.clock.t += S.INBOX_KEEP_MS + 1;
-  await k.e.tick();
-  assert.equal(k.s.inbox.length, 0, '7일 지나면 남의 몫도 뺀다');
+  assert.deepEqual(k.s.inbox.map(x => x.text).sort(), [mineReq, phoneReq].sort(), '남은 남의 몫은 그대로(켜지면 본다) · 기간으로 지우지 않는다');
+  assert.equal(k.q().orders.find(o => o.txid === real.txid).code, 'paid', '진짜 요청은 받힌다');
 });
 
 test('페이블 P2-3: 쓰레기를 빼도 가득이면 거래가 한 번도 안 보인 가장 오래된 주문부터 「못 줌」 · 결제가 보인 주문은 그대로', async () => {
@@ -883,16 +879,91 @@ test('아스트라 P2: 올리기 200 인데 본문을 잃음 → 「보냄(모�
   assert.equal(await s.discard(), 'recent');
   await assert.rejects(s.post(INPUT), e => e.message === S.SAY.checkFailed);
   assert.equal(d.st.publishes, 1, '본문을 잃은 뒤 다시 보내지 않음');
-  // 판 해시 404 · 상품 ID 로는 장터에 있음(Rust /r/<상품 ID> = published) → 「처음부터 다시」는 지우지 않고 「장터가 받음」 → 다시 확인하면 완료.
+  // 7차(아스트라 P1-1): 판 해시 404 · 상품 ID 로는 장터에 **다른 판**이 있음 → 올라간 것으로 보지 않는다(어긋남) · 지우지도 다시 보내지도 않는다.
   const e = fakeDesk({ publish: async () => ({ status: 503, body: null }), unregister: async () => 'published' });
   let pid = null;
   e.ports.readback = async h => (pid && h === pid ? { productId: pid, tipHash: 'ff'.repeat(32) } : null);
   const se = S.songSellSession({ ...e.ports, rng: seededRng() }, on);
   await assert.rejects(se.post(INPUT));
   pid = se.current().productId;
-  assert.equal(await se.discard(), 'published');
-  assert.equal(se.isAccepted(), true, '단추 = 「장터 확인 다시 하기」 · 처음부터 다시 숨김');
-  const done = await se.post(INPUT);
-  assert.equal(se.isPublished(), true); assert.equal(done.productId, pid);
-  assert.equal(e.st.dropped.length, 0);
+  const pubs = e.st.publishes;
+  assert.equal(await se.discard(), 'conflict');
+  assert.equal(se.isAccepted(), false); assert.equal(se.isConflict(), true);
+  await assert.rejects(se.post(INPUT), x => x.message === S.SAY.conflict);
+  await assert.rejects(se.post(INPUT), x => x.message === S.SAY.conflict);
+  assert.equal(e.st.publishes, pubs, '어긋난 판은 다시 보내지 않는다(POST 두 번 없음)');
+  assert.equal(se.isPublished(), false); assert.equal(e.st.dropped.length, 0);
+  // 같은 판(장터 지금 판 = 내 판 해시)이면 상품 ID 로 찾아도 올라간 것.
+  const f = fakeDesk({ publish: async () => ({ status: 503, body: null }), unregister: async () => 'published' });
+  let fid = null, fhash = null;
+  f.ports.readback = async h => (fid && h === fid ? { productId: fid, tipHash: fhash } : null);
+  const sf = S.songSellSession({ ...f.ports, rng: seededRng() }, on);
+  await assert.rejects(sf.post(INPUT));
+  fid = sf.current().productId; fhash = sf.current().docHash;
+  assert.equal(await sf.discard(), 'published');
+  assert.equal(sf.isAccepted(), true);
+  const done = await sf.post(INPUT);
+  assert.equal(sf.isPublished(), true); assert.equal(done.productId, fid);
+});
+
+test('네온 7차: 곡 팔기 CSS 는 괄호가 맞다(남는 「}」 하나가 다음 규칙 .ss-ring 을 지웠다) · 도장 링 규칙이 살아 있다', () => {
+  for (const f of ['src/song-sell.css', 'src/drop-publish.css']) {
+    const css = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+    let depth = 0, line = 1;
+    for (const ch of css) {
+      if (ch === '\n') line++;
+      if (ch === '{') depth++;
+      if (ch === '}') { depth--; assert.ok(depth >= 0, `${f}: ${line}째 줄에 남는 「}」`); }
+    }
+    assert.equal(depth, 0, `${f}: 닫히지 않은 「{」`);
+  }
+  const css = readFileSync('src/song-sell.css', 'utf8');
+  assert.match(css, /\n\.ss-ring \{ position: absolute;/);
+});
+
+test('아스트라 7차 P1-2: 결제 확인된 주문 500건 중 하나가 조회 실패 + 501번째 도착 → 결제 확인된 주문은 절대 빠지지 않는다(조회 실패 = 다시 시도)', async () => {
+  const { p, doc, pv } = await deskShop();
+  const chain = new Map(); let broken = null;
+  const k = deskEngine({ products: [{ productId: p.productId, doc, linkId: 'desk' }], chain });
+  let q = S.readAutoQueue(null);
+  const reqs = [];
+  for (let i = 0; i < S.AUTO_MAX_WAITING; i++) { const r = await buy5(pv, 7000 + i); reqs.push(r); chain.set(r.txid, () => (r.txid === broken ? null : r.tx(6))); q = S.enqueueAutoRequest(q, r.text, k.clock.t).queue; }
+  q = { ...q, orders: q.orders.map(o => ({ ...o, code: 'paid', conf: 6, nextAt: k.clock.t + 3_600_000 })) };
+  // 하나는 지금 다시 볼 차례이고 · 그 조회가 실패한다(거래 없음으로 돌아옴).
+  broken = reqs[3].txid;
+  q = { ...q, orders: q.orders.map(o => (o.txid === broken ? { ...o, nextAt: k.clock.t - 1 } : o)) };
+  k.s.queue = JSON.stringify(q);
+  const fresh = await buy5(pv, 9998); chain.set(fresh.txid, () => fresh.tx(6));
+  k.post(fresh.text);
+  await k.e.tick();
+  const b = k.q().orders.find(o => o.txid === broken);
+  assert.equal(b.state, 'waiting'); assert.equal(b.code, 'paid', '조회 실패로 결제 확인됨을 잃지 않는다');
+  await k.e.tick();   // 다음 바퀴에 501번째가 다시 들어오려 해도
+  assert.equal(k.q().orders.filter(o => o.state === 'refused').length, 0, '결제 확인된 주문은 하나도 「못 줌」이 되지 않는다');
+  assert.equal(k.s.inbox.length, 1, '501번째는 받은 함에 그대로(잃지 않음)');
+});
+
+test('아스트라 7차 P2: 손으로 보낸 것이 알림 간격(2분) 안이어도 간격이 지나면 다음 바퀴에 팔림 1 · 새 요청이 몰려도 결제 확인된 주문 다시 보기 몫이 있다', async () => {
+  const { p, doc, pv, key } = await deskShop();
+  const k = deskEngine({ products: [{ productId: p.productId, doc, linkId: 'desk' }] });
+  const A = await buy5(pv, 1); k.chain.set(A.txid, () => A.tx(6)); k.post(A.text);
+  await k.e.tick();
+  const n0 = k.s.notifies.length;
+  k.clock.t += 30_000;
+  const r = S.manualDeliverQueue({ queue: S.readAutoQueue(k.s.queue), requestText: A.text, product: pv, key, tx: A.tx(6), nowMs: k.clock.t });
+  k.s.queue = JSON.stringify(r.queue);
+  await k.e.tick();
+  assert.equal(k.s.notifies.length, n0, '2분 안 — 아직');
+  k.clock.t += S.NOTIFY_MIN_GAP_MS;
+  await k.e.tick();
+  assert.equal(k.s.notifies.at(-1).delivered, 1, '간격이 지나면 보낸 것이 바로 보인다(61분 기다리지 않음)');
+  // 다시 보기 몫: 결제 확인된 주문 하나가 다시 볼 차례 + 새 요청 30건이 한 번에 → 이번 바퀴에 그 주문도 본다.
+  const B = await buy5(pv, 2); k.chain.set(B.txid, () => B.tx(6)); k.post(B.text);
+  k.clock.t += 60_000; await k.e.tick();
+  const reads = [];
+  k.chain.set(B.txid, () => { reads.push(B.txid); return B.tx(6); });
+  const qb = k.q(); k.s.queue = JSON.stringify({ ...qb, orders: qb.orders.map(o => (o.txid === B.txid ? { ...o, nextAt: k.clock.t - 1 } : o)) });
+  for (let i = 0; i < 30; i++) { const r2 = await buy5(pv, 8000 + i); k.chain.set(r2.txid, () => r2.tx(0)); k.post(r2.text); }
+  await k.e.tick();
+  assert.deepEqual(reads, [B.txid], '새 요청 30건이 와도 결제 확인된 주문을 다시 봤다');
 });

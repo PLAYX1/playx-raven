@@ -6,7 +6,7 @@
 // 알림 요약: 결제가 확인된 것만 「팔림」이고, 아직 결제를 못 본 요청은 따로 「요청 N건(결제 확인 전)」(requests)으로 센다.
 import type { LockTx } from '../core/creator/lock';
 import {
-  applyAutoStep, autoSummary, deliveryConfirmations, enqueueAutoRequest, ledgerOfQueue, OWNER_FEE_BPS,
+  applyAutoStep, autoSummary, deliveryConfirmations, AUTO_RETRY_BASE_MS, AUTO_RETRY_MAX_MS, enqueueAutoRequest, ledgerOfQueue, OWNER_FEE_BPS,
   type AutoOrder, type AutoQueue, type AutoStep, type AutoSummary,
 } from '../core/creator/auto-deliver';
 import { isProductAsset, productIdOfAsset, type DeskProduct } from '../core/creator/auto-deliver-product';
@@ -16,6 +16,8 @@ import { checkProductLockRequest, decodeProductLockRequest, type VerifiedProduct
 export const PAID_RECHECK_MS = 10 * 60_000;
 /** 한 바퀴에 열쇠 없이 보는 최대 주문 수(노드에 부담을 주지 않게). */
 export const PROBE_PER_TICK = 20;
+/** 그중 이미 본 주문(결제 확인됨 · 확인 수 기다림 · 잠깐 실패)을 다시 보는 몫. */
+export const PROBE_RECHECK = 6;
 
 /** 이 컴퓨터에서 올린(linkId "desk") · 문서가 확인되는 상품 ID. Rust receiving() 의 desk 조건과 같다. */
 export function deskProductIds(list: readonly DeskProduct[] | undefined, verified: ReadonlyMap<string, VerifiedProductLock>): Set<string> {
@@ -46,9 +48,17 @@ export function probeProductOrder(o: Pick<AutoOrder, 'request'>, product: Verifi
 
 /** 본 결과를 대기열에 적는다. paid 는 기다림 그대로(code 'paid') — 보내는 것은 사람(또는 켜진 자동 보내기)이 열쇠로 다시 판정할 때만. */
 export function applyProbe(q: AutoQueue, id: string, r: Probe, nowMs: number): AutoQueue {
-  if (r.kind !== 'paid') return applyAutoStep(q, id, r, nowMs);
   const o = q.orders.find(x => x.id === id);
   if (!o || o.state !== 'waiting') return q;
+  // 12-14 7차(아스트라 P1-2): 결제가 한 번 보인 주문(paid · 확인 수 기다림)은 조회 실패·거래 안 보임으로 「결제 전」이 되지 않는다 —
+  // 상태는 그대로 두고 조금 뒤 다시 본다(잠깐의 실패 = 다시 시도 · 쓰레기 아님).
+  const seen = o.code === 'paid' || o.code === 'confirmations';
+  const lost = r.kind === 'fault' || (r.kind === 'judged' && !r.verdict.ok && r.verdict.code === 'tx-missing');
+  if (seen && lost) {
+    const tries = o.tries + 1;
+    return { ...q, orders: q.orders.map(x => x.id === id ? { ...o, tries, nextAt: nowMs + Math.min(AUTO_RETRY_MAX_MS, AUTO_RETRY_BASE_MS * 2 ** Math.min(tries - 1, 10)) } : x) };
+  }
+  if (r.kind !== 'paid') return applyAutoStep(q, id, r, nowMs);
   const conf = r.tx ? Math.max(0, r.tx.confirmations | 0) : 0;
   const next: AutoOrder = { ...o, ...r.meta, code: 'paid', conf, need: r.need, tries: 0, nextAt: nowMs + PAID_RECHECK_MS };
   return { ...q, orders: q.orders.map(x => x.id === id ? next : x) };
@@ -77,6 +87,7 @@ export function evictJunk(q: AutoQueue, products: ReadonlyMap<string, VerifiedPr
  * 결제가 보인 주문(paid · 확인 수 기다림)은 건드리지 않는다. 그런 주문이 없으면 그대로.
  */
 export function evictOldestUnseen(q: AutoQueue, desk: ReadonlySet<string>, nowMs: number): AutoQueue {
+  // 거래 조회가 실제로 「없음」이라 답한 주문만(조회 실패 = fault 'node' 는 다시 시도할 것이라 뺀다) · 결제가 보인 주문은 애초에 tx-missing 이 되지 않는다.
   const old = q.orders.filter(o => o.state === 'waiting' && o.code === 'tx-missing' && !o.conf && isProductAsset(o.asset) && desk.has(productIdOfAsset(o.asset)))
     .sort((a, b) => a.received - b.received)[0];
   return old ? applyAutoStep(q, old.id, { kind: 'refuse', code: 'tx-missing' }, nowMs) : q;

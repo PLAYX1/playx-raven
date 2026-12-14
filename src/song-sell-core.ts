@@ -169,7 +169,7 @@ export type PendingDraft = { productId: string; storeCid: string; /** /api/publi
   sentAt?: number; /** 판 해시(다시 읽기용) */ docHash?: string };
 export type UnregisterResult = "removed" | "published" | "unknown";
 /** 「처음부터 다시」 답: recent = 방금 보낸 판이라 몇 분 동안은 지우지 않는다. */
-export type DiscardResult = UnregisterResult | "recent";
+export type DiscardResult = UnregisterResult | "recent" | "conflict";
 /** 보냈는데 답이 없던 판은 이 시간 동안 치우지 않는다(장터가 늦게 담았을 수 있다). */
 export const SENT_HOLD_MS = 5 * 60_000;
 export type SongSellPorts = {
@@ -390,6 +390,8 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
   const accepted = new Set<string>();
   /** 올리기를 한 번이라도 보낸 판(답을 못 받았어도). */
   const posted = new Set<string>();
+  /** 장터에 같은 상품 ID 의 **다른 판**이 있다고 확인된 판 — 다시 보내지 않는다(서버도 409). */
+  const conflicted = new Set<string>();
   const markAccepted = (p: Prepared) => {
     accepted.add(p.docHash);
     const pend = ports.pending.get();
@@ -410,7 +412,12 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     for (let i = 0; i < 3; i++) {
       // 판 해시로 먼저, 없으면 상품 ID 로(12-14 6차 · 아스트라 P2: 장터에 이 상품이 있으면 올라간 것 — 단추·문구가 엇갈리지 않게).
       let back = await ports.readback(p.docHash).catch(() => null);
-      if (!back) { const byId = await ports.readback(p.productId).catch(() => null); if (byId && byId.productId === p.productId) back = { ...byId, tipHash: p.docHash }; }
+      // 12-14 7차(아스트라 P1-1): 상품 ID 로 찾았을 때는 장터의 지금 판이 **내 판(같은 판 해시)** 일 때만 올라간 것 — 다른 판이면 어긋남.
+      if (!back) {
+        const byId = await ports.readback(p.productId).catch(() => null);
+        if (byId && byId.productId === p.productId && byId.tipHash !== p.docHash) { conflicted.add(p.docHash); return null; }
+        back = byId;
+      }
       if (back && back.productId === p.productId && back.tipHash === p.docHash) {
         published = { ...p, state: "published" };
         if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
@@ -429,6 +436,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
   async function publish(p: Prepared): Promise<Posted> {
     if (!enabled) throw new SongSellError("closed", SAY.closed);
     if (published && published.docHash === p.docHash) return published;
+    if (conflicted.has(p.docHash)) throw signedFail(new SongSellError("publish", SAY.conflict));
     if (!isAccepted(p)) {
       // 12-14 4차(아스트라 P2): 앞서 보낸 올리기의 답만 잃었을 수 있다(보냈는데 연결이 끊김 · 재시작 뒤 다시 누름) — 다시 보내기 전에 한 번 읽어 본다.
       // 12-14 5차: 읽기조차 확인하지 못하면(연결 끊김) 다시 보내지 않는다 — 다음에 다시 누를 때 또 읽어 본다(POST 는 장터에 없다고 확인된 때만).
@@ -441,6 +449,12 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
           published = { ...p, state: "published" };
           if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
           return published;
+        }
+        // 판 해시로는 없음 — 상품 ID 로 다른 판이 이미 있으면 보내지 않는다(어긋남).
+        if (!back) {
+          let byId: { productId: string; tipHash: string } | null = null;
+          try { byId = await ports.readback(p.productId); } catch { const e = signedFail(new SongSellError("publish", SAY.checkFailed)); e.sent = sentAt(p) !== null; throw e; }
+          if (byId && byId.productId === p.productId && byId.tipHash !== p.docHash) { conflicted.add(p.docHash); throw signedFail(new SongSellError("publish", SAY.conflict)); }
         }
       }
       posted.add(p.docHash);
@@ -460,6 +474,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     }
     const done = await confirmRead(p);
     if (done) return done;
+    if (conflicted.has(p.docHash)) throw signedFail(new SongSellError("publish", SAY.conflict));
     const e = signedFail(new SongSellError("readback", SAY.accepted)); e.accepted = true; throw e;
   }
 
@@ -471,6 +486,8 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     isPublished: () => !!published,
     /** 장터가 받았지만 아직 다시 읽기로 확인 못 한 판인가. */
     isAccepted: () => !!prepared && !published && isAccepted(prepared),
+    /** 장터에 같은 상품의 다른 판이 있다고 확인된 판인가(다시 보내지 않는다). */
+    isConflict: () => !!prepared && conflicted.has(prepared.docHash),
     /** 보냈는데 답을 못 받은 판인가(다시 누르면 장터부터 본다). */
     isSent: () => !!prepared && !published && !isAccepted(prepared) && sentAt(prepared) !== null,
     /** 다음 곡: 올라간 판은 그대로 두고 화면 상태만 비운다. */
@@ -499,7 +516,14 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
         if (cid) await ports.dropCipher(cid).catch(() => undefined);
         clear();
         prepared = null; published = null;
-      } else if (r === "published") { clear(); markAccepted(p); }
+      } else if (r === "published") {
+        // 12-14 7차(아스트라 P1-1·P2): /r/<상품 ID> 에 이 상품이 있다 — 장터의 지금 판이 내 판일 때만 「장터가 받음」.
+        // 다른 판이면 어긋남(conflict): 지우지 않고 · 다시 보내지도 않는다(「장터 확인 다시 하기」가 POST 를 두 번 하지 않게).
+        let back: { productId: string; tipHash: string } | null = null;
+        try { back = await ports.readback(p.productId); } catch { return "unknown"; }
+        if (back && back.productId === p.productId && back.tipHash !== p.docHash) { conflicted.add(p.docHash); return "conflict"; }
+        clear(); markAccepted(p);
+      }
       return r;
     },
   };

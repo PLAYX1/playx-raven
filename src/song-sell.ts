@@ -319,7 +319,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     $("ss-problems").innerHTML = isSigned ? "" : problems.map(p => `<li>${esc(t(p))}</li>`).join("");
     // 권리 확인이 꺼져 있으면 단추는 잠긴다(서명은 불리지 않는다) — 이유는 단추 바로 위에.
     const go = $<HTMLButtonElement>("ss-go");
-    go.disabled = !deps.enabled || busy || done || !song || !feeOk || (!isSigned && (!i.rights || problems.length > 0));
+    go.disabled = !deps.enabled || busy || done || !song || !feeOk || session.isConflict() || (!isSigned && (!i.rights || problems.length > 0));
     go.textContent = isAccepted || isSent ? t("장터 확인 다시 하기") : isSigned ? t("장터에 다시 올리기") : t("잠금 풀고 도장 찍기");
     // 단추가 왜 잠겼는지 바로 위에: 이용료 규칙 확인 전 → 권리 확인.
     const gate = $("ss-gate");
@@ -430,17 +430,24 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     paint();
     await waveOf(bytes);
   }
+  /** 12-14 7차(아스트라 P2): 파일 읽기 번호 — 앞 파일 읽기가 늦게 끝나도 나중에 고른 곡을 바꾸지 않는다. */
+  let readGen = 0;
   async function takeFile(f: File) {
+    const g = ++readGen;
     const ext = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1]?.toLowerCase() ?? "";
-    await takeBytes(f.name, f.type || MIME_BY_EXT[ext] || "", new Uint8Array(await f.arrayBuffer()));
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    if (g !== readGen) return;
+    await takeBytes(f.name, f.type || MIME_BY_EXT[ext] || "", bytes);
   }
   /** 데스크탑 창에 놓은 파일(Tauri 는 경로만 준다) — 러스트가 「방금 놓은 것」만 읽는다(creator_dropped_read). */
   async function dropPaths(paths: string[]) {
     const p = paths.find(x => AUDIO_PATH.test(x));
     if (!p) { say(t("소리 파일(mp3·m4a·wav 등)만 올릴 수 있어요."), "ss-bad"); return; }
     if (busy) return;
+    const g = ++readGen;
     try {
       const r = await deps.invoke<{ data?: string }>("creator_dropped_read", { root: p, rel: "" });
+      if (g !== readGen) return;
       const name = p.split(/[\\/]/).pop() || "song";
       const ext = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toLowerCase() ?? "";
       await takeBytes(name, MIME_BY_EXT[ext] || "", base64Decode(String(r?.data ?? "")));
@@ -578,6 +585,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     let r: DiscardResult = "unknown";
     try { r = await session.discard(); } catch { r = "unknown"; }
     busy = false;
+    if (r === "conflict") { say(t(SAY.conflict), "ss-bad"); paint(); return; }
     if (r === "recent") { say(t("방금 장터에 보낸 판이라 몇 분 동안은 지우지 않아요. 「장터 확인 다시 하기」를 먼저 눌러 주세요."), "ss-working"); paint(); return; }
     if (r === "removed") { resetDraft(true); say(t("올리지 않은 문서를 이 컴퓨터 목록에서 뺐어요. 처음부터 다시 할 수 있어요.")); }
     else if (r === "published") { say(t("이 곡은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요."), "ss-working"); paint(); }

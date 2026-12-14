@@ -22,5 +22,4 @@ export const compressedPubHex = (key: Uint8Array): string => Array.from(secp256k
 export { kindAppliedBps, feeActivation } from '../../core/creator/fee-policy';
 export { autoDeliverEngine, NOTIFY_MIN_GAP_MS } from '../../src/auto-deliver';
 export { manualSummary, evictJunk, evictOldestUnseen, PROBE_PER_TICK } from '../../src/desk-probe';
-export { INBOX_KEEP_MS } from '../../src/auto-deliver';
 export { AUTO_MAX_WAITING } from '../../core/creator/auto-deliver';

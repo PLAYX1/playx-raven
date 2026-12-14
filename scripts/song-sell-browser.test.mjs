@@ -94,7 +94,7 @@ function fakeRust(opts = {}) {
       case 'auto_deliver_state': return { on: st.autoOn, queue: st.queue, inbox: st.inbox, products: st.products };
       case 'auto_deliver_inbox_drop': { const n = st.inbox.length; st.inbox = st.inbox.filter(x => !a.ids.includes(x.id)); return n - st.inbox.length; }
       case 'lock_tx_info': { if (st.txDelay) await new Promise(r => setTimeout(r, st.txDelay)); const tx = st.txs.get(a.txid); if (!tx) throw new Error('없는 거래'); return tx; }
-      case 'creator_dropped_read': { const b = st.files.get(a.root); if (!b) throw new Error('방금 창에 놓은 파일·폴더만 읽을 수 있어요.'); return { size: b.length, data: Buffer.from(b).toString('base64') }; }
+      case 'creator_dropped_read': { if (st.readDelay?.[a.root]) await new Promise(r => setTimeout(r, st.readDelay[a.root])); const b = st.files.get(a.root); if (!b) throw new Error('방금 창에 놓은 파일·폴더만 읽을 수 있어요.'); return { size: b.length, data: Buffer.from(b).toString('base64') }; }
       case 'auto_deliver_store': st.queue = a.queue; return null;
       case 'auto_deliver_set': st.autoSet = true; throw new Error('곡 팔기 화면은 자동 보내기를 켜지 않는다');
     }
@@ -169,7 +169,7 @@ async function enterSongSell(page) {
   await page.click('#ss-open');
   await page.waitForSelector('#page-song-sell.on #ss-go', { timeout: 20000 });
 }
-const shot = (page, name) => page.screenshot({ path: join(shots, name.replace(/\.png$/, '-r6.png')), fullPage: false });
+const shot = (page, name) => page.screenshot({ path: join(shots, name.replace(/\.png$/, '-r7.png')), fullPage: false });
 const textOf = (page, sel) => page.$eval(sel, e => e.textContent.trim());
 const rectOf = (page, sel) => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { top: r.top + window.scrollY, left: r.left + window.scrollX, w: r.width, h: r.height, cx: r.left + window.scrollX + r.width / 2, cy: r.top + window.scrollY + r.height / 2 }; });
 async function noOverflowAndOneLineButtons(page, width) {
@@ -261,6 +261,8 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   assert.equal(await page.$eval('#ss-delivery', e => !e.hidden), true, '보내는 방식 카드가 먼저 자리에');
   const confirmAt = await rectOf(page, '#ss-confirm'), sealAt = await rectOf(page, '#ss-head-seal'), deliveryAt = await rectOf(page, '#ss-delivery');
   assert.ok(deliveryAt.top > confirmAt.top, '보내는 방식 카드는 확인 카드 아래');
+  // 네온 7차: 착지 링 규칙이 살아 있다(남는 「}」가 .ss-ring 을 지웠던 회귀).
+  assert.deepEqual(await page.$eval('#ss-confirm .ss-ring', e => { const c = getComputedStyle(e); return [c.position, c.borderTopStyle, c.animationName]; }), ['absolute', 'solid', 'ss-ring']);
   // 도장 비행 중: 상태 글 = 지금 하는 일 · [내용 보기]는 눌리지 않음.
   assert.equal(await textOf(page, '#ss-confirm-sub'), '내 서명을 찍고 있어요');
   assert.equal(await page.$eval('#ss-peek', e => getComputedStyle(e).pointerEvents), 'none', '도장 중 [내용 보기] 잠금');
@@ -825,6 +827,24 @@ test('아스트라 P2: 다시 읽기 200 인데 상품 링크가 없음(본문�
   await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('확인하지 못했어요'), { timeout: 20000 });
   assert.equal(rust.st.publishes, 1);
   assert.equal(await textOf(page, '#ss-go'), '장터 확인 다시 하기');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+/* ── 12-14 7차 ── */
+test('아스트라 7차 P2: 앞 파일 읽기가 늦게 끝나도 나중에 놓은 곡을 바꾸지 않는다', async () => {
+  const rust = fakeRust({ publishDelay: 30 });
+  const { page, errors } = await openPage({ width: 1440, rust });
+  rust.st.files.set('/drop/느린곡.wav', wav(5)); rust.st.files.set('/drop/밤의신호.wav', wav(3));
+  rust.st.readDelay = { '/drop/느린곡.wav': 1200 };
+  const id = await page.evaluate(() => window.__events['drop-files']);
+  await page.evaluate(id => window.__TAURI_INTERNALS__.runCallback(id, { event: 'drop-files', id: 1, payload: { paths: ['/drop/느린곡.wav'] } }), id);
+  await new Promise(r => setTimeout(r, 150));
+  await page.evaluate(id => window.__TAURI_INTERNALS__.runCallback(id, { event: 'drop-files', id: 2, payload: { paths: ['/drop/밤의신호.wav'] } }), id);
+  await page.waitForFunction(() => !document.getElementById('ss-filled').hidden, { timeout: 20000 });
+  await new Promise(r => setTimeout(r, 1800));
+  assert.equal(await textOf(page, '#ss-file-name'), '밤의신호.wav', '나중에 놓은 곡 그대로');
+  assert.match(await textOf(page, '#ss-time'), /\/ 0:03$/);
   assert.deepEqual(errors, []);
   await page.close();
 });

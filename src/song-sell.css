@@ -262,7 +262,6 @@ main #page-song-sell .ss-peek { min-height: 32px !important; padding: 0 10px !im
   88%  { opacity: 1;    transform: translate(0px, 0px)     scale(0.32) rotate(0deg); }
   96%, 100% { opacity: 0; transform: translate(0px, 0px)   scale(0.32) rotate(0deg); }
 }
-}
 .ss-ring { position: absolute; left: calc(37px + var(--ss-land-x, 120px)); top: 53px; width: calc(120px * var(--ss-wax-k, 1)); height: calc(120px * var(--ss-wax-k, 1)); margin: calc(-60px * var(--ss-wax-k, 1)) 0 0 calc(-60px * var(--ss-wax-k, 1)); border-radius: 50%; border: 1.5px solid #e8b86d; opacity: 0;
   animation: ss-ring 560ms 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 /* 착지(180ms) 전에는 링이 없다 — 채움을 forwards 로만(시작 전 0% 프레임을 미리 그리지 않는다) */

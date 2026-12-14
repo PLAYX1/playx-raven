@@ -70,7 +70,16 @@ pub fn is_on() -> bool { read_json(SETTINGS).and_then(|v| v["on"].as_bool()).unw
 /// 자동 보내기가 켜져 있거나, 이 컴퓨터에서 올린 곡(song_sell · linkId "desk")이 하나라도 있으면 받는다.
 /// 「내가 보고 보내기」(기본)여도 산 사람 요청이 쌓여 화면 목록에 보인다. **보내기**(엔진 판정·열쇠 글 만들기)는 여전히 켜졌을 때만.
 pub(crate) fn receiving(on: bool, desk_products: bool) -> bool { on || desk_products }
-pub fn receiving_on() -> bool { receiving(is_on(), products().iter().any(|p| p["linkId"] == "desk")) }
+pub fn receiving_on() -> bool { receiving(is_on(), !desk_ids().is_empty()) }
+/// 이 컴퓨터에서 올린 곡(linkId "desk")의 상품 ID.
+fn desk_ids() -> Vec<String> { products().iter().filter(|p| p["linkId"] == "desk").filter_map(|p| p["productId"].as_str().map(str::to_string)).collect() }
+/// 12-14 7차(페이블 P1): 자동 보내기가 꺼져 있을 때 받는 요청 = 이 컴퓨터에서 올린 곡(desk)의 상품 요청(RVPQ1 · 자산 RVP1:<상품 ID>)만.
+/// 그 밖(폰이 맡긴 상품 · 매니페스트 곡 RVLQ1)은 3차 이전처럼 503 off — 꺼져 있는 동안 받은 함을 채워 진짜 요청을 막지 못한다.
+pub(crate) fn admit(on: bool, desk: &[String], text: &str) -> bool {
+    on || request_inner(text).and_then(|v| v["asset"].as_str().map(str::to_string))
+        .and_then(|a| a.strip_prefix("RVP1:").map(str::to_string))
+        .is_some_and(|id| desk.iter().any(|d| d == &id))
+}
 
 fn set_on(on: bool) -> Result<bool, String> {
     let _g = GATE.lock().map_err(|_| "x")?;
@@ -118,6 +127,7 @@ pub(crate) fn rate_ok(map: &mut HashMap<String, Vec<i64>>, client: &str, at: i64
 pub(crate) fn inbox_add(text: &str, client: &str) -> Result<String, (u16, &'static str)> {
     if !receiving_on() { return Err((503, "off")); }
     if !request_shape_ok(text) { return Err((400, "bad-request")); }
+    if !admit(is_on(), &desk_ids(), text) { return Err((503, "off")); }
     let id = request_id(text);
     let _g = GATE.lock().map_err(|_| (500, "internal"))?;
     let mut items = inbox_items();
@@ -507,10 +517,13 @@ mod tests {
         crate::lockkey::put_product_key(&pid, &"cd".repeat(32)).unwrap();
         register_desk_product(&pid, r#"{"v":1,"rev":0}"#).unwrap();
         assert!(receiving_on() && !is_on());
-        assert_eq!(inbox_add(&text, "ip:8").unwrap(), id, "꺼져 있어도 받는다");
-        assert_eq!(inbox_items().len(), 1);
+        // 12-14 7차: 꺼져 있을 때는 이 컴퓨터에서 올린 곡(desk)의 상품 요청만 받는다 — 매니페스트 곡(RVLQ1)은 예전처럼 503 off.
+        assert_eq!(inbox_add(&text, "ip:8"), Err((503, "off")), "내 곡이 아닌 요청은 꺼짐 그대로");
+        let mine = prod_req(&pid, &"1".repeat(64), &"2".repeat(64));
+        let mid = inbox_add(&mine, "ip:8").unwrap();
+        assert_eq!(inbox_items().len(), 1, "꺼져 있어도 내 곡 요청은 받는다");
         assert!(receiving(true, false) && receiving(false, true) && !receiving(false, false));
-        auto_deliver_inbox_drop(vec![id.clone()]).unwrap();
+        auto_deliver_inbox_drop(vec![mid]).unwrap();
         unregister_desk_product(&pid).unwrap();
         set_on(true).unwrap();
         // 대기열 저장: 모양이 틀리면 옛 파일을 그대로 둔다.
@@ -525,6 +538,41 @@ mod tests {
         assert!(log_tail(10).iter().any(|l| l["kind"] == "delivered"));
         set_on(false).unwrap();
         assert!(!is_on());
+    }
+
+    /// RVPQ1(상품 요청): 안쪽 RVLQ1 자산 = RVP1:<상품 ID>.
+    fn prod_req(pid: &str, txid: &str, lock_pub: &str) -> String {
+        use base64::Engine;
+        let body = json!({ "v": 1, "asset": format!("RVP1:{pid}"), "txid": txid, "lockPub": lock_pub, "at": 1, "sig": "x" });
+        let inner = format!("RVLQ1.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&body).unwrap()));
+        format!("RVPQ1.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({ "v": 1, "request": inner, "order": { "productId": pid } })).unwrap()))
+    }
+
+    /// 12-14 7차(페이블 P1): 자동 꺼짐 + 내 곡 — 남의 몫 요청 500건(폰 상품·매니페스트·모르는 상품)은 모두 503 off 라
+    /// 받은 함(500칸)을 채우지 못한다 → 진짜 내 곡 요청은 받힌다. 켜면 예전처럼 다 받는다. 올린 곡이 없으면 3차 이전과 같다(전부 off).
+    #[test]
+    fn 꺼짐에는_내_곡_요청만_받아_남의_요청_500건이_진짜_요청을_막지_못한다() {
+        let _home = Home::new();
+        let desk = "ab".repeat(32);
+        assert!(admit(true, &[], &req(&"1".repeat(64), &"2".repeat(64))), "켜져 있으면 모두");
+        assert!(!admit(false, &[desk.clone()], &req(&"1".repeat(64), &"2".repeat(64))), "매니페스트 RVLQ1");
+        assert!(!admit(false, &[desk.clone()], &prod_req(&"ee".repeat(32), &"1".repeat(64), &"2".repeat(64))), "다른 상품");
+        assert!(admit(false, &[desk.clone()], &prod_req(&desk, &"1".repeat(64), &"2".repeat(64))));
+        assert!(!admit(false, &[desk.clone()], "RVPQ1.garbage"));
+        // 올린 곡이 없으면(데스크 없음) 꺼짐 = 전부 off(3차 이전과 같다).
+        assert_eq!(inbox_add(&prod_req(&desk, &"1".repeat(64), &"2".repeat(64)), "ip:1"), Err((503, "off")));
+        crate::lockkey::put_product_key(&desk, &"cd".repeat(32)).unwrap();
+        register_desk_product(&desk, r#"{"v":1,"rev":0}"#).unwrap();
+        register_product(&"ee".repeat(32), r#"{"v":1,"rev":0}"#, "phone-1", false).ok();
+        for i in 0..500u32 {
+            let tx = format!("{:064x}", i + 1);
+            let junk = if i % 2 == 0 { req(&tx, &"2".repeat(64)) } else { prod_req(&"ee".repeat(32), &tx, &"2".repeat(64)) };
+            assert_eq!(inbox_add(&junk, &format!("ip:{i}")), Err((503, "off")), "{i}");
+        }
+        assert!(inbox_items().is_empty(), "남의 요청은 한 건도 쌓이지 않는다");
+        let real = prod_req(&desk, &"f".repeat(64), &"3".repeat(64));
+        assert!(inbox_add(&real, "ip:real").is_ok(), "진짜 내 곡 요청은 받힌다");
+        assert_eq!(inbox_items().len(), 1);
     }
 
     #[test]
