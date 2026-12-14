@@ -171,7 +171,7 @@ pub(crate) fn accept_product(product_id: &str, doc: &str, key_hex: &str, link_id
         return Err("상품 모양이 올바르지 않아요.".into());
     }
     crate::lockkey::put_product_key(product_id, key_hex)?;
-    register_product(product_id, doc, link_id)
+    register_product(product_id, doc, link_id, true)
 }
 /// 12-14 데스크탑에서 만든 곡(song_sell.rs): 상품 열쇠는 이미 `p.<상품 ID>` 에 있다 — 문서 글만 폰이 맡긴 상품과 **같은 목록**에 둔다.
 /// 그래서 판매 창구 엔진(src/auto-deliver.ts readDeskProducts)이 폰 곡과 똑같이 판정한다. 열쇠가 없으면 거절.
@@ -182,11 +182,42 @@ pub(crate) fn register_desk_product(product_id: &str, doc: &str) -> Result<bool,
     if !matches!(crate::lockkey::get_named_key(&format!("p.{product_id}")), Ok(Some(_))) {
         return Err("이 곡의 잠금 정보가 이 컴퓨터에 없어요. 올리지 않았어요.".into());
     }
-    register_product(product_id, doc, "desk")
+    register_product(product_id, doc, "desk", false)
 }
-fn register_product(product_id: &str, doc: &str, link_id: &str) -> Result<bool, String> {
+/// 문서 글의 판 번호(rev). 읽지 못하면 None.
+fn rev_of(doc: &str) -> Option<i64> { serde_json::from_str::<Value>(doc).ok().and_then(|v| v["rev"].as_i64()) }
+/// 12-14 2차(페이블 F1): 같은 상품 ID 에 이미 글이 있으면 — 같은 글이면 손대지 않고(Ok(false)), 판 번호가 더 크지 않은 다른 글은 거절한다.
+/// 다시 켠 뒤 같은 곡을 다시 올려도 옛 주문이 판정받는 문서가 바뀌지 않게. (폰이 맡긴 상품 길 accept_product 는 예전처럼 바꿔 넣는다.)
+pub(crate) fn desk_replace_ok(old_doc: &str, new_doc: &str) -> Result<bool, String> {
+    if old_doc == new_doc { return Ok(false); }
+    match (rev_of(old_doc), rev_of(new_doc)) {
+        (Some(o), Some(n)) if n > o => Ok(true),
+        _ => Err("이 상품에는 이미 다른 문서가 있어요. 바꾸지 않았어요.".into()),
+    }
+}
+/// 데스크탑에서 만든 곡을 판매 목록에서 뺀다(song_sell.rs 가 장터에 그 상품이 **없다고** 확인한 뒤에만 부른다). linkId "desk" 만.
+pub(crate) fn unregister_desk_product(product_id: &str) -> Result<bool, String> {
+    if !hex64(product_id) { return Err("상품 모양이 올바르지 않아요.".into()); }
+    let _g = GATE.lock().map_err(|_| "x")?;
+    let mut list = products();
+    let before = list.len();
+    list.retain(|p| !(p["productId"] == product_id && p["linkId"] == "desk"));
+    if list.len() == before { return Ok(false); }
+    write_json(PRODUCTS, &json!({ "products": list }))?;
+    Ok(true)
+}
+/// 판매 목록의 어느 문서 글에든 이 글자(곡 CID)가 적혀 있나 — 적혀 있으면 그 곡은 빼지 않는다.
+pub(crate) fn any_doc_mentions(needle: &str) -> bool {
+    !needle.is_empty() && products().iter().any(|p| p["doc"].as_str().is_some_and(|d| d.contains(needle)))
+}
+fn register_product(product_id: &str, doc: &str, link_id: &str, replace_any: bool) -> Result<bool, String> {
     let _g = GATE.lock().map_err(|_| "x")?;
     let mut list = read_json(PRODUCTS).and_then(|v| v["products"].as_array().cloned()).unwrap_or_default();
+    if !replace_any {
+        if let Some(old) = list.iter().find(|p| p["productId"] == product_id).and_then(|p| p["doc"].as_str()) {
+            if !desk_replace_ok(old, doc)? { return Ok(false); }
+        }
+    }
     let fresh = !list.iter().any(|p| p["productId"] == product_id && p["doc"] == doc);
     list.retain(|p| p["productId"] != product_id);
     list.push(json!({ "productId": product_id, "doc": doc, "at": now_ms(), "linkId": link_id }));
@@ -427,6 +458,21 @@ mod tests {
         assert!(register_desk_product(&pid, "[1]").is_err());
         assert!(register_desk_product(&pid, doc).unwrap(), "처음");
         assert!(!register_desk_product(&pid, doc).unwrap(), "같은 글은 그대로");
+        let at = products()[0]["at"].clone();
+        // 12-14 2차 F1: 같은 상품 ID·같은 판에 다른 글은 거절 · 옛 글 그대로(시각도 그대로).
+        let other = r#"{"v":1,"kind":"music","rev":0,"sig":"x"}"#;
+        let first = r#"{"v":1,"kind":"music","rev":0,"sig":"a"}"#;
+        let pid2 = "ef".repeat(32);
+        crate::lockkey::put_product_key(&pid2, &"cd".repeat(32)).unwrap();
+        assert!(register_desk_product(&pid2, first).unwrap());
+        assert!(register_desk_product(&pid2, other).is_err(), "같은 판 다른 글 거절");
+        assert_eq!(products().iter().find(|p| p["productId"] == pid2.as_str()).unwrap()["doc"], first);
+        assert!(register_desk_product(&pid2, r#"{"v":1,"rev":1,"sig":"b"}"#).unwrap(), "더 큰 판은 받는다");
+        assert!(any_doc_mentions("\"sig\":\"b\""));
+        assert!(!any_doc_mentions(""));
+        assert!(unregister_desk_product(&pid2).unwrap());
+        assert!(!unregister_desk_product(&pid2).unwrap());
+        assert_eq!(products()[0]["at"], at);
         let list = products();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0]["productId"], pid.as_str());

@@ -59,7 +59,7 @@ function fakeRustSign(key, opts = {}) {
 /** 가짜 데스크탑(보관 자리·열쇠 폴더·판매 목록) + 가짜 공개 창구(/api/publish · /r). */
 function fakeDesk(over = {}) {
   const rust = fakeRustSign(over.signKey ?? SHOP, over.sign ?? {});
-  const st = { stored: new Map(), dropped: [], keys: new Map(), registered: new Map(), server: new Map(), byId: new Map(), publishes: 0, reads: 0, puts: 0, payToKeys: [] };
+  const st = { stored: new Map(), dropped: [], refusedDrops: [], keys: new Map(), registered: new Map(), server: new Map(), byId: new Map(), publishes: 0, reads: 0, puts: 0, registers: 0, payToKeys: [], pending: null };
   const ports = {
     seller: async () => over.seller ?? SHOP_PUB,
     signerFor: (kind, body) => rust.port.signerFor(kind, body),
@@ -72,7 +72,8 @@ function fakeDesk(over = {}) {
       st.stored.set(cid, cipher.slice());
       return { cid, urls: over.noUrls ? [] : [`https://desk-7.tail1a2b.ts.net/ipfs/${cid}`], sha256: over.badSha ? '0'.repeat(64) : sha(cipher), size: cipher.length };
     },
-    dropCipher: async cid => { st.dropped.push(cid); st.stored.delete(cid); },
+    // Rust song_sell_store drop 과 같은 규칙: 판매 목록 문서에 적힌 곡은 빼지 않는다.
+    dropCipher: async cid => { if ([...st.registered.values()].some(d => d.includes(cid))) { st.refusedDrops.push(cid); return; } st.dropped.push(cid); st.stored.delete(cid); },
     keys: {
       get: async name => { if (over.keyGet) return over.keyGet(name, st); const h = st.keys.get(name); return h ? unhex(h) : null; },
       put: async (name, key) => {
@@ -82,7 +83,16 @@ function fakeDesk(over = {}) {
         st.keys.set(name, h);
       },
     },
-    register: async (id, doc) => { st.registered.set(id, doc); },
+    // Rust register_desk_product 와 같은 규칙(12-14 2차 F1): 같은 상품·같은 판에 다른 글은 거절 · 같은 글은 그대로.
+    register: async (id, doc) => {
+      const old = st.registered.get(id);
+      if (old && old !== doc && !(JSON.parse(doc).rev > JSON.parse(old).rev)) throw new Error('이 상품에는 이미 다른 문서가 있어요. 바꾸지 않았어요.');
+      st.registers++; st.registered.set(id, doc);
+    },
+    registered: async id => st.registered.get(id) ?? null,
+    // Rust song_sell_unregister 와 같은 규칙: 장터(/r/<상품 ID>)에 없다고 확인될 때만 뺀다.
+    unregister: async id => { if (over.unregister) return over.unregister(id, st); if (st.byId.has(id)) return 'published'; return st.registered.delete(id) ? 'removed' : 'unknown'; },
+    pending: { get: () => st.pending, set: p => { st.pending = p; } },
     publish: async doc => {
       st.publishes++;
       if (over.publish) { const r = await over.publish(doc, st); if (r) return r; }
@@ -129,15 +139,19 @@ test('① 스위치 꺼짐(출하 기본) → 아무것도 부르지 않음 · �
   const main = readFileSync('src/main.ts', 'utf8');
   assert.match(main, /\$\("ss-entry"\)\.hidden = !songSellOpen\(\);/);
   assert.match(main, /if \(id === "song-sell" && !songSellOpen\(\)\) return;/);
-  // 출하 빌드는 시험 값을 주지 않는다.
-  for (const f of ['build-app.sh', 'package.json', 'vite.config.ts']) assert.doesNotMatch(readFileSync(f, 'utf8'), /VITE_RV_SONG_SELL_TEST/, f);
+  // 출하 빌드는 시험 값을 주지 않는다 — build-app.sh 는 그 값이 있으면 멈춘다.
+  for (const f of ['package.json', 'vite.config.ts']) assert.doesNotMatch(readFileSync(f, 'utf8'), /VITE_RV_SONG_SELL_TEST/, f);
+  assert.match(readFileSync('build-app.sh', 'utf8'), /if \[ -n "\$\{VITE_RV_SONG_SELL_TEST:-\}" \]; then echo "[^"]*"; exit 1; fi/);
+  assert.ok(readFileSync('build-app.sh', 'utf8').indexOf('VITE_RV_SONG_SELL_TEST') < readFileSync('build-app.sh', 'utf8').indexOf('npx tauri build'), '빌드 전에 멈춘다');
+  // 기본(끌어놓기) 모드에서도 입구가 숨겨지지 않는다(아스트라 P1).
+  assert.match(readFileSync('src/drop-publish.css', 'utf8'), /:not\(#om-card\):not\(#ss-entry\)/);
 });
 
 /* ── ② 앱 잠금 ── */
 test('② 앱 잠금: 새 명령 넷 + store_sign_doc 이 MUST_DENY 에 있다 · 잠긴 서명은 올리기 없이 멈춘다', async () => {
   const lock = readFileSync('src-tauri/src/app_lock.rs', 'utf8');
   const deny = lock.slice(lock.indexOf('pub const MUST_DENY'), lock.indexOf('];', lock.indexOf('pub const MUST_DENY')));
-  for (const c of ['song_sell_store', 'song_sell_register', 'song_sell_publish', 'song_sell_readback', 'store_sign_doc', 'store_key_info', 'lock_secret_put', 'lock_secret_get']) assert.ok(deny.includes(`"${c}"`), c);
+  for (const c of ['song_sell_store', 'song_sell_register', 'song_sell_publish', 'song_sell_readback', 'song_sell_unregister', 'store_sign_doc', 'store_key_info', 'lock_secret_put', 'lock_secret_get']) assert.ok(deny.includes(`"${c}"`), c);
   const allowed = lock.slice(lock.indexOf('pub const LOCKED_ALLOWED'), lock.indexOf('];', lock.indexOf('pub const LOCKED_ALLOWED')));
   assert.doesNotMatch(allowed, /song_sell|store_sign_doc/);
   const d = fakeDesk({ sign: { locked: true } });
@@ -349,4 +363,119 @@ test('화면 문구: 금지어 0 · 단추 줄바꿈 금지 · 「올라감」 �
   // 「도장 완료」는 post() 가 끝난 뒤 + 도장이 내려앉은 뒤에만.
   assert.match(ui, /const posted = await session\.post\(/);
   assert.ok(ui.indexOf('await landed') > ui.indexOf('const posted = await session.post('), '도장 착지를 기다린 뒤에만 완료 문구');
+});
+
+/* ── 12-14 2차(페이블 F1 · P2 · 아스트라 P1) ── */
+function buyerPays(pv) {
+  const BUYER = unhex('44'.repeat(32)), payer = S.addressOfPublicKey(unhex(S.compressedPubHex(BUYER)));
+  const split = S.productShareSplit(pv, { feeBps: 100, sharer: null, buyer: payer });
+  const order = S.shareSplitOrder(pv, split, { buyerKeyHash: sha('bk'), nonce: 'cd'.repeat(16) });
+  const outs = S.shareSplitOutputs(pv, split, order, S.encodeOrderMemo(S.orderHash(order)));
+  const txid = '6b'.repeat(32);
+  const tx = { txid, confirmations: 1, blockHeight: 100, inputAddresses: [payer], outputs: outs.map(o => ({ atoms: o.atoms, scriptHex: o.scriptHex ?? S.p2pkhScriptHex(o.address) })) };
+  return { BUYER, order, tx, txid };
+}
+
+test('F1 다시 켠 뒤 같은 곡을 다시 올려도: 다시 잠그거나 서명하지 않고 등록된 문서 바이트 그대로 · 옛 주문은 그대로 전달된다', async () => {
+  const d = fakeDesk();
+  const p1 = await S.songSellSession({ ...d.ports, rng: seededRng() }, on).post(INPUT);
+  const registered = d.st.registered.get(p1.productId);
+  // 옛 판으로 산 사람(다시 켜기 전 주문).
+  const pv1 = S.verifyProductLock(JSON.parse(registered), { expectedId: p1.productId });
+  const { BUYER, order, tx, txid } = buyerPays(pv1);
+  const kp = S.newLockKeypair();
+  const req = S.encodeProductLockRequest(await S.createLockRequest({ asset: pv1.holder.asset, txid, lockPub: kp.pub, at: 1_796_000_000, sign: async m => S.signMessageForTest(m, BUYER) }), order);
+  // 다시 켬 = 새 세션(같은 컴퓨터 · 다른 무작위). 예전에는 같은 열쇠로 다시 잠가 새 문서가 목록을 덮었다.
+  const p2 = await S.songSellSession({ ...d.ports, rng: seededRng('restart') }, on).post(INPUT);
+  assert.equal(p2.reused, true);
+  assert.equal(p2.docHash, p1.docHash, '같은 문서');
+  assert.equal(d.rust.calls.length, 1, '서명은 처음 한 번뿐'); assert.equal(d.st.puts, 1, '다시 잠그지 않음'); assert.equal(d.st.registers, 1, '목록을 다시 쓰지 않음');
+  assert.equal(d.st.registered.get(p1.productId), registered, '등록된 글 그대로');
+  assert.equal(d.st.server.size, 1);
+  // 옛 주문: 목록의 문서(= 처음 판)로 판정 → 전곡이 열린다.
+  const pv = S.verifyProductLock(JSON.parse(d.st.registered.get(p1.productId)), { expectedId: p1.productId });
+  const g = S.handDeliver({ requestText: req, product: pv, key: unhex(d.st.keys.get(`p.${p1.productId}`)), tx, ledger: realLedger(), now: 1_796_000_100 });
+  assert.ok(g.ok, JSON.stringify(g));
+  const k = S.openProductLockGrant({ grantText: g.grant, product: pv, txid, lockPriv: kp.priv });
+  const cipher = d.st.stored.get(p1.storeCid);
+  const plain = await S.decryptToMemory({ key: k, asset: pv.holder.asset, file: pv.holder.lock.files[0], read: async (o, n) => cipher.slice(o, o + n) });
+  assert.equal(hex(plain), hex(SONG.bytes));
+  // Rust 규칙: 같은 상품·같은 판에 다른 글은 거절(목록 그대로).
+  const other = JSON.parse(registered); other.sig = 'x';
+  await assert.rejects(d.ports.register(p1.productId, JSON.stringify(other)), /다른 문서/);
+  assert.equal(d.st.registered.get(p1.productId), registered);
+  // 기간이 다르면(상품 ID 는 같다) 다른 문서를 만들지 않고 알려 준다.
+  await assert.rejects(S.songSellSession({ ...d.ports, rng: seededRng('x') }, on).post({ ...INPUT, downloadDays: 365 }), e => e.code === 'problems' && e.message === S.SAY.days);
+  assert.equal(d.rust.calls.length, 1);
+});
+
+test('F1 등록 뒤 올리기 실패 → 다시 켬 → 다시 누름: 같은 문서로 끝난다(서명 한 번) · 실패는 「서명 뒤 실패」로 표시', async () => {
+  let fail = true;
+  const d = fakeDesk({ publish: async () => (fail ? { status: 503, body: null } : null) });
+  const s1 = S.songSellSession({ ...d.ports, rng: seededRng() }, on);
+  await assert.rejects(s1.post(INPUT), e => e.code === 'publish' && e.signed === true);
+  const first = s1.current();
+  assert.deepEqual(d.st.pending, { productId: first.productId, storeCid: first.storeCid }, '못 올린 판을 기억(재시작해도)');
+  fail = false;
+  const s2 = S.songSellSession({ ...d.ports, rng: seededRng('restart') }, on);
+  const p = await s2.post(INPUT);
+  assert.equal(p.docHash, first.docHash); assert.equal(hex(p.bytes), hex(first.bytes));
+  assert.equal(d.rust.calls.length, 1, '서명 한 번'); assert.equal(d.st.puts, 1);
+  assert.equal(d.st.server.size, 1); assert.equal(d.st.pending, null, '올라가면 기억을 지운다');
+  // 같은 세션에서 칸을 바꿔 다시 누르면(화면은 잠그지만) 새로 잠그지 않는다.
+  const d2 = fakeDesk({ publish: async () => ({ status: 0, body: null }) });
+  const s3 = S.songSellSession({ ...d2.ports, rng: seededRng() }, on);
+  await assert.rejects(s3.post(INPUT));
+  await assert.rejects(s3.post({ ...INPUT, priceText: '12.5' }), e => e.code === 'signed');
+  assert.equal(d2.rust.calls.length, 1); assert.equal(d2.st.puts, 1);
+});
+
+test('P2 못 올린 판 치우기: 다른 곡을 준비할 때 · 「처음부터 다시」 — 장터에 없다고 확인될 때만 목록·보관 곡을 뺀다', async () => {
+  // 지난번 못 올린 판 A → 다음 곡 B 준비 때: 장터에 A 없음 → A 를 빼고 A 의 곡도 뺀다.
+  let fail = true;
+  const d = fakeDesk({ publish: async () => (fail ? { status: 0, body: null } : null) });
+  await assert.rejects(S.songSellSession({ ...d.ports, rng: seededRng() }, on).post(INPUT));
+  const A = { ...d.st.pending };
+  fail = false;
+  const pB = await S.songSellSession({ ...d.ports, rng: seededRng('b') }, on).post({ ...INPUT, title: '새벽 신호' });
+  assert.notEqual(pB.productId, A.productId);
+  assert.equal(d.st.registered.has(A.productId), false, 'A 는 목록에서 뺐다');
+  assert.ok(d.st.dropped.includes(A.storeCid), 'A 의 곡도 뺐다');
+  assert.ok(d.st.registered.has(pB.productId)); assert.equal(d.st.pending, null);
+  // 확인 못 함(unknown) → 아무것도 바꾸지 않는다.
+  let fail2 = true;
+  const e = fakeDesk({ publish: async () => (fail2 ? { status: 0, body: null } : null), unregister: async () => 'unknown' });
+  await assert.rejects(S.songSellSession({ ...e.ports, rng: seededRng() }, on).post(INPUT));
+  const A2 = { ...e.st.pending }; fail2 = false;
+  await S.songSellSession({ ...e.ports, rng: seededRng('b') }, on).post({ ...INPUT, title: '새벽 신호' });
+  assert.ok(e.st.registered.has(A2.productId), '모르면 그대로'); assert.ok(!e.st.dropped.includes(A2.storeCid));
+  // 「처음부터 다시」: 장터에 없음 → 목록·곡 빼기 · 세션 비움.
+  const f = fakeDesk({ publish: async () => ({ status: 503, body: null }) });
+  const sf = S.songSellSession({ ...f.ports, rng: seededRng() }, on);
+  await assert.rejects(sf.post(INPUT));
+  const c = sf.current();
+  assert.equal(await sf.discard(), 'removed');
+  assert.equal(f.st.registered.size, 0); assert.ok(f.st.dropped.includes(c.storeCid)); assert.equal(sf.current(), null); assert.equal(f.st.pending, null);
+  // 장터에 이미 있으면 버리지 않는다.
+  const g = fakeDesk({ readback: async () => null });
+  const sg = S.songSellSession({ ...g.ports, rng: seededRng() }, on);
+  await assert.rejects(sg.post(INPUT), e2 => e2.code === 'readback');
+  assert.equal(await sg.discard(), 'published');
+  assert.ok(g.st.registered.size === 1 && g.st.dropped.length === 0);
+  // 올라간 곡의 암호문은 빼지 못한다(문서에 적혀 있다).
+  await g.ports.dropCipher(sg.current().storeCid);
+  assert.ok(g.st.refusedDrops.includes(sg.current().storeCid));
+});
+
+test('가격: 「12,5」 는 125 가 아니다(쉼표 거절) · 정산 줄은 확인 전 일정이면 숫자를 만들지 않는다', async () => {
+  assert.equal(S.priceAtoms('12,5'), null); assert.equal(S.priceAtoms('1,000'), null);
+  assert.equal(S.priceAtoms('12.5'), '1250000000'); assert.equal(S.priceAtoms('5'), '500000000');
+  assert.equal(S.priceProblem('12,5'), S.PRICE_COMMA_PROBLEM); assert.equal(S.priceProblem('abc'), S.PRICE_PROBLEM); assert.equal(S.priceProblem('12.5'), null);
+  const d = fakeDesk();
+  await assert.rejects(S.songSellSession({ ...d.ports, rng: seededRng() }, on).post({ ...INPUT, priceText: '12,5' }), e => e.code === 'problems' && e.problems.includes(S.PRICE_COMMA_PROBLEM));
+  assert.equal(d.rust.calls.length + d.st.puts, 0);
+  assert.deepEqual(S.settlementOf(S.unsignedZeroFee(), '500000000'), { verified: false }, '확인 전');
+  const verified = { ...S.unsignedZeroFee(), verified: true, track: { ...S.unsignedZeroFee().track, steps: [{ kind: 'digital', bps: 100, announcedHeight: 1, effectiveHeight: 1 }] } };
+  const st = S.settlementOf(verified, '500000000');
+  assert.equal(st.verified, true); assert.equal(BigInt(st.feeAtoms) + BigInt(st.sellerAtoms), 500000000n);
 });

@@ -483,6 +483,7 @@ pub fn run() {
             song_sell::song_sell_register,
             song_sell::song_sell_publish,
             song_sell::song_sell_readback,
+            song_sell::song_sell_unregister,
             chain_store::chain_store_issue,
             chain_store::chain_store_join,
             chain_store::chain_store_status,

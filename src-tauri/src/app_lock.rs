@@ -427,7 +427,7 @@ mod tests {
         // 12-07 곡 받는 주소 자동(song_payto.rs) — 새 주소·서명 글 올리기
         "work_pay_address", "home_song_payto_state", "home_song_payto_publish",
         // 12-14 데스크탑 곡 팔기(song_sell.rs) — 잠근 곡 두기·상품 문서 등록·올리기·다시 읽기(가게 서명은 위 store_sign_doc)
-        "song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback",
+        "song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister",
     ];
 
     fn handler_commands() -> Vec<String> {
@@ -461,7 +461,7 @@ mod tests {
     #[test]
     fn song_sell_commands_and_shop_signing_are_refused_while_locked() {
         let registered = handler_commands();
-        for c in ["song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "store_sign_doc", "store_key_info", "lock_secret_put", "lock_secret_get"] {
+        for c in ["song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister", "store_sign_doc", "store_key_info", "lock_secret_put", "lock_secret_get"] {
             assert!(MUST_DENY.contains(&c), "{c} 가 MUST_DENY 에 없다");
             assert!(registered.iter().any(|r| r == c), "{c} 가 lib.rs 에 등록돼 있지 않다");
             assert!(!allowed_while_locked(c), "잠긴 동안 {c} 가 열려 있다");

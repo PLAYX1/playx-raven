@@ -37,6 +37,32 @@ pub fn with_index_facts(base: &std::path::Path, mut out: Value) -> Value {
     out
 }
 
+/* ── 이번에 둔 곡 목록(빼기를 좁힌다 · 12-14 2차 페이블 P2) ─────────────────── */
+//
+// `drop` 은 이 화면이 song_sell_store 로 **직접 둔** 곡 CID(목록 `song-sell-drafts.json`)이면서
+// 판매 목록의 **어느 상품 문서에도 적혀 있지 않은** 것만 뺀다. 폰이 맡긴 곡·올라간 곡·남이 맡긴 곡은 못 뺀다.
+const DRAFTS: &str = "song-sell-drafts.json";
+const DRAFTS_MAX: usize = 200;
+fn drafts_path() -> std::path::PathBuf { crate::paths::app_file(DRAFTS) }
+fn read_drafts() -> Vec<String> {
+    std::fs::read(drafts_path()).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default()
+}
+fn write_drafts(list: &[String]) {
+    let tmp = drafts_path().with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::to_vec(list).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, drafts_path()); }
+}
+fn note_draft(cid: &str) {
+    let mut list = read_drafts();
+    if list.iter().any(|c| c == cid) { return; }
+    list.push(cid.to_string());
+    if list.len() > DRAFTS_MAX { let cut = list.len() - DRAFTS_MAX; list.drain(..cut); }
+    write_drafts(&list);
+}
+/// 뺄 수 있나: 이번에 둔 곡이고, 판매 목록 문서 어디에도 안 적혔다.
+pub fn drop_allowed(drafts: &[String], mentioned: impl Fn(&str) -> bool, cid: &str) -> bool {
+    drafts.iter().any(|c| c == cid) && !mentioned(cid)
+}
+
 async fn pin_rm(cid: String) {
     let _ = reqwest::Client::new().post(format!("{}/pin/rm?arg={cid}", crate::ports::IPFS_API)).timeout(std::time::Duration::from_secs(30)).send().await;
 }
@@ -51,12 +77,16 @@ pub async fn song_sell_store(body: Value) -> Result<Value, String> {
     if action == "drop" {
         let cid = body["cid"].as_str().unwrap_or("").to_string();
         if !crate::arcade::cid_ok(&cid) { return Err("파일 주소가 올바르지 않아요.".into()); }
+        let drafts = read_drafts();
+        if !drop_allowed(&drafts, crate::auto_deliver::any_doc_mentions, &cid) { return Ok(json!({ "ok": false, "dropped": false })); }
         let gone = crate::song_store::forget_in(&base, &cid);
+        write_drafts(&drafts.into_iter().filter(|c| c != &cid).collect::<Vec<_>>());
         if gone { tauri::async_runtime::spawn(pin_rm(cid)); }
         return Ok(json!({ "ok": true, "dropped": gone }));
     }
     let ((status, out), ready) = tokio::task::spawn_blocking(move || crate::song_store::handle(&body)).await.map_err(|_| "곡 보관 자리를 읽지 못했어요.".to_string())?;
     if let Some(r) = ready { tauri::async_runtime::spawn(crate::song_store::run(r)); }
+    if out["status"] == "done" { if let Some(c) = out["cid"].as_str() { note_draft(c); } }
     Ok(json!({ "status": status, "body": with_index_facts(&base, out) }))
 }
 
@@ -123,6 +153,34 @@ pub async fn song_sell_readback(hash: String) -> Result<Value, String> {
     })
 }
 
+/// /r/<상품 ID> 답으로 빼도 되는지: 404 = 장터에 없음(removed 후보) · 200 + 같은 상품 = 올라가 있음 · 그 밖 = 모름(아무것도 안 바꾼다).
+pub fn unregister_verdict(status: u16, html: &str, product_id: &str) -> &'static str {
+    match status {
+        404 => "absent",
+        200 if deep_link_of(html).is_some_and(|(id, _)| id == product_id) => "published",
+        _ => "unknown",
+    }
+}
+
+/// 서명했지만 장터에 못 올린 데스크탑 곡을 판매 목록에서 뺀다 — 장터(/r/<상품 ID>)에 **없다고 확인될 때만**.
+/// 답: "removed" · "published"(올라가 있어 그대로 둠) · "unknown"(확인 못 함 · 그대로 둠).
+#[tauri::command(async)]
+pub async fn song_sell_unregister(product_id: String) -> Result<Value, String> {
+    open(SONG_SELL_ENABLED)?;
+    if !hex64(&product_id) { return Err("상품 모양이 올바르지 않아요.".into()); }
+    let r = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()
+        .map_err(|_| "unavailable".to_string())?
+        .get(format!("{SHARE_ORIGIN}/r/{product_id}")).header("Cache-Control", "no-cache").send().await;
+    let Ok(r) = r else { return Ok(json!({ "result": "unknown" })) };
+    let status = r.status().as_u16();
+    let html = r.text().await.unwrap_or_default();
+    let result = match unregister_verdict(status, &html, &product_id) {
+        "absent" => if crate::auto_deliver::unregister_desk_product(&product_id)? { "removed" } else { "unknown" },
+        v => v,
+    };
+    Ok(json!({ "result": result }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,7 +193,7 @@ mod tests {
         let me = include_str!("song_sell.rs");
         let body = &me[..me.find("#[cfg(test)]").unwrap()];
         // 명령마다 첫 줄이 스위치 확인이다.
-        for cmd in ["song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback"] {
+        for cmd in ["song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister"] {
             let f = &body[body.find(&format!("fn {cmd}(")).unwrap()..];
             let first = f.lines().nth(1).unwrap().trim();
             assert_eq!(first, "open(SONG_SELL_ENABLED)?;", "{cmd}");
@@ -178,6 +236,26 @@ mod tests {
         assert_eq!(deep_link_of(&format!("ravenvault://product/{id}?hash=zz")), None);
         assert_eq!(deep_link_of("<p>없음</p>"), None);
         assert_eq!(deep_link_of(&format!("ravenvault://product/{}?hash={tip}", "A".repeat(64))), None);
+    }
+
+    #[test]
+    fn drop_only_takes_this_screens_unmentioned_cipher() {
+        let drafts = vec!["bafkreia".to_string(), "bafkreib".to_string()];
+        let mentioned = |c: &str| c == "bafkreib";
+        assert!(drop_allowed(&drafts, mentioned, "bafkreia"));
+        assert!(!drop_allowed(&drafts, mentioned, "bafkreib"), "상품 문서에 적힌 곡은 못 뺀다");
+        assert!(!drop_allowed(&drafts, mentioned, "bafkreic"), "이 화면이 둔 곡이 아니면 못 뺀다");
+    }
+
+    #[test]
+    fn unregister_only_when_the_market_says_absent() {
+        let id = "a".repeat(64); let tip = "b".repeat(64);
+        assert_eq!(unregister_verdict(404, "", &id), "absent");
+        assert_eq!(unregister_verdict(200, &format!("ravenvault://product/{id}?hash={tip}"), &id), "published");
+        assert_eq!(unregister_verdict(200, "<p>?</p>", &id), "unknown");
+        assert_eq!(unregister_verdict(0, "", &id), "unknown");
+        assert_eq!(unregister_verdict(503, "", &id), "unknown");
+        assert_eq!(unregister_verdict(200, &format!("ravenvault://product/{}?hash={tip}", "c".repeat(64)), &id), "unknown");
     }
 
     #[test]

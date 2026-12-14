@@ -6204,6 +6204,8 @@ function dropJob(): DropJob {
         why: t("PDF·한글·워드·사진 파일을 놓으면 지문만 만들어 적어요. 파일은 어디에도 올리지 않아요."),
         ok: true,
       };
+    case "song-sell":
+      return { title: t("곡을 작품 카드에 올려요"), why: t("WAV·FLAC·MP3·M4A 파일 하나를 놓아 주세요. 놓기만 해서는 아무 데도 올라가지 않아요."), ok: true };
     case "creator":
       // 끌어놓기 발행: 놓기만 하면 상품 미리보기가 만들어진다(아직 아무 데도 안 올린다 — 「발행」을 눌러야 올라간다).
       if (dropPublish && $("page-creator").dataset.mode !== "wizard") return dropPublish.overlayCopy();
@@ -6283,6 +6285,11 @@ async function onDropped(paths: string[]) {
   // 0.8.8a — 「원본 파일 대조하기」를 누른 뒤 1분 안에 놓은 파일은 진짜인지 확인에만 쓴다(src/asset-keep.ts).
   if (keep.acceptsDrop()) { await keep.handleDrop(paths); return; }
 
+  // 12-14 곡 올려 팔기 화면: 놓은 곡은 작품 카드로만 간다(증명서·옛 상품 만들기로 새지 않는다 · 읽기는 drop_publish.rs 와 같은 「방금 놓은 것」 규칙).
+  if (currentPage === "song-sell") {
+    if (songSellScreen) await songSellScreen.dropPaths(paths);
+    return;
+  }
   // 끌어놓기 발행 화면: 놓은 파일·폴더를 그대로 상품으로(러스트가 「방금 놓은 것」만 읽는다 — drop_publish.rs).
   if (currentPage === "creator") {
     if (dropPublish && $("page-creator").dataset.mode !== "wizard") await dropPublish.dropPaths(paths);

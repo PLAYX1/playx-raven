@@ -28,6 +28,7 @@ import { cidV1RawOf } from "../core/creator/media-ref";
 import { songSourceOf, withProductExt } from "../core/creator/product-translations";
 import { magicProblem, songUploadProblem } from "../core/creator/upload-limits";
 import { judgeProductAuto } from "../core/creator/auto-deliver-product";
+import { splitPrice } from "../core/game-registry/platform-fee";
 import type { LedgerEntry, LockLedger, LockTx } from "../core/creator/lock";
 import type { SignDigest } from "../core/signer/signmessage";
 import { SONG_SELL_ENABLED } from "./song-sell-flag";
@@ -50,6 +51,22 @@ export type FeeContext = { track: FeeTrackV2; verified: boolean; launchHeight: n
 export const ZERO_TRACK = { format: FEE_TRACK_FORMAT, version: 2, steps: [{ kind: "other", bps: 0, announcedHeight: 1, effectiveHeight: 1 }] };
 export const unsignedZeroFee = (): FeeContext => ({ track: validateFeeTrackV2(ZERO_TRACK), verified: false, launchHeight: 1 });
 
+/**
+ * 정산 한 줄(판매가 · 이용료 · 받을 금액). 문서와 같은 수수료 일정에서만 계산한다 — 일정이 서명 확인 전이면 숫자를 지어내지 않고 「확인 전」.
+ * (지금 데스크탑은 늘 확인 전이다 — 폰과 같다. 확인된 일정이 오면 그 종류의 마지막 단계 요율로 core splitPrice.)
+ */
+export type Settlement = { verified: false } | { verified: true; feeBps: number; feeAtoms: string; sellerAtoms: string };
+export function settlementOf(fee: FeeContext | null, atoms: string | null): Settlement {
+  if (!fee || !fee.verified || !atoms) return { verified: false };
+  const kind = feeKindOf(MUSIC_KIND);
+  const steps = fee.track.steps.filter(s => s.kind === kind);
+  const pickFrom = steps.length ? steps : fee.track.steps.filter(s => s.kind === "other");
+  const step = pickFrom.reduce<(typeof pickFrom)[number] | null>((a, s) => (!a || s.effectiveHeight >= a.effectiveHeight ? s : a), null);
+  if (!step) return { verified: false };
+  try { const sp = splitPrice(atoms, step.bps); return { verified: true, feeBps: step.bps, feeAtoms: String(sp.feeAtoms), sellerAtoms: String(sp.sellerAtoms) }; }
+  catch { return { verified: false }; }
+}
+
 /* ── 칸 검사(폰 music-adapter songProblems 와 같은 말) ─────────────────── */
 export const DOWNLOAD_DAYS_PROBLEM = "다시 받기 기간을 30일부터 3650일 사이의 날 수로 정해 주세요.";
 export const RIGHTS_PROBLEM = "내가 만들었거나 허락받은 곡인지 확인해 주세요.";
@@ -71,9 +88,16 @@ export function songProblems(song: SongFile | null, rights: boolean, downloadDay
 /** 파일 이름 → 잠금 안의 경로(폰 songPath 와 같다). */
 export const songPath = (name: string): string => `song.${/\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toLowerCase() ?? "audio"}`;
 
-/** 「5」「12.5」「1,000」 → 원자 단위(1e-8) 글. 소수 8자리까지. 아니면 null. (폰 parseAmountInput 의 한국어 규칙과 같은 결과) */
+/**
+ * 「5」「12.5」 → 원자 단위(1e-8) 글. 소수 8자리까지. 아니면 null.
+ * 12-14 2차: 쉼표는 받지 않는다 — 「12,5」 가 125 로 읽히면(천 단위로 보고 지움) 산 사람이 열 배를 낸다. 소수점은 점(.)만.
+ */
+export const PRICE_COMMA_PROBLEM = "쉼표 없이 적어 주세요. 소수점은 점(.)으로 적어요. 예: 12.5";
+export const PRICE_PROBLEM = "가격을 숫자로 적어 주세요. 예: 12.5";
+export const priceProblem = (text: string): string | null => (/,/.test(String(text ?? "")) ? PRICE_COMMA_PROBLEM : priceAtoms(text) ? null : PRICE_PROBLEM);
 export function priceAtoms(text: string): string | null {
-  const t = String(text ?? "").trim().replace(/,/g, "");
+  const t = String(text ?? "").trim();
+  if (t.includes(",")) return null;
   const m = /^(\d{1,11})(?:\.(\d{1,8}))?$/.exec(t);
   if (!m) return null;
   const atoms = BigInt(m[1]) * 100_000_000n + BigInt((m[2] ?? "").padEnd(8, "0") || "0");
@@ -93,7 +117,7 @@ export function draftSongBody(input: { title: string; priceText: string }, at: {
   const title = input.title.trim().normalize("NFC"), problems: string[] = [];
   if (!title) problems.push("제목을 적어 주세요.");
   const price = priceAtoms(input.priceText);
-  if (!price) problems.push("가격을 숫자로 적어 주세요. 예: 12.5");
+  if (!price) problems.push(priceProblem(input.priceText) ?? PRICE_PROBLEM);
   if (problems.length || !price) return { ok: false, problems };
   const body: ProductBody = {
     v: 1, kind: MUSIC_KIND, seller: at.seller, payTo: at.payTo, title, price, media: [],
@@ -130,6 +154,9 @@ export function songLockSection(l: LockedSong, cid: string, urls: readonly strin
 /* ── 연결 자리(포트) ─────────────────────────────────────────────── */
 export type StoredCipher = { cid: string; urls: string[]; sha256: string; size: number };
 export type PublishReply = { status: number; body: unknown };
+/** 서명·등록은 했지만 아직 장터에서 확인 못 한 판(공개 값만 — 재시작해도 남는다). 다음 준비 때 치우거나(장터에 없을 때만) 그대로 둔다. */
+export type PendingDraft = { productId: string; storeCid: string };
+export type UnregisterResult = "removed" | "published" | "unknown";
 export type SongSellPorts = {
   /** 가게 열쇠 공개키(Rust store_key_info). 없으면 null. */
   seller(): Promise<string | null>;
@@ -140,11 +167,16 @@ export type SongSellPorts = {
   fee(): Promise<FeeContext>;
   /** 잠근 곡을 내 곡 보관 자리에 둔다 → { cid(보관 자리 CID), urls(바깥에서 받을 주소), sha256, size(목록 값) }. */
   putCipher(cipher: Uint8Array): Promise<StoredCipher>;
-  /** 올리지 않기로 한 잠근 곡을 보관 자리에서 뺀다. */
+  /** 올리지 않기로 한 잠근 곡을 보관 자리에서 뺀다(Rust: 이번에 둔 곡 · 어느 상품 문서에도 안 적힌 것만). */
   dropCipher(cid: string): Promise<void>;
   keys: { get(name: string): Promise<Uint8Array | null>; put(name: string, key: Uint8Array): Promise<void> };
-  /** 판매 창구 목록에 상품 문서 글을 둔다(Rust song_sell_register). */
+  /** 판매 창구 목록에 상품 문서 글을 둔다(Rust song_sell_register — 같은 상품·같은 판에 다른 글이면 거절). */
   register(productId: string, docText: string): Promise<void>;
+  /** 판매 창구 목록에 이미 있는 이 상품의 문서 글. 없으면 null. */
+  registered(productId: string): Promise<string | null>;
+  /** 장터(/r/<상품 ID>)에 이 상품이 **없다고 확인될 때만** 이 컴퓨터 목록에서 뺀다(Rust 가 직접 다시 본다). */
+  unregister(productId: string): Promise<UnregisterResult>;
+  pending: { get(): PendingDraft | null; set(p: PendingDraft | null): void };
   publish(doc: ProductDoc): Promise<PublishReply>;
   /** /r/<해시> 를 다시 읽어 상품 ID·판 해시. 못 읽으면 null. */
   readback(hash: string): Promise<{ productId: string; tipHash: string } | null>;
@@ -154,7 +186,9 @@ export type SongSellPorts = {
 
 export const productKeyName = (productId: string) => `p.${productId}`;
 export class SongSellError extends Error {
-  constructor(readonly code: "closed" | "problems" | "seller" | "store" | "store-urls" | "key" | "key-exists" | "sign" | "verify" | "register" | "publish" | "readback", message: string, readonly problems: string[] = []) { super(message); }
+  constructor(readonly code: "closed" | "problems" | "seller" | "store" | "store-urls" | "key" | "key-exists" | "sign" | "verify" | "register" | "publish" | "readback" | "signed", message: string, readonly problems: string[] = []) { super(message); }
+  /** 서명·보관·등록이 이미 끝난 뒤의 실패인가(다시 누르면 같은 문서를 다시 올린다 — 다시 서명하지 않는다). */
+  signed = false;
 }
 export const SAY = {
   closed: "곡 팔기는 아직 열리지 않았어요.",
@@ -167,6 +201,8 @@ export const SAY = {
   sign: "도장을 찍지 않았어요. 아무것도 올라가지 않았어요.",
   verify: "상품 정보를 다시 확인해 주세요. 올리지 않았어요.",
   register: "이 컴퓨터의 판매 목록에 넣지 못했어요. 올리지 않았어요.",
+  signed: "이미 도장을 찍은 문서가 있어요. 그 문서를 다시 올리거나, 처음부터 다시 해 주세요.",
+  days: "이 곡은 이미 다른 다시 받기 기간으로 도장을 찍어 두었어요. 그때 고른 기간으로 두고 다시 눌러 주세요.",
   busy: "잠시 후 다시 해 주세요.",
   unavailable: "지금은 장터에 올리지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.",
   invalid: "이 상품 문서를 확인할 수 없어요.",
@@ -177,7 +213,7 @@ export const SAY = {
 const HEX64 = /^[a-f0-9]{64}$/;
 const eq = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-export type Prepared = { productId: string; doc: ProductDoc; docHash: string; bytes: Uint8Array; verified: VerifiedProductLock; cid: string; storeCid: string; urls: string[]; fingerprint: string };
+export type Prepared = { productId: string; doc: ProductDoc; docHash: string; bytes: Uint8Array; verified: VerifiedProductLock; cid: string; storeCid: string; urls: string[]; fingerprint: string; downloadDays: number; reused: boolean };
 export type Posted = Prepared & { state: "published" };
 
 /** 같은 곡·같은 칸이면 같은 준비물(다시 누를 때 새로 잠그지 않고 같은 바이트를 다시 올린다). */
@@ -188,6 +224,34 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
   let prepared: Prepared | null = null;
   let published: Posted | null = null;
   const sleep = ports.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)));
+  const signedFail = (e: SongSellError) => { e.signed = true; return e; };
+
+  /** 12-14 2차(페이블 F1): 이미 이 컴퓨터 판매 목록에 있는 상품이면 다시 잠그거나 서명하지 않는다 — 등록된 문서 바이트를 그대로 다시 올린다(옛 주문이 계속 같은 문서로 판정된다). */
+  async function reuse(text: string, productId: string, seller: string, input: SongSellInput, fp: string): Promise<Prepared> {
+    let doc: ProductDoc, verified: VerifiedProductLock;
+    try {
+      doc = JSON.parse(text) as ProductDoc;
+      verifyProductDocExt(doc, { expectedId: productId });
+      verified = verifyProductLock(doc, { expectedId: productId, expectedSeller: seller });
+    } catch { throw new SongSellError("verify", SAY.verify); }
+    const lock = (doc as unknown as { lock?: { downloadDays?: number; files?: Array<{ cid?: string; cipher?: { urls?: string[] } }> } }).lock;
+    if (lock?.downloadDays !== input.downloadDays) throw new SongSellError("problems", SAY.days, [SAY.days]);
+    const back = await ports.keys.get(productKeyName(productId)).catch(() => null);
+    const has = !!back && back.length > 0; back?.fill(0);
+    if (!has) throw new SongSellError("key", SAY.key);
+    const f = lock.files?.[0];
+    return { productId, doc, docHash: productDocHash(doc), bytes: encodeProductDoc(doc), verified, cid: String(f?.cid ?? ""), storeCid: "", urls: f?.cipher?.urls ?? [], fingerprint: fp, downloadDays: input.downloadDays, reused: true };
+  }
+
+  /** 지난번(재시작 전 포함)에 서명·등록만 하고 장터에 못 올린 판 — 장터에 없다고 확인되면 목록에서 빼고 보관한 곡도 뺀다. 확인 못 하면 그대로 둔다. */
+  async function sweepStale(currentId: string) {
+    const old = ports.pending.get();
+    if (!old || old.productId === currentId) return;
+    const r = await ports.unregister(old.productId).catch((): UnregisterResult => "unknown");
+    if (r === "unknown") return;
+    if (r === "removed" && old.storeCid) await ports.dropCipher(old.storeCid).catch(() => undefined);
+    ports.pending.set(null);
+  }
 
   async function prepare(input: SongSellInput): Promise<Prepared> {
     if (!enabled) throw new SongSellError("closed", SAY.closed);
@@ -195,7 +259,12 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     if (problems.length || !input.song || !input.rights) throw new SongSellError("problems", problems[0] ?? RIGHTS_PROBLEM, problems);
     const song = input.song;
     const fp = inputFingerprint(input);
-    if (prepared && prepared.fingerprint === fp) return prepared;
+    if (prepared) {
+      if (prepared.fingerprint === fp) return prepared;
+      // 서명한 판이 있는데 칸이 바뀌었다 → 새로 잠그지 않는다(화면은 서명 뒤 칸을 잠근다 — 여기는 마지막 문).
+      if (!published) throw new SongSellError("signed", SAY.signed);
+      prepared = null; published = null;
+    }
     const seller = await ports.seller().catch(() => null);
     if (!seller) throw new SongSellError("seller", SAY.seller);
     let payTo: string;
@@ -206,6 +275,10 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     try { draft = withSongExt(c.value, song, (input.intro ?? "").slice(0, INTRO_MAX)); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
     const productId = productIdOf(draft);
     const name = productKeyName(productId);
+    let had_doc: string | null;
+    try { had_doc = await ports.registered(productId); } catch { throw new SongSellError("register", SAY.register); }
+    if (had_doc) { prepared = await reuse(had_doc, productId, seller, input, fp); return prepared; }
+    await sweepStale(productId);
     const had = await ports.keys.get(name).catch(() => { throw new SongSellError("key", SAY.key); });
     const locked = lockSong({ productId, song, key: had ?? undefined, rng: ports.rng });
     had?.fill(0);
@@ -241,28 +314,33 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       if (verified.productId !== productId) { await giveUp(); throw new SongSellError("verify", SAY.verify); }
       const bytes = encodeProductDoc(doc);
       try { await ports.register(productId, new TextDecoder().decode(bytes)); } catch { await giveUp(); throw new SongSellError("register", SAY.register); }
-      prepared = { productId, doc, docHash: productDocHash(doc), bytes, verified, cid, storeCid: stored.cid, urls: stored.urls, fingerprint: fp };
+      ports.pending.set({ productId, storeCid: stored.cid });
+      prepared = { productId, doc, docHash: productDocHash(doc), bytes, verified, cid, storeCid: stored.cid, urls: stored.urls, fingerprint: fp, downloadDays: input.downloadDays, reused: false };
       return prepared;
     } finally { locked.key.fill(0); }
   }
 
-  /** 올리기 + 다시 읽기. 같은 바이트를 몇 번 보내도 서버는 한 번만 담는다(내용 주소). 성공해야만 「published」. */
+  /** 올리기 + 다시 읽기. 같은 바이트를 몇 번 보내도 서버는 한 번만 담는다(내용 주소). 성공해야만 「published」. 실패는 모두 「서명 뒤 실패」로 표시된다. */
   async function publish(p: Prepared): Promise<Posted> {
     if (!enabled) throw new SongSellError("closed", SAY.closed);
     if (published && published.docHash === p.docHash) return published;
     let r: PublishReply;
-    try { r = await ports.publish(p.doc); } catch { throw new SongSellError("publish", SAY.unavailable); }
+    try { r = await ports.publish(p.doc); } catch { throw signedFail(new SongSellError("publish", SAY.unavailable)); }
     const b = (r.body && typeof r.body === "object" ? r.body : {}) as { ok?: unknown; id?: unknown; tip?: unknown };
-    if (r.status === 429) throw new SongSellError("publish", SAY.busy);
-    if (r.status === 409) throw new SongSellError("publish", SAY.conflict);
-    if (r.status === 400 || r.status === 413 || r.status === 422) throw new SongSellError("publish", SAY.invalid);
-    if (r.status !== 200 || b.ok !== true || typeof b.id !== "string" || !HEX64.test(b.id) || b.id !== p.productId || b.tip !== p.docHash) throw new SongSellError("publish", SAY.unavailable);
+    if (r.status === 429) throw signedFail(new SongSellError("publish", SAY.busy));
+    if (r.status === 409) throw signedFail(new SongSellError("publish", SAY.conflict));
+    if (r.status === 400 || r.status === 413 || r.status === 422) throw signedFail(new SongSellError("publish", SAY.invalid));
+    if (r.status !== 200 || b.ok !== true || typeof b.id !== "string" || !HEX64.test(b.id) || b.id !== p.productId || b.tip !== p.docHash) throw signedFail(new SongSellError("publish", SAY.unavailable));
     for (let i = 0; i < 3; i++) {
       const back = await ports.readback(p.docHash).catch(() => null);
-      if (back && back.productId === p.productId && back.tipHash === p.docHash) { published = { ...p, state: "published" }; return published; }
+      if (back && back.productId === p.productId && back.tipHash === p.docHash) {
+        published = { ...p, state: "published" };
+        if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
+        return published;
+      }
       if (i < 2) await sleep(1500);
     }
-    throw new SongSellError("readback", SAY.readback);
+    throw signedFail(new SongSellError("readback", SAY.readback));
   }
 
   return {
@@ -271,7 +349,25 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     async post(input: SongSellInput): Promise<Posted> { return publish(await prepare(input)); },
     current: () => prepared,
     isPublished: () => !!published,
+    /** 다음 곡: 올라간 판은 그대로 두고 화면 상태만 비운다. */
     reset() { prepared = null; published = null; },
+    /**
+     * 서명했지만 못 올린 판을 버리고 처음부터: 장터에 없다고 Rust 가 확인하면 목록에서 빼고 보관한 곡도 뺀다.
+     * 장터에 이미 있으면(published) 버리지 않는다 — 올라간 것으로 본다. 확인 못 하면(unknown) 아무것도 바꾸지 않는다.
+     */
+    async discard(): Promise<UnregisterResult> {
+      if (!prepared || published) { prepared = null; published = null; return "removed"; }
+      const p = prepared;
+      const r = await ports.unregister(p.productId).catch((): UnregisterResult => "unknown");
+      if (r === "removed") {
+        if (p.storeCid) await ports.dropCipher(p.storeCid).catch(() => undefined);
+        if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
+        prepared = null; published = null;
+      } else if (r === "published") {
+        if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
+      }
+      return r;
+    },
   };
 }
 
