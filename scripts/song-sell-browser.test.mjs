@@ -80,6 +80,7 @@ function fakeRust(opts = {}) {
         st.publishes++;
         await new Promise(r => setTimeout(r, st.publishDelay));
         if (st.failPublish > 0) { st.failPublish--; return { status: 503, body: { ok: false, error: 'unavailable' } }; }
+        if (st.lostPublish > 0) { st.lostPublish--; return { status: 0, body: null }; }
         const v = S.verifyProductLock(a.doc); const h = S.productDocHash(a.doc);
         st.server.set(h, JSON.stringify(a.doc)); st.byId.set(v.productId, h);
         return { status: 200, body: { ok: true, kind: 'product', id: v.productId, tip: h, inserted: 1 } };
@@ -167,7 +168,7 @@ async function enterSongSell(page) {
   await page.click('#ss-open');
   await page.waitForSelector('#page-song-sell.on #ss-go', { timeout: 20000 });
 }
-const shot = (page, name) => page.screenshot({ path: join(shots, name.replace(/\.png$/, '-r4.png')), fullPage: false });
+const shot = (page, name) => page.screenshot({ path: join(shots, name.replace(/\.png$/, '-r5.png')), fullPage: false });
 const textOf = (page, sel) => page.$eval(sel, e => e.textContent.trim());
 const rectOf = (page, sel) => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { top: r.top + window.scrollY, left: r.left + window.scrollX, w: r.width, h: r.height, cx: r.left + window.scrollX + r.width / 2, cy: r.top + window.scrollY + r.height / 2 }; });
 async function noOverflowAndOneLineButtons(page, width) {
@@ -262,11 +263,11 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   // 도장 비행 중: 상태 글 = 지금 하는 일 · [내용 보기]는 눌리지 않음.
   assert.equal(await textOf(page, '#ss-confirm-sub'), '내 서명을 찍고 있어요');
   assert.equal(await page.$eval('#ss-peek', e => getComputedStyle(e).pointerEvents), 'none', '도장 중 [내용 보기] 잠금');
-  for (const ms of [0, 120, 340, 760]) {
+  for (const ms of [0, 120, 340, 600, 760]) {
     await page.evaluate(t => document.getAnimations().forEach(a => { a.currentTime = t; }), ms);
     assert.doesNotMatch(await textOf(page, '#ss-confirm-title'), /도장 완료/, `${ms}ms 에는 아직 완료 아님`);
     // 아스트라 P2: 내려앉는 도장(착지 180ms~안착 전)이 「도장 찍는 중 · 내 서명을 찍고 있어요」 글을 가리지 않는다.
-    if (ms >= 120 && ms <= 340) {
+    if (ms >= 120 && ms <= 340) {   // (나머지 시각은 아래 「도장 비행 전체」 검사)
       const hit = await page.evaluate(() => {
         const w = document.querySelector('#ss-confirm .ss-wax svg').getBoundingClientRect();
         return ['ss-confirm-title', 'ss-confirm-sub'].map(id => { const r = document.createRange(); r.selectNodeContents(document.getElementById(id)); const t = r.getBoundingClientRect(); return t.right > w.left + 6 && t.left < w.right - 6 && t.bottom > w.top + 6 && t.top < w.bottom - 6 ? id : null; }).filter(Boolean);
@@ -276,6 +277,20 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
     await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
     await shot(page, `ss-1440-stamp-${String(ms).padStart(4, '0')}ms.png`);
   }
+  // 아스트라 P2(5차): 착지부터 인장 자리로 돌아갈 때까지(120~880ms) 어느 순간에도 상태 글을 가리지 않는다.
+  const hits = [];
+  for (let ms = 120; ms <= 880; ms += 20) {
+    await page.evaluate(t => document.getAnimations().forEach(a => { a.currentTime = t; }), ms);
+    const h = await page.evaluate(() => {
+      const wax = document.querySelector('#ss-confirm .ss-wax');
+      if (Number(getComputedStyle(wax).opacity) < 0.1) return [];
+      const w = wax.querySelector('svg').getBoundingClientRect(), pad = Math.min(w.width, w.height) * 0.12;
+      return ['ss-confirm-title', 'ss-confirm-sub'].filter(id => { const r = document.createRange(); r.selectNodeContents(document.getElementById(id)); const t = r.getBoundingClientRect(); return t.right > w.left + pad && t.left < w.right - pad && t.bottom > w.top + pad && t.top < w.bottom - pad; });
+    });
+    if (h.length) hits.push(`${ms}:${h.join(',')}`);
+  }
+  assert.deepEqual(hits, [], '도장이 상태 글을 가린 순간');
+  await page.evaluate(() => document.getAnimations().forEach(a => { a.currentTime = 0; }));
   await page.evaluate(() => document.getAnimations().forEach(a => a.play()));
   await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료 · 장터에 올라감'), { timeout: 5000 });
   const landedAt = Date.now();
@@ -612,6 +627,7 @@ test('아스트라 P1: 자동 꺼짐 + 대기열에 기다리는 주문(받은 �
   await page.waitForFunction(() => document.querySelectorAll('.ss-inbox-item').length === 2);
   assert.match(await textOf(page, '.ss-inbox-item'), new RegExp(d.request.txid.slice(0, 8)));
   assert.equal(await textOf(page, '#ss-auto-now'), '지금: 내가 보고 보내기');
+  assert.deepEqual(await page.$$eval('.ss-inbox-state', l => l.map(e => e.textContent)), ['결제 확인 전', '결제 확인 전'], '줄마다 결제 상태(판정 전 = 결제 확인 전)');
   await page.$eval('#ss-inbox', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-14-inbox-pending-auto-off.png');
   // 늦은 답 ①: 첫 줄을 누르고(결제 확인이 느림) 바로 「새로 보기」 → 다시 그린 목록에 앞 답의 글이 뜨지 않는다.
@@ -696,6 +712,55 @@ test('네온 P3 파형: 키보드로 재생 위치 옮기기(→ 5초 · Home) �
   await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
   assert.equal(await page.$eval('#ss-confirm-sub .ss-id', e => getComputedStyle(e).whiteSpace), 'nowrap');
   assert.match(await textOf(page, '#ss-confirm-sub'), /^내 서명으로 올라감 · [0-9a-f]{6}…[0-9a-f]{4}$/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+/* ── 12-14 5차 ── */
+test('페이블 2·아스트라 P2: 올리기 답 없음(status 0) → 「장터 확인 다시 하기」(단추·상태 같은 말) · 「처음부터 다시」는 몇 분 지우지 않음 · 읽기 못 하면 다시 보내지 않음', async () => {
+  const rust = fakeRust({ publishDelay: 30 });
+  rust.st.lostPublish = 1;
+  const { page, errors } = await openPage({ width: 1440, rust, reduced: true });
+  await addSong(page);
+  await page.click('#ss-rights');
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('답을 받지 못했어요'), { timeout: 20000 });
+  assert.equal(await textOf(page, '#ss-go'), '장터 확인 다시 하기');
+  assert.equal(await textOf(page, '#ss-state-pill'), '장터 확인 중');
+  assert.match(await textOf(page, '#ss-storage-badge'), /보냄 · 장터 답 기다림/);
+  assert.doesNotMatch(await textOf(page, '#ss-say'), /안 올라갔어요/);
+  await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
+  await shot(page, 'ss-1440-16-sent-unknown.png');
+  // 「처음부터 다시」: 방금 보낸 판 → 지우지 않음(목록·암호문 그대로 · 장터 확인도 부르지 않음).
+  await page.click('#ss-discard');
+  await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('몇 분 동안은 지우지 않아요'), { timeout: 5000 });
+  assert.equal(rust.st.unregisters, 0); assert.equal(rust.st.products.length, 1); assert.equal(rust.st.dropped.length, 0);
+  // 장터 읽기가 안 되는 동안 다시 눌러도 POST 는 한 번 그대로.
+  rust.st.readbackOff = true;
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('확인하지 못했어요'), { timeout: 20000 });
+  assert.equal(rust.st.publishes, 1, '읽기를 모르면 다시 보내지 않는다');
+  // 읽기가 되면: 장터에 없음 → 그때 보낸다 → 완료.
+  rust.st.readbackOff = false;
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
+  assert.equal(rust.st.publishes, 2);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('아스트라 P2: 긴 곡은 전체 길이 그대로(30초로 자르지 않음)', async () => {
+  const long = join(work, '긴곡.wav'); writeFileSync(long, wav(42, 4000));
+  const rust = fakeRust({ publishDelay: 30 });
+  const { page, errors } = await openPage({ width: 1440, rust });
+  await addSong(page, long);
+  await page.waitForFunction(() => /\/ 0:42$/.test(document.getElementById('ss-time').textContent), { timeout: 10000 });
+  assert.equal(await page.$eval('#ss-wave', e => e.getAttribute('aria-valuemax')), '42');
+  await page.focus('#ss-wave');
+  await page.keyboard.press('End');
+  assert.ok(Number(await page.$eval('#ss-wave', e => e.getAttribute('aria-valuenow'))) >= 40, '끝까지 옮길 수 있다');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, 'ss-1440-17-long-song.png');
   assert.deepEqual(errors, []);
   await page.close();
 });

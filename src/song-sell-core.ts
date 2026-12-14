@@ -164,8 +164,14 @@ export function songLockSection(l: LockedSong, cid: string, urls: readonly strin
 export type StoredCipher = { cid: string; urls: string[]; sha256: string; size: number };
 export type PublishReply = { status: number; body: unknown };
 /** 서명·등록은 했지만 아직 장터에서 확인 못 한 판(공개 값만 — 재시작해도 남는다). 다음 준비 때 치우거나(장터에 없을 때만) 그대로 둔다. */
-export type PendingDraft = { productId: string; storeCid: string; /** /api/publish 가 200 ok 로 받았다(다시 읽기가 늦어도 올라간 것으로 본다 — 절대 치우지 않는다). */ accepted?: boolean };
+export type PendingDraft = { productId: string; storeCid: string; /** /api/publish 가 200 ok 로 받았다(다시 읽기가 늦어도 올라간 것으로 본다 — 절대 치우지 않는다). */ accepted?: boolean;
+  /** 12-14 5차(페이블 2): 올리기를 보냈는데 답이 없었다(연결 끊김·시간 초과 = status 0). 그 시각(ms) — 몇 분은 치우지 않고, 치우기 전에 장터를 다시 본다. */
+  sentAt?: number; /** 판 해시(다시 읽기용) */ docHash?: string };
 export type UnregisterResult = "removed" | "published" | "unknown";
+/** 「처음부터 다시」 답: recent = 방금 보낸 판이라 몇 분 동안은 지우지 않는다. */
+export type DiscardResult = UnregisterResult | "recent";
+/** 보냈는데 답이 없던 판은 이 시간 동안 치우지 않는다(장터가 늦게 담았을 수 있다). */
+export const SENT_HOLD_MS = 5 * 60_000;
 export type SongSellPorts = {
   /** 가게 열쇠 공개키(Rust store_key_info). 없으면 null. */
   seller(): Promise<string | null>;
@@ -186,9 +192,12 @@ export type SongSellPorts = {
   /** 장터(/r/<상품 ID>)에 이 상품이 **없다고 확인될 때만** 이 컴퓨터 목록에서 뺀다(Rust 가 직접 다시 본다). */
   unregister(productId: string): Promise<UnregisterResult>;
   pending: { get(): PendingDraft | null; set(p: PendingDraft | null): void };
+  /** 12-14 5차(아스트라 P2): 장터에 있는지 아직 모르는 옛 판들(치울 차례를 기다림). 없으면 이 세션 메모리만. */
+  stale?: { get(): PendingDraft[]; set(list: PendingDraft[]): void };
   publish(doc: ProductDoc): Promise<PublishReply>;
-  /** /r/<해시> 를 다시 읽어 상품 ID·판 해시. 못 읽으면 null. */
+  /** /r/<해시> 를 다시 읽어 상품 ID·판 해시. 장터에 없으면(404) null · 확인하지 못하면(연결 끊김 등) 던진다. */
   readback(hash: string): Promise<{ productId: string; tipHash: string } | null>;
+  now?: () => number;
   rng?: Rng;
   sleep?: (ms: number) => Promise<void>;
 };
@@ -200,6 +209,8 @@ export class SongSellError extends Error {
   signed = false;
   /** 장터가 이미 받았다(200 ok) — 다시 읽기만 늦어지는 중. 「안 올라갔어요」라고 쓰지 않는다. */
   accepted = false;
+  /** 보냈는데 답을 못 받았다 — 다시 누르면 먼저 장터를 본다. */
+  sent = false;
 }
 export const SAY = {
   closed: "곡 팔기는 아직 열리지 않았어요.",
@@ -218,6 +229,8 @@ export const SAY = {
   days: "이 곡은 이미 다른 다시 받기 기간으로 도장을 찍어 두었어요. 그때 고른 기간으로 두고 다시 눌러 주세요.",
   busy: "잠시 후 다시 해 주세요.",
   unavailable: "지금은 장터에 올리지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.",
+  sent: "보냈지만 장터의 답을 받지 못했어요. 「장터 확인 다시 하기」를 눌러 주세요.",
+  checkFailed: "장터에 있는지 확인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.",
   invalid: "이 상품 문서를 확인할 수 없어요.",
   conflict: "같은 상품의 다른 판이 이미 올라가 있어서 올리지 못했어요.",
   readback: "올렸지만 장터에서 아직 확인되지 않았어요. 잠시 뒤 다시 눌러 주세요.",
@@ -238,6 +251,12 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
   let published: Posted | null = null;
   const sleep = ports.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)));
   const signedFail = (e: SongSellError) => { e.signed = true; return e; };
+  const clock = () => ports.now?.() ?? Date.now();
+  let memStale: PendingDraft[] = [];
+  const staleGet = (): PendingDraft[] => { try { return [...(ports.stale ? ports.stale.get() : memStale)]; } catch { return []; } };
+  const staleSet = (l: PendingDraft[]) => { if (ports.stale) ports.stale.set(l); else memStale = l; };
+  /** 이 상품의 지난 기록(지금 판 · 치울 차례를 기다리는 옛 판). */
+  const pendOf = (productId: string): PendingDraft | null => { const p = ports.pending.get(); return p?.productId === productId ? p : staleGet().find(x => x.productId === productId) ?? null; };
 
   /** 12-14 2차(페이블 F1): 이미 이 컴퓨터 판매 목록에 있는 상품이면 다시 잠그거나 서명하지 않는다 — 등록된 문서 바이트를 그대로 다시 올린다(옛 주문이 계속 같은 문서로 판정된다). */
   async function reuse(text: string, productId: string, seller: string, input: SongSellInput, fp: string): Promise<Prepared> {
@@ -254,20 +273,45 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     if (!has) throw new SongSellError("key", SAY.key);
     const f = lock.files?.[0];
     // 12-14 4차(아스트라 P2): 재시작 전에 보관해 둔 암호문 자리를 이어받는다 — 그래야 「처음부터 다시」가 그 암호문도 치운다.
-    const pend = ports.pending.get();
-    const storeCid = pend && pend.productId === productId && !pend.accepted ? pend.storeCid : "";
+    const pend = pendOf(productId);
+    const storeCid = pend && !pend.accepted ? pend.storeCid : "";
+    // 이 판은 다시 지금 판이 된다(치울 목록에서 뺀다 — 보낸 기록은 그대로 들고 온다).
+    if (pend && ports.pending.get()?.productId !== productId) {
+      staleSet(staleGet().filter(x => x.productId !== productId));
+      const cur = ports.pending.get(); if (cur) staleSet([...staleGet(), cur]);
+      ports.pending.set(pend);
+    }
     return { productId, doc, docHash: productDocHash(doc), bytes: encodeProductDoc(doc), verified, cid: String(f?.cid ?? ""), storeCid, urls: f?.cipher?.urls ?? [], fingerprint: fp, downloadDays: input.downloadDays, reused: true };
   }
 
-  /** 지난번(재시작 전 포함)에 서명·등록만 하고 장터에 못 올린 판 — 장터에 없다고 확인되면 목록에서 빼고 보관한 곡도 뺀다. 확인 못 하면 그대로 둔다. */
+  /**
+   * 지난번(재시작 전 포함)에 서명·등록만 하고 장터에 못 올린 판들 — 장터에 없다고 확인되면 목록에서 빼고 보관한 곡도 뺀다.
+   * 12-14 5차(아스트라 P2): 확인 못 한 판은 버리지 않고 「치울 차례」 목록에 남긴다(새 곡이 지금 판 자리를 덮어도 옛 판 암호문을 잃지 않는다).
+   * 보냈는데 답이 없던 판(sentAt)은 몇 분 동안 손대지 않고, 그 뒤에도 장터(/r/<판 해시>)를 먼저 본다.
+   */
   async function sweepStale(currentId: string) {
+    const list = staleGet();
     const old = ports.pending.get();
-    if (!old || old.productId === currentId) return;
-    if (old.accepted) { ports.pending.set(null); return; }       // 장터가 받은 판은 치우지 않는다(올라간 것)
-    const r = await ports.unregister(old.productId).catch((): UnregisterResult => "unknown");
-    if (r === "unknown") return;
-    if (r === "removed" && old.storeCid) await ports.dropCipher(old.storeCid).catch(() => undefined);
-    ports.pending.set(null);
+    if (old && old.productId !== currentId) { list.push(old); ports.pending.set(null); }
+    const keep: PendingDraft[] = [], seen = new Set<string>();
+    for (const e of list) {
+      if (seen.has(e.productId)) continue;
+      seen.add(e.productId);
+      if (e.productId === currentId) { keep.push(e); continue; }
+      if (e.accepted) continue;                                        // 장터가 받은 판은 치우지 않는다(올라간 것)
+      if (e.sentAt) {
+        if (clock() - e.sentAt < SENT_HOLD_MS) { keep.push(e); continue; }
+        if (e.docHash) {
+          let back: { productId: string; tipHash: string } | null;
+          try { back = await ports.readback(e.docHash); } catch { keep.push(e); continue; }
+          if (back && back.productId === e.productId) continue;          // 장터에 있다 — 올라간 것
+        }
+      }
+      const r = await ports.unregister(e.productId).catch((): UnregisterResult => "unknown");
+      if (r === "unknown") { keep.push(e); continue; }
+      if (r === "removed" && e.storeCid) await ports.dropCipher(e.storeCid).catch(() => undefined);
+    }
+    staleSet(keep);
   }
 
   async function prepare(input: SongSellInput): Promise<Prepared> {
@@ -337,7 +381,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       if (verified.productId !== productId) { await giveUp(); throw new SongSellError("verify", SAY.verify); }
       const bytes = encodeProductDoc(doc);
       try { await ports.register(productId, new TextDecoder().decode(bytes)); } catch { await giveUp(); throw new SongSellError("register", SAY.register); }
-      ports.pending.set({ productId, storeCid: stored.cid });
+      ports.pending.set({ productId, storeCid: stored.cid, docHash: productDocHash(doc) });
       prepared = { productId, doc, docHash: productDocHash(doc), bytes, verified, cid, storeCid: stored.cid, urls: stored.urls, fingerprint: fp, downloadDays: input.downloadDays, reused: false };
       return prepared;
     } finally { locked.key.fill(0); }
@@ -353,6 +397,13 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     else if (!pend) ports.pending.set({ productId: p.productId, storeCid: p.storeCid, accepted: true });
   };
   const isAccepted = (p: Prepared) => accepted.has(p.docHash) || (ports.pending.get()?.productId === p.productId && !!ports.pending.get()?.accepted);
+  /** 12-14 5차(페이블 2): 보냈는데 답이 없던 판으로 적는다(재시작해도 남는다). */
+  const markSent = (p: Prepared) => {
+    const pend = ports.pending.get();
+    const base = pend?.productId === p.productId ? pend : { productId: p.productId, storeCid: p.storeCid };
+    ports.pending.set({ ...base, docHash: p.docHash, sentAt: clock() });
+  };
+  const sentAt = (p: Prepared): number | null => { const e = pendOf(p.productId); return e?.sentAt && !e.accepted ? e.sentAt : null; };
 
   /** 다시 읽어 확인(세 번까지). 맞으면 published. */
   async function confirmRead(p: Prepared): Promise<Posted | null> {
@@ -378,8 +429,11 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     if (published && published.docHash === p.docHash) return published;
     if (!isAccepted(p)) {
       // 12-14 4차(아스트라 P2): 앞서 보낸 올리기의 답만 잃었을 수 있다(보냈는데 연결이 끊김 · 재시작 뒤 다시 누름) — 다시 보내기 전에 한 번 읽어 본다.
-      if (posted.has(p.docHash) || p.reused) {
-        const back = await ports.readback(p.docHash).catch(() => null);
+      // 12-14 5차: 읽기조차 확인하지 못하면(연결 끊김) 다시 보내지 않는다 — 다음에 다시 누를 때 또 읽어 본다(POST 는 장터에 없다고 확인된 때만).
+      if (posted.has(p.docHash) || p.reused || sentAt(p) !== null) {
+        let back: { productId: string; tipHash: string } | null;
+        try { back = await ports.readback(p.docHash); }
+        catch { const e = signedFail(new SongSellError("publish", SAY.checkFailed)); e.sent = sentAt(p) !== null; throw e; }
         if (back && back.productId === p.productId && back.tipHash === p.docHash) {
           markAccepted(p);
           published = { ...p, state: "published" };
@@ -389,7 +443,10 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       }
       posted.add(p.docHash);
       let r: PublishReply;
-      try { r = await ports.publish(p.doc); } catch { throw signedFail(new SongSellError("publish", SAY.unavailable)); }
+      // 답 없음(연결 끊김·시간 초과 = 던짐 또는 status 0) = 장터가 담았는지 모른다 → 「보냄(모름)」으로 적는다.
+      const lost = () => { markSent(p); const e = signedFail(new SongSellError("publish", SAY.sent)); e.sent = true; return e; };
+      try { r = await ports.publish(p.doc); } catch { throw lost(); }
+      if (!r || !r.status) throw lost();
       const b = (r.body && typeof r.body === "object" ? r.body : {}) as { ok?: unknown; id?: unknown; tip?: unknown };
       if (r.status === 429) throw signedFail(new SongSellError("publish", SAY.busy));
       if (r.status === 409) throw signedFail(new SongSellError("publish", SAY.conflict));
@@ -410,24 +467,34 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     isPublished: () => !!published,
     /** 장터가 받았지만 아직 다시 읽기로 확인 못 한 판인가. */
     isAccepted: () => !!prepared && !published && isAccepted(prepared),
+    /** 보냈는데 답을 못 받은 판인가(다시 누르면 장터부터 본다). */
+    isSent: () => !!prepared && !published && !isAccepted(prepared) && sentAt(prepared) !== null,
     /** 다음 곡: 올라간 판은 그대로 두고 화면 상태만 비운다. */
     reset() { prepared = null; published = null; },
     /**
      * 서명했지만 못 올린 판을 버리고 처음부터: 장터에 없다고 Rust 가 확인하면 목록에서 빼고 보관한 곡도 뺀다.
      * 장터에 이미 있으면(published) 버리지 않는다 — 올라간 것으로 본다. 확인 못 하면(unknown) 아무것도 바꾸지 않는다.
      */
-    async discard(): Promise<UnregisterResult> {
+    async discard(): Promise<DiscardResult> {
       if (!prepared || published) { prepared = null; published = null; return "removed"; }
       const p = prepared;
       if (isAccepted(p)) return "published";                  // 장터가 받은 판은 버리지 않는다
-      const r = await ports.unregister(p.productId).catch((): UnregisterResult => "unknown");
-      if (r === "removed") {
-        if (p.storeCid) await ports.dropCipher(p.storeCid).catch(() => undefined);
-        if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
-        prepared = null; published = null;
-      } else if (r === "published") {
-        if (ports.pending.get()?.productId === p.productId) ports.pending.set(null);
+      // 12-14 5차(페이블 2): 보냈는데 답이 없던 판 — 몇 분은 지우지 않고, 그 뒤에도 장터(/r/<판 해시>)를 먼저 본다.
+      const at = sentAt(p);
+      if (at !== null) {
+        if (clock() - at < SENT_HOLD_MS) return "recent";
+        let back: { productId: string; tipHash: string } | null;
+        try { back = await ports.readback(p.docHash); } catch { return "unknown"; }
+        if (back && back.productId === p.productId) { markAccepted(p); return "published"; }
       }
+      const r = await ports.unregister(p.productId).catch((): UnregisterResult => "unknown");
+      const clear = () => { if (ports.pending.get()?.productId === p.productId) ports.pending.set(null); staleSet(staleGet().filter(x => x.productId !== p.productId)); };
+      if (r === "removed") {
+        const cid = p.storeCid || pendOf(p.productId)?.storeCid || "";
+        if (cid) await ports.dropCipher(cid).catch(() => undefined);
+        clear();
+        prepared = null; published = null;
+      } else if (r === "published") clear();
       return r;
     },
   };

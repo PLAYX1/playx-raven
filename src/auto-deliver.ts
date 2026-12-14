@@ -1,5 +1,7 @@
 import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '../core/creator/lock';
 import { withDeskQueue } from './desk-queue-lock';
+import { applyProbe, deskProductIds, enqueueKeeping, manualSummary, probeProductOrder, PROBE_PER_TICK } from './desk-probe';
+import { decodeProductLockRequest } from '../core/creator/product-lock';
 import { lockCipherSize, verifyManifest, type CreatorManifest } from '../core/creator/manifest';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
 import {
@@ -217,23 +219,61 @@ export function autoDeliverEngine(d: AutoDeps) {
     view = { on, locked, lastCheck: q.lastCheck, waiting: q.orders.filter(o => o.state === 'waiting').length, summary: autoSummary(q, t - SUMMARY_WINDOW_MS), recent };
   }
 
-  async function maybeNotify(q: AutoQueue, manual = false) {
+  /** manual = 자동 꺼짐 + 내 곡(desk) 요약(결제 확인된 것만 팔림 · 결제 전 요청은 requests 로 따로). 같은 알림 길 · 같은 간격 규칙. */
+  async function maybeNotify(q: AutoQueue, desk: ReadonlySet<string> | null = null) {
     const t = now();
-    let s = autoSummary(q, t - SUMMARY_WINDOW_MS);
-    // 12-14 4차: 자동 보내기가 꺼져 있으면 주문은 판정 전(code 없음)이라 core 요약의 「확인 중」에 안 잡힌다 —
-    // 내가 보고 보낼 주문(기다림)을 그대로 세어 새 요청마다 알림 모양이 바뀌게 한다(같은 알림 길 · 같은 간격 규칙).
-    if (manual) {
-      const since = t - SUMMARY_WINDOW_MS;
-      const done = new Set(q.orders.filter(o => o.state === 'delivered').map(o => `${o.asset}\n${o.txid}`));
-      const waiting = new Set(q.orders.filter(o => o.state === 'waiting' && o.received >= since && !done.has(`${o.asset}\n${o.txid}`)).map(o => `${o.asset}\n${o.txid}`)).size;
-      s = { ...s, waiting, sold: s.delivered + waiting };
-    }
-    const sig = [s.sold, s.delivered, s.waiting, s.problems, s.sellerAtoms].join('|');
+    const s = desk ? manualSummary(q, t - SUMMARY_WINDOW_MS, desk) : { ...autoSummary(q, t - SUMMARY_WINDOW_MS), requests: undefined as number | undefined };
+    const sig = [s.sold, s.delivered, s.waiting, s.problems, s.sellerAtoms, s.requests ?? ''].join('|');
     const changed = sig !== last.sig;
     if ((changed && t - last.at >= NOTIFY_MIN_GAP_MS) || t - last.at >= NOTIFY_HEARTBEAT_MS) {
-      await store.notify({ ...s, checked: q.lastCheck, ids: autoSoldIds(q, t - SUMMARY_WINDOW_MS) }).catch(() => 0);
+      const body = { ...s, checked: q.lastCheck, ids: autoSoldIds(q, t - SUMMARY_WINDOW_MS) };
+      if (body.requests === undefined) delete body.requests;
+      await store.notify(body).catch(() => 0);
       last = { sig, at: t };
+      manualLive = !!desk && (s.waiting > 0 || (s.requests ?? 0) > 0);
     }
+  }
+  /** 마지막 내 곡 알림에 기다리는 것이 있었나(0 으로 줄어든 것도 한 번 알린다). */
+  let manualLive = false;
+
+  /**
+   * 12-14 4·5차: 자동 보내기 꺼짐 + 내 곡 — 받은 요청을 같은 대기열로 옮기고(내 곡만 · 가득이면 쓰레기부터 빼고 · 그래도 가득이면 받은 함에 둔다),
+   * 열쇠 없이 가볍게 본다(desk-probe). 열쇠 글은 만들지 않는다. 기다리는 것이 있으면 바퀴마다 알림을 본다(같은 2분 간격 · 줄어들어도 알림).
+   */
+  async function manualTick(inbox: InboxItem[], q0: AutoQueue, desk: ReadonlySet<string>): Promise<{ ran: boolean; delivered: number; refused: number; waiting: number }> {
+    let q = q0, dirty = false;
+    const moved: string[] = [];
+    for (const it of inbox) {
+      const pd = decodeProductLockRequest(String(it.text ?? ''));
+      if (!pd) { if (!decodeLockRequest(it.text)) moved.push(it.id); continue; }       // 읽을 수 없는 글만 버린다 · 매니페스트 곡 요청은 그대로(켜지면 본다)
+      if (!products.has(pd.productId)) {                                                 // 이 컴퓨터 상품이 아님 → 못 줌으로 적고 받은 함에서 뺀다
+        const r = enqueueAutoRequest(q, it.text, now());
+        if (r.id) q = applyAutoStep(r.queue, r.id, { kind: 'refuse', code: 'not-mine' }, now());
+        moved.push(it.id); dirty = true; continue;
+      }
+      if (!desk.has(pd.productId)) continue;                                             // 폰이 맡긴 상품은 예전처럼(켜지면 본다)
+      const next = enqueueKeeping(q, it.text, products, desk, now());
+      if (next) { q = next; moved.push(it.id); dirty = true; }                           // 가득이면 받은 함에 남긴다(잃지 않는다)
+    }
+    // 열쇠 없이 보기(한 바퀴 최대 PROBE_PER_TICK) — 쓰레기는 빠지고 진짜 결제는 「결제 확인됨」.
+    let probes = 0;
+    for (const o of dueAutoOrders(q, now())) {
+      if (probes >= PROBE_PER_TICK) break;
+      if (!isProductAsset(o.asset) || !desk.has(productIdOfAsset(o.asset))) continue;
+      const product = products.get(productIdOfAsset(o.asset));
+      if (!product) continue;
+      probes++;
+      let tx: LockTx | null = null, nodeErr = false;
+      try { tx = await txInfo(o.txid); } catch (e) { if (isLockErr(e)) { locked = true; break; } nodeErr = true; }
+      q = applyProbe(q, o.id, probeProductOrder(o, product, tx, ledgerOfQueue(q), Math.floor(now() / 1000), nodeErr), now());
+      dirty = true;
+    }
+    if (dirty) { q = pruneAutoQueue(q); await store.save(q); }
+    if (moved.length) await store.drop(moved);
+    paint(q, false);
+    const m = manualSummary(q, now() - SUMMARY_WINDOW_MS, desk);
+    if (moved.length || m.waiting > 0 || m.requests > 0 || manualLive) await maybeNotify(q, desk);
+    return { ran: false, delivered: 0, refused: 0, waiting: view.waiting };
   }
 
   /** 한 바퀴. 겹쳐 돌지 않는다. 오류는 다음 바퀴가 다시 본다(주문마다 저장하므로 중간에 꺼져도 이어서). */
@@ -252,20 +292,17 @@ export function autoDeliverEngine(d: AutoDeps) {
       products = readDeskProducts(st.products ?? []);
       handed = st.handedMine ?? [];
       let q = readAutoQueue(st.queue);
+      // 12-14 5차(페이블 P1-a): 꺼져 있고 이 컴퓨터에서 올린 곡(linkId "desk")이 없으면 — 3차 이전과 똑같이 아무것도 하지 않는다.
+      const desk = deskProductIds(st.products, products);
+      if (!st.on && desk.size === 0) { paint(q, false); return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
+      if (!st.on) return manualTick(st.inbox, q, desk);
       // ① 받은 요청 → 대기열(먼저 저장한 뒤에 받은 함에서 지운다 — 그 사이에 꺼져도 같은 주문이라 두 번 안 생긴다).
-      // 12-14 4차: 자동 보내기가 꺼져 있어도 대기열(한 곳)에 넣는다 — 곡 팔기 「받은 요청함」이 켜짐·꺼짐과 상관없이
-      // 같은 목록을 보고, 새 요청 알림도 같은 길(store.notify)로 간다. 꺼져 있을 때는 판정·전달은 하지 않는다.
       const moved: string[] = [];
       for (const it of st.inbox) {
         const r = enqueueAutoRequest(q, it.text, now());
         q = r.queue;
-        if (r.id || !decodeLockRequest(it.text)) moved.push(it.id);   // 대기열이 가득 차 못 넣은 것은 받은 함에 남긴다
-      }
-      if (!st.on) {
-        if (moved.length) { await store.save(q); await store.drop(moved); }
-        paint(q, false);
-        if (moved.length) await maybeNotify(q, true);
-        return { ran: false, delivered: 0, refused: 0, waiting: view.waiting };
+        // 12-14 5차(아스트라 P1): 대기열이 가득 차 못 넣은 **진짜 요청**(RVLQ1·RVPQ1)은 받은 함에 남긴다 — 읽을 수 없는 글만 버린다.
+        if (r.id || (!decodeLockRequest(it.text) && !decodeProductLockRequest(it.text))) moved.push(it.id);
       }
       q = { ...q, lastCheck: now() };
       await store.save(q);

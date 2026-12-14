@@ -147,4 +147,11 @@ export const SONG_SELL_COPY: Record<string, [string, string, string]> = {
   "보냄 완료": ["Sent", "送信済み", "已发送"],
   "복사했어요": ["Copied", "コピーしました", "已复制"],
   "복사하지 못했어요": ["Couldn't copy", "コピーできませんでした", "无法复制"],
+  "결제 확인됨": ["Payment confirmed", "支払い確認済み", "已确认付款"],
+  "결제 확인 중": ["Confirming payment", "支払い確認中", "正在确认付款"],
+  "결제 확인 전": ["Payment not yet confirmed", "支払い未確認", "尚未确认付款"],
+  "보냄 · 장터 답 기다림": ["Sent · waiting for the market", "送信済み・マーケットの応答待ち", "已发送 · 等待市场回应"],
+  "방금 장터에 보낸 판이라 몇 분 동안은 지우지 않아요. 「장터 확인 다시 하기」를 먼저 눌러 주세요.": ["This was just sent to the market, so it won't be removed for a few minutes. Press “Check the market again” first.", "マーケットに送ったばかりなので、数分間は消しません。先に「マーケットをもう一度確認」を押してください。", "刚发送到市场，几分钟内不会删除。请先按“再次确认市场”。"],
+  "보냈지만 장터의 답을 받지 못했어요. 「장터 확인 다시 하기」를 눌러 주세요.": ["Sent, but no reply from the market. Press “Check the market again”.", "送信しましたが、マーケットから応答がありません。「マーケットをもう一度確認」を押してください。", "已发送，但未收到市场回应。请按“再次确认市场”。"],
+  "장터에 있는지 확인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.": ["Couldn't check the market. Check your internet and press again.", "マーケットを確認できませんでした。インターネットを確認してもう一度押してください。", "无法确认市场。请检查网络后再按一次。"],
 };

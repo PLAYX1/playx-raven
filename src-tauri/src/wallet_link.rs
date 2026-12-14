@@ -860,6 +860,8 @@ fn sold_body(link_id: &str, summary: &Value, at: i64) -> Option<Value> {
         .filter(|a| !a.is_empty() && a.len() <= 19 && a.bytes().all(|b| b.is_ascii_digit()) && (a == &"0" || !a.starts_with('0')))?;
     if atoms.parse::<u64>().ok()? > DAILY_MAX_SATS { return None; }
     let mut body = json!({ "v": 1, "linkId": link_id, "at": at, "since": since, "checked": checked, "sold": sold, "delivered": delivered, "waiting": waiting, "problems": problems, "sellerAtoms": atoms });
+    // 12-14 5차(페이블 P1-c): 자동 보내기가 꺼져 있을 때 이 컴퓨터 곡의 「요청 N건(결제 확인 전)」 — 팔림(sold)에 넣지 않은 수. 있을 때만 싣는다.
+    if let Some(r) = n("requests") { body["requests"] = json!(r); }
     // 12-06 ids = 전달한 주문 짧은 번호·판매자 몫(core autoSoldIds) — 폰이 여러 컴퓨터 합계를 한 번만 센다. 모양이 틀리면 빼고 보낸다.
     if let Some(ids) = summary.get("ids").and_then(Value::as_array) {
         let ok = ids.len() <= 200 && ids.iter().all(|x| x.as_array().is_some_and(|a| a.len() == 2
@@ -1401,6 +1403,17 @@ mod tests {
         assert!(confirm_in(&d, &sess, "21000000000.00000001", "폰", v["now"].as_i64().unwrap()).is_err(), "cannot go over the total supply");
         confirm_in(&d, &sess, "1000", "폰", v["now"].as_i64().unwrap()).unwrap();
         d
+    }
+    /// 12-14 5차(페이블 P1-c): 결제 확인 전 요청 수(requests)는 팔림과 따로 실린다 · 없으면 칸도 없다 · 모양이 틀리면 뺀다.
+    #[test]
+    fn sold_body_carries_unpaid_requests_separately() {
+        let base = json!({ "since": 0, "checked": 5, "sold": 1, "delivered": 0, "waiting": 1, "problems": 0, "sellerAtoms": "0" });
+        assert!(sold_body("l", &base, 10).unwrap().get("requests").is_none(), "자동 켜짐 요약엔 없다");
+        let mut with = base.clone(); with["requests"] = json!(2);
+        let b = sold_body("l", &with, 10).unwrap();
+        assert_eq!(b["requests"], 2); assert_eq!(b["sold"], 1, "요청은 팔림에 더하지 않는다");
+        let mut bad = base.clone(); bad["requests"] = json!(-1);
+        assert!(sold_body("l", &bad, 10).unwrap().get("requests").is_none());
     }
     /// 12-05 자고 있어도 팔기: 「팔렸어요」 요약을 연결마다 서명해 두고, 보내면 지우고, 끊긴 연결엔 안 보낸다. 모양이 틀리면 거절.
     #[test]
