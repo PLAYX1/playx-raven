@@ -44,6 +44,7 @@ import { CERT_COPY } from "./cert-copy";
 import { PAIRING_COPY } from "./pairing-copy";
 import { MAP_COPY } from "./map-copy";
 import { CHAIN_INFO_COPY } from "./chain-info-copy";
+import { MINING_COPY } from "./mining-copy";
 import { NODE_START_COPY } from "./node-start-copy";
 import { RAVI_LIFECYCLE_COPY } from "./ravi-lifecycle-copy";
 import { RAVI_CHAT_COPY } from "./ravi-chat-copy";
@@ -5971,5 +5972,9 @@ for (const [source, values] of Object.entries(SONG_SELL_COPY)) {
 }
 // 12-09 AI 연결(MCP) 설정 카드 · AI 초안 확인 칸(src/mcp-local-copy.ts) — 이미 있는 낱말은 그대로.
 for (const [source, values] of Object.entries(MCP_LOCAL_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-16 「채굴」 카드(src/mining-copy.ts) — 이미 있는 낱말은 그대로.
+for (const [source, values] of Object.entries(MINING_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }

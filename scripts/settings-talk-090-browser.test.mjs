@@ -90,12 +90,12 @@ const go = (page, name) => page.evaluate((n) => document.querySelector(`nav a[da
 const visiblePanes = (page) => page.$$eval('#page-settings section[data-sx-pane]', (s) => s.filter((x) => !x.hidden && x.checkVisibility()).map((x) => x.dataset.sxPane));
 const settle = (ms = 300) => new Promise((r) => setTimeout(r, ms));
 
-test('설정 B: 주제 여덟 개 · 한 번에 한 주제 · 누른 주제 표시 · 기존 id 그대로', async () => {
+test('설정 B: 주제 아홉 개 · 한 번에 한 주제 · 누른 주제 표시 · 기존 id 그대로', async () => {
   const { page, errors } = await open();
   try {
     await go(page, 'settings'); await settle();
     const topics = await page.$$eval('.sx-list .sx-it', (b) => b.map((x) => x.dataset.sxGo));
-    assert.deepEqual(topics, ['general', 'alerts', 'backup', 'identity', 'shop', 'ravi', 'about', 'advanced']);
+    assert.deepEqual(topics, ['general', 'alerts', 'backup', 'identity', 'mining', 'shop', 'ravi', 'about', 'advanced']); // 12-16 채굴을 「고급」에서 꺼냈다
     assert.deepEqual(await visiblePanes(page), ['general']);
     for (const t of topics) {
       await page.click(`.sx-list .sx-it[data-sx-go="${t}"]`); await settle(120);
@@ -107,7 +107,7 @@ test('설정 B: 주제 여덟 개 · 한 번에 한 주제 · 누른 주제 표�
     // 다른 파일이 붙이는 칸이 제 주제로 옮겨졌다.
     const where = await page.evaluate(() => Object.fromEntries(['display-mode-card', 'ravi-agent-settings', 'companion-preferences', 'rvp-card', 'firstrun-setup', 'seller-mode', 'easy-setup', 'bk-go', 'sec-node', 'about-notice', 'ravi-voice-revoke', 'mn-gpu', 'key-note']
       .map((id) => [id, document.getElementById(id)?.closest('section[data-sx-pane]')?.dataset.sxPane || null])));
-    assert.deepEqual(where, { 'display-mode-card': 'general', 'ravi-agent-settings': 'ravi', 'companion-preferences': 'ravi', 'rvp-card': 'identity', 'firstrun-setup': 'general', 'seller-mode': 'general', 'easy-setup': 'general', 'bk-go': 'backup', 'sec-node': 'shop', 'about-notice': 'about', 'ravi-voice-revoke': 'ravi', 'mn-gpu': 'advanced', 'key-note': 'advanced' });
+    assert.deepEqual(where, { 'display-mode-card': 'general', 'ravi-agent-settings': 'ravi', 'companion-preferences': 'ravi', 'rvp-card': 'identity', 'firstrun-setup': 'general', 'seller-mode': 'general', 'easy-setup': 'general', 'bk-go': 'backup', 'sec-node': 'shop', 'about-notice': 'about', 'ravi-voice-revoke': 'ravi', 'mn-gpu': 'mining', 'key-note': 'advanced' });
     // 한 주제에 주황 주 단추는 하나뿐(백업 = 백업 만들기).
     await page.click('.sx-list .sx-it[data-sx-go="backup"]'); await settle(120);
     const orange = await page.$$eval('#page-settings button', (b) => b.filter((x) => x.checkVisibility() && getComputedStyle(x).backgroundColor === 'rgb(180, 83, 28)').map((x) => x.id));
@@ -136,7 +136,7 @@ test('설정 B: 찾기 — 주제를 거르고 Enter 는 맞는 칸으로 · 없
     assert.equal(await page.$eval('#sx-none', (p) => p.parentElement.getAttribute('role')), 'status', '알림 자리는 늘 있고 글만 나타난다');
     await page.keyboard.press('Escape'); await settle(100);
     assert.equal(await page.$eval('#sx-none', (p) => p.hidden), true);
-    assert.equal((await page.$$eval('.sx-list .sx-it', (b) => b.filter((x) => !x.parentElement.hidden))).length, 8);
+    assert.equal((await page.$$eval('.sx-list .sx-it', (b) => b.filter((x) => !x.parentElement.hidden))).length, 9);
   } finally { await page.close(); }
 });
 
@@ -145,7 +145,7 @@ test('설정 B: 바로 가기 — 다른 화면에서 숨은 주제 속 칸으�
   try {
     await go(page, 'settings'); await settle();
     // 라비 안내 사전(page:"settings", el:"bk-go")·pageTiles jump·사이드바 표시등(#sec-node)·새 버전(#up-box)·폰 연결(#rvp-card)·채굴(#mn-gpu)
-    for (const [id, pane] of [['bk-go', 'backup'], ['sec-node', 'shop'], ['up-check', 'about'], ['rvp-card', 'identity'], ['mn-gpu', 'advanced'], ['key-note', 'advanced'], ['easy-setup', 'general'], ['snd-on', 'alerts']]) {
+    for (const [id, pane] of [['bk-go', 'backup'], ['sec-node', 'shop'], ['up-check', 'about'], ['rvp-card', 'identity'], ['mn-gpu', 'mining'], ['key-note', 'advanced'], ['easy-setup', 'general'], ['snd-on', 'alerts']]) {
       await page.click('.sx-list .sx-it[data-sx-go="ravi"]'); await settle(80);
       await page.evaluate((id) => { const el = document.getElementById(id); for (let u = el; u; u = u.parentElement) if (u instanceof HTMLDetailsElement) u.open = true; el.scrollIntoView({ block: 'center' }); }, id);
       await settle(80);

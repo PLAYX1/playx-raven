@@ -6,8 +6,9 @@
 //!    (`miner_start`·`miner_stop`, 아래 「채굴기 켜고 끄기」). 자동으로 켜지 않는다.
 //!
 //! What lives here:
+//! - `miner_plan` — 이 컴퓨터에 맞는 카드·채굴기를 찾아 무엇이 남았는지 말한다(켜지 않는다).
 //! - `miner_start` / `miner_stop` / `miner_running` — run the installed miner as a
-//!   child process; quitting the app stops it.
+//!   child process; quitting the app stops it. 명령·풀·주소는 앱이 맞춘다(`miner_kit.rs`).
 //! - `detect_gpu`, `gpu_presets`, `power_curve` — pick settings for this machine.
 //! - `known_pools`, `miner_command`, `mac_miners` — pool presets and where to get a miner.
 //! - `mining_address`, `mining_income`, `mining_status` — where rewards land, what came in.
@@ -36,6 +37,7 @@
 //! roughly never. The screen says so rather than offering a button that quietly
 //! wastes someone's month.
 
+use crate::miner_kit as kit;
 use crate::raven::call_rpc;
 use serde_json::{json, Value};
 
@@ -124,9 +126,7 @@ pub fn mac_miners() -> Value {
         { "name": "Thinminerpro", "what": "Swift + Metal. 애플 실리콘 전용으로 새로 썼습니다.",
           "url": "https://github.com/rezahussain/thinminerpro" },
         { "name": "MacMiner", "what": "v0.4.0부터 KAWPOW. M1 Max에서 25W 정도 씁니다.",
-          "url": "https://xcreate.com/macminer/" },
-        { "name": "kawpowminer", "what": "공식 구현. macOS 실행 파일이 있습니다.",
-          "url": "https://github.com/RavenCommunity/kawpowminer" }
+          "url": "https://xcreate.com/macminer/" }
     ])
 }
 
@@ -169,11 +169,16 @@ pub fn gpu_presets() -> Value {
 /// report all ask, so the counter froze for most of a second on each visit.
 ///
 /// Measured once, then remembered.
+/// (맥만. 다른 컴퓨터는 카드 목록을 `kit_cards` 가 기억한다 — 못 읽은 결과까지 굳히지 않게.)
+#[cfg(target_os = "macos")]
 static GPU: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
 
 #[tauri::command(async)]
 pub fn detect_gpu() -> Value {
-    GPU.get_or_init(detect_gpu_uncached).clone()
+    #[cfg(target_os = "macos")]
+    return GPU.get_or_init(detect_gpu_uncached).clone();
+    #[cfg(not(target_os = "macos"))]
+    detect_gpu_uncached()
 }
 
 fn detect_gpu_uncached() -> Value {
@@ -200,12 +205,12 @@ fn detect_gpu_uncached() -> Value {
         let (can, why) = if apple_silicon {
             (
                 false,
-                "애플 실리콘은 그래픽 성능은 좋지만, 레이븐(KAWPOW)을 캘 프로그램이 없습니다.                  T-Rex·NBMiner·GMiner는 전부 NVIDIA·AMD 전용입니다. 하드웨어가 아니라                  소프트웨어가 없는 것이라, 설정을 바꾼다고 되지 않습니다.",
+"맥에서는 이 앱이 채굴기를 켤 수 없어요. 맥용 채굴 앱에 이 지갑의 받을 주소를 넣으면 캔 RVN 이 이리로 들어와요.",
             )
         } else if nvidia || amd {
             (
-                true,
-                "이 카드로 캘 수 있습니다. 다만 이 컴퓨터가 노드도 돌리고 있으면                  가게 화면이 느려집니다 — 채굴은 다른 기계에서 하세요.",
+                false,
+                "맥에서는 이 앱이 채굴기를 켤 수 없어요. 맥용 채굴 앱에 이 지갑의 받을 주소를 넣으면 캔 RVN 이 이리로 들어와요.",
             )
         } else {
             (
@@ -218,30 +223,35 @@ fn detect_gpu_uncached() -> Value {
             "chipset": chipset,
             "can_mine": can,
             "why": why,
+            "code": "mac",
             "apple_silicon": apple_silicon,
         });
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        json!({
-            "chipset": "알 수 없음",
-            "can_mine": true,
-            "why": "NVIDIA나 AMD 그래픽카드가 있으면 캘 수 있습니다.",
-            "apple_silicon": false,
-        })
+        kit::verdict(kit_cards(), height_now())
     }
 }
+
+/// 카드 목록은 한 번만 읽는다(윈도우 PowerShell 이 1초쯤 걸린다).
+/// 🔴 **빈 결과는 굳히지 않는다.** 시간을 넘겨 못 읽은 것일 수 있다 — 「다시 찾기」가 정말 다시 재야 한다.
+fn kit_cards() -> &'static [kit::Card] {
+    static CARDS: Mutex<Option<(std::time::Instant, &'static [kit::Card])>> = Mutex::new(None);
+    let mut g = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, c)) = *g { if !c.is_empty() || at.elapsed().as_secs() < 5 { return c; } }
+    let c: &'static [kit::Card] = Box::leak(kit::cards().into_boxed_slice());
+    *g = Some((std::time::Instant::now(), c));
+    c
+}
+fn height_now() -> u64 { kit::height_by_clock(now()) }
+/// 캘 카드. 없으면 `None`.
+fn my_card() -> Option<&'static kit::Card> { kit::best(kit_cards(), kit::need_mb(height_now())) }
 
 /// Pools that list Ravencoin. Not an endorsement — a starting point.
 #[tauri::command(async)]
 pub fn known_pools() -> Value {
-    json!([
-        { "name": "2Miners",    "url": "rvn.2miners.com:6060" },
-        { "name": "WoolyPooly", "url": "pool.woolypooly.com:55555" },
-        { "name": "HeroMiners", "url": "rvn.hero-miners.com:1145" },
-        { "name": "Nanopool",   "url": "rvn-asia1.nanopool.org:12433" }
-    ])
+    Value::Array(kit::POOLS.iter().map(|(name, url)| json!({ "name": name, "url": url })).collect())
 }
 
 /// An address dedicated to mining payouts, so rewards are distinguishable.
@@ -251,7 +261,9 @@ pub fn known_pools() -> Value {
 /// mining income and customer payments are the same undifferentiated deposits.
 #[tauri::command]
 pub async fn mining_address() -> Result<String, String> {
-    crate::raven::new_address("mining".into()).await
+    // 🔴 누를 때마다 새 주소를 만들면 풀에 쌓인 몫(최소 지급액 아래)이 옛 주소에 흩어진다. 하나만 쓴다.
+    let rpc = |m: &'static str, p: Value| async move { call_rpc(m, p).await };
+    Ok(crate::song_payto::address_for(&rpc, "mining", None).await?.address)
 }
 
 /// Everything that has arrived at mining-labelled addresses.
@@ -272,7 +284,7 @@ pub async fn mining_income(days: i64) -> Result<Value, String> {
     let mut rows = Vec::new();
 
     for tx in &list {
-        if tx.get("category").and_then(Value::as_str) != Some("receive") {
+        if !matches!(tx.get("category").and_then(Value::as_str), Some("receive" | "generate" | "immature")) {
             continue;
         }
         let label = tx.get("label").and_then(Value::as_str).unwrap_or("");
@@ -329,38 +341,18 @@ pub async fn mining_income(days: i64) -> Result<Value, String> {
 /// month of mining to nobody, and it is not recoverable.
 #[tauri::command(async)]
 pub fn miner_command(pool: String, address: String, worker: String, power: u32) -> Value {
-    let w = if worker.trim().is_empty() {
-        "shop".to_string()
-    } else {
-        worker.trim().replace(' ', "_")
-    };
-    let p = power.clamp(40, 100);
-
-    // 전력 제한은 손해가 아니다. 카드를 70%로 묶으면 해시는 약 90% 남는데
-    // 열과 팬 소음은 눈에 띄게 줄고, 와트당 수익은 오히려 올라간다.
-    // 100%는 마지막 10%를 30% 더 쓰는 구간이라, 가게에서는 쓸 이유가 없다.
-    let pl = if p >= 100 {
-        String::new()
-    } else {
-        format!(" --pl {p}")
-    };
-    let nb_pl = if p >= 100 {
-        String::new()
-    } else {
-        format!(" --power-limit {p}")
-    };
-    let gm_pl = if p >= 100 {
-        String::new()
-    } else {
-        format!(" --pl {p}")
-    };
-
+    let pool = if kit::pool_ok(pool.trim()) { pool } else { kit::POOLS[0].1.to_string() };
+    let address = if kit::address_ok(address.trim()) { address } else { String::new() };
+    // 다른 기계에 붙여넣는 줄이라 윈도우(채굴 기계 대부분) 기준. AMD 는 전력 값을 달리 읽으니 카드 쪽 프로그램에서 맞춘다.
+    let order = kit::Order { pool: &pool, address: &address, worker: &worker, power, vendor: kit::Vendor::Nvidia, default_watts: None, os: kit::Os::Windows };
+    let line = |k: kit::Kind| format!("{} {}", k.stem(), kit::args(k, &order).0.join(" "));
     json!({
-        "trex": format!("t-rex -a kawpow -o stratum+tcp://{pool} -u {address}.{w} -p x{pl}"),
-        "nbminer": format!("nbminer -a kawpow -o stratum+tcp://{pool} -u {address}.{w}{nb_pl}"),
-        "gminer": format!("miner --algo kawpow --server {pool} --user {address}.{w}{gm_pl}"),
+        "trex": line(kit::Kind::TRex),
+        "nbminer": line(kit::Kind::NBMiner),
+        "gminer": line(kit::Kind::GMiner),
+        "kawpow": line(kit::Kind::Kawpow),
         "note": "풀 주소와 포트는 쓰시는 풀의 안내를 따르세요. 주소 부분만 여기서 가져가시면 됩니다.",
-        "power": p,
+        "power": power.clamp(40, 100),
     })
 }
 
@@ -432,13 +424,19 @@ pub async fn mining_status() -> Result<Value, String> {
 // 자식 프로세스로 띄우고 앱이 끝날 때 죽인다. 앱을 껐는데 전기만 계속 먹는
 // 프로그램이 남아 있으면, 그건 사장이 모르는 사이 나가는 돈이다.
 
-use std::io::{BufRead, BufReader};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Stdio};
 use std::sync::Mutex;
 
-static MINER: Mutex<Option<Child>> = Mutex::new(None);
-/// (시작 시각, 실행 파일, 마지막으로 읽은 줄)
-static MINER_INFO: Mutex<Option<(i64, String, String)>> = Mutex::new(None);
+struct Run { child: Child, at: i64, kind: kit::Kind, path: String, pool: String, power_set: bool }
+
+static MINER: Mutex<Option<Run>> = Mutex::new(None);
+/// 채굴기가 마지막에 한 말 몇 줄. 전부 모으면 하루에 수십 MB 가 된다.
+static SAID: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+/// 사람이 끈 것이 아니라 **스스로 꺼졌을 때** 왜인지.
+static FELL: Mutex<Option<Value>> = Mutex::new(None);
+const KEEP_LINES: usize = 8;
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -447,147 +445,206 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
-/// Where a miner might be, given people install these by hand.
-fn find_miner(name: &str) -> Option<String> {
-    if name.contains('/') {
-        return std::path::Path::new(name).is_file().then(|| name.to_string());
+/// 터미널 색 글자를 뺀다.
+fn plain(line: &str) -> String {
+    let mut out = String::new();
+    let mut it = line.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' {
+            if it.peek() == Some(&'[') { it.next(); while let Some(x) = it.next() { if x.is_ascii_alphabetic() { break; } } }
+            continue;
+        }
+        if !c.is_control() { out.push(c); }
     }
-    let home = crate::paths::home().to_string_lossy().to_string();
-    let dirs = [
-        "/opt/homebrew/bin".to_string(),
-        "/usr/local/bin".to_string(),
-        format!("{home}/Downloads"),
-        format!("{home}/Applications"),
-        format!("{home}/bin"),
-    ];
-    for d in dirs {
-        let p = std::path::Path::new(&d).join(name);
-        if p.is_file() {
-            return Some(p.to_string_lossy().to_string());
+    out.trim().chars().take(240).collect()
+}
+
+/// 🔴 출력과 오류를 **둘 다** 계속 읽는다. 한쪽을 안 읽으면 관이 차서 채굴기가 조용히 멈춘다(kawpowminer 는 오류 쪽에 쓴다).
+fn listen(from: impl Read + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut r = BufReader::new(from);
+        let mut raw = Vec::new();
+        // 글자가 깨진 줄에서 멈추지 않게 바이트로 읽는다.
+        while matches!(r.read_until(b'\n', &mut raw), Ok(n) if n > 0) {
+            let line = plain(&String::from_utf8_lossy(&raw));
+            raw.clear();
+            if line.is_empty() { continue; }
+            if let Ok(mut g) = SAID.lock() {
+                if g.len() >= KEEP_LINES { g.pop_front(); }
+                g.push_back(line);
+            }
+        }
+    });
+}
+
+fn said() -> Vec<String> { SAID.lock().map(|g| g.iter().cloned().collect()).unwrap_or_default() }
+
+/// 채굴기는 일꾼을 따로 띄운다(T-Rex·NBMiner 의 watchdog). 겉만 죽이면 전기는 계속 나간다 — 무리째 끈다.
+fn kill_tree(child: &mut Child) {
+    let pid = child.id().to_string();
+    if cfg!(windows) {
+        let _ = crate::quiet::cmd("taskkill").args(["/T", "/F", "/PID", &pid]).output();
+    } else {
+        let group = format!("-{pid}");
+        let _ = crate::quiet::cmd("kill").args(["-TERM", "--", &group]).output();
+        for _ in 0..15 {
+            if matches!(child.try_wait(), Ok(Some(_))) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = crate::quiet::cmd("kill").args(["-KILL", "--", &group]).output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn left_file() -> std::path::PathBuf { crate::paths::app_file("miner-left.json") }
+fn remember(pid: u32, path: &std::path::Path) { let _ = std::fs::write(left_file(), json!({ "pid": pid, "path": path }).to_string()); }
+fn forget() { let _ = std::fs::remove_file(left_file()); }
+
+/// 앱이 갑자기 죽으면 우리가 켠 채굴기가 남아 전기를 먹는다. 다음에 켤 때(그리고 겉만 죽었을 때) 거둔다.
+/// 🔴 **우리가 켰다고 적어 둔 그 파일**만 끈다. 사장이 따로 켠 채굴기는 건드리지 않는다.
+pub fn sweep_left() {
+    let Some(v) = std::fs::read_to_string(left_file()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return };
+    let (Some(pid), Some(path)) = (v["pid"].as_u64(), v["path"].as_str()) else { forget(); return };
+    if std::path::Path::new(path).file_name().is_none() || pid < 2 { forget(); return; }
+    let limit = std::time::Duration::from_secs(8);
+    if cfg!(windows) {
+        // 경로는 글자로 넘긴다(작은따옴표는 두 번). 우리가 켠 번호와 그것이 낳은 일꾼 가운데 같은 파일만.
+        // 켠 것부터 끈다 — 일꾼이 먼저 꺼지면 지킴이가 새 일꾼을 띄운다.
+        let line = format!("Get-CimInstance Win32_Process | Where-Object {{ ($_.ProcessId -eq {pid} -or $_.ParentProcessId -eq {pid}) -and $_.ExecutablePath -eq '{}' }} | Sort-Object {{ $_.ProcessId -ne {pid} }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}", path.replace('\'', "''"));
+        let _ = kit::run_for("powershell", &["-NoProfile", "-NonInteractive", "-Command", &line], limit);
+    } else if let Some(list) = kit::run_for("ps", &["-axo", "pgid=,command="], limit) {
+        // 번호가 다른 프로그램에 다시 쓰였을 수 있으니 이름까지 맞을 때만.
+        if list.lines().any(|l| l.trim().split_once(' ').is_some_and(|(g, c)| g == pid.to_string() && c.contains(path))) {
+            let _ = kit::run_for("kill", &["-KILL", "--", &format!("-{pid}")], limit);
         }
     }
-    // PATH 에 있으면 그걸로.
-    // 윈도우에는 `which` 가 없다. `where` 다.
-    crate::quiet::cmd(if cfg!(windows) { "where" } else { "which" })
-        .arg(name)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    forget();
 }
 
-/// Is a miner running, and what has it said lately?
-#[tauri::command(async)]
-pub fn miner_running() -> Value {
-    let up = MINER.lock().map(|g| g.is_some()).unwrap_or(false);
-    let info = MINER_INFO.lock().ok().and_then(|g| g.clone());
-    match (up, info) {
-        (true, Some((at, bin, last))) => json!({
-            "running": true,
-            "since": at,
-            "minutes": (now() - at) / 60,
-            "binary": bin,
-            "last": last,
-        }),
-        _ => json!({ "running": false }),
-    }
+/// 앱이 뜰 때의 정리. 🔴 이 일은 부팅 끝자락(몇 초~몇 분 뒤)에 온다 — 그사이 사람이 켠 것을 끄면 안 된다.
+pub fn sweep_at_boot() {
+    let Ok(g) = MINER.lock() else { return };
+    if g.is_none() { sweep_left(); }
 }
 
-/// Starts the miner the owner installed.
-///
-/// `power` is a percentage the card is limited to. Not a detail: at 70% most
-/// cards keep about 90% of their hash rate while the fan noise and the heat
-/// drop noticeably — and a shop is a room with people in it.
+/// 이 컴퓨터로 캐려면 무엇이 되어 있고 무엇이 남았나. **아무것도 켜거나 만들지 않는다.**
 #[tauri::command(async)]
-pub fn miner_start(
-    binary: String,
-    pool: String,
-    address: String,
-    worker: String,
-    power: u32,
-) -> Result<Value, String> {
-    if MINER.lock().map(|g| g.is_some()).unwrap_or(false) {
-        return Err("이미 채굴 중입니다.".into());
+pub fn miner_plan() -> Value {
+    let gpu = detect_gpu();
+    let Some(card) = my_card() else {
+        return json!({ "gpu": gpu, "can_mine": false, "ready": false });
+    };
+    let want = kit::order(card.vendor)[0];
+    let found = kit::resolve("", card.vendor).ok();
+    let kind = found.as_ref().map(|f| f.0).unwrap_or(want);
+    json!({
+        "gpu": gpu,
+        "can_mine": true,
+        "ready": found.is_some(),
+        "miner": kind.name(),
+        "maker_fee": kind.maker_fee(),
+        "path": found.map(|f| f.1.to_string_lossy().to_string()),
+        "url": want.url(),
+    })
+}
+
+/// 사장이 「채굴 켜기」를 눌렀다. 빈 칸은 앱이 채운다: 채굴기 = 카드에 맞는 것, 풀 = 답이 가장 빠른 곳.
+/// 받을 주소는 늘 **이 지갑의 채굴 주소**다 — 화면이 넘기는 값을 믿지 않는다.
+#[tauri::command]
+pub async fn miner_start(binary: String, pool: String, worker: String, power: u32) -> Result<Value, String> {
+    if miner_running()["running"] == true { return Err("이미 채굴 중입니다.".into()); }
+    let vendor = my_card().map(|c| c.vendor).unwrap_or(kit::Vendor::Other);
+    let watts = kit::shared_watts(kit_cards());
+    if vendor == kit::Vendor::Other && binary.trim().is_empty() {
+        return Err(detect_gpu()["why"].as_str().unwrap_or("이 컴퓨터의 그래픽카드로는 캘 수 없어요.").to_string());
     }
-    if address.trim().is_empty() {
+    // 화면이 보여 준 바로 그 파일만 켠다. 비어 있으면 받지 않는다 — 그사이 새로 생긴 같은 이름의 파일이 대신 켜지면 안 된다.
+    if binary.trim().is_empty() { return Err("켤 채굴기를 먼저 확인해 주세요. 「다시 찾기」를 눌러 주세요.".into()); }
+    if !std::path::Path::new(binary.trim().trim_matches('"')).is_absolute() { return Err("채굴기 파일 자리를 처음부터 끝까지 적어 주세요.".into()); }
+    let (kind, path) = kit::resolve(&binary, vendor)?;
+    let pool = match pool.trim() {
+        "" => kit::nearest().await.ok_or("채굴 풀에 연결하지 못했어요. 인터넷을 확인해 주세요.")?.to_string(),
+        p if kit::pool_ok(p) => p.to_string(),
+        _ => return Err("풀 주소는 「이름:포트」 모양이어야 해요.".into()),
+    };
+    let address = mining_address().await.map_err(|e| format!("받을 주소를 준비하지 못했어요: {e}"))?;
+    if !kit::address_ok(address.trim()) {
         return Err("받을 주소가 없습니다. 주소 없이 캐면 그 몫은 아무에게도 가지 않습니다.".into());
     }
-    if pool.trim().is_empty() {
-        return Err("풀 주소가 필요합니다.".into());
-    }
-    let Some(path) = find_miner(binary.trim()) else {
-        return Err(format!(
-            "{} 을(를) 찾지 못했습니다. 내려받아 응용 프로그램이나 다운로드 폴더에 두세요.",
-            binary.trim()
-        ));
-    };
-
-    let w = if worker.trim().is_empty() { "shop" } else { worker.trim() };
-    let p = power.clamp(40, 100);
-
-    let mut args = vec![
-        "-a".into(), "kawpow".into(),
-        "-o".into(), format!("stratum+tcp://{}", pool.trim()),
-        "-u".into(), format!("{}.{}", address.trim(), w.replace(' ', "_")),
-        "-p".into(), "x".into(),
-    ];
-    if p < 100 {
-        args.push("--pl".into());
-        args.push(p.to_string());
-    }
-
-    let mut child = crate::quiet::cmd(&path)
-        .args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("채굴기를 켜지 못했습니다: {e}"))?;
-
-    // 채굴기가 뱉는 줄을 계속 읽어 마지막 한 줄만 들고 있는다. 전부 모으면
-    // 하루 만에 수십 메가가 되고, 사장이 보고 싶은 것은 지금 몇 해시인지다.
-    if let Some(out) = child.stdout.take() {
-        std::thread::spawn(move || {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                if let Ok(mut g) = MINER_INFO.lock() {
-                    if let Some(v) = g.as_mut() {
-                        v.2 = line;
-                    }
-                }
-            }
-        });
-    }
-
-    if let Ok(mut g) = MINER_INFO.lock() {
-        *g = Some((now(), path.clone(), "켜는 중…".into()));
-    }
-    if let Ok(mut g) = MINER.lock() {
-        *g = Some(child);
-    }
-
+    let (args, power_set) = kit::args(kind, &kit::Order {
+        pool: &pool, address: &address, worker: &worker, power, vendor, default_watts: watts, os: kit::this_os(),
+    });
+    launch(kind, &path, &args, &pool, power_set)?;
     Ok(json!({
         "running": true,
-        "binary": path,
-        "power": p,
+        "miner": kind.name(),
+        "pool": pool,
+        "address": address,
+        "power_set": power_set,
         "note": "앱을 끄면 채굴도 함께 멈춥니다.",
     }))
 }
 
+fn launch(kind: kit::Kind, path: &std::path::Path, args: &[String], pool: &str, power_set: bool) -> Result<(), String> {
+    let mut g = MINER.lock().map_err(|_| "잠시 뒤 다시 눌러 주세요.")?;
+    if g.is_some() { return Err("이미 채굴 중입니다.".into()); }
+    sweep_left(); // 지난번에 남은 것이 있으면 새 기록이 덮기 전에 거둔다
+    if let Ok(mut s) = SAID.lock() { s.clear(); }
+    if let Ok(mut f) = FELL.lock() { *f = None; }
+    let mut c = crate::quiet::cmd(path);
+    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // 채굴기는 자기 폴더에서 커널 파일을 읽고 기록을 남긴다.
+    if let Some(dir) = path.parent() { c.current_dir(dir); }
+    #[cfg(unix)]
+    { use std::os::unix::process::CommandExt; c.process_group(0); }
+    let mut child = c.spawn().map_err(|e| format!("채굴기를 켜지 못했습니다: {e}"))?;
+    if let Some(out) = child.stdout.take() { listen(out); }
+    if let Some(err) = child.stderr.take() { listen(err); }
+    remember(child.id(), path);
+    *g = Some(Run { child, at: now(), kind, path: path.to_string_lossy().into(), pool: pool.into(), power_set });
+    Ok(())
+}
+
+/// Is a miner running, and what has it said lately?
+///
+/// 🔴 「켠 적 있다」가 아니라 **지금 살아 있나**를 본다. 스스로 꺼졌으면 마지막 말을 들려준다.
 #[tauri::command(async)]
-pub fn miner_stop() -> Result<Value, String> {
-    let mut was = false;
-    if let Ok(mut g) = MINER.lock() {
-        if let Some(mut c) = g.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-            was = true;
+pub fn miner_running() -> Value {
+    let Ok(mut g) = MINER.lock() else { return json!({ "running": false }) };
+    let ended = g.as_mut().and_then(|r| r.child.try_wait().ok().flatten());
+    if let Some(code) = ended {
+        if let Some(mut r) = g.take() {
+            kill_tree(&mut r.child);
+            sweep_left(); // 겉이 죽고 일꾼이 남는 일이 있다
+            std::thread::sleep(std::time::Duration::from_millis(50)); // 마지막 줄이 도착할 틈
+            if let Ok(mut f) = FELL.lock() {
+                *f = Some(json!({ "miner": r.kind.name(), "minutes": (now() - r.at) / 60, "code": code.code(), "said": said() }));
+            }
         }
     }
-    if let Ok(mut g) = MINER_INFO.lock() {
-        *g = None;
+    match g.as_ref() {
+        Some(r) => json!({
+            "running": true,
+            "since": r.at,
+            "minutes": (now() - r.at) / 60,
+            "binary": r.path,
+            "miner": r.kind.name(),
+            "pool": r.pool,
+            "power_set": r.power_set,
+            "last": said().last(),
+        }),
+        None => json!({ "running": false, "fell": FELL.lock().ok().and_then(|f| f.clone()) }),
     }
-    Ok(json!({ "running": false, "was_running": was }))
+}
+
+#[tauri::command(async)]
+pub fn miner_stop() -> Result<Value, String> {
+    let was = MINER.lock().ok().and_then(|mut g| g.take());
+    if let Ok(mut f) = FELL.lock() { *f = None; }
+    let was_running = was.is_some();
+    if let Some(mut r) = was { kill_tree(&mut r.child); forget(); }
+    Ok(json!({ "running": false, "was_running": was_running }))
 }
 
 /// Kills the miner on the way out. Called from the app's exit handler.
@@ -597,4 +654,63 @@ pub fn miner_stop() -> Result<Value, String> {
 /// can see.
 pub fn stop_on_exit() {
     let _ = miner_stop();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// 가짜 채굴기로 켜기 → 살아 있음 → 무리째 끄기, 그리고 스스로 꺼진 이유까지.
+    #[test]
+    fn 켜고_끄고_꺼진_이유를_말한다() {
+        let _g = crate::paths::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = crate::paths::test_fixture_root().join("miner-run");
+        std::fs::create_dir_all(&home).unwrap();
+        std::env::set_var("PLAYX_RAVEN_HOME", &home);
+        let d = std::env::temp_dir().join(format!("rv-run-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("kawpowminer");
+        let write = |s: &str| { std::fs::write(&f, s).unwrap(); std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap(); };
+        let alive = |p: &str| std::process::Command::new("kill").args(["-0", p]).output().unwrap().status.success();
+
+        // 일꾼을 따로 띄우고, 오류 쪽에 관이 찰 만큼 쓴다.
+        write("#!/bin/sh\nsleep 60 &\necho $! > worker\ni=0\nwhile [ $i -lt 4000 ]; do echo 'm 12:00 kawpowminer 22.10 Mh' >&2; i=$((i+1)); done\necho done > drained\nwait\n");
+        launch(kit::Kind::Kawpow, &f, &[], "p:1", false).unwrap();
+        assert!(launch(kit::Kind::Kawpow, &f, &[], "p:1", false).is_err(), "두 번 켜지지 않는다");
+        for _ in 0..100 { if d.join("drained").exists() { break; } std::thread::sleep(std::time::Duration::from_millis(50)); }
+        assert!(d.join("drained").exists(), "오류 쪽 관이 차서 멈췄다");
+        sweep_at_boot(); // 늦게 온 부팅 정리가 방금 켠 것을 끄면 안 된다
+        let r = miner_running();
+        assert_eq!((&r["running"], &r["power_set"]), (&json!(true), &json!(false)));
+        let worker = std::fs::read_to_string(d.join("worker")).unwrap().trim().to_string();
+        assert!(alive(&worker));
+        assert_eq!(miner_stop().unwrap()["was_running"], true);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!alive(&worker), "일꾼이 남아 전기를 먹는다");
+        assert!(miner_running()["fell"].is_null(), "사람이 끈 것은 고장이 아니다");
+
+        // 앱이 갑자기 죽은 흉내: 적어 둔 것만 남고 손에 쥔 것은 없다.
+        write("#!/bin/sh\nsleep 60 &\necho $! > worker2\nwait\n");
+        launch(kit::Kind::Kawpow, &f, &[], "p:1", false).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let worker = std::fs::read_to_string(d.join("worker2")).unwrap().trim().to_string();
+        let mut lost = MINER.lock().unwrap().take().unwrap();
+        assert!(alive(&worker) && left_file().exists());
+        sweep_at_boot();
+        let _ = lost.child.wait();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!alive(&worker) && !left_file().exists(), "앱이 죽은 뒤 채굴기가 남는다");
+        remember(std::process::id(), std::path::Path::new("/no/such/kawpowminer"));
+        sweep_left(); // 번호만 같고 이름이 다르면 안 끈다 — 이 시험이 살아 있는 것이 증거다
+
+        write("#!/bin/sh\nprintf '\\033[31mNo usable devices\\033[0m\\n' >&2\nexit 3\n");
+        launch(kit::Kind::Kawpow, &f, &[], "p:1", false).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let r = miner_running();
+        assert_eq!(r["running"], false, "죽었는데 캐는 중이라고 하면 안 된다");
+        assert_eq!((&r["fell"]["code"], &r["fell"]["said"][0]), (&json!(3), &json!("No usable devices")));
+        std::env::remove_var("PLAYX_RAVEN_HOME");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
