@@ -1,0 +1,115 @@
+/* 12-17 별빛 겉모습 — 폰·웹 지갑(12-16)과 같은 종이 바탕 · 남색 · 하늘. 맨 마지막에 실린다(main.ts).
+ * 색 변수만 바꾸는 것이 원칙이다(값의 정본: ravenvault phone/ui/tokens.ts 밝은색·어두운색).
+ * 금색(--sl-gold)은 돈이 나가는 「보내기」에만. 보통 단추는 남색. 주황은 알림 점·배지에만 남는다.
+ * 대비(밝음): 글자 #1a1924/#faf8f4 16.4 · 보조 #55525f/#f4f0e8 6.8 · 흰 글/#2c3a8c 10 · #1a1924/#e8b44c 9. (어두움): #b9c0ff/#181733 10 · #14132b/#b9c0ff 10. */
+:root:root {
+  --bg:#faf8f4; --panel:#ffffff; --side:#f4f0e8; --line:#ddd7cb; --text:#1a1924; --muted:#55525f; --faint:#55525f;
+  --brand:#2c3a8c; --brand-light:#3d4ca6; --on-brand:#ffffff; --my-bubble:#2c3a8c; --my-text:#ffffff; --focus:#2c3a8c;
+  --v2-purple:#2c3a8c; --v2-purple-2:#5a3fb8; --v2-lilac:#eee9df; --v2-lilac-2:#f7f3ec; --v2-card:#ffffff; --v2-ink:#1a1924; --v2-soft:#55525f;
+  --v2-side:#f4f0e8; --v2-page:#faf8f4; --v2-money:#2c3a8c; --v2-price:#1a1924; --tk-sel:#eee9df;
+  --ravi:#2c3a8c; --ravi-soft:#2c3a8c; --ravi-tint:#eef0fa; --v2-cta:#2c3a8c; --v2-dot:#b9480c; --rv-cta:#2c3a8c; --rv-cta-hover:#3d4ca6; --rv-cta-ink:#ffffff; --rv-navy:#2c3a8c; --rv-navy-ink:#2c3a8c; --rv-navy-soft:#eef0fa;
+  --ok:#106b45; --v2-good:#106b45; --sl-gold:#e8b44c; --sl-gold-2:#f0c266; --sl-gold-ink:#1a1924;
+}
+@media (prefers-color-scheme: dark) {
+  :root:root:not([data-theme="light"]) {
+    --bg:#0e0d1f; --panel:#181733; --side:#12112a; --line:#302d58; --text:#f1eefb; --muted:#cfcaf0; --faint:#b4b1cf;
+    --brand:#b9c0ff; --brand-light:#cdd2ff; --on-brand:#14132b; --my-bubble:#b9c0ff; --my-text:#14132b; --focus:#b9c0ff;
+    --v2-purple:#b9c0ff; --v2-purple-2:#c3b5ff; --v2-lilac:#26244a; --v2-lilac-2:#1d1b3c; --v2-card:#181733; --v2-ink:#f1eefb; --v2-soft:#cfcaf0;
+    --v2-side:#12112a; --v2-page:#0e0d1f; --v2-money:#2c2f72; --v2-price:#f1eefb; --tk-sel:#26244a;
+    --ok:#5fd0a0; --v2-good:#5fd0a0; --ravi:#b9c0ff; --ravi-soft:#b9c0ff; --ravi-tint:#26244a; --v2-cta:#4a56c4; --v2-dot:#b9480c; --rv-cta:#b9c0ff; --rv-cta-hover:#cdd2ff; --rv-cta-ink:#14132b; --rv-navy:#3d489e; --rv-navy-ink:#b9c0ff; --rv-navy-soft:#26244a;
+  }
+}
+:root:root[data-theme="dark"] {
+  --bg:#0e0d1f; --panel:#181733; --side:#12112a; --line:#302d58; --text:#f1eefb; --muted:#cfcaf0; --faint:#b4b1cf;
+  --brand:#b9c0ff; --brand-light:#cdd2ff; --on-brand:#14132b; --my-bubble:#b9c0ff; --my-text:#14132b; --focus:#b9c0ff;
+  --v2-purple:#b9c0ff; --v2-purple-2:#c3b5ff; --v2-lilac:#26244a; --v2-lilac-2:#1d1b3c; --v2-card:#181733; --v2-ink:#f1eefb; --v2-soft:#cfcaf0;
+  --v2-side:#12112a; --v2-page:#0e0d1f; --v2-money:#2c2f72; --v2-price:#f1eefb; --tk-sel:#26244a;
+  --ok:#5fd0a0; --v2-good:#5fd0a0; --ravi:#b9c0ff; --ravi-soft:#b9c0ff; --ravi-tint:#26244a; --v2-cta:#4a56c4; --v2-dot:#b9480c; --rv-cta:#b9c0ff; --rv-cta-hover:#cdd2ff; --rv-cta-ink:#14132b; --rv-navy:#3d489e; --rv-navy-ink:#b9c0ff; --rv-navy-soft:#26244a;
+}
+/* 첫 화면은 자기 변수(--home-*)를 따로 쓴다(ravi-home.css) — 같은 값으로. */
+:root:root #page-home { --home-ink:var(--v2-ink); --home-muted:var(--v2-soft); --home-paper:var(--v2-card); --home-line:var(--line); --home-tint:var(--v2-lilac-2); --home-action:var(--brand); --home-on-action:var(--on-brand); }
+
+/* ── 왼쪽 메뉴 차례: 이야기 · 라비 · 지갑 · 장터 · 내 가게(폰과 같은 차례) ── */
+html body > nav > #rv-header-ravi.rv-rail-ravi { order:2 !important; }
+html body > nav > a[data-page][data-page="home"] { order:3 !important; }
+html body > nav > a.navmore[data-page="trade"], html body > nav > a[data-page][data-page="trade"] { order:4 !important; }
+html body > nav > a.navmore[data-page="shop"], html body > nav > a[data-page][data-page="shop"] { order:5 !important; }
+html body > nav { border-right-color:var(--line) !important; --v2-lilac:#e1e4f3; --v2-lilac-2:#ebebf2; }
+:root[data-theme="dark"] body > nav { --v2-lilac:#2d2b58 !important; --v2-lilac-2:#1d1b3c !important; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) body > nav { --v2-lilac:#2d2b58 !important; --v2-lilac-2:#1d1b3c !important; } }
+
+/* ── 금색 = 돈이 나가는 단추(보내기) 하나 ── */
+html body main #page-home .v2-money .overview-actions button:is(#rv-home-send, #overview-send),
+html body main :is(#w-send-rvn, #s-go:not(:disabled)) { background:var(--sl-gold) !important; color:var(--sl-gold-ink) !important; border-color:transparent !important; }
+html body main #page-home .v2-money .overview-actions button:is(#rv-home-send, #overview-send):hover:not(:disabled),
+html body main :is(#w-send-rvn, #s-go):hover:not(:disabled) { background:var(--sl-gold-2) !important; }
+#page-home .v2-money .overview-actions #overview-receive { color:#2c3a8c !important; }
+
+/* ── 옛 주황 단추 → 남색. 위에서 --ravi 가 남색(어두움: 달빛)이 되므로, 글자를 흰색·검정으로 못 박은 곳만 짝을 맞춘다 ── */
+html body :is(.whenpick button.on, .feepick.on, .tile.leadtile, .tk-new-messages, .tk-pic-tick),
+html body main .chat-mode button.on, html body #page-ravi .chat-in button, html body #tk-nc-save,
+html body > nav #upnag.new { color:var(--on-brand) !important; }
+html body main #page-home .v2-money :is(#v2-phone, #v2-btc, #v2-payqr-make, #v2-payqr-read) { border-color:rgba(255,255,255,.55) !important; }
+#page-home .v2-bell-n { background:#a84b0c; }
+/* 백업 안 됨은 경고다 — 주황 글자를 지킨다. */
+html body main .rv-backup-banner { background:#fbe7da; color:#1a1924; }
+html body main .rv-backup-banner button { color:#9a4512 !important; }
+html body main .rv-backup-banner * { text-shadow:none; }
+/* 남은 옛 색: 공개 장부 배지(갈색 글자) · 어두운 지갑 카드(회색). */
+:root:root .chainmark.on { color:var(--brand) !important; }
+:root[data-theme="dark"] body main :is(#w-balance, #send-review, #send-compose) { --panel:#181733; --bg:#12112a; --line:#7a76b0; background:#181733 !important; border-color:#7a76b0 !important; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) body main :is(#w-balance, #send-review, #send-compose) { --panel:#181733; --bg:#12112a; --line:#7a76b0; background:#181733 !important; border-color:#7a76b0 !important; } }
+:root[data-theme="dark"] .tk-filter input::placeholder { color:#cfcaf0; opacity:1; }
+/* 장터의 고른 칸도 같은 남색 채움. */
+html body main :is(#lm-tabs, #lm-chips, .ar-chips, .mk-tabs) button:is([aria-pressed="true"], [aria-selected="true"]) { background:var(--brand) !important; border-color:var(--brand) !important; color:var(--on-brand) !important; }
+/* 어두운 지갑: 「받기」는 차분한 남색 — 금색 「보내기」 하나만 밝게. */
+:root[data-theme="dark"] body main #w-receive { background:#3d489e !important; border-color:transparent !important; color:#fff !important; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) body main #w-receive { background:#3d489e !important; border-color:transparent !important; color:#fff !important; } }
+/* 어두운 화면: 친구·채팅·광장에서 고른 칸이 바탕에 묻혔다. */
+:root[data-theme="dark"] :is(#page-talk .tk-seg button[aria-selected="true"], #page-settings .sx-seg button.on) { background:#3a3772; color:#fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(#page-talk .tk-seg button[aria-selected="true"], #page-settings .sx-seg button.on) { background:#3a3772; color:#fff; } }
+/* 고른 알약(전체·안 읽음 …)은 남색. */
+#page-talk .tk-pill[aria-pressed="true"] { background:var(--brand); border-color:var(--brand); color:var(--on-brand); }
+
+/* ── 하늘 ── */
+.sl-sky { position:relative; flex:none; overflow:hidden; border-radius:20px; background:#4b3a86 url("/ravi/sky.webp") center 38% / cover no-repeat; pointer-events:none; user-select:none; }
+.sl-sky > * { position:absolute; display:block; }
+.sl-tint { inset:0; background:linear-gradient(90deg, rgba(26,16,64,.66) 0, rgba(26,16,64,.6) 48%, rgba(26,16,64,0) 100%); }
+.sl-sky[data-scene="snow"] .sl-tint { background-color:rgba(143,180,255,.12); }
+.sl-sky[data-scene="rain"] .sl-tint { background-color:rgba(39,64,107,.36); }
+.sl-sky[data-scene="christmas"] .sl-tint, .sl-sky[data-scene="newyear"] .sl-tint, .sl-sky[data-scene="fullmoon"] .sl-tint { background-color:rgba(30,26,78,.32); }
+.sl-fall { inset:0; width:100%; height:100%; -webkit-mask-image:linear-gradient(90deg, rgba(0,0,0,.2) 0, rgba(0,0,0,.2) 46%, #000 66%); mask-image:linear-gradient(90deg, rgba(0,0,0,.2) 0, rgba(0,0,0,.2) 46%, #000 66%); }
+.sl-moon { left:48%; top:12px; width:40px; height:40px; border-radius:50%; background:#ffe9a6; box-shadow:0 0 26px 6px rgba(255,233,166,.5); }
+.sl-lights { left:0; right:0; top:6px; display:flex !important; justify-content:space-around; }
+.sl-lights i { width:7px; height:10px; border-radius:5px; background:#ffd257; }
+.sl-lights i:nth-child(4n+2) { background:#ff6b7a; margin-top:6px; } .sl-lights i:nth-child(4n+3) { background:#7fd6a0; } .sl-lights i:nth-child(4n) { background:#8fc1ff; margin-top:5px; }
+.sl-bird { right:12px; width:78px; aspect-ratio:430/602; bottom:-38px; }
+.sl-bird > * { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+.sl-words { left:16px; bottom:13px; max-width:62%; color:#fff; line-height:1.35; word-break:keep-all; }
+.sl-words b { display:block; font-size:17px; font-weight:750; letter-spacing:-.01em; }
+.sl-words span { display:block; font-size:13px; opacity:.94; }
+@media (prefers-reduced-motion: no-preference) {
+  .sl-bird { animation:sl-breathe 5s ease-in-out infinite; transform-origin:50% 100%; }
+  @keyframes sl-breathe { 50% { transform:translateY(-2px) scale(1.012); } }
+}
+#tk-sky { height:96px; margin:10px 10px 4px; }
+#ravi-sky { height:clamp(68px, 9dvh, 80px); margin:10px 12px 0; }
+#ravi-sky .sl-bird { width:70px; right:20px; bottom:-32px; }
+/* 내가 말을 시작했거나 확인 중이면 대화에 자리를 내준다. 낮은 창에서도 숨긴다. */
+#ravi-panel:has(#chat-log .msg.me) #ravi-sky, #ravi-panel.reviewing #ravi-sky, #ravi-sky[data-full] { display:none; }
+@media (max-height:600px) { #tk-sky, #ravi-sky { display:none; } }
+
+/* ── 라비 대화창: 늘 밝다(ravi-home.css) — 종이·남색으로 ── */
+#ravi-panel { --text:#1a1924; --muted:#55525f; --faint:#55525f; --bg:#faf8f4; --line:#ddd7cb; --brand:#2c3a8c; border-radius:22px; }
+#ravi-panel :is(.msg.me, #chat-go, #ravi-new), #ravi-open { background:#2c3a8c; color:#fff; }
+#ravi-panel .msg { border-radius:16px; }
+/* 하늘 한 장만큼 창을 키운다 — 첫 안내가 잘리지 않게(낮은 창에서는 화면에 맞춘다). */
+@media (min-width:741px) { #ravi-panel:not(.large) { height:min(690px, calc(100dvh - 96px)); } }
+#ravi-panel :is(button, textarea):focus-visible { outline-color:#2c3a8c; }
+#ravi-panel #chat-q:focus { border-color:#2c3a8c; }
+#ravi-panel .msg.ai, #ravi-panel #chat-q { background:#faf8f4; }
+
+/* ── 설정 「화면」 카드의 날씨와 특별한 날 ── */
+#page-settings .rv-view-card label[for="sl-season"] { flex:0 0 auto; margin:0; font-weight:600; white-space:nowrap; }
+#sl-season { flex:1 1 200px; min-height:44px; border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--text); font:inherit; padding:8px 12px; }
+.sl-note { flex:1 0 100%; margin:0; font-size:14px; color:var(--muted); }

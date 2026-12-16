@@ -108,9 +108,9 @@ test('설정 B: 주제 여덟 개 · 한 번에 한 주제 · 누른 주제 표�
     const where = await page.evaluate(() => Object.fromEntries(['display-mode-card', 'ravi-agent-settings', 'companion-preferences', 'rvp-card', 'firstrun-setup', 'seller-mode', 'easy-setup', 'bk-go', 'sec-node', 'about-notice', 'ravi-voice-revoke', 'mn-gpu', 'key-note']
       .map((id) => [id, document.getElementById(id)?.closest('section[data-sx-pane]')?.dataset.sxPane || null])));
     assert.deepEqual(where, { 'display-mode-card': 'general', 'ravi-agent-settings': 'ravi', 'companion-preferences': 'ravi', 'rvp-card': 'identity', 'firstrun-setup': 'general', 'seller-mode': 'general', 'easy-setup': 'general', 'bk-go': 'backup', 'sec-node': 'shop', 'about-notice': 'about', 'ravi-voice-revoke': 'ravi', 'mn-gpu': 'advanced', 'key-note': 'advanced' });
-    // 한 주제에 주황 주 단추는 하나뿐(백업 = 백업 만들기).
+    // 한 주제에 남색 주 단추는 하나뿐(12-17 별빛: 주황 → 남색)(백업 = 백업 만들기).
     await page.click('.sx-list .sx-it[data-sx-go="backup"]'); await settle(120);
-    const orange = await page.$$eval('#page-settings button', (b) => b.filter((x) => x.checkVisibility() && getComputedStyle(x).backgroundColor === 'rgb(180, 83, 28)').map((x) => x.id));
+    const orange = await page.$$eval('#page-settings button', (b) => b.filter((x) => x.checkVisibility() && !x.matches('.sx-it') && getComputedStyle(x).backgroundColor === 'rgb(44, 58, 140)').map((x) => x.id));
     assert.deepEqual(orange, ['bk-go']);
     // 키보드 ↓ 로 다음 주제.
     await page.focus('.sx-list .sx-it[data-sx-go="backup"]'); await page.keyboard.press('ArrowDown'); await settle(120);

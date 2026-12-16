@@ -135,6 +135,8 @@ import "./talk-ravi-summary.css";
 import "./talk-ravi-discuss.css";
 import "./ravi-post-help.css";
 import "./responsive.css"; // 0.9.47 창을 줄여도 세련되게 — 맨 뒤에 둔다
+import "./starlight.css"; // 12-17 별빛 겉모습 — 색과 하늘. responsive 보다 뒤
+import { startStarlight } from "./starlight";
 import { wireTalkCompact } from "./talk-compact";
 import { wireDeskKeys } from "./desk-keys";
 import { mountRaviPlusPay } from "./ravi-plus-pay-ui"; // 11-30 라비+ 바로 결제(대화창 머리 아래 한 줄 + 확인 창)
@@ -20435,6 +20437,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     const parts = [document.getElementById("rv-textsize-label"), document.getElementById("rv-textsize"), document.querySelector('label[for="rv-theme"]'), document.getElementById("rv-theme")];
     if (lang && parts.every(Boolean)) { const card = document.createElement("div"); card.className = "card sx-group rv-view-card"; card.append(...(parts as Element[])); lang.before(card); }
   }
+  try { startStarlight(); } catch { /* 겉모습이 없어도 앱은 돈다 */ }
   navTips();
   const navEl = document.querySelector("body > nav");
   if (navEl) new MutationObserver(navTips).observe(navEl, { subtree: true, childList: true, characterData: true });

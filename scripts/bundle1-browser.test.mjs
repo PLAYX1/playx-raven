@@ -143,7 +143,7 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
         const labels = [...nav.querySelectorAll(':scope > a[data-page]')].filter(seen).map(a => a.querySelector('span:not(.ordbadge)')?.textContent.trim());
         return { items, labels };
       });
-      assert.deepEqual(rail.items.slice(0, 5), ['talk', 'trade', 'home', 'shop', 'ravi'], `${width}: 레일 순서 ${rail.items}`);
+      assert.deepEqual(rail.items.slice(0, 5), ['talk', 'ravi', 'home', 'trade', 'shop'], `${width}: 레일 순서 ${rail.items}`);
       assert.ok(!rail.items.includes('settings') && !rail.items.includes('parts'), `${width}: 노드·설정은 더 보기 안 ${rail.items}`);
       assert.ok(rail.items.includes('more'), `${width}: 더 보기 단추`);
       assert.equal(rail.labels.filter(l => l === '지갑').length, 0, `${width}: 「지갑」 두 번 → 「내 지갑」 하나`);

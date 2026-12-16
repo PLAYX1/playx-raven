@@ -3071,9 +3071,9 @@
       <!-- 🔴 첫 자리는 라비다. 여태 첫 화면이 지갑이었는데, 켜자마자
            주소·잔액·보내기 같은 것부터 보였다. 사장이 아침에 하는 일은
            그게 아니다. 물어보고 시키는 것이 먼저다. -->
-      <!-- 12-02 레일 5칸(대화 · 장터 · 내 지갑 · 내 가게 · 라비) — 순서는 CSS order(responsive.css 맨 끝). 노드·설정·게임·판매 대금은 「더 보기」 안.
+      <!-- 12-17 레일 5칸(이야기 · 라비 · 내 지갑 · 장터 · 내 가게 — 폰과 같은 차례) — 순서는 CSS order(starlight.css). 노드·설정·게임·판매 대금은 「더 보기」 안.
            「지갑」이 두 번 보이던 것(home · wallet)은 「내 지갑」 하나로 — 잔액·자산·영수증은 내 지갑 화면 위 탭(.rv-wtabs). -->
-      <a data-page="home" class="on" aria-label="내 지갑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 11l8-6.5 8 6.5V20H4z"/></svg><span>내 지갑</span></a>
+      <a data-page="home" class="on" aria-label="내 지갑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M16 14.5h2"/></svg><span>내 지갑</span></a>
       <a data-page="ravi" aria-label="라비">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -3091,7 +3091,7 @@
       <!-- 🔴 「이야기」를 「출입·회원」 위에 둔다. 매일 여는 것이 위다.
            그리고 이건 **RVN 없이도 되는 유일한 칸**이라, 레이븐을 아직 안
            쓰는 사람이 이 프로그램을 켜 둘 이유가 여기서 생긴다. -->
-      <a data-page="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-2.6-.4L3 21l1.6-4.6A8.2 8.2 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg><span>대화</span><!--
+      <a data-page="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-2.6-.4L3 21l1.6-4.6A8.2 8.2 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg><span>이야기</span><!--
         🔴 소리만으로는 못 잡는다. 자리를 비운 사이에 온 글은 소리가 이미
            지나갔고, 그러면 「왔었는지」를 알 길이 없다. 숫자는 **지나간 소리를
            대신 들고 있는 자리**다. 이야기 화면을 열면 내려간다.
