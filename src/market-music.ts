@@ -19,7 +19,7 @@ import {
   chartSongsFromListings, chartSongsFromSongCatalog, chartVerifier, chartWeekOf, inWeek, newSongs, purchasesFromPayHistories,
   type ChartSong, type ChartWeek, type MusicChartView, type NewSongRow,
 } from "../core/market/music-chart";
-import { CHART_MAX_PRODUCTS, chartKeyOfProduct, chartRowOfProduct, chartSongsFromProducts, productCharts, productIdOfChartKey, type ProductCharts } from "../core/market/product-chart";
+import { CHART_MAX_PRODUCTS, chartKeyOfProduct, chartSongsFromProducts, productCharts, productIdOfChartKey, type ProductCharts } from "../core/market/product-chart";
 import { MUSIC_GENRE_LABELS, genresPresent, isMusicGenre, musicGenreOf, type MusicGenre } from "../core/creator/music-genre";
 import { isOfficialPubkey } from "./talk-official";
 
@@ -115,8 +115,6 @@ export function loadCharts(invoke: Invoke, shelf: () => Promise<ProductShelf | n
   job.then(v => { if (whole) entry.done = v; else cache.delete(key); }, () => cache.delete(key));
   return job;
 }
-/** 이미 센 확정 순위에 있는 상품의 산 사람 수(없으면 null) — 상품 화면이 새로 세지 않는다. */
-export const buyersOf = (charts: ProductCharts | null, productId: string): number | null => chartRowOfProduct(charts, productId)?.buyers ?? null;
 
 /* ── 화면 ─────────────────────────────────────────────────────── */
 export const genreOfItem = (l: { genre?: string }): MusicGenre => musicGenreOf(l.genre);

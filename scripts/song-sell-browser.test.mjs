@@ -147,7 +147,7 @@ function fakeRust(opts = {}) {
 }
 const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
   'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
-  'product_public_file', 'product_orders_read', 'product_orders_write', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_get', 'product_file_read', 'market_chain_tip',
+  'product_public_file', 'product_orders_read', 'product_orders_write', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_keep', 'product_file_get', 'product_file_read', 'market_chain_tip',
   ...['prepare', 'cancel', 'sign', 'send', 'resend', 'ledger', 'confirmations', 'kept_doc', 'done'].map(x => `product_buy_${x}`), 'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
 /** 시험 자리(song-sell-flag songSellTestFee): 높이를 모르는 실린 서명 일정(정산 줄은 숫자 없음). 출하 빌드에는 이 자리가 없다.
  *  fee: null = 출하 길(실린 서명 일정 + 가짜 노드 chain_overview 높이) · { unverified: true } = 확인 전 일정. */
@@ -1067,7 +1067,7 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     for (const [cat, title] of [['book', '동네 산책 안내서'], ['digital', '손글씨 글꼴 묶음']]) {
       await page.click(`#lm-chips [data-lm-cat="${cat}"]`); await page.waitForFunction(t => { const l = [...document.querySelectorAll('#lm-list .lm-card')]; return l.length === 1 && l[0].querySelector('h3').textContent === t; }, { timeout: 10000 }, title);
       await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `market-6-${cat}-${tag}`);
-      assert.match(await page.$eval('#lm-list .lm-card', e => e.innerText), /판매자 컴퓨터가 켜져 있을 때 받아요/);
+      assert.equal(await page.evaluate(() => document.querySelector('#page-listing, .page:not([hidden])')?.ownerDocument.body.innerText.split('판매자 컴퓨터가 켜져 있을 때 받아요').length - 1), 1, '같은 안내는 목록 위에 한 번만');
     }
     for (const w of FORBIDDEN) assert.ok(!(await page.$eval('#lm-music', e => e.innerText) + await page.$eval('#lm-list', e => e.innerText)).includes(w), w);
     assert.deepEqual(errors, []); await page.close();
@@ -1201,7 +1201,7 @@ for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
     // 책: 확인 창 → 취소하면 아무것도 안 보냄 → 다시 열어 산다.
     const confirm = async i => { await page.$eval(card(i, 'data-lm-prodbuy'), b => b.click()); await page.waitForSelector('.cd-box [data-pb-go]', { timeout: 15000 }); };
     await confirm(1); assert.equal(await page.$eval('[data-pb-go]', b => b.disabled), true);
-    assert.match(await boxText(), /동네 산책 안내서[\s\S]*책 · PDF[\s\S]*판매자[\s\S]*값\s*7 RVN[\s\S]*그중 이용료 1%\s*0\.07 RVN[\s\S]*공개 장부 수수료[\s\S]*모두\s*7\.00226 RVN[\s\S]*다시 받기\s*90일[\s\S]*되돌릴 수 없어요[\s\S]*7\.00226 RVN 보내고 구매/);
+    assert.match(await boxText(), /동네 산책 안내서[\s\S]*책 · PDF[\s\S]*상품값\s*7 RVN[\s\S]*그중 이용료 1%\s*0\.07 RVN[\s\S]*네트워크 수수료\s*0\.00226 RVN[\s\S]*합계\s*7\.00226 RVN[\s\S]*잔액\s*25 RVN[\s\S]*판매자[\s\S]*다시 받기\s*90일[\s\S]*되돌릴 수 없어요[\s\S]*7\.00226 RVN 보내고 구매/);
     await clean(); await snap(page, `buy-2-confirm-${tag}`); await page.$eval('.cd-box', e => { e.scrollTop = e.scrollHeight; }); await snap(page, `buy-2-confirm-end-${tag}`);
     await page.evaluate(() => document.querySelector('[data-pb-go]').click()); await shut(); assert.equal(w.chain.length, 0); assert.ok(w.count('product_buy_cancel') >= 1);
     await confirm(1); await page.click('[data-pb-agree]'); await page.click('[data-pb-go]');
@@ -1236,7 +1236,7 @@ test('살 수 없을 때: 파일이 안 받아지면 결제 단추가 없고, �
   sc.items[1].fileDown = true; assert.match(await tryBuy(1), /파일을 받을 수 없어서 결제를 막았어요/);
   sc.items[0].down = true; assert.match(await tryBuy(0), /돈은 나가지 않았어요/);
   w.items.splice(2, 1); assert.match(await tryBuy(2), /끝났|돈은 나가지 않았어요/);
-  assert.equal(w.count('product_buy_sign') + w.count('product_buy_send'), 0); assert.equal(w.pend, null, '준비한 거래는 버린다'); assert.equal(w.chain.length, 0); assert.deepEqual(errors, []); await page.close();
+  assert.equal(w.count('product_buy_prepare'), 0, '거래를 만들지도 않는다'); assert.equal(w.chain.length, 0); assert.deepEqual(errors, []); await page.close();
 });
 
 /* ── 12-17 올리기: 미리듣기 조각 · 표지(파일 안 그림 제안) · 맛보기 · 소개 규칙 · 「사는 사람이 보는 모습」 ── */
@@ -1300,7 +1300,7 @@ for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
 }
 test('미리듣기를 끄면 칸이 없다 · 아주 짧은 곡은 절반까지만 · SVG 는 표지로 못 쓴다', async () => {
   const rust = fakeRust({ publishDelay: 30 }), { page, errors } = await openPage({ width: 1440, rust, reduced: true });
-  await addSong(page); assert.equal(await page.$eval('#ss-seen audio', a => Math.round(a.duration)), 1, '3초 곡은 1초');
+  await addSong(page); await page.waitForFunction(() => document.querySelector('#ss-seen audio')?.duration > 0, { timeout: 15000 }); assert.equal(await page.$eval('#ss-seen audio', a => Math.round(a.duration)), 1, '3초 곡은 1초');
   const svg = join(work, 'x.png'); writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>'); await (await page.$('#ss-pic-file')).uploadFile(svg); await page.waitForFunction(() => /쓸 수 없어요/.test(document.getElementById('ss-pic-say').textContent));
   await page.click('#ss-hear-on'); await page.waitForFunction(() => !document.querySelector('#ss-seen audio')); assert.match(await textOf(page, '#ss-hear-note'), /미리듣기 없이/);
   await stampDone(page); const d = JSON.parse(rust.st.products[0].doc); assert.ok(!('preview' in d)); assert.deepEqual(d.media, []); assert.equal(rust.st.open.length, 0);

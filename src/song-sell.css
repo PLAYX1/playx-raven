@@ -392,11 +392,11 @@ main #page-song-sell .ss-hear-top { display: flex; align-items: center; gap: 10p
 .ss-field { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 12px 0 6px; } .ss-pics .ss-field { margin-top: 0; }
 .ss-count { font-size: 13px; color: var(--ss-ink-3); }
 .ss-pic-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.ss-pic { position: relative; width: 76px; margin: 0; } .ss-pic img { display: block; width: 76px; height: 76px; object-fit: cover; border-radius: 8px; border: 1px solid var(--ss-line); background: var(--ss-card-2); }
+.ss-pic { position: relative; width: 76px; margin: 0; } .ss-pic img { display: block; width: 76px; height: 76px; object-fit: contain; border-radius: 8px; border: 1px solid var(--ss-line); background: var(--ss-card-2); }
 .ss-pic figcaption { margin-top: 4px; font-size: 13px; color: var(--ss-ink-2); text-align: center; white-space: nowrap; }
 html body main #page-song-sell .ss-pic-out { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 30px; min-width: 0; height: 30px; min-height: 0 !important; margin: 0; padding: 0; border-radius: 50%; border: 1px solid var(--ss-line); background: var(--ss-card); color: var(--ss-ink); }
 .ss-pic-out::after { content: ""; position: absolute; inset: -7px; } .ss-pic-out svg { width: 14px; height: 14px; }
-.ss-pic-found { display: flex; gap: 12px; align-items: center; margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--ss-card-2); } .ss-pic-found > img { flex: none; width: 76px; height: 76px; object-fit: cover; border-radius: 8px; } .ss-pic-found p { margin: 0 0 8px; font-size: 14px; }
+.ss-pic-found { display: flex; gap: 12px; align-items: center; margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--ss-card-2); } .ss-pic-found > img { flex: none; width: 76px; height: 76px; object-fit: contain; border-radius: 8px; } .ss-pic-found p { margin: 0 0 8px; font-size: 14px; }
 .ss-pic-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 main #page-song-sell :is(.ss-pic-acts, .ss-hear-pick) .ss-btn, main #page-song-sell .ss-pic-add { min-height: 40px !important; padding: 0 14px !important; font-size: 14px !important; white-space: nowrap; }
 .ss-cover .ss-cover-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .ss-cover .ss-cover-img[hidden] { display: none; } .ss-cover:has(.ss-cover-img:not([hidden]))::after { display: none; }

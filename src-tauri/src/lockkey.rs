@@ -259,6 +259,22 @@ fn sats(v: &Value) -> Option<i64> {
     v.as_f64().map(|f| (f * 1e8).round() as i64).filter(|n| *n >= 0)
 }
 
+/// 입력 서명에서 낸 사람 주소 — 가장 흔한 모양(`<서명> <공개키>` 딱 두 조각 · P2PKH)일 때만. 12-17 장터 구매 가짜 코인 시험에서 드러남:
+/// 이 앱의 노드는 txindex 를 켜지 않는다 → 이전 거래의 출력이 다 쓰이면 노드가 그 거래를 못 찾아 **결제를 확인 못 하고 파일을 영영 못 보냈다.**
+/// 낸 사람 확인은 그대로다: 노드가 이 서명을 받아들였으므로 공개키의 해시가 곧 그 동전의 주소이고, 열람 요청에는 그 주소의 서명이 따로 필요하다.
+fn payer_of_script_sig(hexs: &str) -> Option<String> {
+    let b = hex::decode(hexs).ok()?;
+    let n = *b.first()? as usize;
+    if !(9..=73).contains(&n) { return None; }
+    let sig = b.get(1..1 + n)?;
+    if sig[0] != 0x30 { return None; }
+    let rest = b.get(1 + n..)?;
+    let m = *rest.first()? as usize;
+    let key = rest.get(1..)?;
+    let shape = matches!((m, key.first()), (33, Some(2 | 3)) | (65, Some(4)));
+    (shape && key.len() == m).then(|| crate::words::base58check(crate::words::MAINNET, &crate::btc::hash160(key)))
+}
+
 /// `getrawtransaction <txid> true` 결과와 입력이 쓴 이전 거래들 → 화면이 쓰는 요약. 순수 함수 — 시험.
 pub fn tx_info_from(tx: &Value, prevs: &std::collections::HashMap<String, Value>, block_height: Option<i64>) -> Result<Value, String> {
     let bad = || "거래를 읽지 못했어요.".to_string();
@@ -270,11 +286,13 @@ pub fn tx_info_from(tx: &Value, prevs: &std::collections::HashMap<String, Value>
         }
         let prev = vin["txid"].as_str().ok_or_else(bad)?;
         let n = vin["vout"].as_u64().ok_or_else(bad)? as usize;
-        let ptx = prevs.get(prev).ok_or_else(bad)?;
-        let a = ptx["vout"][n]["scriptPubKey"]["addresses"][0].as_str().or_else(|| ptx["vout"][n]["scriptPubKey"]["address"].as_str());
+        let a = match prevs.get(prev) {
+            Some(ptx) => ptx["vout"][n]["scriptPubKey"]["addresses"][0].as_str().or_else(|| ptx["vout"][n]["scriptPubKey"]["address"].as_str()).map(str::to_string),
+            None => Some(vin["scriptSig"]["hex"].as_str().and_then(payer_of_script_sig).ok_or_else(bad)?),
+        };
         if let Some(a) = a {
-            if !inputs.iter().any(|x| x == a) {
-                inputs.push(a.to_string());
+            if !inputs.contains(&a) {
+                inputs.push(a);
             }
         }
     }
@@ -299,7 +317,19 @@ pub async fn lock_tx_info(txid: String) -> Result<Value, String> {
     if txid.len() != 64 || !txid.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return Err("거래 번호가 올바르지 않아요.".into());
     }
-    let tx = call_rpc("getrawtransaction", json!([txid, true])).await.map_err(|_| "노드에서 이 거래를 찾지 못했어요. 노드가 따라잡았는지 확인해 주세요.".to_string())?;
+    let missing = || "노드에서 이 거래를 찾지 못했어요. 노드가 따라잡았는지 확인해 주세요.".to_string();
+    let tx = match call_rpc("getrawtransaction", json!([txid, true])).await {
+        Ok(t) => t,
+        // 받은 돈을 벌써 옮겨 출력이 다 쓰인 거래 — 색인이 없으면 노드는 못 찾지만, 내가 받은 거래라 내 지갑에는 있다.
+        Err(_) => {
+            let w = call_rpc("gettransaction", json!([txid, true])).await.map_err(|_| missing())?;
+            let mut t = call_rpc("decoderawtransaction", json!([w["hex"].as_str().ok_or_else(missing)?])).await.map_err(|_| missing())?;
+            if t["txid"] != txid.as_str() { return Err(missing()); }
+            t["confirmations"] = w["confirmations"].clone();
+            t["blockhash"] = w["blockhash"].clone();
+            t
+        }
+    };
     let mut prevs = std::collections::HashMap::new();
     if let Some(vins) = tx["vin"].as_array() {
         if vins.len() > 50 {
@@ -308,8 +338,8 @@ pub async fn lock_tx_info(txid: String) -> Result<Value, String> {
         for vin in vins {
             if let Some(p) = vin["txid"].as_str() {
                 if !prevs.contains_key(p) {
-                    let ptx = call_rpc("getrawtransaction", json!([p, true])).await.map_err(|_| "이전 거래를 읽지 못했어요.".to_string())?;
-                    prevs.insert(p.to_string(), ptx);
+                    // 못 찾으면 비워 둔다 → tx_info_from 이 입력 서명에서 주소를 읽는다(그 모양이 아니면 예전처럼 실패).
+                    if let Ok(ptx) = call_rpc("getrawtransaction", json!([p, true])).await { prevs.insert(p.to_string(), ptx); }
                 }
             }
         }
@@ -504,6 +534,22 @@ mod tests {
         let mem = json!({ "txid": "bb", "vin": [], "vout": [] });
         let m = tx_info_from(&mem, &std::collections::HashMap::new(), None).unwrap();
         assert_eq!((m["confirmations"].as_i64(), m["blockHeight"].is_null()), (Some(0), true));
+    }
+
+    #[test]
+    fn 이전_거래가_없으면_입력_서명에서_낸_주소를_읽는다() {
+        let key = hex::decode("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798").unwrap();   // 비밀키 1 의 공개키(공개된 값)
+        let want = crate::words::base58check(crate::words::MAINNET, &crate::btc::hash160(&key));
+        let sig = |first: u8| { let mut v = vec![71u8, first]; v.extend([1u8; 70]); v };
+        let with = |mut s: Vec<u8>, k: &[u8]| { s.push(k.len() as u8); s.extend(k); hex::encode(s) };
+        let good = with(sig(0x30), &key);
+        let tx = |h: &str| json!({ "txid": "aa", "confirmations": 1, "vin": [{ "txid": "p1", "vout": 0, "scriptSig": { "hex": h } }, { "txid": "p2", "vout": 3, "scriptSig": { "hex": h } }], "vout": [] });
+        let none = std::collections::HashMap::new();
+        assert_eq!(tx_info_from(&tx(&good), &none, None).unwrap()["inputAddresses"], json!([want]));
+        // 다른 모양(여러 사람 서명·꼬리 글자·공개키 아님·빈 칸)은 지어내지 않고 오류.
+        for bad in [String::new(), "00".into(), with(sig(0x31), &key), with(sig(0x30), &key[..32]), with(sig(0x30), &[5u8; 33]), format!("{good}00"), format!("00{good}"), hex::encode(sig(0x30))] {
+            assert!(tx_info_from(&tx(&bad), &none, None).is_err(), "{bad}");
+        }
     }
 
     #[test]

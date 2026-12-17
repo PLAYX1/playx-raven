@@ -510,6 +510,7 @@ pub fn run() {
             product_buy::product_door_query,
             product_buy::product_door_publish,
             product_buy::product_file_probe,
+            product_buy::product_file_keep,
             product_buy::product_file_get,
             product_buy::product_file_read,
             product_buy::product_public_file,

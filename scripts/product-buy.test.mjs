@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
-import { world, sell, PLAIN } from './fixtures/product-buy-world.mjs';
+import { KEEP_SAY, world, sell, PLAIN } from './fixtures/product-buy-world.mjs';
 
 globalThis.navigator ??= { language: 'ko' };
 const built = await build({ entryPoints: ['scripts/fixtures/product-buy-entry.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent', loader: { '.css': 'empty', '.txt': 'text' } });
@@ -101,6 +101,24 @@ test('결제하지 않는 경우: 판 끝남·모름·바뀜·창구 없음·파
   w.items = [{ ...a, live: sell(B, { price: '400000000', rev: a.v }).v.doc }];
   await assert.rejects(b.pay(q), e => e.message === B.PRODUCT_CHANGED_TEXT);
   assert.equal(w.count('product_buy_sign'), 0);
+});
+
+test('파일 전체를 먼저 받아 둔 뒤에만 송금한다 · 결제 뒤 판매자가 상품을 내리고 파일을 지워도 연다', async () => {
+  const item = sell(B), w = world(B, [{ ...item, wholeDown: true }]), b = w.buyer(), q = await b.quote(item.v.productId);
+  await assert.rejects(b.pay(q), e => e.message === KEEP_SAY);
+  assert.equal(w.count('product_buy_sign') + w.count('product_buy_send') + w.chain.length, 0);
+  const w2 = world(B, [item]), steps = [], b2 = w2.buyer(), got = await b2.pay(await b2.quote(item.v.productId), s => steps.push(s));
+  assert.deepEqual(steps, ['file', 'send']);
+  const order = w2.calls.map(c => c.cmd); assert.ok(order.indexOf('product_file_keep') < order.indexOf('product_buy_sign'));
+  await b2.receive(got); w2.items = [];                                           // 내림 + 파일 사라짐
+  assert.ok(Buffer.from((await b2.open(got)).bytes).equals(PLAIN.book));
+});
+
+test('원장을 잃었어도 주문 기록이 있으면 「안 샀음」이 아니라 「확인 못 함」', async () => {
+  const item = sell(B), w = world(B, [item]); await buy(w, item);
+  const lost = world(B, [item], { disk: { ...JSON.parse(JSON.stringify(w.disk)), ledger: [] } });
+  assert.equal((await lost.buyer().status(item.v.productId)).state, 'unsure');
+  const b = lost.buyer(); await assert.rejects(async () => b.pay(await b.quote(item.v.productId))); assert.equal(lost.count('product_buy_sign'), 0);
 });
 
 test('판매자 컴퓨터가 꺼져 있으면 기다리고, 켜지면 같은 요청으로 받는다', async () => {

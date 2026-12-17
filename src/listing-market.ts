@@ -161,7 +161,7 @@ function productCardHtml(c: ProductCard): string {
     `<button type="button" class="lm-cover" data-lm-look="${esc(c.productId)}" aria-label="${esc(tf("{0} 자세히 보기", c.title))}"${c.cover ? ` data-pb-cover="${esc(c.productId)}"` : ""}>${kindArt(c.kind)}</button><div class="lm-body">` +
     `<div class="lm-top"><span class="lm-cat">${copyHtml(KIND_LABEL[c.kind])}</span>${c.genre ? ` <span class="lm-cat">${copyHtml(MUSIC_GENRE_LABELS[c.genre])}</span>` : ""}</div>` +
     `<h3 translate="no">${esc(c.title)}</h3>` + (c.intro ? `<p class="lm-sum" translate="no">${esc(c.intro)}</p>` : "") +
-    `<p class="lm-price"><b>${esc(atomsRvn(c.priceAtoms))}</b></p><p class="lm-when">${copyHtml("판매자 컴퓨터가 켜져 있을 때 받아요")}</p>` +
+    `<p class="lm-price"><b>${esc(atomsRvn(c.priceAtoms))}</b></p>` +
     `<div class="row lm-acts"><button type="button" data-lm-prodbuy="${esc(c.productId)}">${copyHtml("구매")}</button><button type="button" class="ghost" data-lm-look="${esc(c.productId)}">${copyHtml("자세히")}</button></div></div></li>`;
 }
 
@@ -307,22 +307,22 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
   const shelfKind = (): "all" | ProductCard["kind"] | null => (tab !== "browse" || !deps.pickSave ? null : cat === "" ? "all" : cat === "music" || cat === "book" || cat === FILES ? (cat as ProductCard["kind"]) : null);
   /** 올려 판 상품 단추: 「구매」 = 확인 창 바로 · 「자세히」·표지 = 상품 모습부터. 사는 화면은 누를 때 내려받는다. */
   const buyDeps = () => ({ invoke: deps.invoke, ensureUnlocked: deps.ensureUnlocked, errText: deps.errText, pickSave: deps.pickSave! });
-  /** 지난주 산 사람 수 — 순위를 이미 센 뒤에만 안다(상품을 열 때 새로 세지 않는다). */
-  let counted: (productId: string) => number | null = () => null;
   const wireProducts = (host: HTMLElement) => {
-    const open = (b: HTMLElement, id: string, step: "look" | "buy") => void import("./product-buy-ui").then((m) => m.openProduct(id, buyDeps(), { step, back: b, buyers: counted(id) }));
+    const open = (b: HTMLElement, id: string, step: "look" | "buy") => void import("./product-buy-ui").then((m) => m.openProduct(id, buyDeps(), { step, back: b }));
     host.querySelectorAll<HTMLElement>("[data-lm-prodbuy]").forEach((b) => { b.onclick = () => open(b, String(b.dataset.lmProdbuy), "buy"); });
     host.querySelectorAll<HTMLElement>("[data-lm-look]").forEach((b) => { b.onclick = () => open(b, String(b.dataset.lmLook), "look"); });
     if (host.querySelector("[data-pb-cover]")) void import("./product-buy-ui").then((m) => m.watchCovers(host, deps.invoke));
   };
   let fresh = false;
   const shelfSay = document.createElement("p"); shelfSay.className = "lm-shelf-say"; shelfSay.hidden = true; list.after(shelfSay);
+  /** 올려 판 상품 안내 — 카드마다 되풀이하지 않고 목록 위에 한 번만. */
+  const when = document.createElement("p"); when.className = "lm-when"; when.hidden = true; list.before(when); setCopyText(when, () => t("올려 판 노래·책·파일은 판매자 컴퓨터가 켜져 있을 때 받아요"));
 
   async function paint() {
     const my = ++seq;
     paintTabs();
     list.innerHTML = ""; list.hidden = false;
-    shelfSay.hidden = true; shelfSay.innerHTML = "";
+    shelfSay.hidden = true; shelfSay.innerHTML = ""; when.hidden = true;
     const want = shelfKind(), again = fresh; fresh = false;
     if (tab === "bought") {
       music.hidden = chart.hidden = true; music.innerHTML = chart.innerHTML = "";
@@ -388,7 +388,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
     const redraw: { music?: (p: ProductCard[]) => void } = {};
     const addProducts = (cards: ProductCard[]) => {
       if (!cards.length) return;
-      prods = cards;
+      prods = cards; when.hidden = false;
       // 살 수 있는 글 뒤, 살 수 없는 글 앞 — 누르려던 카드가 밀리지 않게 앞에는 끼워 넣지 않는다.
       const html = cards.map(productCardHtml).join(""), off = list.querySelector(".lm-off");
       if (off) off.insertAdjacentHTML("beforebegin", html); else list.insertAdjacentHTML("beforeend", html);
@@ -431,7 +431,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
       list.hidden = ranking; chart.hidden = !ranking;
       if (!ranking) return;
       chart.innerHTML = `<p class="meta">${copyHtml("세는 중…")}</p>`;
-      const view = await m.loadCharts(deps.invoke, () => shelf).then((v) => { counted = (id) => m.buyersOf(v, id); return m.viewFor(v[kind], kind === "music" ? items : [], g); }, () => m.onlyNew(items, m.chartWeekOf(Date.now()), g));
+      const view = await m.loadCharts(deps.invoke, () => shelf).then((v) => m.viewFor(v[kind], kind === "music" ? items : [], g), () => m.onlyNew(items, m.chartWeekOf(Date.now()), g));
       if (my !== seq || mine !== drawn) return;
       chart.innerHTML = m.chartHtml(view, items, g, prods(), kind);
       wireProducts(chart);

@@ -6,7 +6,7 @@
  * 이 파일은 그 core 를 이 컴퓨터(Rust product_buy.rs)에 잇기만 한다. 거래는 Rust 가 서명 문서에서 **다시 계산해** 만들고 검사한다 — 여기서 출력·주소를 넘기지 않는다.
  *
  * 순서(바꾸지 말 것): 지금 판 확인 → 값·이용료 → 파일 점검 → Rust 준비(장부 수수료) → 사람이 누름 → 지금 판 다시 확인(core·Rust 각각)
- *   → 서명(전송 없음 · Rust 원장에 먼저 적힘) → 열람 개인키·주문 기록 저장하고 다시 읽기 → 전송(Rust 가 디스크의 기록을 다시 확인).
+ *   → **잠긴 파일 전체를 이 컴퓨터에 받아 sha256 확인**(product_file_keep · 없으면 Rust 가 서명·전송을 거절) → 서명(전송 없음 · Rust 원장에 먼저 적힘) → 열람 개인키·주문 기록 저장하고 다시 읽기 → 전송(Rust 가 디스크의 기록을 다시 확인).
  */
 import type { DeliverRelay } from "../core/creator/auto-deliver-nostr";
 import { doorBuyer, doorLive, doorOfDoc, NO_DOOR_TEXT, KEY_STORE_NOT_READY, PRODUCT_GONE_TEXT, PRODUCT_UNKNOWN_TEXT, type BuyerKeys, type BuyerState, type CurrentDoc, type DoorLive, type DoorPort, type PaymentOutcome } from "../core/creator/door-buyer";
@@ -30,13 +30,13 @@ export const SAY = {
   sync: "노드가 아직 공개 장부를 따라잡는 중이에요. 다 받은 뒤에 살 수 있어요. 돈은 나가지 않았어요.",
   fee: "이용료 규칙을 확인하지 못해서 결제하지 않았어요. 돈은 나가지 않았어요.",
   own: "내 상품이에요.",
-  moved: "값이나 장부 수수료가 바뀌었어요. 새 금액을 확인하고 다시 눌러 주세요. 돈은 나가지 않았어요.",
+  moved: "값이나 네트워크 수수료가 바뀌었어요. 새 금액을 확인하고 다시 눌러 주세요. 돈은 나가지 않았어요.",
 } as const;
 
 /** 주문 하나의 구매 확인 값. net·total 은 Rust 가 만든 거래에서 온 것(atoms). */
 export type Quote = {
   productId: string; title: string; kind: "music" | "book" | "digital"; seller: string; door: string;
-  priceAtoms: string; feeAtoms: string; netAtoms: string; totalAtoms: string; days: number | null; bytes: number; ext: string; live: DoorLive;
+  priceAtoms: string; feeAtoms: string; netAtoms: string; totalAtoms: string; /** 내 지갑 잔액(못 읽으면 null). */ balanceAtoms: string | null; days: number | null; bytes: number; ext: string; live: DoorLive;
   /** 안에서만 쓴다. */ prepared: PreparedBuy; ticket: { buyerKeyHash: string; nonce: string }; rustId: string; orderHash: string;
 };
 export class BuyError extends Error { constructor(readonly code: "sync" | "fee" | "file" | "door" | "own" | "moved" | "closed" | "gone" | "unknown", message: string) { super(message); this.name = "BuyError"; } }
@@ -123,19 +123,22 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
     const plan = paymentPlan(prepared, ticket);
     requireProductFile(prepared.v.doc);
     checkBeforeSend(prepared.v, plan);
-    const p = await invoke<{ id: string; orderHash: string; priceAtoms: string; feeAtoms: string; networkFeeAtoms: string; totalAtoms: string }>("product_buy_prepare", { productId, order: plan.order });
-    const sum = BigInt(prepared.split.totalAtoms) + BigInt(p.networkFeeAtoms);
-    if (p.orderHash !== plan.orderHash || p.priceAtoms !== prepared.split.totalAtoms || p.feeAtoms !== prepared.split.feeAtoms || String(sum) !== p.totalAtoms) { await invoke("product_buy_cancel"); throw new BuyError("moved", SAY.moved); }
     // 파일이 그 자리에 있는지(서명된 주소만 · 크기·해시). Rust 가 방금 확인한 문서의 주소만 부른다.
     const [file, live] = await Promise.all([checkSongFile(cur.doc, productId, fetchRange(productId)), doorLive(door, relay, Math.floor(now() / 1000))]);
-    if (file.state !== "ok") { await invoke("product_buy_cancel"); throw new BuyError("file", FILE_SAY); }
+    if (file.state !== "ok") throw new BuyError("file", FILE_SAY);   // 거래는 아직 만들지도 않았다
+    const p = await invoke<{ id: string; orderHash: string; priceAtoms: string; feeAtoms: string; networkFeeAtoms: string; totalAtoms: string; balanceAtoms?: string | null }>("product_buy_prepare", { productId, order: plan.order });
+    const sum = BigInt(prepared.split.totalAtoms) + BigInt(p.networkFeeAtoms);
+    if (p.orderHash !== plan.orderHash || p.priceAtoms !== prepared.split.totalAtoms || p.feeAtoms !== prepared.split.feeAtoms || String(sum) !== p.totalAtoms) { await invoke("product_buy_cancel"); throw new BuyError("moved", SAY.moved); }
     const f = v.holder.lock.files[0];
-    return { productId, title: v.doc.title, kind: v.doc.kind as Quote["kind"], seller: v.doc.seller, door, priceAtoms: p.priceAtoms, feeAtoms: p.feeAtoms, netAtoms: p.networkFeeAtoms, totalAtoms: p.totalAtoms,
+    return { productId, title: v.doc.title, kind: v.doc.kind as Quote["kind"], seller: v.doc.seller, door, priceAtoms: p.priceAtoms, feeAtoms: p.feeAtoms, netAtoms: p.networkFeeAtoms, totalAtoms: p.totalAtoms, balanceAtoms: p.balanceAtoms ?? null,
       days: lockDownloadDays(v.holder.lock), bytes: f.plainSize, ext: extOfPath(f.path), live, prepared, ticket, rustId: p.id, orderHash: p.orderHash };
   }
 
   /** 사람이 「N RVN 보내고 구매」를 누른 뒤에만 부른다. 같은 상품을 두 번 사지 않는 것은 core doorBuyer.pay 와 Rust 원장이 각각 지킨다. */
-  async function pay(q: Quote): Promise<Bought> {
+  async function pay(q: Quote, onStep?: (s: "file" | "send") => void): Promise<Bought> {
+    onStep?.("file");
+    await invoke("product_file_keep", { productId: q.productId });      // 파일 전체가 여기 있어야 돈을 보낸다
+    onStep?.("send");
     await refresh();
     const r = await buyer.pay(q.prepared, async beforeSend => {
       const plan = paymentPlan(q.prepared, q.ticket), kp = newLockKeypair(), at = Math.floor(now() / 1000);

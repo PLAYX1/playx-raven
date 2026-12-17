@@ -6,6 +6,7 @@ const sha = b => createHash('sha256').update(b).digest('hex');
 const CID = 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG';
 export const DOOR_KEY = key('door'), SHOP = key('buy-shop'), BUYER = key('buyer');
 export const PLAIN = { music: Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x24, 0x10, 0, 0]), Buffer.from('WAVEfmt '), Buffer.alloc(4100, 7)]), book: Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(70000, 65), Buffer.from('\n%%EOF')]), digital: Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(900, 3)]) };
+export const KEEP_SAY = '파일을 먼저 받아 두지 못해서 결제하지 않았어요. 판매자 컴퓨터가 꺼져 있을 수 있어요. 돈은 나가지 않았어요.';
 const PATH = { music: 'song.wav', book: 'book.pdf', digital: 'file.zip' };
 
 /** 서명된 상품 + 잠긴 파일 + 상품 열쇠. */
@@ -31,18 +32,20 @@ export function world(B, items, { disk = { ledger: [], orders: null, keys: {} },
     switch (cmd) {
       case 'product_announce_doc': { const x = by(a.productId); return !x ? { status: 404 } : x.down ? { status: 503 } : { status: 200, doc: structuredClone(x.live ?? x.v.doc) }; }
       case 'market_chain_tip': return { height: w.height };
-      case 'product_buy_ledger': return L.map(row);
+      case 'product_buy_ledger': return [...L.map(row), ...JSON.parse(w.disk.orders ?? '[]').filter(o => o.requestText && !L.some(e => e.id === o.id)).map(o => ({ id: o.id, productId: o.productId, txid: o.txid ?? '', state: 'unsure', at: 0, done: false }))];
       case 'product_orders_read': return w.disk.orders;
       case 'product_orders_write': w.disk.orders = a.text; return null;
       case 'product_key_probe': return true;
       case 'lock_secret_put': if (w.disk.keys[a.name] && w.disk.keys[a.name] !== a.hex) throw new Error('EXISTS'); w.disk.keys[a.name] = a.hex; return { ok: true };
       case 'lock_secret_get': return { hex: w.disk.keys[a.name] ?? null };
-      case 'product_buy_prepare': { const fee = a.order.split.find(r => r.role === 'fee')?.atoms ?? '0'; w.pend = { id: `p${++w.n}`, order: a.order, productId: a.productId, total: String(BigInt(a.order.priceAtoms) + 226000n) }; return { id: w.pend.id, orderHash: B.orderHash(a.order), priceAtoms: a.order.priceAtoms, feeAtoms: fee, networkFeeAtoms: '226000', totalAtoms: w.pend.total }; }
+      case 'product_buy_prepare': { const fee = a.order.split.find(r => r.role === 'fee')?.atoms ?? '0'; w.pend = { id: `p${++w.n}`, order: a.order, productId: a.productId, total: String(BigInt(a.order.priceAtoms) + 226000n) }; return { id: w.pend.id, orderHash: B.orderHash(a.order), priceAtoms: a.order.priceAtoms, feeAtoms: fee, networkFeeAtoms: '226000', totalAtoms: w.pend.total, balanceAtoms: '2500000000' }; }
       case 'product_buy_cancel': w.pend = null; return null;
       case 'product_buy_sign': {
         if (!w.pend || w.pend.id !== a.id || a.totalAtoms !== w.pend.total) throw new Error('준비');
+        if (!w.disk.files?.[w.pend.productId]) throw new Error('파일을 먼저 받아 두지 못함');
         const txid = sha(Buffer.from(w.pend.id + JSON.stringify(w.pend.order))), sig = B.signMessageWithKeyForTest(B.lockRequestMessage({ asset: B.productLockAsset(w.pend.productId), txid, lockPub: a.lockPub, at: a.at }), BUYER);
-        w.disk.ledger = [...L.filter(e => !(e.productId === w.pend.productId && e.state === 'signed')), { id: B.orderHash(w.pend.order), productId: w.pend.productId, txid, state: 'signed', at: Date.now(), order: w.pend.order, doc: by(w.pend.productId).v.doc, lockPub: a.lockPub }];
+        L.forEach(e => { if (e.productId === w.pend.productId && e.state === 'signed') e.state = 'dead'; });
+        w.disk.ledger = [...L, { id: B.orderHash(w.pend.order), productId: w.pend.productId, txid, state: 'signed', at: Date.now(), order: w.pend.order, doc: by(w.pend.productId).v.doc, lockPub: a.lockPub }];
         return { orderHash: B.orderHash(w.pend.order), txid, sig };
       }
       case 'product_buy_send': case 'product_buy_resend': {
@@ -52,14 +55,15 @@ export function world(B, items, { disk = { ledger: [], orders: null, keys: {} },
         if (w.net === 'reply-lost') throw new Error('SENT_UNKNOWN');
         return row(e);
       }
-      case 'product_buy_confirmations': return w.chain.some(t => t.txid === a.txid) ? 2 : 0;
+      case 'product_buy_confirmations': return L.some(e => e.txid === a.txid) && w.chain.some(t => t.txid === a.txid) ? 2 : 0;
       case 'product_buy_kept_doc': return L.findLast(e => e.productId === a.productId && ['sending', 'sent'].includes(e.state))?.doc ?? null;
       case 'product_buy_done': L.find(e => e.id === a.orderHash).done = true; return null;
       case 'product_door_query': return a.filter.kinds[0] === 31408 ? w.notes.filter(n => n.tags.some(t => t[0] === 'd' && t[1] === a.filter['#d'][0])) : [];
       case 'product_door_publish': if (w.sellerOn) serve(a.event); return 2;
       case 'product_file_probe': { const x = by(a.productId); if (x.fileDown) throw new Error('끊김'); return { status: 200, total: x.cipher.length, data: Buffer.from(x.cipher).toString('base64') }; }
-      case 'product_file_get': { const e = L.find(x => x.id === a.orderHash); if (by(e.productId)?.fileDown) throw new Error('지금은 파일을 받을 수 없어요.'); return { size: 1 }; }
-      case 'product_file_read': { const e = L.find(x => x.id === a.orderHash); return Buffer.from(w.items.find(x => x.v.productId === e.productId).cipher.slice(a.offset, a.offset + a.length)).toString('base64'); }
+      case 'product_file_keep': { const x = by(a.productId); if (!(w.disk.files ??= {})[a.productId]) { if (!x || x.fileDown || x.wholeDown) throw new Error(KEEP_SAY); w.disk.files[a.productId] = Buffer.from(x.cipher).toString('base64'); } return null; }
+      case 'product_file_get': return { size: 1 };
+      case 'product_file_read': { const e = L.find(x => x.id === a.orderHash); return Buffer.from(w.disk.files[e.productId], 'base64').subarray(a.offset, a.offset + a.length).toString('base64'); }
     }
     throw new Error(`모르는 명령 ${cmd}`);
   };

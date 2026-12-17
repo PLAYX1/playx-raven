@@ -238,6 +238,7 @@ async fn product_cmd(cmd: &str, a: &Value) -> Result<Value, String> {
         "product_key_probe" => Ok(crate::product_buy::product_key_probe().into()),
         "product_door_query" => crate::product_buy::product_door_query(a["filter"].clone()).await,
         "product_door_publish" => crate::product_buy::product_door_publish(a["event"].clone()).await.map(Value::from),
+        "product_file_keep" => crate::product_buy::product_file_keep(s("productId")).await.map(|_| Value::Null),
         "product_file_probe" => crate::product_buy::product_file_probe(s("productId"), s("url"), a["start"].as_u64(), a["end"].as_u64()).await,
         "product_file_get" => crate::product_buy::product_file_get(s("orderHash")).await,
         "product_file_read" => crate::product_buy::product_file_read(s("orderHash"), a["offset"].as_u64().unwrap_or(0), a["length"].as_u64().unwrap_or(0)).map(Value::from),

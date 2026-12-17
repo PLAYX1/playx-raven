@@ -6,10 +6,12 @@
 //! ## 순서
 //! 1. `product_buy_prepare` 지금 판 문서를 고정 출처에서 직접 받아 서명·상품 번호를 확인 → 받는 곳·금액·이용료·메모를 **문서에서 다시 계산** →
 //!    노드로 거래를 만들기만 하고(서명 없음) 다시 읽어 검사 → 장부 수수료·총액을 돌려준다. 거래 글(hex)은 화면에 주지 않는다.
-//! 2. `product_buy_sign` 사람이 「N RVN 보내고 구매」를 누른 뒤: 화면에 보인 총액·지금 판 문서를 다시 맞춰 보고, 그 거래만 서명하고(전송 없음)
+//! 2. `product_file_keep` 잠긴 파일 **전체를 먼저** 이 컴퓨터에 받아 서명된 sha256 과 맞춘다 — 결제 뒤 판매자가 상품을 내려도 받은 것이 남는다.
+//!    이 파일이 디스크에 없으면 ③·⑤ 가 거절한다(송금 0).
+//! 3. `product_buy_sign` 사람이 「N RVN 보내고 구매」를 누른 뒤: 화면에 보인 총액·지금 판 문서를 다시 맞춰 보고, 그 거래만 서명하고(전송 없음)
 //!    결제 주소 하나로 **열람 요청 문구만**(여기서 만든 글) 서명한다. 서명한 거래는 보내기 **전에** 원장(`product-buys.json`)에 적고 다시 읽는다.
-//! 3. 화면이 열람 개인키(`b.<거래 번호>`)와 주문 기록을 저장한다.
-//! 4. `product_buy_send` 디스크의 원장·열람 개인키·주문 기록(요청 글·주문 원문)을 **다시 읽어** 모두 맞을 때만 `sending` 을 먼저 적고 방송한다.
+//! 4. 화면이 열람 개인키(`b.<거래 번호>`)와 주문 기록을 저장한다.
+//! 5. `product_buy_send` 디스크의 원장·열람 개인키·주문 기록(요청 글·주문 원문)을 **다시 읽어** 모두 맞고, 받아 둔 파일이 그대로이고, 거래 글이 서명 문서의 값·주소와 다시 맞고, 앱이 그사이 잠기지 않았을 때만 `sending` 을 먼저 적고 방송한다.
 //!
 //! ## 🔴 규칙
 //! - 화면이 준 출력 목록·주소·금액·거래 글을 그대로 보내는 명령은 없다. 아무 글이나 서명하는 명령도 없다.
@@ -39,8 +41,6 @@ pub const REQUEST_DOMAIN: &str = "RAVENVAULT-LOCK-REQ-V1";
 const PENDING_TTL: Duration = Duration::from_secs(300);
 /// 서명만 하고 이만큼 지나면 보내지 않는다(다시 준비한다).
 const SIGNED_TTL_MS: i64 = 10 * 60_000;
-/// 입력 동전이 다른 거래에 쓰인 것을 처음 본 뒤 이만큼 지나야 「확실히 안 나감」으로 본다.
-const GONE_MS: i64 = 10 * 60_000;
 const LEDGER: &str = "product-buys.json";
 const ORDERS: &str = "product-orders.json";
 const ORDERS_MAX: usize = 8 * 1024 * 1024;
@@ -62,6 +62,10 @@ pub const ERR_SYNC: &str = "노드가 아직 공개 장부를 따라잡는 중�
 pub const ERR_PENDING: &str = "확인 시간이 지났어요. 다시 확인해 주세요. 돈은 나가지 않았어요.";
 pub const ERR_LIVE: &str = "이미 이 상품 값을 보냈어요. 다시 결제하지 않았어요.";
 pub const ERR_SAVE: &str = "주문 기록이 이 컴퓨터에 남지 않아서 보내지 않았어요. 돈은 나가지 않았어요.";
+pub const ERR_KEEP: &str = "파일을 먼저 받아 두지 못해서 결제하지 않았어요. 판매자 컴퓨터가 꺼져 있을 수 있어요. 돈은 나가지 않았어요.";
+pub const ERR_SPACE: &str = "이 컴퓨터에 파일을 둘 자리가 모자라서 결제하지 않았어요. 자리를 비운 뒤 다시 해 주세요. 돈은 나가지 않았어요.";
+pub const ERR_UNSURE: &str = "이 상품을 산 기록이 있는데 거래를 아직 확인하지 못했어요. 다시 결제하지 않았어요.";
+pub const ERR_LOCKED: &str = "앱이 잠겨서 결제하지 않았어요. 잠금을 풀고 다시 해 주세요. 돈은 나가지 않았어요.";
 const ERR_FILE: &str = "지금은 파일을 받을 수 없어요. 판매자의 컴퓨터가 꺼져 있을 수 있어요. 나중에 다시 해 보세요.";
 
 fn now_ms() -> i64 {
@@ -220,8 +224,6 @@ pub struct Entry {
     /// 서명된 상품 문서(공개 글). 판매가 끝나도 이 컴퓨터가 파일 위치와 열쇠를 확인할 수 있게 같이 둔다.
     pub doc: Value,
     #[serde(default)]
-    pub gone_since: i64,
-    #[serde(default)]
     pub done: bool,
 }
 impl Entry {
@@ -244,6 +246,25 @@ fn write_ledger(list: &[Entry]) -> Result<(), String> {
     let b = serde_json::to_vec(list).map_err(|_| ERR_SAVE)?;
     crate::payout_guard::atomic_write(&ledger_path(), &b).map_err(|_| ERR_SAVE.to_string())?;
     if std::fs::read(ledger_path()).ok().as_deref() != Some(&b[..]) { return Err(ERR_SAVE.into()); }
+    Ok(())
+}
+/// 주문 기록은 있는데 원장에 없는 구매(원장 파일을 잃었다) — 「안 샀음」이 아니라 「확인 못 함」이다. 순수(시험).
+/// 서명까지 간 주문(요청 글이 있는 것)만 본다: 그 앞에서 멈춘 주문은 거래가 없다.
+pub fn lost_orders(orders: &str, ledger: &[Entry]) -> Result<Vec<(String, String, String)>, String> {
+    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(orders) else { return Err(ERR_LEDGER.into()) };
+    Ok(list.iter().filter_map(|o| {
+        let (id, pid) = (o["id"].as_str()?, o["productId"].as_str()?);
+        let txid = o["txid"].as_str().map(str::to_string).or_else(|| o["requestText"].as_str().map(|t| crate::auto_deliver::request_inner(t).and_then(|i| i["txid"].as_str().map(str::to_string)).unwrap_or_default()))?;
+        (!ledger.iter().any(|e| e.id == id)).then(|| (id.to_string(), pid.to_string(), txid))
+    }).collect())
+}
+fn lost() -> Result<Vec<(String, String, String)>, String> {
+    product_orders_read()?.map_or(Ok(vec![]), |t| lost_orders(&t, &read_ledger()?))
+}
+/// 이 상품 값을 이미 냈거나, 냈는지 모르면 거절한다.
+fn never_paid(product_id: &str) -> Result<(), String> {
+    if read_ledger()?.iter().any(|e| e.product_id == product_id && e.live()) { return Err(ERR_LIVE.into()); }
+    if lost()?.iter().any(|(_, p, _)| p == product_id) { return Err(ERR_UNSURE.into()); }
     Ok(())
 }
 fn change(id: &str, f: impl FnOnce(&mut Entry)) -> Result<Entry, String> {
@@ -300,7 +321,7 @@ pub async fn product_buy_prepare(product_id: String, order: Value) -> Result<Val
     let _g = GATE.lock().await;
     let chain = ensure_sales_allowed().await?;
     if !synced().await { return Err(ERR_SYNC.into()); }
-    if read_ledger()?.iter().any(|e| e.product_id == product_id && e.live()) { return Err(ERR_LIVE.into()); }
+    never_paid(&product_id)?;
     let (facts, _) = live_facts(&product_id).await?;
     let hash = order_hash(&facts, &order, crate::arcade::ARCADE_FEE_ADDRESS).ok_or(ERR_ORDER)?;
     let e = expected(&facts, &hash);
@@ -314,10 +335,11 @@ pub async fn product_buy_prepare(product_id: String, order: Value) -> Result<Val
     let b = build_unsigned(&e).await?;
     let (inputs, sum, payer) = inputs_of(&b.decoded).await?;
     let out: u64 = b.rows.iter().filter_map(|r| r["atoms"].as_str()?.parse::<u64>().ok()).sum();
-    if sum.checked_sub(out) != Some(b.net_fee) { return Err("공개 장부 수수료가 맞지 않아서 만들지 않았어요. 돈은 나가지 않았어요.".into()); }
+    if sum.checked_sub(out) != Some(b.net_fee) { return Err("네트워크 수수료가 맞지 않아서 만들지 않았어요. 돈은 나가지 않았어요.".into()); }
     let total = facts.price + b.net_fee;
     let id = hex::encode(rand::random::<[u8; 12]>());
-    let reply = json!({ "id": id, "orderHash": hash, "priceAtoms": facts.price.to_string(), "feeAtoms": e.fee_atoms.to_string(), "networkFeeAtoms": b.net_fee.to_string(),
+    let balance = call_rpc("getbalance", json!([])).await.ok().and_then(|b| b.as_f64()).map(|b| ((b * 1e8).round() as u64).to_string());
+    let reply = json!({ "id": id, "balanceAtoms": balance, "orderHash": hash, "priceAtoms": facts.price.to_string(), "feeAtoms": e.fee_atoms.to_string(), "networkFeeAtoms": b.net_fee.to_string(),
         "totalAtoms": total.to_string(), "chain": chain, "expiresSecs": PENDING_TTL.as_secs() });
     *PENDING.lock().map_err(|_| ERR_PENDING)? = Some(Pending { id, hash, hex: b.hex, facts, total, payer, inputs, chain, made: Instant::now() });
     Ok(reply)
@@ -341,6 +363,7 @@ pub fn request_message(product_id: &str, txid: &str, lock_pub: &str, at: i64) ->
 pub async fn product_buy_sign(id: String, total_atoms: String, lock_pub: String, at: i64, passphrase: Option<String>) -> Result<Value, String> {
     let _g = GATE.lock().await;
     if !hex64(&lock_pub) || (at - now_ms() / 1000).abs() > 600 { return Err(ERR_ORDER.into()); }
+    let epoch = crate::app_lock::unlocked_epoch().ok_or(ERR_LOCKED)?;
     let p = match PENDING.lock().map_err(|_| ERR_PENDING)?.take() {
         Some(p) if p.id == id && p.made.elapsed() <= PENDING_TTL => p,
         _ => return Err(ERR_PENDING.into()),
@@ -351,11 +374,13 @@ pub async fn product_buy_sign(id: String, total_atoms: String, lock_pub: String,
     // 결제 직전에 지금 판을 한 번 더 — 확인하지 못하면 결제하지 않는다.
     let (now, doc) = live_facts(&p.facts.product_id).await?;
     if now != p.facts { return Err(ERR_CHANGED.into()); }
-    if read_ledger()?.iter().any(|e| e.product_id == now.product_id && e.live()) { return Err(ERR_LIVE.into()); }
+    never_paid(&now.product_id)?;
+    if !kept_now(&now).await { return Err(ERR_KEEP.into()); }   // 파일이 이 컴퓨터에 온전히 있을 때만
     let e = expected(&now, &p.hash);
     let (hex, payer, pid) = (p.hex.clone(), p.payer.clone(), now.product_id.clone());
     let lp = lock_pub.clone();
     let signed = crate::send::with_unlocked(passphrase, || async move {
+        if !crate::app_lock::still_unlocked(epoch) { return Err(ERR_LOCKED.to_string()); }
         let s = call_rpc("signrawtransaction", json!([hex])).await?;
         if s["complete"] != true { return Err("서명을 마치지 못했어요. 돈은 나가지 않았어요.".to_string()); }
         let hex = s["hex"].as_str().ok_or(ERR_ORDER)?.to_string();
@@ -377,9 +402,10 @@ pub async fn product_buy_sign(id: String, total_atoms: String, lock_pub: String,
     let ins: Vec<(String, u32)> = decoded["vin"].as_array().into_iter().flatten().filter_map(|v| Some((v["txid"].as_str()?.to_string(), v["vout"].as_u64()? as u32))).collect();
     if ins != p.inputs { return Err(ERR_ORDER.into()); }
     let mut list = read_ledger()?;
-    list.retain(|x| !(x.product_id == now.product_id && x.state == "signed")); // 보낸 적 없는 옛 서명은 지운다
+    // 보낸 적 없는 옛 서명은 거래 글을 지우고 「안 나감」으로 남긴다(줄을 지우면 「기록을 잃은 주문」과 구별되지 않는다).
+    for x in list.iter_mut().filter(|x| x.product_id == now.product_id && x.state == "signed") { x.state = "dead".into(); x.hex.clear(); }
     list.push(Entry { id: p.hash.clone(), product_id: now.product_id, doc_hash: now.doc_hash, txid: txid.clone(), hex, state: "signed".into(), at: now_ms(), door: now.door, lock_pub, lock_at: at,
-        payer: p.payer, inputs: p.inputs, total: p.total.to_string(), doc, gone_since: 0, done: false });
+        payer: p.payer, inputs: p.inputs, total: p.total.to_string(), doc, done: false });
     write_ledger(&list)?;
     Ok(json!({ "orderHash": p.hash, "txid": txid, "sig": sig }))
 }
@@ -442,6 +468,7 @@ fn order_of_request(text: &str) -> Option<Value> {
 #[tauri::command(async)]
 pub async fn product_buy_send(order_hash: String) -> Result<Value, String> {
     let _g = GATE.lock().await;
+    let epoch = crate::app_lock::unlocked_epoch().ok_or(ERR_LOCKED)?;
     ensure_sales_allowed().await?;
     let list = read_ledger()?;
     let e = list.iter().find(|e| e.id == order_hash).ok_or(ERR_PENDING)?;
@@ -450,6 +477,13 @@ pub async fn product_buy_send(order_hash: String) -> Result<Value, String> {
     let orders = product_orders_read()?.ok_or(ERR_SAVE)?;
     let key = crate::lockkey::get_named_key(&format!("b.{}", e.txid))?;
     if !records_ok(e, &orders, key.as_deref()) { return Err(ERR_SAVE.into()); }
+    // 받아 둔 파일과 거래 글을 보내기 직전에 다시 본다: 서명 문서에서 다시 계산한 주소·금액·이용료·메모 그대로인가.
+    let f = facts_of(&e.doc, &e.product_id).ok_or(ERR_ORDER)?;
+    if !kept_now(&f).await { return Err(ERR_KEEP.into()); }
+    let d = call_rpc("decoderawtransaction", json!([e.hex])).await?;
+    if d["txid"] != e.txid.as_str() { return Err(ERR_ORDER.into()); }
+    inspect_on_node(&d, &expected(&f, &e.id)).await?;
+    if !crate::app_lock::still_unlocked(epoch) { return Err(ERR_LOCKED.into()); }
     // 여기서부터는 「나갔을 수 있다」. 먼저 적고, 다시 읽히는 것을 본 뒤에만 방송한다.
     let e = change(&order_hash, |e| e.state = "sending".into())?;
     Ok(outcome(&broadcast(e).await?))
@@ -458,7 +492,7 @@ pub async fn product_buy_send(order_hash: String) -> Result<Value, String> {
 /// 서명한 그 거래만 방송하고 노드에 다시 묻는다. 방송 답이 무엇이든 판단은 `look` 이 한다.
 async fn broadcast(e: Entry) -> Result<Entry, String> {
     let r = call_rpc("sendrawtransaction", json!([e.hex])).await;
-    if r.as_ref().ok().and_then(Value::as_str) == Some(e.txid.as_str()) { return change(&e.id, |x| { x.state = "sent".into(); x.gone_since = 0; }); }
+    if r.as_ref().ok().and_then(Value::as_str) == Some(e.txid.as_str()) { return change(&e.id, |x| { x.state = "sent".into(); }); }
     look(e).await
 }
 
@@ -471,26 +505,33 @@ fn outcome(e: &Entry) -> Value {
 /// 거래를 **찾기만** 한다(새로 보내지 않는다). 못 찾으면 그대로 「모름」.
 async fn look(e: Entry) -> Result<Entry, String> {
     if !e.live() { return Ok(e); }
-    if call_rpc("getmempoolentry", json!([e.txid])).await.is_ok() { return if e.state == "sent" { Ok(e) } else { change(&e.id, |x| { x.state = "sent".into(); x.gone_since = 0; }) }; }
+    if call_rpc("getmempoolentry", json!([e.txid])).await.is_ok() { return if e.state == "sent" { Ok(e) } else { change(&e.id, |x| { x.state = "sent".into(); }) }; }
     if let Ok(t) = call_rpc("gettransaction", json!([e.txid])).await {
         let n = t["confirmations"].as_i64().unwrap_or(0);
-        if n >= 1 { return if e.state == "sent" { Ok(e) } else { change(&e.id, |x| { x.state = "sent".into(); x.gone_since = 0; }) }; }
+        if n >= 1 { return if e.state == "sent" { Ok(e) } else { change(&e.id, |x| { x.state = "sent".into(); }) }; }
         // 다른 거래가 같은 동전을 써서 6번 넘게 확정됐다 = 이 거래는 이제 들어갈 수 없다.
         if n <= -6 { return change(&e.id, |x| x.state = "dead".into()); }
         return Ok(e);
     }
-    if e.state != "sending" || !synced().await { return Ok(e); }
-    // 지갑도 대기 목록도 모르는 거래: 입력 동전이 **확정된** 다른 거래에 이미 쓰였으면(충분히 지난 뒤) 안 나간 것으로 본다.
-    for (t, n) in &e.inputs {
-        let parent_confirmed = call_rpc("gettransaction", json!([t])).await.is_ok_and(|p| p["confirmations"].as_i64().unwrap_or(0) >= 1);
-        let gone = parent_confirmed && call_rpc("gettxout", json!([t, n, false])).await.is_ok_and(|v| v.is_null());
-        if gone {
-            if e.gone_since == 0 { return change(&e.id, |x| x.gone_since = now_ms()); }
-            if now_ms() - e.gone_since >= GONE_MS { return change(&e.id, |x| x.state = "dead".into()); }
-            return Ok(e);
-        }
-    }
+    // 지갑도 대기 목록도 모르는 거래. 「없다」는 안 나갔다는 증거가 아니다(지갑이 바뀌었거나 · 덜 따라잡았거나 · 목록이 빠졌을 수 있다).
+    // **같은 동전을 쓴 다른 거래가 6번 넘게 확정된 것을 직접 찾았을 때만** 안 나간 것으로 본다. 그 밖에는 계속 「모름」.
+    if e.state == "sending" && spent_elsewhere(&e).await { return change(&e.id, |x| x.state = "dead".into()); }
     Ok(e)
+}
+/// 내 지갑이 보낸 최근 거래 가운데 이 거래의 동전을 쓴 **다른** 거래가 6번 넘게 확정됐나. 하나라도 못 읽으면 false(모름).
+async fn spent_elsewhere(e: &Entry) -> bool {
+    let Ok(Value::Array(l)) = call_rpc("listtransactions", json!(["*", 1000])).await else { return false };
+    let ids: std::collections::BTreeSet<&str> = l.iter().filter(|t| t["category"] == "send" && t["confirmations"].as_i64() >= Some(6) && t["time"].as_i64().unwrap_or(0) * 1000 >= e.at - 3_600_000).filter_map(|t| t["txid"].as_str()).collect();
+    for id in ids.into_iter().filter(|id| *id != e.txid).take(200) {
+        let Ok(t) = call_rpc("gettransaction", json!([id])).await else { continue };
+        let Ok(d) = call_rpc("decoderawtransaction", json!([t["hex"]])).await else { continue };
+        if t["confirmations"].as_i64() >= Some(6) && uses_any(&d, &e.inputs) { return true; }
+    }
+    false
+}
+/// 풀어 본 거래가 이 동전들 가운데 하나라도 쓰나. 순수(시험).
+pub fn uses_any(decoded: &Value, inputs: &[(String, u32)]) -> bool {
+    decoded["vin"].as_array().into_iter().flatten().any(|v| inputs.iter().any(|(t, n)| v["txid"] == t.as_str() && v["vout"].as_u64() == Some(*n as u64)))
 }
 
 /// 이 컴퓨터의 구매 원장(거래 글은 빼고). 결과를 모르는 것은 노드에서 먼저 찾아본다.
@@ -499,15 +540,18 @@ pub async fn product_buy_ledger() -> Result<Value, String> {
     let _g = GATE.lock().await;
     let mut out = vec![];
     for e in read_ledger()? { out.push(outcome(&if e.live() && !e.done { look(e.clone()).await.unwrap_or(e) } else { e })); }
+    out.extend(lost()?.into_iter().map(|(id, p, txid)| json!({ "id": id, "productId": p, "txid": txid, "state": "unsure", "at": 0, "done": false })));
     Ok(Value::Array(out))
 }
 /// 사람이 다시 눌렀을 때만: 먼저 찾고, 그래도 모르면 **같은 거래**를 한 번 더 보낸다.
 #[tauri::command(async)]
 pub async fn product_buy_resend(order_hash: String) -> Result<Value, String> {
     let _g = GATE.lock().await;
+    let epoch = crate::app_lock::unlocked_epoch().ok_or(ERR_LOCKED)?;
     ensure_sales_allowed().await?;
-    let e = read_ledger()?.into_iter().find(|e| e.id == order_hash).ok_or(ERR_LEDGER)?;
+    let e = read_ledger()?.into_iter().find(|e| e.id == order_hash).ok_or(ERR_UNSURE)?;
     let e = look(e).await?;
+    if !crate::app_lock::still_unlocked(epoch) { return Err(ERR_LOCKED.into()); }
     Ok(outcome(&if e.state == "sending" { broadcast(e).await? } else { e }))
 }
 #[tauri::command(async)]
@@ -642,25 +686,49 @@ fn facts_for(order_hash: &str) -> Result<Facts, String> {
     let e = read_ledger()?.into_iter().find(|e| e.id == order_hash && e.live()).ok_or(ERR_FILE)?;
     facts_of(&e.doc, &e.product_id).ok_or_else(|| ERR_FILE.into())
 }
-/// 내가 산 파일(잠긴 채)을 이 컴퓨터에 둔다: 이미 있으면 그대로 · 내 IPFS → 판매자 주소 순서. 크기와 sha256 이 서명과 같은 것만 남긴다.
+async fn kept_now(f: &Facts) -> bool {
+    let f = f.clone();
+    tokio::task::spawn_blocking(move || kept(&f)).await.unwrap_or(false)
+}
+/// 잠긴 파일 전체를 이 컴퓨터에 둔다: 이미 있으면 그대로 · 내 IPFS → 서명된 주소 순서. 크기와 sha256 이 서명과 같은 것만 남는다.
+async fn fetch_locked(f: &Facts) -> bool {
+    if kept_now(f).await { return true; }
+    if let Some(c) = &f.cid {
+        let r = reqwest::Client::new().post(format!("{}/cat?arg={c}&length={}", crate::ports::IPFS_API, f.size + 1)).timeout(Duration::from_secs(25)).send().await;
+        if let Ok(r) = r { if r.status().is_success() && save_stream(r, f).await.is_some() { return true; } }
+    }
+    for u in &f.urls {
+        if let Some(r) = pinned_get(u, None, Duration::from_secs(1800)).await {
+            if r.status().as_u16() == 200 && save_stream(r, f).await.is_some() { return true; }
+        }
+    }
+    false
+}
+/// 사지 않은 채 하루 넘게 남은 잠긴 파일과 받다 만 조각을 지운다. 원장을 못 읽으면 아무것도 지우지 않는다.
+fn prune_files() {
+    let Ok(ledger) = read_ledger() else { return };
+    let mine: std::collections::HashSet<String> = ledger.iter().filter(|e| e.state != "dead").filter_map(|e| facts_of(&e.doc, &e.product_id)).map(|f| format!("{}.locked", f.sha256)).collect();
+    if ledger.iter().any(|e| e.state != "dead" && facts_of(&e.doc, &e.product_id).is_none()) { return; }
+    for x in std::fs::read_dir(crate::paths::app_file("product-files")).into_iter().flatten().flatten() {
+        let old = x.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d > Duration::from_secs(86_400));
+        if old && !mine.contains(x.file_name().to_string_lossy().as_ref()) { let _ = std::fs::remove_file(x.path()); }
+    }
+}
+/// 결제 **전에**: 방금 서명까지 확인한 상품의 잠긴 파일 전체를 받아 둔다. 실패하면 결제 단계로 가지 못한다(sign·send 가 다시 본다).
+#[tauri::command(async)]
+pub async fn product_file_keep(product_id: String) -> Result<(), String> {
+    let f = SEEN.lock().map_err(|_| ERR_KEEP)?.get(&product_id).cloned().ok_or(ERR_KEEP)?;
+    { let _g = GATE.lock().await; prune_files(); }
+    let dir = crate::paths::app_file("product-files");
+    let _ = std::fs::create_dir_all(&dir);
+    if crate::resources::free_gb_at(&dir) == Some(0) { return Err(ERR_SPACE.into()); }
+    if fetch_locked(&f).await { Ok(()) } else { Err(ERR_KEEP.into()) }
+}
+/// 내가 산 파일(잠긴 채)이 이 컴퓨터에 있게 한다(보통은 결제 전에 받아 둔 것 그대로).
 #[tauri::command(async)]
 pub async fn product_file_get(order_hash: String) -> Result<Value, String> {
     let f = facts_for(&order_hash)?;
-    let f2 = f.clone();
-    let have = tokio::task::spawn_blocking(move || kept(&f2)).await.unwrap_or(false);
-    let ok = have || 'got: {
-        if let Some(c) = &f.cid {
-            let r = reqwest::Client::new().post(format!("{}/cat?arg={c}&length={}", crate::ports::IPFS_API, f.size + 1)).timeout(Duration::from_secs(25)).send().await;
-            if let Ok(r) = r { if r.status().is_success() && save_stream(r, &f).await.is_some() { break 'got true; } }
-        }
-        for u in &f.urls {
-            if let Some(r) = pinned_get(u, None, Duration::from_secs(1800)).await {
-                if r.status().as_u16() == 200 && save_stream(r, &f).await.is_some() { break 'got true; }
-            }
-        }
-        false
-    };
-    if !ok { return Err(ERR_FILE.into()); }
+    if !fetch_locked(&f).await { return Err(ERR_FILE.into()); }
     Ok(json!({ "size": f.size, "sha256": f.sha256 }))
 }
 /// 받아 둔 잠긴 파일의 한 구간(조각 인증·열기는 화면 core 가 한다).
@@ -757,9 +825,30 @@ mod tests {
     fn entry() -> Entry {
         let f = fx();
         Entry { id: s(&f, "orderHash"), product_id: s(&f, "productId"), doc_hash: s(&f, "docHash"), txid: s(&f, "txid"), hex: "00".into(), state: "signed".into(), at: 1, door: facts().door, lock_pub: s(&f, "lockPub"),
-            lock_at: f["at"].as_i64().unwrap(), payer: "R".into(), inputs: vec![("ab".repeat(32), 0)], total: "1".into(), doc: f["doc"].clone(), gone_since: 0, done: false }
+            lock_at: f["at"].as_i64().unwrap(), payer: "R".into(), inputs: vec![("ab".repeat(32), 0)], total: "1".into(), doc: f["doc"].clone(), done: false }
     }
 
+    #[test]
+    fn 원장에_없는_주문_기록은_안_샀음이_아니다() {
+        let e = entry();
+        let order = |id: &str, extra: Value| { let mut o = json!({ "id": id, "productId": e.product_id }); for (k, v) in extra.as_object().unwrap() { o[k] = v.clone(); } o };
+        let f = fx();
+        let with = |v: Vec<Value>| serde_json::to_string(&v).unwrap();
+        // 요청 글까지 적힌 주문(서명됨)이 원장에 없다 → 모름(거래 번호도 요청 글에서 읽는다).
+        let got = lost_orders(&with(vec![order("aa", json!({ "requestText": s(&f, "request") }))]), &[e.clone()]).unwrap();
+        assert_eq!(got, vec![("aa".into(), e.product_id.clone(), s(&f, "txid"))]);
+        assert_eq!(lost_orders(&with(vec![order("bb", json!({ "txid": "cc" }))]), &[]).unwrap().len(), 1);
+        // 원장에 있거나, 서명 전에 멈춘 주문은 아니다. 깨진 기록은 닫힌 쪽(오류).
+        assert!(lost_orders(&with(vec![order(&e.id, json!({ "requestText": "x" })), order("dd", json!({}))]), &[e.clone()]).unwrap().is_empty());
+        assert!(lost_orders("{", &[]).is_err());
+    }
+    #[test]
+    fn 같은_동전을_쓴_다른_거래만_증거가_된다() {
+        let ins = vec![("ab".repeat(32), 1u32)];
+        let d = |t: &str, n: u64| json!({ "vin": [{ "txid": "cd".repeat(32), "vout": 1 }, { "txid": t, "vout": n }] });
+        assert!(uses_any(&d(&"ab".repeat(32), 1), &ins));
+        assert!(!uses_any(&d(&"ab".repeat(32), 2), &ins) && !uses_any(&json!({}), &ins));
+    }
     #[test]
     fn 서명된_문서만_사실이_된다() {
         let f = fx();
