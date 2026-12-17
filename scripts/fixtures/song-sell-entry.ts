@@ -28,3 +28,4 @@ export { feeTrackV2Hash, isVerifiedFeeTrackV2 } from '../../core/creator/fee-tra
 export { quoteFee } from '../../core/creator/fee-policy';
 export { intermediaryFooterHtml } from '../../src/intermediary-footer';
 export { INTERMEDIARY_NOTICE_KO, OPERATOR_INFO_KO } from '../../core/store/intermediary-notice';
+export { judgeProductAuto } from '../../core/creator/auto-deliver-product';

@@ -154,11 +154,12 @@ test('상품 문서 새 선택 칸: 데스크탑에는 상품 문서 파서가 �
     // 상품 문서를 읽거나 검증하는 함수(validate/verify)와 §38 칸은 직접 다루지 않는다.
     // 12-02: storesign.rs(11-11)는 서명 도메인 이름 「RAVENVAULT-PRODUCT-V1」만 쓴다(본문 해시에 서명 · 확인 창에 이름·가격만 보임).
     //   §38 칸(lock·cipher·downloadDays·media 검증)은 다루지 않는다 — 그것만 계속 막는다.
+    // 12-17: 상품 번호(core productIdOf = lock 칸을 뺀 본문 해시)를 다시 만들 때 그 칸을 **빼기만** 한다(product_id_of) — 읽지 않는다.
     // 12-14: storesign.rs 시험 모듈에는 곡 상품 본문 다이제스트 벡터(잠금 칸 포함 JSON 글)가 있다 — 서명 코드(시험 모듈 앞)만 본다.
-    if (f === 'src-tauri/src/storesign.rs') { assert.ok(!/productLockProblem|mediaHashItemProblem|downloadDays|"cipher"|"lock"/.test(t.slice(0, t.indexOf('#[cfg(test)]'))), '가게 서명이 상품 문서 §38 칸을 직접 읽는다'); continue; }
+    if (f === 'src-tauri/src/storesign.rs') { assert.ok(!/productLockProblem|mediaHashItemProblem|downloadDays|"cipher"|"lock"/.test(t.slice(0, t.indexOf('#[cfg(test)]')).replace('o.shift_remove("lock");', '')), '가게 서명이 상품 문서 §38 칸을 직접 읽는다'); continue; }
     // 12-14 데스크탑 곡 팔기: 지갑 core(product-doc·product-lock·product-ext — vendor-sha256 고정)를 그대로 불러 상품 문서를 만들고 확인한다.
     //   §38 칸 시험은 scripts/song-sell.test.mjs(지갑 폰 postSong 과 바이트 대조 · verifyProductDoc/verifyProductLock)에 붙였다. 파서를 새로 쓰지 않는다.
-    if (['src/song-sell-core.ts', 'src/song-sell.ts', 'src-tauri/src/song_sell.rs'].includes(f)) { assert.ok(!/productLockProblem|mediaHashItemProblem/.test(t), `${f} 가 §38 칸을 직접 검사한다 — core 함수만 쓴다`); continue; }
+    if (['src/song-sell-core.ts', 'src/song-sell.ts', 'src-tauri/src/song_sell.rs', 'src/product-announce.ts'].includes(f)) { assert.ok(!/productLockProblem|mediaHashItemProblem/.test(t), `${f} 가 §38 칸을 직접 검사한다 — core 함수만 쓴다`); continue; }
     if (f === 'src/bulk-products-ui.ts') { assert.ok(!/validateProductDoc|verifyProductDoc|productLockProblem|mediaHashItemProblem|downloadDays\b(?!\s*:)/.test(t.replace(/draft\.downloadDays|d\.downloadDays/g, '')), '대량 등록 화면이 상품 문서를 직접 읽는다'); continue; }
     assert.ok(!/RAVENVAULT-PRODUCT-V1|product-doc['"]|productLockProblem|mediaHashItemProblem|downloadDays/.test(t), `상품 문서 파서가 생겼다(${f}) — 지갑 원본을 복사하고 §38 선택 칸 시험을 붙여라`);
   }

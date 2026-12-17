@@ -710,7 +710,7 @@ pub async fn market_publish_listing(
 }
 
 /// 이 글들을 쓴 사람들의 지움 요청(NIP-09 · 서명 확인한 것만).
-async fn deletions_of(events: &[Value]) -> Vec<Value> {
+pub(crate) async fn deletions_of(events: &[Value]) -> Vec<Value> {
     // 지움 요청은 글쓴이별로 묻는다(한 번에 10명씩, 최대 30명).
     let mut authors: Vec<String> = Vec::new();
     for e in events {

@@ -36,6 +36,9 @@ import type { LedgerEntry, LockLedger, LockTx } from "../core/creator/lock";
 import type { SignDigest } from "../core/signer/signmessage";
 import { FILE_PRODUCT_MAX_BYTES, fileProductPath, fileProductProblem, isFileProductKind, type FileProductKind } from "../core/creator/product-file";
 import { withMusicGenre, type MusicGenre } from "../core/creator/music-genre";
+import type { AlsoAnnounce } from "./device-connect";
+import { bindingSig, type Binding } from "./product-announce";
+import { isDeliverDoor, withDeliverDoor } from "../core/creator/deliver-door";
 import { SONG_SELL_ENABLED } from "./song-sell-flag";
 
 export const MUSIC_KIND = "music" as const;
@@ -175,11 +178,11 @@ export function draftSongBody(input: { title: string; priceText: string; kind?: 
 }
 
 /** 잠그기 전 본문: 곡이면 x.genre(고른 때만) · x.songSource(파일 지문 — 책·디지털도 같은 칸) · 소개가 있으면 x.translations.ko(제목·소개). 상품 ID 는 이 본문에서 나온다. */
-export function withSongExt(body: ProductBody, song: SongFile, intro?: string, genre?: MusicGenre | null): ProductBody {
+export function withSongExt(body: ProductBody, song: SongFile, intro: string | undefined, genre: MusicGenre | null | undefined, /** 판매 창구 공개키(늘 싣는다 — 산 사람이 열쇠를 누구에게 받는지 이 서명에 묶인다). */ door: string): ProductBody {
   let draft = withProductExt(withMusicGenre(body as ProductBody & { x?: Record<string, never> }, genre) as ProductBody & { x?: Record<string, never> }, "songSource", songSourceOf(song.bytes)) as ProductBody;
   const i = (intro ?? "").trim();
   if (i) draft = withProductExt(draft as ProductBody & { x?: Record<string, never> }, "translations", { ko: { title: draft.title, description: i } }) as ProductBody;
-  return draft;
+  return withDeliverDoor(draft as ProductBody & { x?: Record<string, never> }, door) as ProductBody;
 }
 
 export type LockedSong = { key: Uint8Array; label: string; path: string; cipher: Uint8Array; plainSize: number; plainSha256: string; keyId: string };
@@ -213,7 +216,11 @@ export type SongSellPorts = {
   /** 가게 열쇠 공개키(Rust store_key_info). 없으면 null. */
   seller(): Promise<string | null>;
   /** 가게 열쇠 서명(Rust store_sign_doc · 확인 창). 본문의 seller 가 가게 열쇠가 아니면 Rust 가 거절한다. */
-  signerFor(kind: "product", body: ProductBody): SignDigest;
+  signerFor(kind: "product", body: ProductBody, also?: AlsoAnnounce): SignDigest;
+  /** 장터 목록 알림(src/product-announce.ts). author = 이 컴퓨터의 이야기 공개키(없으면 null → 링크만 만든다) · keep = 도장과 함께 받은 묶음 서명 보관. */
+  announce?: { author(): Promise<string | null>; keep(productId: string, b: Binding): void };
+  /** 판매 창구 공개키(Rust song_sell_door). 켜져 있는지와 상관없이 같은 값. */
+  door(): Promise<string | null>;
   /** 이 곡만의 받는 주소(Rust work_pay_address — 있으면 다시 쓰고 없을 때만 만든다). */
   payTo(key: string, kind: SellKind): Promise<string>;
   fee(): Promise<FeeContext>;
@@ -255,6 +262,7 @@ export const SAY = {
   accepted: "장터가 받았어요 · 확인이 늦어지고 있어요",
   seller: "가게 서명을 준비하지 못했어요. 지갑과 노드가 켜져 있는지 확인해 주세요.",
   payTo: "받는 주소를 만들지 못했어요. 지갑과 노드가 켜져 있는지 확인한 뒤 다시 눌러 주세요.",
+  door: "산 사람이 파일을 받아 갈 창구를 준비하지 못했어요. 지갑과 노드가 켜져 있는지 확인한 뒤 다시 눌러 주세요.",
   store: "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.",
   storeUrls: "이 컴퓨터에 곡은 두었지만, 바깥에서 받을 주소가 아직 열리지 않았어요. 바깥 연결(테일스케일·터널)을 확인해 주세요.",
   key: "이 컴퓨터에 잠금 정보를 저장하지 못했어요. 올리지 않았어요.",
@@ -389,12 +397,15 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     }
     const seller = await ports.seller().catch(() => null);
     if (!seller) throw new SongSellError("seller", SAY.seller);
+    // 창구 공개키가 없으면 올리지 않는다 — 산 사람이 파일을 받을 곳을 알 수 없다(지갑은 이 칸이 없는 상품의 결제를 막는다).
+    const door = await ports.door().catch(() => null);
+    if (!isDeliverDoor(door)) throw new SongSellError("seller", SAY.door);
     let payTo: string;
     try { payTo = await ports.payTo(`desk/${sha256Hex(song.bytes).slice(0, 24)}`, kind); } catch { throw new SongSellError("seller", SAY.payTo); }
     const c = draftSongBody(input, { seller, payTo, fee });
     if (!c.ok) throw new SongSellError("problems", c.problems[0], c.problems);
     let draft: ProductBody;
-    try { draft = withSongExt(c.value, song, (input.intro ?? "").slice(0, INTRO_MAX), file ? null : input.genre); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
+    try { draft = withSongExt(c.value, song, (input.intro ?? "").slice(0, INTRO_MAX), file ? null : input.genre, door); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
     const productId = productIdOf(draft);
     const name = productKeyName(productId);
     let had_doc: string | null;
@@ -426,8 +437,12 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       back?.fill(0);
       if (!same) { await giveUp(); throw new SongSellError(back ? "key-exists" : "key", back ? sayOf("keyExists", kind) : SAY.key); }
       let doc: ProductDoc;
-      try { doc = await signProductDoc(ports.signerFor("product", body), body); }
+      const author = await Promise.resolve(ports.announce?.author()).catch(() => null) ?? null;
+      let also: { sig: string; digest: string } | null = null;
+      try { doc = await signProductDoc(ports.signerFor("product", body, author ? { author, got: r => { also = r; } } : undefined), body); }
       catch { await giveUp(); throw new SongSellError("sign", SAY.sign); }
+      // 알림 묶음은 없어도 상품은 올라간다(나중에 「다시 올리기」에서 따로 받는다).
+      if (author && also) { try { ports.announce!.keep(productId, { author, sig: await bindingSig(productId, author, seller, also) }); } catch { /* 위와 같다 */ } }
       let verified: VerifiedProductLock;
       try {
         verifyProductDocExt(doc, { expectedId: productId });

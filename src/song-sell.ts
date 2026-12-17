@@ -31,6 +31,7 @@ import { DESK_QUEUE_EVENT, withDeskQueue } from "./desk-queue-lock";
 import { decodeProductLockRequest } from "../core/creator/product-lock";
 import { base64Decode, base64Encode, sha256Hex } from "../core/creator/bytes";
 import type { StoreKeyPort } from "./device-connect";
+import { announcer } from "./product-announce";
 import type { LockTx } from "../core/creator/lock";
 
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -63,7 +64,9 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
   const said = (b: Record<string, unknown>, fallback: string) => new Error(typeof b.error === "string" && b.error ? b.error.slice(0, 200) : fallback);
   return {
     seller: async () => (await storeKey.info())?.storeKey ?? null,
-    signerFor: (kind, body) => storeKey.signerFor(kind, body as never),
+    signerFor: (kind, body, also) => storeKey.signerFor(kind, body as never, also),
+    announce: announcer(invoke as never, storeKey, storage),
+    door: async () => { const d = await invoke<unknown>("song_sell_door"); return typeof d === "string" ? d : null; },
     payTo: async (key, kind) => {
       const r = await invoke<{ address?: string }>("work_pay_address", { kind, key });
       const a = String(r?.address ?? "");

@@ -70,7 +70,7 @@ pub fn drop_allowed(drafts: &[String], mentioned: impl Fn(&str) -> bool, cid: &s
 const ACCEPTED: &str = "song-sell-accepted.json";
 const ACCEPTED_MAX: usize = 2000;
 fn accepted_path() -> std::path::PathBuf { crate::paths::app_file(ACCEPTED) }
-fn read_accepted() -> Vec<String> {
+pub(crate) fn read_accepted() -> Vec<String> {
     std::fs::read(accepted_path()).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default()
 }
 fn note_accepted(id: &str) {
@@ -112,6 +112,13 @@ pub async fn song_sell_store(body: Value) -> Result<Value, String> {
     if let Some(r) = ready { tauri::async_runtime::spawn(crate::song_store::run(r)); }
     if out["status"] == "done" { if let Some(c) = out["cid"].as_str() { note_draft(c); } }
     Ok(json!({ "status": status, "body": with_index_facts(&base, out) }))
+}
+
+/// 판매 창구 공개키(상품 문서 x.deliverDoor 에 서명해 싣는 값). 가게 열쇠에서 나오는 고정 값이라 창구가 켜졌는지와 상관없다. 화면에는 공개키만 나간다.
+#[tauri::command(async)]
+pub fn song_sell_door() -> Result<String, String> {
+    open(SONG_SELL_ENABLED)?;
+    crate::arcade_listing::nostr_key().and_then(|sk| crate::shopkey::pubkey_of(&sk)).map_err(|_| "판매 창구를 준비하지 못했어요.".to_string())
 }
 
 /* ── 상품 문서 등록(판매 창구 목록 — 폰이 맡긴 상품과 같은 자리) ─────────────── */
@@ -233,7 +240,7 @@ mod tests {
         let me = include_str!("song_sell.rs");
         let body = &me[..me.find("#[cfg(test)]").unwrap()];
         // 명령마다 첫 줄이 스위치 확인이다.
-        for cmd in ["song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister"] {
+        for cmd in ["song_sell_door", "song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister"] {
             let f = &body[body.find(&format!("fn {cmd}(")).unwrap()..];
             let first = f.lines().nth(1).unwrap().trim();
             assert_eq!(first, "open(SONG_SELL_ENABLED)?;", "{cmd}");

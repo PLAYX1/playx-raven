@@ -56,10 +56,10 @@ pub fn sign_compact_hex(sk: &[u8; 32], digest: &[u8; 32]) -> Result<String, &'st
 
 /// 서명할 수 있는 문서 종류 — 도메인은 여기서만 정한다(화면이 도메인을 고르지 못한다).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DocKind { DeviceCert, DeviceRevoke, Product, Store }
+pub enum DocKind { DeviceCert, DeviceRevoke, Product, Store, ProductAnnounce }
 impl DocKind {
     pub fn parse(s: &str) -> Option<Self> {
-        match s { "device-cert" => Some(Self::DeviceCert), "device-revoke" => Some(Self::DeviceRevoke), "product" => Some(Self::Product), "store" => Some(Self::Store), _ => None }
+        match s { "device-cert" => Some(Self::DeviceCert), "device-revoke" => Some(Self::DeviceRevoke), "product" => Some(Self::Product), "store" => Some(Self::Store), "product-announce" => Some(Self::ProductAnnounce), _ => None }
     }
     /// 코어 `DEVICE_CERT_DOMAIN`·`DEVICE_REVOKE_DOMAIN`·`PRODUCT_SIGN_DOMAIN`·`STORE_SIGN_DOMAIN` 과 같은 글.
     pub fn domain(self) -> &'static str {
@@ -68,10 +68,32 @@ impl DocKind {
             Self::DeviceRevoke => crate::lan_cert::DEVICE_REVOKE_DOMAIN,
             Self::Product => "RAVENVAULT-PRODUCT-V1",
             Self::Store => "RAVENVAULT-STORE-V1",
+            Self::ProductAnnounce => ANNOUNCE_DOMAIN,
         }
     }
 }
 pub const DOC_MAX_BYTES: usize = 64 * 1024;
+/// 지갑 core `core/market/product-announce.ts` ANNOUNCE_DOMAIN. 본문은 정확히 `{author, productId}`(64자 소문자 hex 둘)뿐이다.
+pub const ANNOUNCE_DOMAIN: &str = "RAVENVAULT-PRODUCT-ANNOUNCE-V1";
+pub const ERR_AUTHOR: &str = "이 컴퓨터의 이야기 이름이 아니에요.";
+const ANNOUNCE_SAY: &str = "장터 목록에 내 이야기 이름으로 알려요. 이야기 이름·가게·받는 주소가 함께 공개돼요.";
+
+fn hex64(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
+/// 알림 묶음 다이제스트 — core announceMessage 와 같은 바이트. 두 칸의 모양이 틀리면 None.
+pub fn announce_digest(product_id: &str, author: &str) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    if !hex64(product_id) || !hex64(author) { return None; }
+    let text = crate::lan_proof::canonical_string(&json!({ "author": author, "productId": product_id })).ok()?;
+    Some(crate::lan_cert::message_hash(&format!("{ANNOUNCE_DOMAIN}\nsha256:{}", hex::encode(Sha256::digest(text.as_bytes())))))
+}
+/// 첫 판(rev 0) 상품 본문 → 상품 ID(core productIdOf = lock 칸을 뺀 본문의 정본 JSON 해시).
+pub fn product_id_of(body: &Value) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut o = body.as_object()?.clone();
+    if o.get("rev").and_then(Value::as_i64) != Some(0) || o.contains_key("sig") { return None; }
+    o.shift_remove("lock");
+    Some(hex::encode(Sha256::digest(crate::lan_proof::canonical_string(&Value::Object(o)).ok()?.as_bytes())))
+}
 
 /// 확인 창에 보일 글: 제어·방향 바꾸기 문자를 빼고 60자까지.
 fn shown(s: &str) -> String {
@@ -105,12 +127,17 @@ fn rvn_text(atoms: &str) -> Option<String> {
 pub fn doc_digest(kind: DocKind, body: &Value) -> Result<([u8; 32], String, Option<String>), &'static str> {
     use sha2::{Digest, Sha256};
     let o = body.as_object().ok_or(ERR_DOC)?;
+    if kind == DocKind::ProductAnnounce {
+        let (Some(a), Some(p), 2) = (o.get("author").and_then(Value::as_str), o.get("productId").and_then(Value::as_str), o.len()) else { return Err(ERR_DOC) };
+        return Ok((announce_digest(p, a).ok_or(ERR_DOC)?, format!("{ANNOUNCE_SAY}\n\n상품 번호: {}…", &p[..12]), None));
+    }
     if o.contains_key("sig") || o.get("v").and_then(Value::as_i64) != Some(1) { return Err(ERR_DOC); }
     let text = crate::lan_proof::canonical_string(body).map_err(|_| ERR_DOC)?;
     if text.len() > DOC_MAX_BYTES { return Err(ERR_DOC); }
     let s = |k: &str| o.get(k).and_then(Value::as_str);
     let i = |k: &str| o.get(k).and_then(Value::as_i64);
     let (say, seller) = match kind {
+        DocKind::ProductAnnounce => return Err(ERR_DOC), // 위에서 끝났다
         DocKind::DeviceCert => {
             let (role, pk, until, serial) = (s("role").ok_or(ERR_DOC)?, s("devicePubKey").ok_or(ERR_DOC)?, i("notAfter").ok_or(ERR_DOC)?, i("serial").ok_or(ERR_DOC)?);
             if !crate::lan_cert::is_public_key(pk) { return Err(ERR_DOC); }
@@ -136,11 +163,29 @@ pub fn doc_digest(kind: DocKind, body: &Value) -> Result<([u8; 32], String, Opti
 
 /// 서명 한 번의 전 과정. `words` = 노드에서 12단어를 받는 함수, `confirm` = 사장 확인(본문에서 만든 글을 받는다).
 /// 순서: 잠금 → 종류·본문 → 확인 → 단어 → 열쇠 → (상품·가게: 문서의 가게 키 = 이 열쇠) → 서명 → 지우기. 실패는 고정 문장만.
+#[cfg(test)]
 pub fn sign_doc_flow<W, C>(locked: bool, kind: &str, body: &Value, confirm: C, words: W) -> Result<Value, String>
+where W: FnOnce() -> Result<(String, String), String>, C: FnOnce(&str) -> bool {
+    sign_doc_flow_as(locked, kind, body, None, None, confirm, words)
+}
+/// `me` = 이 컴퓨터의 이야기 공개키(없으면 None). 알림 묶음은 author 가 `me` 일 때만 서명한다.
+/// `announce` = 상품 문서에 도장을 찍으면서 **같은 확인 한 번으로** 장터 목록 알림에도 서명할 이야기 공개키. 상품 번호는 화면이 준 값이 아니라
+///   여기서 본문으로 다시 만든다 — 확인 창에 보인 그 상품 말고 다른 상품의 알림에는 서명할 수 없다.
+pub fn sign_doc_flow_as<W, C>(locked: bool, kind: &str, body: &Value, announce: Option<&str>, me: Option<&str>, confirm: C, words: W) -> Result<Value, String>
 where W: FnOnce() -> Result<(String, String), String>, C: FnOnce(&str) -> bool {
     if locked { return Err(ERR_LOCKED.into()); }
     let kind = DocKind::parse(kind).ok_or(ERR_DOC)?;
-    let (digest, say, seller) = doc_digest(kind, body).map_err(String::from)?;
+    let (digest, mut say, seller) = doc_digest(kind, body).map_err(String::from)?;
+    let author = if kind == DocKind::ProductAnnounce { body["author"].as_str() } else { announce };
+    if author.is_some() && author != me { return Err(ERR_AUTHOR.into()); }
+    let also = match announce {
+        None => None,
+        Some(a) if kind == DocKind::Product => {
+            say = format!("{say}\n\n{ANNOUNCE_SAY}");
+            Some(product_id_of(body).and_then(|id| announce_digest(&id, a)).ok_or(ERR_DOC)?)
+        }
+        Some(_) => return Err(ERR_DOC.into()),
+    };
     if !confirm(&say) { return Err(ERR_DECLINED.into()); }
     let (mut w, mut p) = words()?;
     let sk = store_secret(&w, &p);
@@ -150,11 +195,14 @@ where W: FnOnce() -> Result<(String, String), String>, C: FnOnce(&str) -> bool {
     let out = (|| {
         let pk = pubkey_hex(&sk)?;
         if seller.as_deref().is_some_and(|s| s != pk) { return Err(ERR_SELLER); }
-        Ok::<_, &'static str>((pk, sign_compact_hex(&sk, &digest)?))
+        let more = match also { Some(d) => Some((sign_compact_hex(&sk, &d)?, hex::encode(d))), None => None };
+        Ok::<_, &'static str>((pk, sign_compact_hex(&sk, &digest)?, more))
     })();
     crate::words::wipe_bytes(&mut sk);
-    let (pk, sig) = out.map_err(String::from)?;
-    Ok(json!({ "store_key": pk, "sig": sig, "digest": hex::encode(digest) }))
+    let (pk, sig, more) = out.map_err(String::from)?;
+    let mut r = json!({ "store_key": pk, "sig": sig, "digest": hex::encode(digest) });
+    if let Some((sig, digest)) = more { r["announce"] = json!({ "sig": sig, "digest": digest }); }
+    Ok(r)
 }
 
 /// 가게 공개키(가게 번호의 재료). 12단어는 쓰고 바로 지운다. 서명이 아니라 앱 잠금 허용 목록 밖(잠기면 거절)이다.
@@ -180,11 +228,12 @@ pub fn fingerprint(pk_hex: &str) -> String {
 
 /// 문서 본문에 가게 키로 서명한다. 확인 창 글은 Rust 가 본문에서 만든다(화면이 정하지 못한다). 단어는 사장이 확인한 **뒤에** 받는다.
 #[tauri::command]
-pub async fn store_sign_doc(app: tauri::AppHandle, kind: String, body: Value) -> Result<Value, String> {
+pub async fn store_sign_doc(app: tauri::AppHandle, kind: String, body: Value, announce: Option<String>) -> Result<Value, String> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     tokio::task::spawn_blocking(move || {
-        sign_doc_flow(
-            crate::app_lock::is_locked(), &kind, &body,
+        let me = crate::product_announce::my_author();
+        sign_doc_flow_as(
+            crate::app_lock::is_locked(), &kind, &body, announce.as_deref(), me.as_deref(),
             |say| app.dialog().message(format!("가게 열쇠로 서명합니다.\n\n{say}\n\n맞으면 「확인」을 눌러 주세요."))
                 .title("가게 서명 확인").buttons(MessageDialogButtons::OkCancel).blocking_show(),
             || crate::identity::words_from_node().map_err(crate::identity::SeedFailure::public_error),
@@ -259,6 +308,38 @@ mod tests {
         assert_eq!(sign_doc_flow(false, "product", &j(&other), |_| true, words).unwrap_err(), ERR_SELLER);
         assert_eq!(sign_doc_flow(true, "product", &j(SONG), |_| true, words).unwrap_err(), ERR_LOCKED);
         assert_eq!(sign_doc_flow(false, "product", &j(SONG), |_| false, words).unwrap_err(), ERR_DECLINED);
+    }
+    /* ── 12-17 장터 목록 알림 묶음(product-announce) ── */
+    const AUTHOR: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    #[test]
+    fn announce_signs_only_two_exact_fields_for_my_own_author() {
+        let id = "ab".repeat(32);
+        let body = json!({ "author": AUTHOR, "productId": id });
+        let run = |b: &Value, me: Option<&str>| sign_doc_flow_as(false, "product-announce", b, None, me, |say| { assert!(say.contains("받는 주소") && say.contains("abababab"), "{say}"); true }, words);
+        let out = run(&body, Some(AUTHOR)).unwrap();
+        // core(TS) announceMessage 로 뽑은 다이제스트(scripts/product-announce.test.mjs 가 같은 값을 다시 만든다).
+        assert_eq!(out["digest"], "776ccba22527d23447349c8bb9c868f5b77bc451196ef103164c6147c229e5aa");
+        assert_eq!(run(&body, None).unwrap_err(), ERR_AUTHOR, "이야기 열쇠가 없으면 서명하지 않는다");
+        assert_eq!(run(&body, Some(&"cd".repeat(32))).unwrap_err(), ERR_AUTHOR);
+        for bad in [json!({ "author": AUTHOR }), json!({ "author": AUTHOR, "productId": id, "v": 1 }), json!({ "author": AUTHOR, "productId": "AB".repeat(32) }),
+                    json!({ "author": AUTHOR.to_uppercase(), "productId": id }), json!({ "author": AUTHOR, "productId": id, "sig": "x" }), json!({ "author": AUTHOR, "productId": 1 })] {
+            assert_eq!(sign_doc_flow_as(false, "product-announce", &bad, None, Some(AUTHOR), |_| panic!("확인 창을 띄우지 않는다"), words).unwrap_err(), ERR_DOC, "{bad}");
+        }
+        assert_eq!(sign_doc_flow_as(true, "product-announce", &body, None, Some(AUTHOR), |_| true, words).unwrap_err(), ERR_LOCKED);
+        assert_eq!(sign_doc_flow_as(false, "product-announce", &body, None, Some(AUTHOR), |_| false, words).unwrap_err(), ERR_DECLINED);
+    }
+    #[test]
+    fn one_stamp_signs_the_product_and_its_own_announcement_only() {
+        let asked = Cell::new(0);
+        let out = sign_doc_flow_as(false, "product", &j(SONG), Some(AUTHOR), Some(AUTHOR), |say| { asked.set(asked.get() + 1); assert!(say.contains("밤의 신호") && say.contains("장터 목록"), "{say}"); true }, words).unwrap();
+        assert_eq!(asked.get(), 1, "확인은 한 번");
+        assert_eq!(out["digest"], SONG_D, "상품 도장은 그대로");
+        let id = product_id_of(&j(SONG)).unwrap();
+        assert_eq!(id, "e47255bed4cc4778bd6b1e783906efa9d593aa0a63e2fe58e94e676bd39acdaa");
+        assert_eq!(out["announce"]["digest"], hex::encode(announce_digest(&id, AUTHOR).unwrap()));
+        assert!(sign_doc_flow_as(false, "product", &j(SONG), Some(AUTHOR), None, |_| true, words).is_err());
+        assert_eq!(sign_doc_flow_as(false, "store", &j(STORE), Some(AUTHOR), Some(AUTHOR), |_| true, words).unwrap_err(), ERR_DOC, "상품이 아닌 문서에는 붙지 않는다");
+        assert!(sign_doc_flow(false, "product", &j(SONG), |say| { assert!(!say.contains("장터 목록")); true }, words).unwrap().get("announce").is_none());
     }
     #[test]
     fn another_stores_document_is_refused_after_confirm() {

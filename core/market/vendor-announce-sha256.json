@@ -1,0 +1,6 @@
+{
+ "source": "ravenvault 저장소 claude/sell-all-kinds-1217 fcc9c87(2026-12-17) — 상품 알림 글. 패치 없음(relay-market.ts 는 글 종류 번호만 주는 데스크탑 문이라 이 목록에 없다)",
+ "files": {
+  "core/market/product-announce.ts": "0e6b565901edda8dc564ea8cfd79506aeae08cb2fd8cb5d48b61a2c261ccc1f9"
+ }
+}
