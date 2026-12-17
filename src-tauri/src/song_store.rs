@@ -95,6 +95,35 @@ pub fn public_ok(kind: Kind, mime: &str, bytes_head: &[u8], whole: Option<&[u8]>
     }
 }
 
+/// 이 파일이 **이 열쇠로 잠근 암호문**인가 — 조각마다 인증을 확인하고(XChaCha20-Poly1305 · 조각 번호와 파일 정보가 함께 묶여 있다) 푼 내용의 크기와 sha256 까지 맞춰 본다.
+/// 형식은 core/creator/lock.ts RV-LOCK v1 그대로(새 암호 아님 · scripts/fixtures/lock-cipher.json 이 core 가 만든 같은 파일을 푼다). 푼 내용은 남기지 않는다.
+/// 머리 글자만 보던 예전 검사는 모르는 모양의 원본을 놓칠 수 있었다 — 이 확인을 지난 파일만 파일창고에 올린다(데스크탑에서 만든 상품).
+pub fn sealed_with(file: &Path, key: &[u8; 32], asset: &str, path: &str, plain_size: u64, plain_sha256: &str) -> bool {
+    use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
+    if plain_size == 0 || !is_hex64(plain_sha256) || std::fs::metadata(file).map(|m| m.len()).ok() != Some(lock_cipher_size(plain_size)) { return false; }
+    let mut fk = [0u8; 32];
+    if hkdf::Hkdf::<Sha256>::new(Some(b"RV-LOCK-V1"), key).expand(format!("rv-lock-file-v1\n{asset}\n{path}").as_bytes(), &mut fk).is_err() { return false; }
+    let cipher = XChaCha20Poly1305::new((&fk).into());
+    fk.fill(0);
+    let Ok(mut f) = std::fs::File::open(file) else { return false };
+    let mut h = Sha256::new();
+    for i in 0..plain_size.div_ceil(LOCK_CHUNK_BYTES) {
+        let n = LOCK_CHUNK_BYTES.min(plain_size - i * LOCK_CHUNK_BYTES) + LOCK_CHUNK_OVERHEAD;
+        let mut b = vec![0u8; n as usize];
+        if f.read_exact(&mut b).is_err() { return false; }
+        let Ok(aad) = crate::lan_proof::canonical_string(&json!(["rv-lock-chunk-v1", asset, path, i, plain_size, plain_sha256])) else { return false };
+        let Ok(mut plain) = cipher.decrypt(XNonce::from_slice(&b[..24]), Payload { msg: &b[24..], aad: aad.as_bytes() }) else { return false };
+        h.update(&plain);
+        plain.fill(0);
+    }
+    hex(&h.finalize()) == plain_sha256
+}
+/// 확인에서 떨어진 파일: 받은 것을 지우고 일감을 실패로 적는다.
+pub fn refuse(r: &Ready, why: &str) {
+    let _ = std::fs::remove_file(&r.file);
+    put_job(Job { id: r.id.clone(), status: "failed".into(), cid: String::new(), urls: vec![], message: why.into(), at: now() });
+}
+
 #[derive(Clone, Debug)]
 struct Session { id: String, kind: Kind, mime: String, size: u64, sha256: String, got: u64, file: PathBuf, at: u64 }
 
@@ -397,6 +426,43 @@ mod tests {
         for p in [1u64, 100, 65_535, 65_536, 65_537, 3 * 65_536 + 5, 80 * MIB] { assert!(lock_size_ok(lock_cipher_size(p)), "{p}"); }
         // 마지막 조각이 40바이트 이하로 남는 크기는 잠근 모양이 될 수 없다
         assert!(!lock_size_ok(65_576 + 40) && !lock_size_ok(40) && !lock_size_ok(0));
+    }
+
+    #[test]
+    fn 이_열쇠로_잠근_파일만_통과한다() {
+        use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
+        let d = tmp();
+        let put = |n: &str, b: &[u8]| { let p = d.path().join(n); std::fs::write(&p, b).unwrap(); p };
+        // core sealLockedFile 이 만든 파일(scripts/song-sell.test.mjs 가 같은 자료를 다시 만들어 맞춰 본다).
+        let f: Value = serde_json::from_str(include_str!("../../scripts/fixtures/lock-cipher.json")).unwrap();
+        let s = |k: &str| f[k].as_str().unwrap();
+        let key: [u8; 32] = ::hex::decode(s("key")).unwrap().try_into().unwrap();
+        let cipher = base64::engine::general_purpose::STANDARD.decode(s("cipher")).unwrap();
+        let (size, sha_p) = (f["plainSize"].as_u64().unwrap(), s("plainSha256"));
+        let good = put("good", &cipher);
+        assert!(sealed_with(&good, &key, s("asset"), s("path"), size, sha_p));
+        assert!(!sealed_with(&good, &[9; 32], s("asset"), s("path"), size, sha_p), "다른 열쇠");
+        assert!(!sealed_with(&good, &key, "RVP1:x", s("path"), size, sha_p), "다른 상품");
+        assert!(!sealed_with(&good, &key, s("asset"), s("path"), size, &"0".repeat(64)), "다른 원본");
+        let mut bad = cipher.clone(); bad[40] ^= 1;
+        assert!(!sealed_with(&put("bad", &bad), &key, s("asset"), s("path"), size, sha_p), "한 글자 바뀜");
+        // 원본이 잠근 크기로 들어와도(머리를 모르는 형식) 통과하지 못한다 — 예전 검사는 통과시켰다.
+        let plain = vec![b'x'; lock_cipher_size(100) as usize];
+        assert!(lock_size_ok(plain.len() as u64) && !looks_plain_media(&plain));
+        assert!(!sealed_with(&put("plain", &plain), &key, s("asset"), s("path"), 100, &sha(&plain)));
+        // 조각 두 개: 앞뒤를 바꾸면 조각 번호가 맞지 않는다.
+        let body: Vec<u8> = (0..LOCK_CHUNK_BYTES as usize * 2).map(|i| (i % 251) as u8).collect();
+        let mut fk = [0u8; 32];
+        hkdf::Hkdf::<Sha256>::new(Some(b"RV-LOCK-V1"), &key).expand(b"rv-lock-file-v1\nA\nfile.zip", &mut fk).unwrap();
+        let parts: Vec<Vec<u8>> = body.chunks(LOCK_CHUNK_BYTES as usize).enumerate().map(|(i, c)| {
+            let aad = crate::lan_proof::canonical_string(&json!(["rv-lock-chunk-v1", "A", "file.zip", i, body.len(), sha(&body)])).unwrap();
+            let nonce = [i as u8 + 1; 24];
+            let mut o = nonce.to_vec();
+            o.extend(XChaCha20Poly1305::new((&fk).into()).encrypt(XNonce::from_slice(&nonce), Payload { msg: c, aad: aad.as_bytes() }).unwrap());
+            o
+        }).collect();
+        assert!(sealed_with(&put("two", &parts.concat()), &key, "A", "file.zip", body.len() as u64, &sha(&body)));
+        assert!(!sealed_with(&put("swap", &[parts[1].clone(), parts[0].clone()].concat()), &key, "A", "file.zip", body.len() as u64, &sha(&body)));
     }
 
     #[test]

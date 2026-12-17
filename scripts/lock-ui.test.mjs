@@ -137,7 +137,7 @@ test('러스트: 열쇠·백업·거래 읽기 명령이 등록돼 있고, 잠�
   }
   const rs = readFileSync('src-tauri/src/lockkey.rs', 'utf8');
   assert.match(rs, /create_new\(true\)/, '덮어쓰기 없음'); assert.match(rs, /0o600/);
-  assert.ok(!/println!|eprintln!|log::|tracing::/.test(rs.replace(/\/\/.*$/gm, '')), '비밀을 로그로 남기는 호출이 없다');
+  assert.ok(!/println!|eprintln!|\blog::|tracing::/.test(rs.replace(/\/\/.*$/gm, '')), '비밀을 로그로 남기는 호출이 없다');
 });
 
 // §38 상품 문서 새 선택 칸(2026-10-14, 지갑 claude/rv-real-integ 91aef5a): lock · lock.files[].cipher · format · downloadDays · media 객체 항목.

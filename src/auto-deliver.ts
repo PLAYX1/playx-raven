@@ -1,6 +1,6 @@
 import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '../core/creator/lock';
 import { DESK_QUEUE_EVENT, withDeskQueue } from './desk-queue-lock';
-import { applyProbe, deskProductIds, enqueueKeeping, manualSummary, probeProductOrder, PROBE_PER_TICK, PROBE_RECHECK } from './desk-probe';
+import { applyProbe, deskProductIds, enqueueKeeping, manualSummary, orderProduct, probeProductOrder, type ProductOf, PROBE_PER_TICK, PROBE_RECHECK } from './desk-probe';
 import { decodeProductLockRequest } from '../core/creator/product-lock';
 import { lockCipherSize, verifyManifest, type CreatorManifest } from '../core/creator/manifest';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
@@ -173,12 +173,14 @@ export function autoDeliverEngine(d: AutoDeps) {
     return same === 1;
   }
   let products = new Map<string, VerifiedProductLock>();
+  /** 주문이 가리키는 판의 문서(내린 상품·고친 상품도 산 때의 문서로 판정한다). */
+  let productOf: ProductOf = () => undefined;
   // 12-06 「보관 + 자동 전달」로 건네받은 다른 내 컴퓨터의 곡(같은 지갑 · 같은 창구 열쇠) — 판정에만 더한다(내주는 파일 목록에는 넣지 않는다).
   let handed: MineItem[] = [];
   const allMine = (): MineItem[] => [...d.mine(), ...handed.filter(h => !d.mine().some(m => m.asset === h.asset))];
   /** 폰이 맡긴 상품 문서 곡(RVPQ1): 서명된 상품 문서 · 이용료 1% · 확인 수 1/6(core judgeProductAuto). */
   async function judgeProduct(o: AutoOrder, q: AutoQueue): Promise<AutoStep> {
-    const product = products.get(productIdOfAsset(o.asset));
+    const product = productOf(o.request);
     if (!product) return { kind: 'refuse', code: 'not-mine' };
     let key: Uint8Array | null;
     try { key = await productKey(o.asset); } catch (e) { if (isLockErr(e)) { locked = true; return { kind: 'fault', code: 'app-locked' }; } return { kind: 'fault', code: 'key-read' }; }
@@ -256,7 +258,7 @@ export function autoDeliverEngine(d: AutoDeps) {
         moved.push(it.id); dirty = true; continue;
       }
       if (!desk.has(pd.productId)) continue;                                             // 폰이 맡긴 상품은 켜지면 본다
-      const next = enqueueKeeping(q, it.text, products, desk, now());
+      const next = enqueueKeeping(q, it.text, products, desk, now(), productOf);
       if (next) { q = next; moved.push(it.id); dirty = true; }                           // 가득이면 받은 함에 남긴다(잃지 않는다)
     }
     // 열쇠 없이 보기(한 바퀴 최대 PROBE_PER_TICK) — 쓰레기는 빠지고 진짜 결제는 「결제 확인됨」.
@@ -271,7 +273,7 @@ export function autoDeliverEngine(d: AutoDeps) {
     for (const o of plan) {
       if (probes >= PROBE_PER_TICK) break;
       if (!isProductAsset(o.asset) || !desk.has(productIdOfAsset(o.asset))) continue;
-      const product = products.get(productIdOfAsset(o.asset));
+      const product = productOf(o.request);
       if (!product) continue;
       probes++;
       let tx: LockTx | null = null, nodeErr = false;
@@ -306,6 +308,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       try { st = await store.load(); } catch (e) { locked = isLockErr(e); view = { ...view, locked }; return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
       locked = false;
       products = readDeskProducts(st.products ?? []);
+      productOf = orderProduct(st.products, products);
       handed = st.handedMine ?? [];
       let q = readAutoQueue(st.queue);
       // 12-14 5차(페이블 P1-a): 꺼져 있고 이 컴퓨터에서 올린 곡(linkId "desk")이 없으면 — 3차 이전과 똑같이 아무것도 하지 않는다.

@@ -89,7 +89,7 @@ export function deliveryView(d: DeliveryInput): DeliveryView {
   // 12-05: need = 곡 값 기준(작은 값 1확인). 그 전에는 열쇠가 와도 열기 단계가 아니다(기준 전 열쇠는 믿지 않는다).
   if (n < need) return { ...base, stage: 'confirming' };
   if (d.grantReady) return { ...base, stage: 'openable' };
-  if (d.finalSinceMs !== null && d.finalSinceMs >= SONG_KEY_WAIT_MS) return { ...base, stage: 'stuck', reason: '판매자가 아직 열쇠를 보내지 않았어요.' };
+  if (d.finalSinceMs !== null && d.finalSinceMs >= SONG_KEY_WAIT_MS) return { ...base, stage: 'stuck', reason: '판매자가 아직 파일을 보내지 않았어요.' };
   return { ...base, stage: 'waiting-key' };
 }
 
@@ -106,9 +106,9 @@ export async function songRequest(p: { productId: string; txid: string; order: O
 /** 보관한 열람 개인키 → 공개키(core newLockKeypair 와 같은 X25519 공개키 계산). */
 export const lockPubOf = (priv: Uint8Array): string => Array.from(x25519.getPublicKey(priv), b => b.toString(16).padStart(2, '0')).join('');
 const OPEN_PROBLEM: Partial<Record<LockError['code'], string>> = {
-  grant: '받은 열쇠 글이 이 구매와 맞지 않아요. 판매자에게 다시 받아 주세요.',
-  'wrong-key': '판매자가 보낸 열쇠가 이 곡과 맞지 않아요.',
-  asset: '다른 상품의 열쇠예요.',
+  grant: '받은 정보가 이 구매와 맞지 않아요. 판매자에게 다시 받아 주세요.',
+  'wrong-key': '판매자가 보낸 정보가 이 곡과 맞지 않아요.',
+  asset: '다른 상품의 정보예요.',
   chunk: '파일이 깨졌거나 바뀌었어요. 다시 받아 볼게요.',
   'plain-hash': '파일이 깨졌거나 바뀌었어요. 다시 받아 볼게요.',
   'too-big': '이 기기에서 열기에는 파일이 너무 커요.',
@@ -123,5 +123,5 @@ export async function openSong(p: { product: VerifiedProductLock; txid: string; 
 }
 /** 12-17 받은 열쇠 글이 정말 이 상품·이 결제의 것인지만 본다(core 가 확인, 열쇠는 바로 지운다). 아니면 던진다 — 틀린 열쇠를 보관하지 않으려고. */
 export function checkSongGrant(p: { product: VerifiedProductLock; txid: string; grantText: string; lockPriv: Uint8Array }): void {
-  try { openProductLockGrant(p).fill(0); } catch { throw new Error('받은 열쇠 글이 이 구매와 맞지 않아요. 판매자에게 다시 받아 주세요.'); }
+  try { openProductLockGrant(p).fill(0); } catch { throw new Error('받은 정보가 이 구매와 맞지 않아요. 판매자에게 다시 받아 주세요.'); }
 }

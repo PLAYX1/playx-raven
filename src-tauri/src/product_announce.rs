@@ -109,7 +109,7 @@ pub async fn product_announce_doc(product_id: String) -> Result<Value, String> {
     if !hex64(&product_id) { return Err("상품 번호가 올바르지 않아요.".into()); }
     let lost = || Ok(json!({ "status": 0 }));
     let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(8)).redirect(reqwest::redirect::Policy::none()).build() else { return lost() };
-    let Ok(mut r) = c.get(format!("{}/r/{product_id}/doc.json", crate::song_sell::share_origin())).header("Accept", "application/json").send().await else { return lost() };
+    let Ok(mut r) = c.get(format!("{}/r/{product_id}/doc.json", crate::song_sell::share_origin())).header("Accept", "application/json").header("Cache-Control", "no-cache").send().await else { return lost() };
     let status = r.status().as_u16();
     if status != 200 { return Ok(json!({ "status": status })); }
     let mut body: Vec<u8> = Vec::new();

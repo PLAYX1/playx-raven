@@ -12,3 +12,6 @@ export { PRODUCT_FEE_CAP_ATOMS, MIN_FEE_OUTPUT_ATOMS, PRODUCT_DUST_ATOMS, ORDER_
 export { paymentPlan } from '../../core/creator/product-buy';
 export { MARKET_FEE_ADDRESS } from '../../core/creator/trade-primitives';
 export { cidV1RawOf } from '../../core/creator/media-ref';
+export { judgeProductAuto, readDeskProducts } from '../../core/creator/auto-deliver-product';
+export { orderProduct, probeProductOrder } from '../../src/desk-probe';
+export { SEND_TEXT } from '../../src/product-buy';

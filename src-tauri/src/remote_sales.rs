@@ -113,6 +113,7 @@ fn recover(root: &Path, payouts: &Path, r: &mut Record) -> Result<(), String> {
     }
     Ok(())
 }
+pub(crate) const ERR_PAYER: &str = "돈을 보낸 주소를 이 컴퓨터에서 확인하지 못해 자동으로 보내지 않았어요. 거래를 보고 사장님이 직접 보내 주세요.";
 /// Only single-owner payment inputs are accepted. Exchange/shared-wallet or alternate
 /// recipient orders need a future authenticated recipient proof, never a server assertion.
 async fn verify_recipient(o: &Order) -> Result<(), String> {
@@ -132,30 +133,22 @@ async fn verify_recipient(o: &Order) -> Result<(), String> {
         return Err("확정 결제 출력이 주문과 다릅니다.".into());
     }
 
-    let tx = call_rpc("getrawtransaction", json!([o.payment_txid, 1])).await?;
+    let tx = crate::lockkey::read_tx(&o.payment_txid).await.ok_or(ERR_PAYER)?;
     if tx["txid"] != o.payment_txid {
         return Err("결제 거래 불일치".into());
     }
-    let inputs = tx["vin"]
+    let count = tx["vin"]
         .as_array()
-        .filter(|v| !v.is_empty() && v.len() <= 128)
+        .map(Vec::len)
+        .filter(|n| (1..=128).contains(n))
         .ok_or("결제 입력 증빙 없음")?;
-    for input in inputs {
-        let id = input["txid"]
-            .as_str()
-            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            .ok_or("결제 입력 오류")?;
-        let n = input["vout"].as_u64().ok_or("결제 입력 오류")?;
-        let prev = call_rpc("getrawtransaction", json!([id, 1])).await?;
-        let output = prev["vout"]
-            .as_array()
-            .and_then(|v| v.iter().find(|v| v["n"].as_u64() == Some(n)))
-            .ok_or("결제 입력 출력 없음")?;
-        if prev["txid"] != id
-            || output["scriptPubKey"]["type"] != "pubkeyhash"
-            || output["scriptPubKey"]["addresses"] != json!([o.to])
-        {
-            return Err("결제 증빙과 수취 주소가 다릅니다.".into());
+    let height = crate::lockkey::height_of(&tx).await;
+    for i in 0..count {
+        // 이전 거래(노드·내 지갑)나 주소 색인으로 **확인된** 주인만 믿는다. 입력 서명의 모양만으로는 보내지 않는다.
+        match crate::lockkey::input_owner(&tx, i, height).await {
+            Some(a) if a == o.to => {}
+            Some(_) => return Err("결제 증빙과 수취 주소가 다릅니다.".into()),
+            None => return Err(ERR_PAYER.into()),
         }
     }
     Ok(())

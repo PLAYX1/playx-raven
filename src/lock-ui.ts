@@ -1,4 +1,4 @@
-import { safeReceivedFile } from '../core/creator/product-file';
+import { safeReceivedFile, zipProblem } from '../core/creator/product-file';
 import { x25519 } from '@noble/curves/ed25519';
 import { hex as bytesHex } from '../core/creator/bytes';
 import { verifyManifest, type BookSection, type CreatorManifest, type LockFile, type MusicSection } from '../core/creator/manifest';
@@ -14,7 +14,7 @@ import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
 import { deliveryState } from './seed-share';
 import { extOf } from '../core/creator/limits';
 import { base64Encode } from '../core/creator/bytes';
-import { t as tr, tf } from './i18n';
+import { setCopyText, t as tr, tf } from './i18n';
 
 /*
  * 구매자 열람권(RV-LOCK v1, 수동 전달판)의 화면 배선. 암호 계산은 전부 core/creator/lock.ts(지갑 저장소에서 복사)가 하고, 여기는
@@ -270,8 +270,6 @@ export type BuyerDeps = {
   invoke: Invoke;
   fetch: (cid: string) => Promise<Uint8Array | null>;
   askPassword: () => Promise<string | null>;
-  /** 저장 창(OS). 고른 자리, 그만두면 null. */
-  pickSave: (name: string, ext: string) => Promise<string | null>;
   /** 암호문 구간 읽기. 기본 = lock_cid_range(Rust). */
   readRange?: (cid: string, offset: number, length: number) => Promise<Uint8Array>;
   now?: () => number; rng?: Rng;
@@ -304,15 +302,22 @@ export function receivedView(path: string, plain: Uint8Array, mime: string, titl
   if (v instanceof HTMLImageElement) v.alt = title; else v.controls = true;
   return { node: v, url };
 }
-/** 푼 파일 저장: 사람이 저장 창에서 고른 자리에 Rust 가 쓴다. */
-export async function saveReceived(deps: Pick<BuyerDeps, 'invoke' | 'pickSave'>, title: string, path: string, plain: Uint8Array, many = false): Promise<{ say: string; cls: '' | 'good' | 'bad' }> {
+/** 푼 파일 저장: 저장 창은 Rust 가 열고 사람이 고른 자리에만 쓴다(화면은 이름만 권한다). saved = 「폴더에서 보기」 번호. */
+export async function saveReceived(deps: Pick<BuyerDeps, 'invoke'>, title: string, path: string, plain: Uint8Array, many = false): Promise<{ say: string; cls: '' | 'good' | 'bad'; saved?: number }> {
   const f = receivedFileName(title, path, plain, many);
   try {
-    const to = await deps.pickSave(f.name, f.ext);
-    if (!to) return { say: '저장하지 않았어요.', cls: '' };
-    await deps.invoke('received_file_save', { path: to, ext: f.ext, data: base64Encode(plain) });
-    return f.ext === 'bin' ? { say: '저장했어요. 이 앱이 확인하지 못한 형식이에요. 모르는 파일이면 열지 마세요.', cls: '' } : { say: '저장했어요. 판매자가 올린 파일과 내용이 같아요.', cls: 'good' };
+    const r = await deps.invoke<{ saved: number } | null>('received_file_save', { name: f.name, ext: f.ext, data: base64Encode(plain) });
+    if (!r) return { say: '저장하지 않았어요.', cls: '' };
+    const bad = /\.(zip|epub)$/i.test(path) && f.ext === 'bin' ? zipProblem(plain) : null;
+    return f.ext !== 'bin' ? { say: '저장했어요. 판매자가 올린 파일과 내용이 같아요.', cls: 'good', saved: r.saved }
+      : { say: bad === 'program' ? '저장했어요. 압축 안에 프로그램(실행 파일)이 있어요. 믿는 판매자가 아니면 열지 마세요.' : bad ? '저장했어요. 압축 파일을 확인하지 못했어요. 모르는 파일이면 열지 마세요.' : '저장했어요. 이 앱이 확인하지 못한 형식이에요. 모르는 파일이면 열지 마세요.', cls: '', saved: r.saved };
   } catch (e) { return { say: tf('저장하지 못했어요({0}).', errText(e)), cls: 'bad' }; }
+}
+/** 「폴더에서 보기」 — 파일은 열지 않고 있는 폴더만 연다(방금 Rust 가 저장한 것만 · 번호로). */
+export function revealButton(deps: Pick<BuyerDeps, 'invoke'>, saved: number): HTMLButtonElement {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost'; b.dataset.lkReveal = ''; setCopyText(b, () => tr('폴더에서 보기'));
+  b.onclick = () => { void deps.invoke('received_file_reveal', { saved }).catch(e => { b.title = errText(e); setCopyText(b, () => tr('폴더를 열지 못했어요')); b.disabled = true; }); };
+  return b;
 }
 export const READ_WINDOW = 4 * 1024 * 1024;
 export function wireLockBuyer(deps: BuyerDeps) {
@@ -490,6 +495,7 @@ export function wireLockBuyer(deps: BuyerDeps) {
   async function keep(p: BuyerPurchase, lf: LockFile, plain: Uint8Array, many: boolean) {
     const r = await saveReceived(deps, p.title, lf.path, plain, many);
     say(r.say, r.cls && `creator-${r.cls}`);
+    if (r.saved !== undefined) el('lk-b-media').replaceChildren(revealButton(deps, r.saved));
   }
   return { open, close: closeAll };
 }

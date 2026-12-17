@@ -74,6 +74,9 @@ mod market;
 mod market_chart;
 mod market_listing;
 mod used_listing;
+// 시험 기능이 출시 빌드에 섞이면 여기서 멈춘다(가짜 사슬 예외·시험 릴레이·시험 파일 주소가 함께 켜지기 때문).
+#[cfg(all(feature = "regtest-harness", not(debug_assertions)))]
+compile_error!("regtest-harness 는 시험 빌드에서만 켭니다. 출시 빌드에는 넣지 않습니다.");
 /// regtest(가짜 사슬) 통합 시험 전용 입구. 기본 빌드에는 없다 — `tests/market_regtest.rs`.
 #[cfg(feature = "regtest-harness")]
 #[doc(hidden)]
@@ -505,7 +508,10 @@ pub fn run() {
             product_buy::product_buy_kept_doc,
             product_buy::product_buy_done,
             product_buy::product_orders_read,
-            product_buy::product_orders_write,
+            product_buy::product_order_put,
+            product_buy::product_order_drop,
+            product_buy::product_order_claim,
+            product_buy::product_file_held,
             product_buy::product_key_probe,
             product_buy::product_door_query,
             product_buy::product_door_publish,
@@ -767,6 +773,7 @@ pub fn run() {
             lockkey::lock_secret_get,
             lockkey::lock_key_export,
             lockkey::received_file_save,
+            lockkey::received_file_reveal,
             lockkey::lock_key_import,
             lockkey::lock_tx_info,
             auto_deliver::auto_deliver_state,

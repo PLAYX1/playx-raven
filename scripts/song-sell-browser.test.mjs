@@ -59,7 +59,7 @@ function fakeRust(opts = {}) {
   async function call(cmd, a) {
     if (cmd === 'product_public_file') { const f = pub[a.productId]?.[a.what === 'image' ? a.index ?? 0 : 'preview']; if (!f) throw new Error('없음'); return { mime: a.what === 'image' ? 'image/png' : 'audio/wav', data: Buffer.from(f).toString('base64') }; }
     if (cmd === 'product_orders_read' && !W) return null;
-    if (W && (/^product_(buy|orders|key|door|file)_/.test(cmd) || cmd === 'market_chain_tip' || (/^lock_secret_/.test(cmd) && /^b\./.test(a.name)) || (cmd === 'product_announce_doc' && W.items.some(x => x.v.productId === a.productId)))) { if (opts.slowSend && cmd === 'product_buy_send') await new Promise(r => setTimeout(r, opts.slowSend)); return W.invoke(cmd, a); }
+    if (W && (/^product_(buy|orders?|key|door|file)_/.test(cmd) || cmd === 'market_chain_tip' || (/^lock_secret_/.test(cmd) && /^b\./.test(a.name)) || (cmd === 'product_announce_doc' && W.items.some(x => x.v.productId === a.productId)))) { if (opts.slowSend && cmd === 'product_buy_send') await new Promise(r => setTimeout(r, opts.slowSend)); return W.invoke(cmd, a); }
     switch (cmd) {
       case 'store_key_info': return { store_key: SHOP_PUB };
       case 'store_sign_doc': {
@@ -147,7 +147,7 @@ function fakeRust(opts = {}) {
 }
 const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
   'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
-  'product_public_file', 'product_orders_read', 'product_orders_write', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_keep', 'product_file_get', 'product_file_read', 'market_chain_tip',
+  'product_public_file', 'product_orders_read', 'product_order_put', 'product_order_claim', 'product_order_drop', 'product_file_held', 'received_file_save', 'received_file_reveal', 'wallet_balance', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_keep', 'product_file_get', 'product_file_read', 'market_chain_tip',
   ...['prepare', 'cancel', 'sign', 'send', 'resend', 'ledger', 'confirmations', 'kept_doc', 'done'].map(x => `product_buy_${x}`), 'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
 /** 시험 자리(song-sell-flag songSellTestFee): 높이를 모르는 실린 서명 일정(정산 줄은 숫자 없음). 출하 빌드에는 이 자리가 없다.
  *  fee: null = 출하 길(실린 서명 일정 + 가짜 노드 chain_overview 높이) · { unverified: true } = 확인 전 일정. */

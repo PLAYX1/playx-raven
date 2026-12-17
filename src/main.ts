@@ -5555,8 +5555,7 @@ function myNotesLine(r: any): string {
 }
 
 /* ── 0.9.17 장터·「내 글」·피드 메뉴 (src/listing-market.ts — 처음 쓸 때 따로 내려받는다) ── */
-const listingDeps = () => ({ invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text),
-  pickSave: async (name: string, ext: string) => { const p = await pickSavePath({ defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] }); return typeof p === "string" ? p : null; } });
+const listingDeps = () => ({ invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text), canBuy: true });
 let listingMarket: { enter(open?: "browse" | "bought" | "mine"): void } | undefined;
 let arcadeMarket: { enter(): void; refresh(): void; upload(p?: import("./arcade-upload").PhonePreset): void } | undefined;
 /** 다음에 장터를 열 때 「게임 올리기」부터(「바로 팔기」 안내에서). */
@@ -21493,8 +21492,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const lockSource = nodeMarketSource((cmd, args) => invoke(cmd, args));
   // 구매한 암호화 상품 열기(열람 요청 → 허가 → 복호). 판매자 쪽 처리 화면은 「내 상품 올리기」 맨 아래.
   const lockBuyer = wireLockBuyer({ invoke: (cmd, args) => invoke(cmd, args), fetch: (cid) => lockSource.fetch(cid),
-    askPassword: () => ask("지갑 비밀번호", "결제한 주소로 열람 요청에 서명한 뒤 지갑을 바로 잠가요.", { password: true }),
-    pickSave: (name, ext) => pickSavePath({ defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] }) });
+    askPassword: () => ask("지갑 비밀번호", "결제한 주소로 열람 요청에 서명한 뒤 지갑을 바로 잠가요.", { password: true }) });
   wireLockSeller({ invoke: (cmd, args) => invoke(cmd, args), fetch: (cid) => lockSource.fetch(cid),
     mine: () => { try { const a = JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"); return Array.isArray(a) ? a : []; } catch { return []; } },
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,

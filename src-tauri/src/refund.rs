@@ -366,27 +366,39 @@ impl StaffBackend for LocalStaffBackend {
             .filter(|d|d["category"]=="receive"&&d["address"]==sale["address"])
             .filter_map(|d|d["amount"].as_f64()).sum::<f64>();
         if !received.is_finite() || received+1e-8<sale["rvn"].as_f64().unwrap_or(f64::INFINITY) { return Err("원 결제 금액을 확인하지 못했습니다. 사장님께 부탁하세요.".into()); }
-        let payment=call_rpc("getrawtransaction",json!([id,1])).await?;
+        let payment=crate::lockkey::read_tx(id).await.ok_or(ERR_REFUND_PAYER)?;
+        let height=crate::lockkey::height_of(&payment).await;
         let vins=payment["vin"].as_array().filter(|a|!a.is_empty()&&a.len()<=128).ok_or("원 결제의 보낸 주소를 확인하지 못했습니다.")?;
-        let mut previous=std::collections::HashMap::new();
-        for vin in vins {
+        let (mut previous,mut owners)=(std::collections::HashMap::new(),std::collections::HashMap::new());
+        for (i,vin) in vins.iter().enumerate() {
             let prev=vin["txid"].as_str().filter(|s|txid_shape(s)).ok_or("원 결제 입력을 확인하지 못했습니다.")?;
-            if !previous.contains_key(prev) { previous.insert(prev.to_string(),call_rpc("getrawtransaction",json!([prev,1])).await?); }
+            if previous.contains_key(prev) { continue; }
+            // 이전 거래가 없으면 주소 색인으로 확인한다. 둘 다 안 되면 직원이 보내지 못한다(입력 서명의 모양만으로는 믿지 않는다).
+            match crate::lockkey::read_tx(prev).await {
+                Some(t)=>{ previous.insert(prev.to_string(),t); }
+                None=>{ owners.insert(i,crate::lockkey::input_owner(&payment,i,height).await.ok_or(ERR_REFUND_PAYER)?); }
+            }
         }
-        verify_payer(sale,&payment,&previous,to)
+        verify_payer(sale,&payment,&previous,&owners,to)
     }) }
     fn pay<'a>(&'a self,to:&'a str,rvn:f64,reason:&'a str,passphrase:Option<String>)->RefundFuture<'a,Value> {
         Box::pin(refund(to.to_string(),rvn,reason.to_string(),passphrase))
     }
 }
-fn verify_payer(sale:&Value,payment:&Value,previous:&std::collections::HashMap<String,Value>,to:&str)->Result<(),String> {
+const ERR_REFUND_PAYER:&str="돈을 보낸 주소를 이 컴퓨터에서 확인하지 못했어요. 거래를 보고 사장님이 직접 환불해 주세요.";
+/// owners = 이전 거래 대신 주소 색인으로 확인한 입력(입력 번호 → 주소).
+fn verify_payer(sale:&Value,payment:&Value,previous:&std::collections::HashMap<String,Value>,owners:&std::collections::HashMap<usize,String>,to:&str)->Result<(),String> {
     if payment["txid"]!=sale["txid"] || !mainnet_address(to) { return Err("원 결제와 환불 주소가 맞지 않습니다. 사장님께 부탁하세요.".into()); }
     let received=payment["vout"].as_array().ok_or("원 결제 출력을 확인하지 못했습니다.")?.iter()
         .filter(|o|o["scriptPubKey"]["addresses"].as_array().is_some_and(|a|a.iter().any(|v|v==&sale["address"])))
         .filter_map(|o|o["value"].as_f64()).sum::<f64>();
     if !received.is_finite() || received+1e-8<sale["rvn"].as_f64().unwrap_or(f64::INFINITY) { return Err("원 결제가 이 주문을 지급하지 않았습니다. 사장님께 부탁하세요.".into()); }
     let vins=payment["vin"].as_array().filter(|a|!a.is_empty()&&a.len()<=128).ok_or("원 결제 입력이 없습니다.")?;
-    for input in vins {
+    for (i,input) in vins.iter().enumerate() {
+        if let Some(a)=owners.get(&i) {
+            if a!=to { return Err("직원은 확인된 원 결제의 보낸 주소로만 환불할 수 있습니다. 거래소 결제·다른 주소 환불은 사장님께 부탁하세요.".into()); }
+            continue;
+        }
         let prev=input["txid"].as_str().and_then(|id|previous.get(id)).ok_or("원 결제 보낸 주소를 확인하지 못했습니다.")?;
         let n=input["vout"].as_u64().and_then(|n|usize::try_from(n).ok()).ok_or("원 결제 입력 번호가 올바르지 않습니다.")?;
         let output=prev["vout"].as_array().and_then(|a|a.get(n)).ok_or("원 결제 입력을 찾지 못했습니다.")?;
@@ -883,11 +895,17 @@ mod staff_security_tests {
         let sale=sale(1);let to=address(2);let prev="b".repeat(64);
         let payment=json!({"txid":sale["txid"],"vin":[{"txid":prev,"vout":0}],"vout":[{"value":100.0,"scriptPubKey":{"addresses":[sale["address"]]}}]});
         let mut previous=std::collections::HashMap::from([(prev.clone(),json!({"vout":[{"scriptPubKey":{"addresses":[to]}}]}))]);
-        assert!(verify_payer(&sale,&payment,&previous,&to).is_ok());
-        assert!(verify_payer(&sale,&payment,&previous,&address(3)).is_err());
+        assert!(verify_payer(&sale,&payment,&previous,&Default::default(),&to).is_ok());
+        assert!(verify_payer(&sale,&payment,&previous,&Default::default(),&address(3)).is_err());
+        // 이전 거래가 없고 주소 색인이 주인을 확인해 준 경우(노드에 거래 색인이 없고 출력이 다 쓰였다): 맞는 주소만 통과, 확인이 없으면 거절.
+        let none=std::collections::HashMap::new();
+        let known=|b:u8|(0..payment["vin"].as_array().unwrap().len()).map(|i|(i,address(b))).collect::<std::collections::HashMap<_,_>>();
+        assert!(verify_payer(&sale,&payment,&none,&Default::default(),&to).is_err());
+        assert!(verify_payer(&sale,&payment,&none,&known(3),&to).is_err());
+        assert!(known(2).values().any(|a|*a==to)&&verify_payer(&sale,&payment,&none,&known(2),&to).is_ok());
         previous.get_mut(&prev).unwrap()["vout"][0]["scriptPubKey"]["addresses"]=json!([to,address(3)]);
-        assert!(verify_payer(&sale,&payment,&previous,&to).is_err());
-        let mut bad=payment.clone();bad["txid"]=json!("c".repeat(64));assert!(verify_payer(&sale,&bad,&previous,&to).is_err());
-        let mut bad=payment.clone();bad["vout"][0]["scriptPubKey"]["addresses"]=json!([address(9)]);assert!(verify_payer(&sale,&bad,&previous,&to).is_err());
+        assert!(verify_payer(&sale,&payment,&previous,&Default::default(),&to).is_err());
+        let mut bad=payment.clone();bad["txid"]=json!("c".repeat(64));assert!(verify_payer(&sale,&bad,&previous,&Default::default(),&to).is_err());
+        let mut bad=payment.clone();bad["vout"][0]["scriptPubKey"]["addresses"]=json!([address(9)]);assert!(verify_payer(&sale,&bad,&previous,&Default::default(),&to).is_err());
     }
 }

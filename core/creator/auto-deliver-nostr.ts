@@ -128,7 +128,7 @@ export const BUYER_STAGE_TEXT: Record<BuyerStage, string> = {
   confirming: '결제 확인 중 · 1분 정도',
   'seller-offline': '판매자 창구가 잠시 꺼져 있어요 — 켜지면 자동으로 받아요',
   delivered: '전달 받음',
-  refused: '판매자 창구가 이 결제로는 열쇠를 줄 수 없대요',
+  refused: '판매자 창구가 이 결제로는 파일을 줄 수 없대요',
 };
 export type DeliverRelay = {
   query(filters: TalkFilter[]): Promise<{ events: NostrEvent[] }>;

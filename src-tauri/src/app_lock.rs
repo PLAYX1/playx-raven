@@ -398,7 +398,7 @@ mod tests {
         // 코어용 wallet.dat 꺼내기 · 끌어다 놓은 백업에서 되살리기(0.9.0)
         "wallet_core_export", "restore_drop_inspect", "restore_drop_open", "restore_drop_apply", "restore_drop_cancel",
         // 구매자 열람권(RV-LOCK v1) 열쇠 보관·백업·결제 거래 읽기
-        "lock_secret_put", "lock_secret_get", "lock_key_export", "received_file_save", "lock_key_import", "lock_tx_info", "lock_cid_range",
+        "lock_secret_put", "lock_secret_get", "lock_key_export", "received_file_save", "received_file_reveal", "lock_key_import", "lock_tx_info", "lock_cid_range",
         // 발행·자산 권한
         "issue_asset", "create_issue", "reissue", "issue_many_unique", "issue_qualifier", "issue_restricted",
         "tag_address", "untag_address", "freeze", "unfreeze", "rehearse_fund", "rehearse_issue",
@@ -431,7 +431,7 @@ mod tests {
         // 12-17 장터 목록 알림(product_announce.rs)
         "product_announce_me", "product_announce_publish", "product_announce_list", "product_announce_mine", "product_announce_products", "product_announce_doc",
         // 12-17 장터 상품 사고 받기(product_buy.rs) — 준비·서명·전송·원장·주문 기록·창구·파일
-        "product_buy_prepare", "product_buy_cancel", "product_buy_sign", "product_buy_send", "product_buy_ledger", "product_buy_resend", "product_buy_confirmations", "product_buy_kept_doc", "product_buy_done", "product_orders_read", "product_orders_write", "product_key_probe", "product_door_query", "product_door_publish", "product_file_probe", "product_file_keep", "product_file_get", "product_file_read", "product_public_file",
+        "product_buy_prepare", "product_buy_cancel", "product_buy_sign", "product_buy_send", "product_buy_ledger", "product_buy_resend", "product_buy_confirmations", "product_buy_kept_doc", "product_buy_done", "product_orders_read", "product_order_put", "product_order_drop", "product_order_claim", "product_file_held", "product_key_probe", "product_door_query", "product_door_publish", "product_file_probe", "product_file_keep", "product_file_get", "product_file_read", "product_public_file",
     ];
 
     fn handler_commands() -> Vec<String> {

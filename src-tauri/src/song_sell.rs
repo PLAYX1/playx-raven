@@ -76,7 +76,7 @@ pub fn drop_allowed(drafts: &[String], mentioned: impl Fn(&str) -> bool, cid: &s
 // /api/publish 가 200 ok 로 이 상품 ID 를 받았다고 답하면 여기 적는다. 적힌 상품은 다시 읽기가 늦어도
 // **절대** 판매 목록에서 빼지 않는다(song_sell_unregister 가 "published" 로 답한다) — 산 사람이 있을 수 있다.
 const ACCEPTED: &str = "song-sell-accepted.json";
-const ACCEPTED_MAX: usize = 2000;
+const ACCEPTED_MAX: usize = 20_000;
 fn accepted_path() -> std::path::PathBuf { crate::paths::app_file(ACCEPTED) }
 pub(crate) fn read_accepted() -> Vec<String> {
     std::fs::read(accepted_path()).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default()
@@ -99,6 +99,15 @@ async fn pin_rm(cid: String) {
     let _ = reqwest::Client::new().post(format!("{}/pin/rm?arg={cid}", crate::ports::IPFS_API)).timeout(std::time::Duration::from_secs(30)).send().await;
 }
 
+pub const ERR_NOT_SEALED: &str = "파일이 제대로 잠기지 않아서 올리지 않았어요. 다시 해 주세요.";
+/// 화면이 말한 상품 번호의 열쇠(이 컴퓨터 열쇠 폴더 `p.<상품 번호>` — 화면이 열쇠를 넘기지 않는다)로 정말 잠긴 파일인가.
+fn sealed_for_product(r: &crate::song_store::Ready, lock: &Value) -> bool {
+    let (Some(pid), Some(path), Some(size), Some(sha)) = (lock["productId"].as_str(), lock["path"].as_str(), lock["plainSize"].as_u64(), lock["plainSha256"].as_str()) else { return false };
+    if !hex64(pid) || path.len() > 64 { return false; }
+    let Some(key) = crate::lockkey::get_named_key(&format!("p.{pid}")).ok().flatten().and_then(|h| hex::decode(h).ok()).and_then(|b| <[u8; 32]>::try_from(b).ok()) else { return false };
+    crate::song_store::sealed_with(&r.file, &key, &format!("RVP1:{pid}"), path, size, sha)
+}
+
 /// 데스크탑에서 잠근 곡을 내 곡 보관 자리에 둔다(폰 `desk-song-store.ts` 와 같은 start→chunk→finish→status). 열쇠 칸은 없다.
 #[tauri::command(async)]
 pub async fn song_sell_store(body: Value) -> Result<Value, String> {
@@ -116,7 +125,18 @@ pub async fn song_sell_store(body: Value) -> Result<Value, String> {
         if gone { tauri::async_runtime::spawn(pin_rm(cid)); }
         return Ok(json!({ "ok": true, "dropped": gone }));
     }
-    let ((status, out), ready) = tokio::task::spawn_blocking(move || crate::song_store::handle(&body)).await.map_err(|_| "파일 보관 자리를 읽지 못했어요.".to_string())?;
+    let lock = body["lock"].clone();
+    let ((status, out), ready) = tokio::task::spawn_blocking(move || {
+        let (a, ready) = crate::song_store::handle(&body);
+        // 파는 파일은 **이 상품 열쇠로 잠갔는지 확인한 뒤에만** 파일창고에 올린다(원본이 공개되는 길을 여기서 막는다).
+        match ready {
+            Some(r) if r.kind == crate::song_store::Kind::SongCipher && !sealed_for_product(&r, &lock) => {
+                crate::song_store::refuse(&r, ERR_NOT_SEALED);
+                ((400, json!({ "code": "not-locked", "error": ERR_NOT_SEALED })), None)
+            }
+            ready => (a, ready),
+        }
+    }).await.map_err(|_| "파일 보관 자리를 읽지 못했어요.".to_string())?;
     if let Some(r) = ready { tauri::async_runtime::spawn(crate::song_store::run(r)); }
     if out["status"] == "done" { if let Some(c) = out["cid"].as_str() { note_draft(c); } }
     Ok(json!({ "status": status, "body": with_index_facts(&base, out) }))

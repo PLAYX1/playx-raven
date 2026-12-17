@@ -5,7 +5,9 @@ export const hex = b => Buffer.from(b).toString('hex');
 const sha = b => createHash('sha256').update(b).digest('hex');
 const CID = 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG';
 export const DOOR_KEY = key('door'), SHOP = key('buy-shop'), BUYER = key('buyer');
-export const PLAIN = { music: Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x24, 0x10, 0, 0]), Buffer.from('WAVEfmt '), Buffer.alloc(4100, 7)]), book: Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(70000, 65), Buffer.from('\n%%EOF')]), digital: Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(900, 3)]) };
+/** 진짜로 재생되는 소리(8kHz · 8비트 · 1초 = 220Hz). */
+export const wav = (seconds = 1, rate = 8000) => { const n = Math.round(seconds * rate), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate, 28); h.writeUInt16LE(1, 32); h.writeUInt16LE(8, 34); h.write('data', 36); h.writeUInt32LE(n, 40); return Buffer.concat([h, Buffer.from(Array.from({ length: n }, (_, i) => 128 + Math.round(60 * Math.sin(i / rate * 2 * Math.PI * 220))))]); };
+export const PLAIN = { music: wav(3), book: Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(70000, 65), Buffer.from('\n%%EOF')]), digital: Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(900, 3)]) };
 export const KEEP_SAY = '파일을 먼저 받아 두지 못해서 결제하지 않았어요. 판매자 컴퓨터가 꺼져 있을 수 있어요. 돈은 나가지 않았어요.';
 const PATH = { music: 'song.wav', book: 'book.pdf', digital: 'file.zip' };
 
@@ -28,13 +30,16 @@ export function world(B, items, { disk = { ledger: [], orders: null, keys: {} },
   w.invoke = async (cmd, a = {}) => {
     w.calls.push({ cmd, a });
     const bad = w.fail[cmd]; if (bad) { const r = typeof bad === 'function' ? bad(a) : bad; if (r) throw typeof r === 'string' ? new Error(r) : r; }
-    const L = w.disk.ledger, row = e => ({ id: e.id, productId: e.productId, txid: e.txid, state: e.state === 'sent' ? 'sent' : e.state === 'sending' ? (w.chain.some(t => t.txid === e.txid) ? (e.state = 'sent') : 'unsure') : 'dead', at: e.at, done: !!e.done });
+    const L = w.disk.ledger, row = e => ({ id: e.id, productId: e.productId, txid: e.txid, title: e.doc.title, totalAtoms: e.total, state: e.state === 'sent' ? (e.gone ? 'unsure' : 'sent') : e.state === 'sending' ? (w.chain.some(t => t.txid === e.txid) ? (e.state = 'sent') : 'unsure') : 'dead', at: e.at, done: !!e.done });
     switch (cmd) {
       case 'product_announce_doc': { const x = by(a.productId); return !x ? { status: 404 } : x.down ? { status: 503 } : { status: 200, doc: structuredClone(x.live ?? x.v.doc) }; }
       case 'market_chain_tip': return { height: w.height };
-      case 'product_buy_ledger': return [...L.map(row), ...JSON.parse(w.disk.orders ?? '[]').filter(o => o.requestText && !L.some(e => e.id === o.id)).map(o => ({ id: o.id, productId: o.productId, txid: o.txid ?? '', state: 'unsure', at: 0, done: false }))];
+      case 'product_buy_ledger': return [...L.map(row), ...JSON.parse(w.disk.orders ?? '[]').filter(o => o.requestText && !L.some(e => e.id === o.id)).map(o => ({ id: o.id, productId: o.productId, txid: o.txid ?? '', state: 'unsure', at: 0, done: false, title: '', totalAtoms: '0' }))];
       case 'product_orders_read': return w.disk.orders;
-      case 'product_orders_write': w.disk.orders = a.text; return null;
+      // Rust 와 같이 한 건씩: 다른 줄은 건드리지 않고, 있던 칸은 지우지 못한다.
+      case 'product_order_put': { const l = JSON.parse(w.disk.orders ?? '[]'), i = l.findIndex(o => o.id === a.order.id); if (i < 0) l.push(a.order); else l[i] = { ...l[i], ...Object.fromEntries(Object.entries(a.order).filter(([, v]) => v !== null)) }; w.disk.orders = JSON.stringify(l); return null; }
+      case 'product_order_claim': { const l = JSON.parse(w.disk.orders ?? '[]'); if (l.some(o => o.productId === a.order.productId) || L.some(e => e.productId === a.order.productId && ['sending', 'sent'].includes(e.state))) return false; w.disk.orders = JSON.stringify([...l, a.order]); return true; }
+      case 'product_order_drop': w.disk.orders = JSON.stringify(JSON.parse(w.disk.orders ?? '[]').filter(o => o.id !== a.id)); return null;
       case 'product_key_probe': return true;
       case 'lock_secret_put': if (w.disk.keys[a.name] && w.disk.keys[a.name] !== a.hex) throw new Error('EXISTS'); w.disk.keys[a.name] = a.hex; return { ok: true };
       case 'lock_secret_get': return { hex: w.disk.keys[a.name] ?? null };
@@ -45,32 +50,35 @@ export function world(B, items, { disk = { ledger: [], orders: null, keys: {} },
         if (!w.disk.files?.[w.pend.productId]) throw new Error('파일을 먼저 받아 두지 못함');
         const txid = sha(Buffer.from(w.pend.id + JSON.stringify(w.pend.order))), sig = B.signMessageWithKeyForTest(B.lockRequestMessage({ asset: B.productLockAsset(w.pend.productId), txid, lockPub: a.lockPub, at: a.at }), BUYER);
         L.forEach(e => { if (e.productId === w.pend.productId && e.state === 'signed') e.state = 'dead'; });
-        w.disk.ledger = [...L, { id: B.orderHash(w.pend.order), productId: w.pend.productId, txid, state: 'signed', at: Date.now(), order: w.pend.order, doc: by(w.pend.productId).v.doc, lockPub: a.lockPub }];
+        w.disk.ledger = [...L, { id: B.orderHash(w.pend.order), productId: w.pend.productId, txid, state: 'signed', at: Date.now(), order: w.pend.order, doc: by(w.pend.productId).v.doc, lockPub: a.lockPub, total: w.pend.total }];
         return { orderHash: B.orderHash(w.pend.order), txid, sig };
       }
       case 'product_buy_send': case 'product_buy_resend': {
         const e = L.find(x => x.id === a.orderHash), o = JSON.parse(w.disk.orders ?? '[]').find(x => x.id === a.orderHash);
         if (cmd === 'product_buy_send') { if (e.state !== 'signed' || !o?.requestText || o.lockPub !== e.lockPub || !w.disk.keys[`b.${e.txid}`]) throw new Error('기록 없음'); e.state = 'sending'; }
-        if (w.net !== 'lost') { if (!w.chain.some(t => t.txid === e.txid)) w.chain.push({ txid: e.txid, order: e.order, doc: e.doc }); }
+        if (w.net !== 'lost') { if (!w.chain.some(t => t.txid === e.txid)) w.chain.push({ txid: e.txid, order: e.order, doc: e.doc }); e.gone = false; e.state = 'sent'; }
         if (w.net === 'reply-lost') throw new Error('SENT_UNKNOWN');
         return row(e);
       }
       case 'product_buy_confirmations': return L.some(e => e.txid === a.txid) && w.chain.some(t => t.txid === a.txid) ? 2 : 0;
       case 'product_buy_kept_doc': return L.findLast(e => e.productId === a.productId && ['sending', 'sent'].includes(e.state))?.doc ?? null;
       case 'product_buy_done': L.find(e => e.id === a.orderHash).done = true; return null;
-      case 'product_door_query': return a.filter.kinds[0] === 31408 ? w.notes.filter(n => n.tags.some(t => t[0] === 'd' && t[1] === a.filter['#d'][0])) : [];
-      case 'product_door_publish': if (w.sellerOn) serve(a.event); return 2;
+      case 'product_door_query': return a.filter.kinds[0] === 31407 ? (w.signal === undefined ? [] : [status(w.signal)]) : a.filter.kinds[0] === 31408 ? w.notes.filter(n => n.tags.some(t => t[0] === 'd' && t[1] === a.filter['#d'][0])) : [];
+      case 'product_door_publish': w.asked = a.event; if (w.sellerOn) serve(a.event); return 2;
       case 'product_file_probe': { const x = by(a.productId); if (x.fileDown) throw new Error('끊김'); return { status: 200, total: x.cipher.length, data: Buffer.from(x.cipher).toString('base64') }; }
       case 'product_file_keep': { const x = by(a.productId); if (!(w.disk.files ??= {})[a.productId]) { if (!x || x.fileDown || x.wholeDown) throw new Error(KEEP_SAY); w.disk.files[a.productId] = Buffer.from(x.cipher).toString('base64'); } return null; }
+      case 'product_file_held': return Buffer.from(w.disk.files[a.productId], 'base64').subarray(a.offset, a.offset + a.length).toString('base64');
       case 'product_file_get': return { size: 1 };
       case 'product_file_read': { const e = L.find(x => x.id === a.orderHash); return Buffer.from(w.disk.files[e.productId], 'base64').subarray(a.offset, a.offset + a.length).toString('base64'); }
     }
     throw new Error(`모르는 명령 ${cmd}`);
   };
+  /** 판매자 신호(31407): signal = { state, auto } — Rust seller_status.rs 와 같은 칸. */
+  const status = x => { const at = Math.floor(Date.now() / 1000) - 30; return B.signEvent(DOOR_KEY, { created_at: at, kind: 31407, tags: [['d', 'rv.seller-status'], ['t', 'ravenvault-seller-status'], ['expiration', String(at + 1800)]], content: JSON.stringify({ kind: 'rv.seller-status/1', state: x.state ?? 'open', at, app: '0.9.86', shopOpen: true, ...(x.auto === undefined ? {} : { auto: x.auto }), games: [], gameCount: 0 }) }); };
   /** 판매자 컴퓨터: 겉봉을 열고 core 판정(서명·체인 출력·메모·이용료 1%)을 통과할 때만 열쇠 글을 올린다. */
   function serve(event) {
     const r = B.openDeliverRequest(DOOR_KEY, event); if (!r) return;
-    const d = B.decodeProductLockRequest(r.text), x = by(d.productId), t = w.chain.find(c => c.txid === d.request.txid);
+    const d = B.decodeProductLockRequest(r.text), x = by(d.productId) ?? w.desk?.find(y => y.v.productId === d.productId), t = w.chain.find(c => c.txid === d.request.txid);
     const tx = t ? { txid: t.txid, confirmations: 2, inputAddresses: [B.sellerAddressOf(B.pubOf(BUYER))], outputs: outputsOf(B, t.order) } : null;
     const y = B.checkProductLockRequest({ requestText: r.text, product: B.verifyProductLock(x.v.doc), key: x.K, tx, feeBps: 100, minFeeBps: 100, ledger: { list: () => [], add() {} }, refunded: new Set(), now: Date.now(), minConfirmations: 1 });
     const at = Math.floor(Date.now() / 1000), base = { v: 1, txid: d.request.txid, lockPub: d.request.lockPub, at };
@@ -82,6 +90,6 @@ export function world(B, items, { disk = { ledger: [], orders: null, keys: {} },
   w.count = c => w.calls.filter(x => x.cmd === c).length;
   return w;
 }
-const p2pkh = (B, address) => `76a914${hex(b58(address).slice(1, 21))}88ac`;
-const outputsOf = (B, order) => [...order.split.map(r => ({ atoms: r.atoms, scriptHex: p2pkh(B, r.address) })), { atoms: '0', scriptHex: B.encodeOrderMemo(B.orderHash(order)) }];
+export const p2pkh = (B, address) => `76a914${hex(b58(address).slice(1, 21))}88ac`;
+export const outputsOf = (B, order) => [...order.split.map(r => ({ atoms: r.atoms, scriptHex: p2pkh(B, r.address) })), { atoms: '0', scriptHex: B.encodeOrderMemo(B.orderHash(order)) }];
 function b58(s) { const A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'; let n = 0n; for (const c of s) n = n * 58n + BigInt(A.indexOf(c)); return Buffer.from(n.toString(16).padStart(50, '0'), 'hex'); }

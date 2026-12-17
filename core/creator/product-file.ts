@@ -40,22 +40,35 @@ const RUNS = /(?:\.(?:exe|msi|msix|bat|cmd|com|scr|pif|cpl|ps1|vbs|vbe|wsf|hta|j
 const u16 = (b: Uint8Array, o: number) => b[o] | (b[o + 1] << 8);
 const u32 = (b: Uint8Array, o: number) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 /** zip 중앙 목록의 이름만 읽는다(풀지 않는다). 깨졌거나 zip64 면 null. */
-export function zipListing(b: Uint8Array): { name: string; encrypted: boolean }[] | null {
+export function zipListing(b: Uint8Array): { name: string; encrypted: boolean; /** 풀었을 때의 크기(중앙 목록에 적힌 값). */ size: number }[] | null {
   let end = -1;
   for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) if (u32(b, i) === 0x06054b50) { end = i; break; }
   if (end < 0) return null;
   const count = u16(b, end + 10), size = u32(b, end + 12), start = u32(b, end + 16);
   if (count === 0xffff || start === 0xffffffff || start + size > b.length) return null;
-  const out: { name: string; encrypted: boolean }[] = [], text = new TextDecoder();
+  const out: { name: string; encrypted: boolean; size: number }[] = [], text = new TextDecoder();
   for (let i = 0, p = start; i < count; i++) {
     if (p + 46 > b.length || u32(b, p) !== 0x02014b50) return null;
     const n = u16(b, p + 28);
     if (p + 46 + n > b.length) return null;
-    out.push({ name: text.decode(b.subarray(p + 46, p + 46 + n)).replace(/\\/g, '/'), encrypted: (u16(b, p + 8) & 1) === 1 });
+    out.push({ name: text.decode(b.subarray(p + 46, p + 46 + n)).replace(/\\/g, '/'), encrypted: (u16(b, p + 8) & 1) === 1, size: u32(b, p + 24) });
     p += 46 + n + u16(b, p + 30) + u16(b, p + 32);
   }
   return out;
 }
+
+/** 풀린 크기 합 상한(잠긴 파일 상한의 10배) · 안에 든 파일 수 상한 — 넘으면 푸는 순간 저장 공간을 다 쓰는 압축 폭탄으로 본다. */
+export const ZIP_UNPACKED_MAX_BYTES = 800 * 1024 * 1024, ZIP_FILES_MAX = 20_000;
+export type ZipProblem = 'broken' | 'encrypted' | 'program' | 'too-big';
+/** 압축 안 확인(풀지 않고 목록만) — 올릴 때와 받은 뒤가 같은 규칙. 문제 없으면 null. */
+export function zipProblem(bytes: Uint8Array): ZipProblem | null {
+  const list = zipListing(bytes);
+  if (!list || !list.length) return 'broken';
+  if (list.some(x => x.encrypted)) return 'encrypted';
+  if (list.some(x => RUNS.test(x.name.replace(/[\s.]+$/, '')))) return 'program';
+  return list.length > ZIP_FILES_MAX || list.some(x => x.size === 0xffffffff) || list.reduce((n, x) => n + x.size, 0) > ZIP_UNPACKED_MAX_BYTES ? 'too-big' : null;
+}
+const ZIP_SAY: Record<ZipProblem, string> = { broken: '압축 파일이 깨졌거나 읽을 수 없는 모양이에요.', encrypted: '암호가 걸린 압축 파일은 받지 않아요.', program: '압축 파일 안에 프로그램(실행 파일)이 있어요. 빼고 다시 올려 주세요.', 'too-big': '압축을 풀면 너무 커요. 800MB 까지만 올릴 수 있어요.' };
 
 /** 팔 파일 확인 — 문제 없으면 null, 있으면 쉬운 한국어 한 줄. 잠그기 전에 부른다. */
 export function fileProductProblem(kind: FileProductKind, name: string, bytes: Uint8Array): string | null {
@@ -67,10 +80,8 @@ export function fileProductProblem(kind: FileProductKind, name: string, bytes: U
   if (bytes.length > FILE_PRODUCT_MAX_BYTES) return '파일은 80MB 까지 올릴 수 있어요.';
   if (got !== SNIFF_OF[ext]) return '파일 이름(확장자)과 실제 내용이 달라요.';
   if (ext === 'zip' || ext === 'epub') {
-    const list = zipListing(bytes);
-    if (!list || !list.length) return '압축 파일이 깨졌거나 읽을 수 없는 모양이에요.';
-    if (list.some(x => x.encrypted)) return '암호가 걸린 압축 파일은 받지 않아요.';
-    if (list.some(x => RUNS.test(x.name))) return '압축 파일 안에 프로그램(실행 파일)이 있어요. 빼고 다시 올려 주세요.';
+    const bad = zipProblem(bytes);
+    if (bad) return ZIP_SAY[bad];
   }
   return null;
 }
@@ -79,11 +90,12 @@ export function fileProductProblem(kind: FileProductKind, name: string, bytes: U
 export const fileProductPath = (name: string): string => `file.${extOf(String(name ?? '')) || 'bin'}`;
 /**
  * 산 사람 쪽: 서명된 경로와 실제 내용을 다시 맞춘다. 표에 있고 머리도 맞을 때만 그 형식으로, 아니면 bin(=저장만 · 앱이 그리지 않는다).
+ * zip·epub 은 안의 목록까지 올릴 때와 같은 규칙으로 본다 — 프로그램이 들었거나 암호·깨짐·풀면 너무 크면 열리는 확장자를 주지 않는다(bin).
  * 판매자가 직접 서명한 문서가 file.html 이나 위장 파일을 싣고 있어도 앱 안에서 실행·렌더되지 않는다.
  */
 export function safeReceivedFile(path: string, bytes: Uint8Array): { ext: string; mime: string } {
   const ext = extOf(String(path ?? ''));
-  return SNIFF_OF[ext] && sniff(bytes) === SNIFF_OF[ext] ? { ext, mime: fileProductMime(ext) } : { ext: 'bin', mime: 'application/octet-stream' };
+  return SNIFF_OF[ext] && sniff(bytes) === SNIFF_OF[ext] && !((ext === 'zip' || ext === 'epub') && zipProblem(bytes)) ? { ext, mime: fileProductMime(ext) } : { ext: 'bin', mime: 'application/octet-stream' };
 }
 
 /** 파일로 파는 종류(음악·책·디지털)인데 잠긴 파일이 문서에 없다 = 산 사람이 받을 것이 없다. 결제 전에 막는다. */

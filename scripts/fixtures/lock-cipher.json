@@ -1,0 +1,10 @@
+{
+ "note": "core sealLockedFile 로 만든 시험 파일(가짜 열쇠). Rust song_store::sealed_with 와 scripts/song-sell.test.mjs 가 같이 본다.",
+ "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+ "asset": "RVP1:abababababababababababababababababababababababababababababababab",
+ "path": "file.zip",
+ "plain": "7J6g6re8IO2MjOydvCDsi5ztl5gg6riAIOyeoOq3vCDtjIzsnbwg7Iuc7ZeYIOq4gCDsnqDqt7wg7YyM7J28IOyLnO2XmCDquIAg7J6g6re8IO2MjOydvCDsi5ztl5gg6riAIOyeoOq3vCDtjIzsnbwg7Iuc7ZeYIOq4gCDsnqDqt7wg7YyM7J28IOyLnO2XmCDquIAg7J6g6re8IO2MjOydvCDsi5ztl5gg6riAIOyeoOq3vCDtjIzsnbwg7Iuc7ZeYIOq4gCA=",
+ "plainSize": 200,
+ "plainSha256": "e77e3185bf7cf4fd7609a9db1b23f2bd6fbe3f997e6632a22ddc116c69e3f045",
+ "cipher": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHUwkoILV54clt8FEjMbRlhnMh3uEDQcGrS/q6n+47l1RNDHQ++ifZMN/OY6YqrH/09eAZztAjqvogPVxhj8ZhFEWSo9640aEnP6lx+bc3njLpSY4Ua2wqxPPggwpno9wuCMqB/hg4cIf2OLNA2XZLilfNj3zvPnSKy79A2uE/efROohohQf9Zs7vIMpxz9WX4wVDtPHxAooXYaL+tQivpUClug/SZlrmUQmpOC8LuAoJdsR3q3VUkJNqxavzvwLgMT06agtUWXdrWPmSpSs5U6BMszpr5M+xs"
+}

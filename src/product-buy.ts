@@ -6,13 +6,16 @@
  * 이 파일은 그 core 를 이 컴퓨터(Rust product_buy.rs)에 잇기만 한다. 거래는 Rust 가 서명 문서에서 **다시 계산해** 만들고 검사한다 — 여기서 출력·주소를 넘기지 않는다.
  *
  * 순서(바꾸지 말 것): 지금 판 확인 → 값·이용료 → 파일 점검 → Rust 준비(장부 수수료) → 사람이 누름 → 지금 판 다시 확인(core·Rust 각각)
- *   → **잠긴 파일 전체를 이 컴퓨터에 받아 sha256 확인**(product_file_keep · 없으면 Rust 가 서명·전송을 거절) → 서명(전송 없음 · Rust 원장에 먼저 적힘) → 열람 개인키·주문 기록 저장하고 다시 읽기 → 전송(Rust 가 디스크의 기록을 다시 확인).
+ *   → **잠긴 파일 전체를 이 컴퓨터에 받아 sha256 확인**(core held-file 이 바이트를, Rust product_file_keep 이 디스크를 각각 · 없으면 서명·전송을 거절) → 지금 판 다시 → 서명(전송 없음 · Rust 원장에 먼저 적힘) → 열람 개인키·주문 기록 저장하고 다시 읽기 → 전송(Rust 가 디스크의 기록을 다시 확인).
  */
 import type { DeliverRelay } from "../core/creator/auto-deliver-nostr";
-import { doorBuyer, doorLive, doorOfDoc, NO_DOOR_TEXT, KEY_STORE_NOT_READY, PRODUCT_GONE_TEXT, PRODUCT_UNKNOWN_TEXT, type BuyerKeys, type BuyerState, type CurrentDoc, type DoorLive, type DoorPort, type PaymentOutcome } from "../core/creator/door-buyer";
-import { doorOrders, type DoorOrder } from "../core/creator/door-orders";
+import { doorBuyer, doorLive, doorOfDoc, DOOR_TEXT, NO_DOOR_TEXT, KEY_STORE_NOT_READY, PRODUCT_GONE_TEXT, PRODUCT_UNKNOWN_TEXT, type BuyerKeys, type BuyerState, type CurrentDoc, type DoorLive, type DoorPort, type PaymentOutcome } from "../core/creator/door-buyer";
+import { doorOrders, type DoorOrder, type DoorOrders } from "../core/creator/door-orders";
+import { HoldError, cipherFileOf, fetchInParts, type FetchCipher, type HeldStore } from "../core/creator/held-file";
+import { pickSellerStatus } from "../core/creator/seller-status";
 import { SALES_CLOSED_TEXT, SALES_SWITCH_ON, checkBeforeSend, paymentPlan, prepareBuy, receiptFor, requireProductFile, type PreparedBuy } from "../core/creator/product-buy";
 import { checkSongFile, openProblem, openSong, readSongProduct, songDownloadWindow, songRequest } from "../core/creator/product-receive";
+import { canonicalJson } from "../core/creator/bytes";
 import { newLockKeypair } from "../core/creator/lock";
 import type { VerifiedProductLock } from "../core/creator/product-lock";
 import { lockDownloadDays } from "../core/creator/product-lock-shape";
@@ -36,14 +39,29 @@ export const SAY = {
 /** 주문 하나의 구매 확인 값. net·total 은 Rust 가 만든 거래에서 온 것(atoms). */
 export type Quote = {
   productId: string; title: string; kind: "music" | "book" | "digital"; seller: string; door: string;
-  priceAtoms: string; feeAtoms: string; netAtoms: string; totalAtoms: string; /** 내 지갑 잔액(못 읽으면 null). */ balanceAtoms: string | null; days: number | null; bytes: number; ext: string; live: DoorLive;
+  priceAtoms: string; feeAtoms: string; netAtoms: string; totalAtoms: string; /** 내 지갑 잔액(못 읽으면 null). */ balanceAtoms: string | null; days: number | null; bytes: number; ext: string; live: SendHow;
   /** 안에서만 쓴다. */ prepared: PreparedBuy; ticket: { buyerKeyHash: string; nonce: string }; rustId: string; orderHash: string;
 };
+/** 결제하면 어떻게 받나: on = 저절로 바로 · manual = 판매자가 직접 보낸다 · off = 컴퓨터가 꺼짐 · unknown = 신호를 못 봄. */
+export type SendHow = DoorLive | "manual";
+export const SEND_TEXT: Record<SendHow, string> = { ...DOOR_TEXT, manual: "판매자가 직접 보내요. 기다릴 수 있어요." };
+/**
+ * 파일을 내주는 신호(open)와 저절로 보내는 신호(auto)는 다르다 — 「바로 받아요」는 둘 다 켜졌다고 **판매자가 서명해 말했을 때만**.
+ * auto 칸이 없는 신호(옛 판)는 모르는 것으로 본다. 힌트일 뿐이고 결제 판단에는 쓰지 않는다.
+ */
+export async function sendHow(door: string, relay: Pick<DeliverRelay, "query">, nowSec: number): Promise<SendHow> {
+  let seen: NostrEvent[] = [];
+  const live = await doorLive(door, { query: async f => { const r = await relay.query(f); seen = r.events; return r; } }, nowSec);
+  const best = pickSellerStatus(seen.filter(e => e?.pubkey === door), nowSec).get(door);
+  let auto: unknown;
+  try { auto = JSON.parse(seen.find(e => e.id === best?.eventId)?.content ?? "{}").auto; } catch { /* 모름 */ }
+  return auto === false ? "manual" : live === "on" && auto !== true ? "unknown" : live;
+}
 export class BuyError extends Error { constructor(readonly code: "sync" | "fee" | "file" | "door" | "own" | "moved" | "closed" | "gone" | "unknown", message: string) { super(message); this.name = "BuyError"; } }
 /** 이미 값을 낸 상품. */
-export type Bought = { orderId: string; productId: string; txid: string; title: string; at: number; done: boolean; hasKey: boolean; confirmations?: number };
+export type Bought = { orderId: string; productId: string; txid: string; title: string; at: number; done: boolean; hasKey: boolean; /** 보냈는지(또는 노드가 아직 아는지) 확인하지 못했다. */ unsure?: boolean; totalAtoms?: string; /** 결제는 됐는데 기록을 다 남기지 못했다. */ unsaved?: boolean };
 
-type LedgerRow = { id: string; productId: string; txid: string; state: "sent" | "unsure" | "dead"; at: number; done: boolean };
+type LedgerRow = { id: string; productId: string; txid: string; state: "sent" | "unsure" | "dead"; at: number; done: boolean; title?: string; totalAtoms?: string };
 export type BuyerOptions = { now?: () => number; timing?: DoorPort["timing"]; /** 시험 전용 — 이용료 일정 */ fee?: typeof embeddedFee };
 
 export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
@@ -51,10 +69,34 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
   const ledger = new Map<string, LedgerRow>();
   const refresh = async () => { const l = await invoke<LedgerRow[]>("product_buy_ledger"); ledger.clear(); for (const r of Array.isArray(l) ? l : []) ledger.set(r.id, r); };
   const outcome = (r: LedgerRow | undefined): PaymentOutcome => (!r ? { state: "none" } : r.state === "dead" ? { state: "dead" } : { state: r.state, txid: r.txid });
-  const orders = doorOrders({
-    read: () => invoke<string | null>("product_orders_read"),
-    write: async text => { await invoke("product_orders_write", { text }); if (await invoke<string | null>("product_orders_read") !== text) throw new Error(KEY_STORE_NOT_READY); },
-  });
+  // 주문 기록: 읽기는 core 그대로, 쓰기는 **한 건씩** Rust 에 맡긴다(원장과 같은 잠금 · 통째로 덮어쓰지 않음 · 결제한 주문은 몇 건이든 남는다).
+  const orders: DoorOrders = (() => {
+    const base = doorOrders({ read: () => invoke<string | null>("product_orders_read"), write: async () => { throw new Error(KEY_STORE_NOT_READY); } });
+    const find = async (id: string) => (await base.list()).find(x => x.id === id);
+    const plain = (x: unknown) => JSON.parse(JSON.stringify(x)) as unknown;
+    /** 디스크에서 다시 읽어 방금 준 칸이 그대로 있나. */
+    const stayed = async (o: DoorOrder) => {
+      const k = await find(o.id) as Record<string, unknown> | undefined, want = plain(o) as Record<string, unknown>;
+      if (!k || Object.keys(want).some(x => want[x] !== null && canonicalJson(k[x] as never) !== canonicalJson(want[x] as never))) throw new Error(KEY_STORE_NOT_READY);
+    };
+    const put = async (o: DoorOrder) => { await invoke("product_order_put", { order: plain(o) }); await stayed(o); };
+    return {
+      ...base, put,
+      claim: async o => { const free = await invoke<boolean>("product_order_claim", { order: plain(o) }); if (free) await stayed(o); return free; },
+      patch: async (id, p) => { const x = await find(id); if (x) await put({ ...x, ...p }); },
+      drop: async id => { await invoke("product_order_drop", { id }); },
+    };
+  })();
+  // 잠긴 파일: 디스크에는 Rust 가 두고(product_file_keep), core 가 다시 맞춰 볼 바이트는 결제하는 동안만 메모리에 든다.
+  let held: { sha256: string; bytes: Uint8Array } | null = null, keepProblem: Error | null = null;
+  const files: { store: HeldStore; fetch: FetchCipher } = {
+    store: { put: async (sha256, bytes) => { held = { sha256, bytes }; }, get: async sha => (held?.sha256 === sha ? held.bytes : null), list: async () => [], drop: async () => { held = null; } },
+    async fetch(product, onProgress, signal) {
+      const f = cipherFileOf(product)!, productId = product.productId;
+      try { await invoke("product_file_keep", { productId }); } catch (e) { keepProblem = e instanceof Error ? e : new Error(String(e)); throw e; }
+      return fetchInParts(async (offset, length) => unb64(await invoke<string>("product_file_held", { productId, offset, length })), f.size, { onProgress, signal, part: 4 * 1024 * 1024 });
+    },
+  };
   // 열람 개인키는 이미 있는 열쇠 자리(lock_secret_put/get · 덮어쓰지 않음)의 `b.<거래 번호>`. 그 밖의 이름 = 「지금 쓸 수 있나」 확인.
   const keys: BuyerKeys = (() => {
     let probe: Uint8Array | null = null;
@@ -82,7 +124,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
   };
   const receipts = async () => (await orders.list()).filter(x => x.txid).map(x => ({ ...x.receipt, txid: x.txid! }));
   const buyer = doorBuyer({
-    door: { orders, relay: () => relay, ...(o.timing ? { timing: o.timing } : {}) }, keys, now,
+    door: { orders, relay: () => relay, ...(o.timing ? { timing: o.timing } : {}) }, keys, now, files, wallet: "desk",
     commerce: { paymentOf: id => outcome(ledger.get(id)), resendPayment: async id => { const r = await invoke<LedgerRow>("product_buy_resend", { orderHash: id }); ledger.set(r.id, r); return outcome(r); } },
     songs: { songProduct, currentProduct, confirmations: txid => invoke<number>("product_buy_confirmations", { txid }) },
     receipts, saveReceipt: async () => { /* 주문 기록이 곧 영수증이다 */ },
@@ -95,14 +137,20 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
   };
 
   /** 이 상품 값을 이미 냈나(노드에 다시 물어본 뒤). unsure = 보냈는지 모름. */
-  async function status(productId: string): Promise<{ state: "none" } | { state: "unsure" } | { state: "bought"; item: Bought }> {
+  async function status(productId: string): Promise<{ state: "none" } | { state: "unsure"; item: Bought | null } | { state: "bought"; item: Bought }> {
     await refresh();
     const r = await buyer.paid(productId);
     if (r) return { state: "bought", item: await itemOf((await orders.byTxid(r.txid))!) };
     const order = await orders.forProduct(productId);
-    return order && outcome(ledger.get(order.id)).state === "unsure" ? { state: "unsure" } : { state: "none" };
+    if (order && outcome(ledger.get(order.id)).state === "unsure") return { state: "unsure", item: await itemOf(order) };
+    // 주문 글을 잃었어도 원장이 안다(상품명·총액·거래 번호는 원장에도 있다).
+    const lost = [...ledger.values()].find(x => x.productId === productId && x.state !== "dead");
+    return lost ? { state: "unsure", item: { orderId: lost.id, productId, txid: lost.txid, title: lost.title ?? "", at: lost.at, done: false, hasKey: false, unsure: true, totalAtoms: lost.totalAtoms } } : { state: "none" };
   }
-  const itemOf = async (x: DoorOrder): Promise<Bought> => ({ orderId: x.id, productId: x.productId, txid: x.txid ?? "", title: x.title, at: x.at, done: !!x.done, hasKey: !!x.grant });
+  const itemOf = async (x: DoorOrder): Promise<Bought> => {
+    const l = ledger.get(x.id), txid = x.txid ?? l?.txid ?? "";
+    return { orderId: x.id, productId: x.productId, txid, title: x.title, at: x.at, done: !!x.done, hasKey: !!x.grant, ...(l?.state === "unsure" ? { unsure: true } : {}), ...(l?.totalAtoms ? { totalAtoms: l.totalAtoms } : {}), ...(txid && buyer.unsaved(txid) ? { unsaved: true } : {}) };
+  };
 
   /** 결제 전 확인 한 번. 무엇 하나라도 확인되지 않으면 던진다(돈은 움직이지 않는다). */
   async function quote(productId: string): Promise<Quote> {
@@ -124,7 +172,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
     requireProductFile(prepared.v.doc);
     checkBeforeSend(prepared.v, plan);
     // 파일이 그 자리에 있는지(서명된 주소만 · 크기·해시). Rust 가 방금 확인한 문서의 주소만 부른다.
-    const [file, live] = await Promise.all([checkSongFile(cur.doc, productId, fetchRange(productId)), doorLive(door, relay, Math.floor(now() / 1000))]);
+    const [file, live] = await Promise.all([checkSongFile(cur.doc, productId, fetchRange(productId)), sendHow(door, relay, Math.floor(now() / 1000))]);
     if (file.state !== "ok") throw new BuyError("file", FILE_SAY);   // 거래는 아직 만들지도 않았다
     const p = await invoke<{ id: string; orderHash: string; priceAtoms: string; feeAtoms: string; networkFeeAtoms: string; totalAtoms: string; balanceAtoms?: string | null }>("product_buy_prepare", { productId, order: plan.order });
     const sum = BigInt(prepared.split.totalAtoms) + BigInt(p.networkFeeAtoms);
@@ -136,10 +184,9 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
 
   /** 사람이 「N RVN 보내고 구매」를 누른 뒤에만 부른다. 같은 상품을 두 번 사지 않는 것은 core doorBuyer.pay 와 Rust 원장이 각각 지킨다. */
   async function pay(q: Quote, onStep?: (s: "file" | "send") => void): Promise<Bought> {
-    onStep?.("file");
-    await invoke("product_file_keep", { productId: q.productId });      // 파일 전체가 여기 있어야 돈을 보낸다
-    onStep?.("send");
     await refresh();
+    keepProblem = null;
+    try {
     const r = await buyer.pay(q.prepared, async beforeSend => {
       const plan = paymentPlan(q.prepared, q.ticket), kp = newLockKeypair(), at = Math.floor(now() / 1000);
       try {
@@ -158,12 +205,15 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
         const t = now();
         return receiptFor(q.prepared, { orderHash: plan.orderHash, txid: sent.txid, paidAt: t, now: t, rate: null });
       } finally { kp.priv.fill(0); await refresh().catch(() => {}); }
-    });
-    return itemOf((await orders.byTxid(r.txid))!);
+    }, s => onStep?.(s.step === "sending" ? "send" : "file"));
+    const x = await orders.byTxid(r.txid) ?? (await orders.list()).find(y => y.id === r.id);
+    return x ? await itemOf({ ...x, txid: r.txid }) : { orderId: r.id, productId: q.productId, txid: r.txid, title: q.title, at: now(), done: false, hasKey: false, unsaved: true };
+    } catch (e) { throw e instanceof HoldError && keepProblem ? keepProblem : e; } finally { held = null; }
   }
 
-  const product = async (productId: string): Promise<VerifiedProductLock> => {
-    const v = readSongProduct(await songProduct(productId), productId);
+  /** 이 구매의 상품 — 주문에 적어 둔 결제 당시 문서가 먼저(판매자가 내리거나 고쳐도 같다). */
+  const product = async (b: Pick<Bought, "productId" | "txid">): Promise<VerifiedProductLock> => {
+    const v = await buyer.productOf(b);
     if (!v) throw new Error("상품 정보를 읽지 못했어요. 조금 뒤 다시 해 주세요.");
     return v;
   };
@@ -171,7 +221,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
   const receive = (b: Bought, onState?: (s: BuyerState) => void) => buyer.receive({ id: b.orderId, productId: b.productId, txid: b.txid, productName: b.title }, onState);
   /** 잠긴 파일을 받아 풀고 원본과 같은지 확인한 바이트. 쓰고 나면 부르는 쪽이 지운다. */
   async function open(b: Bought): Promise<{ bytes: Uint8Array; path: string; kind: string }> {
-    const v = await product(b.productId), grantText = await receive(b);
+    const v = await product(b), grantText = await receive(b);
     await invoke("product_file_get", { orderHash: b.orderId });
     const lockPriv = await keys.get(`lock:${b.txid}`);
     if (!lockPriv) throw new Error("이 컴퓨터에는 이 구매의 기록이 없어요. 산 기기에서 받아 주세요.");
@@ -198,7 +248,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
       await refresh();
       await buyer.pending();                                          // 보냈는지 모르던 주문이 체인에서 보이면 거래 번호가 채워진다
       const out: Bought[] = [];
-      for (const x of await orders.list()) if (x.txid && outcome(ledger.get(x.id)).state !== "dead") out.push(await itemOf(x));
+      for (const x of await orders.list()) { const s = outcome(ledger.get(x.id)).state; if (s === "unsure" || (x.txid && s !== "dead")) out.push(await itemOf(x)); }
       return out.sort((a, b) => b.at - a.at);
     },
     /** 앱을 다시 켰을 때: 값을 냈는데 아직 열쇠를 못 받은 주문을 이어 받는다(새 결제 없음). 산 것이 없으면 아무것도 부르지 않는다. */
@@ -209,8 +259,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
       for (const r of wait) void buyer.receive(r).catch(() => { /* 다음에 켤 때 · 「다시 확인」 을 누를 때 이어진다 */ });
       return wait.length;
     },
-    async window(b: Bought) { return songDownloadWindow(await songProduct(b.productId), b.productId, b.at, now()); },
-    confirmations: (txid: string) => invoke<number>("product_buy_confirmations", { txid }),
+    async window(b: Bought) { return songDownloadWindow((await product(b)).doc, b.productId, b.at, now()); },
   };
 }
 export type ProductBuyer = ReturnType<typeof productBuyer>;

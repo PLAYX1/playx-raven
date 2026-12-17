@@ -532,7 +532,7 @@ export function parseBulkProducts(csv: string, ctx: BulkContext): BulkResult {
       media,
       feeBps: ctx.feeBps,
       feeSchedule: ctx.feeSchedule,
-      rev: 0,
+      rev: 0, // 판은 0 하나뿐 — rev 1 이상을 만드는 길은 없다(phone/screens/sell-rules.test.ts 가 고정). 만들려면 구매 쪽이 최신 판을 확인할 길부터.
       id: null,
       prev: null,
       ...(Object.keys(x).length ? { x } : {}),

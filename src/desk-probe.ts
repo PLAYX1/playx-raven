@@ -9,7 +9,7 @@ import {
   applyAutoStep, autoSummary, deliveryConfirmations, AUTO_RETRY_BASE_MS, AUTO_RETRY_MAX_MS, enqueueAutoRequest, ledgerOfQueue, OWNER_FEE_BPS,
   type AutoOrder, type AutoQueue, type AutoStep, type AutoSummary,
 } from '../core/creator/auto-deliver';
-import { isProductAsset, productIdOfAsset, type DeskProduct } from '../core/creator/auto-deliver-product';
+import { isProductAsset, productIdOfAsset, readDeskProducts, type DeskProduct } from '../core/creator/auto-deliver-product';
 import { checkProductLockRequest, decodeProductLockRequest, type VerifiedProductLock } from '../core/creator/product-lock';
 
 /** 결제가 확인된 주문을 다시 보는 간격(열쇠 없이 본 결과는 크게 안 바뀐다 — 내가 보낼 때 다시 판정한다). */
@@ -24,6 +24,20 @@ export function deskProductIds(list: readonly DeskProduct[] | undefined, verifie
   const out = new Set<string>();
   for (const p of list ?? []) if (p?.linkId === 'desk' && verified.has(p.productId)) out.add(p.productId);
   return out;
+}
+
+/** Rust 가 같이 두는 옛 판 글(auto_deliver.rs `older`). */
+type WithOlder = DeskProduct & { older?: string[] };
+export type ProductOf = (request: string) => VerifiedProductLock | undefined;
+/**
+ * 주문마다 **그 주문이 가리키는 판**(order.docHash)의 문서를 고른다 — 판매자가 내리거나 고친 뒤에도 옛 판으로 산 사람에게 내준다.
+ * 맞는 판이 없으면 지금 판(core 가 「다른 판」으로 거절한다). 서명·상품 번호는 판마다 core readDeskProducts 가 확인한다.
+ */
+export function orderProduct(list: readonly WithOlder[] | undefined, tip: ReadonlyMap<string, VerifiedProductLock>): ProductOf {
+  const all = new Map<string, VerifiedProductLock>();
+  for (const p of list ?? []) for (const doc of Array.isArray(p.older) ? p.older : []) { const v = readDeskProducts([{ productId: p.productId, doc }]).get(p.productId); if (v) all.set(`${v.productId}:${v.docHash}`, v); }
+  for (const v of tip.values()) all.set(`${v.productId}:${v.docHash}`, v);
+  return request => { const d = decodeProductLockRequest(request); return d ? all.get(`${d.productId}:${d.order.docHash}`) ?? tip.get(d.productId) : undefined; };
 }
 
 export type Probe = AutoStep | { kind: 'paid'; need: number; tx: LockTx | null; meta: { title?: string; priceAtoms?: string; sellerAtoms?: string } };
@@ -68,12 +82,12 @@ export function applyProbe(q: AutoQueue, id: string, r: Probe, nowMs: number): A
  * 대기열이 가득 찼을 때(기다림 500) 새 요청을 받기 전에: 열쇠·거래 없이 바로 알 수 있는 쓰레기를 먼저 「못 줌」으로 뺀다
  * (내 상품이 아님 · 서명·모양이 틀림). 진짜 구매 요청은 건드리지 않는다.
  */
-export function evictJunk(q: AutoQueue, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number): AutoQueue {
+export function evictJunk(q: AutoQueue, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number, of: ProductOf = orderProduct([], products)): AutoQueue {
   let out = q;
   for (const o of q.orders) {
     if (o.state !== 'waiting' || !isProductAsset(o.asset)) continue;
     const pid = productIdOfAsset(o.asset);
-    const product = products.get(pid);
+    const product = products.has(pid) ? of(o.request) : undefined;
     if (!product) { out = applyAutoStep(out, o.id, { kind: 'refuse', code: 'not-mine' }, nowMs); continue; }
     if (!desk.has(pid) || o.code) continue;   // 이미 본 주문 · 폰 상품은 그대로
     const r = probeProductOrder(o, product, null, ledgerOfQueue(out), Math.floor(nowMs / 1000));
@@ -94,10 +108,10 @@ export function evictOldestUnseen(q: AutoQueue, desk: ReadonlySet<string>, nowMs
 }
 
 /** 받은 함 글 하나를 대기열에 넣는다. 가득 찼으면 쓰레기 → 거래가 안 보인 가장 오래된 주문 순으로 비우고 다시. 그래도 가득이면 null(받은 함에 그대로 둔다 — 잃지 않는다). */
-export function enqueueKeeping(q: AutoQueue, text: string, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number): AutoQueue | null {
+export function enqueueKeeping(q: AutoQueue, text: string, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number, of: ProductOf = orderProduct([], products)): AutoQueue | null {
   let r = enqueueAutoRequest(q, text, nowMs);
   if (r.id) return r.queue;
-  let cleared = evictJunk(q, products, desk, nowMs);
+  let cleared = evictJunk(q, products, desk, nowMs, of);
   r = enqueueAutoRequest(cleared, text, nowMs);
   if (r.id) return r.queue;
   cleared = evictOldestUnseen(cleared, desk, nowMs);

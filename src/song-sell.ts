@@ -25,6 +25,7 @@ import {
   type FeeContext, type PendingDraft, type SongFile, type SongSellInput, type SongSellPorts, type DiscardResult, type SellKind, type MusicGenre,
 } from "./song-sell-core";
 import { readDeskProducts, type DeskProduct } from "../core/creator/auto-deliver-product";
+import { orderProduct } from "./desk-probe";
 import { readAutoQueue } from "../core/creator/auto-deliver";
 import { intermediaryFooterHtml } from "./intermediary-footer";
 import { DESK_QUEUE_EVENT, withDeskQueue } from "./desk-queue-lock";
@@ -69,7 +70,7 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
   };
   const said = (b: Record<string, unknown>, fallback: string) => new Error(typeof b.error === "string" && b.error ? b.error.slice(0, 200) : fallback);
   /** 이 컴퓨터 보관 자리에 하나 둔다(start → 조각 → finish → status). */
-  async function put(cipher: Uint8Array, kind: "song-cipher" | "public", mime: string) {
+  async function put(cipher: Uint8Array, kind: "song-cipher" | "public", mime: string, lock?: object) {
       const started = await store({ action: "start", kind, mime, size: cipher.length, sha256: sha256Hex(cipher) });
       if (started.status !== 200 || typeof started.body.id !== "string") throw said(started.body, "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요.");
       const id = started.body.id;
@@ -79,7 +80,7 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
         if (r.status !== 200) { await store({ action: "cancel", id }).catch(() => undefined); throw said(r.body, "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요."); }
         off += piece.length;
       }
-      const fin = await store({ action: "finish", id });
+      const fin = await store({ action: "finish", id, ...(lock ? { lock } : {}) });
       if (fin.status !== 200) throw said(fin.body, "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요.");
       const pollMs = opt.pollMs ?? 1500, maxWait = opt.maxWaitMs ?? 3 * 60_000;
       for (let waited = 0; waited <= maxWait; waited += pollMs) {
@@ -108,7 +109,7 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
     fee: opt.fee
       ? async () => { const f = ((await opt.fee!()) ?? {}) as { unverified?: boolean; height?: number }; return f.unverified ? unsignedZeroFee() : embeddedFee(f.height); }
       : async () => { const h = await chainHeight(invoke); return { ...embeddedFee(h.height), ...(h.wait ? { wait: h.wait } : {}) }; },
-    putCipher: cipher => put(cipher, "song-cipher", ""),
+    putCipher: (cipher, lock) => put(cipher, "song-cipher", "", lock),
     putPublic: (bytes, mime) => put(bytes, "public", mime),
     dropCipher: async cid => { await invoke("song_sell_store", { body: { action: "drop", cid } }); },
     keys: {
@@ -934,7 +935,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     try {
       await withDeskQueue(async () => {
         const st = await deps.invoke<DeskState>("auto_deliver_state");
-        const product = readDeskProducts(st?.products ?? []).get(req.productId);
+        const product = orderProduct(st?.products, readDeskProducts(st?.products ?? []))(text.trim());   // 산 때의 판으로
         if (!product) { show(t("이 컴퓨터에서 올린 상품의 요청이 아니에요.")); return; }
         const kr = await deps.invoke<{ hex?: string | null }>("lock_secret_get", { name: productKeyName(req.productId) });
         if (!kr?.hex) { show(t("이 상품의 잠금 정보가 이 컴퓨터에 없어요.")); return; }

@@ -242,7 +242,8 @@ export type SongSellPorts = {
   payTo(key: string, kind: SellKind): Promise<string>;
   fee(): Promise<FeeContext>;
   /** 잠근 곡을 내 곡 보관 자리에 둔다 → { cid(보관 자리 CID), urls(바깥에서 받을 주소), sha256, size(목록 값) }. */
-  putCipher(cipher: Uint8Array): Promise<StoredCipher>;
+  /** lock = 이 상품 열쇠로 잠겼는지 Rust 가 올리기 전에 확인할 값(열쇠는 넘기지 않는다 — 이미 열쇠 폴더에 있다). */
+  putCipher(cipher: Uint8Array, lock: { productId: string; path: string; plainSize: number; plainSha256: string }): Promise<StoredCipher>;
   /** 잠그지 않는 공개 파일(표지·맛보기·미리듣기)을 같은 자리에 둔다. */
   putPublic(bytes: Uint8Array, mime: string): Promise<{ cid: string; urls: string[] }>;
   /** 올리지 않기로 한 잠근 곡을 보관 자리에서 뺀다(Rust: 이번에 둔 곡 · 어느 상품 문서에도 안 적힌 것만). */
@@ -291,6 +292,7 @@ export const SAY = {
   keyExists: "이 곡에는 이미 다른 잠금 정보가 있어요. 덮어쓰지 않았고 올리지 않았어요.",
   sign: "도장을 찍지 않았어요. 아무것도 올라가지 않았어요.",
   verify: "상품 정보를 다시 확인해 주세요. 올리지 않았어요.",
+  full: "이 컴퓨터가 맡을 수 있는 상품 자리(2000개)가 다 찼어요. 새 상품은 올리지 않았어요.",
   register: "이 컴퓨터의 판매 목록에 넣지 못했어요. 올리지 않았어요.",
   signed: "이미 도장을 찍은 문서가 있어요. 그 문서를 다시 올리거나, 처음부터 다시 해 주세요.",
   days: "이 곡은 이미 다른 다시 받기 기간으로 도장을 찍어 두었어요. 그때 고른 기간으로 두고 다시 눌러 주세요.",
@@ -457,7 +459,17 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     let stored: StoredCipher | null = null;
     const giveUp = async () => { if (stored) await ports.dropCipher(stored.cid).catch(() => undefined); };
     try {
-      try { stored = await ports.putCipher(locked.cipher); } catch (e) { throw new SongSellError("store", e instanceof Error && e.message ? e.message : sayOf("store", kind)); }
+      // K 보관이 파일창고·서명·공개보다 먼저 — 다시 읽어 같은지 본다. 다른 열쇠가 이미 있으면 Rust 가 거절(EXISTS) → 올리지 않는다.
+      // (12-17: 파일창고보다도 앞으로 — Rust 가 보관한 그 열쇠로 정말 잠긴 파일인지 확인한 뒤에만 파일창고에 올린다.)
+      if (!had) {
+        try { await ports.keys.put(name, locked.key); }
+        catch (e) { throw /EXISTS/.test(String((e as Error)?.message ?? e)) ? new SongSellError("key-exists", sayOf("keyExists", kind)) : new SongSellError("key", SAY.key); }
+      }
+      const back = await ports.keys.get(name).catch(() => null);
+      const same = !!back && eq(back, locked.key);
+      back?.fill(0);
+      if (!same) throw new SongSellError(back ? "key-exists" : "key", back ? sayOf("keyExists", kind) : SAY.key);
+      try { stored = await ports.putCipher(locked.cipher, { productId, path: locked.path, plainSize: locked.plainSize, plainSha256: locked.plainSha256 }); } catch (e) { throw new SongSellError("store", e instanceof Error && e.message ? e.message : sayOf("store", kind)); }
       // 보관 자리가 적은 크기·sha256 = 내 암호문(바뀌거나 잘리면 산 사람이 열 수 없다).
       const sha = sha256Hex(locked.cipher);
       if (stored.size !== locked.cipher.length || stored.sha256 !== sha) { await giveUp(); throw new SongSellError("store", sayOf("store", kind)); }
@@ -466,15 +478,6 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       let body: ProductBody;
       try { body = attachProductLock(draft, songLockSection(locked, cid, stored.urls, { downloadDays: input.downloadDays, format: file ? undefined : songFormatOf(song.name, song.mime) })); }
       catch { await giveUp(); throw new SongSellError("store-urls", sayOf("storeUrls", kind)); }
-      // K 보관이 서명·공개보다 먼저 — 다시 읽어 같은지 본다. 다른 열쇠가 이미 있으면 Rust 가 거절(EXISTS) → 올리지 않는다.
-      if (!had) {
-        try { await ports.keys.put(name, locked.key); }
-        catch (e) { await giveUp(); throw /EXISTS/.test(String((e as Error)?.message ?? e)) ? new SongSellError("key-exists", sayOf("keyExists", kind)) : new SongSellError("key", SAY.key); }
-      }
-      const back = await ports.keys.get(name).catch(() => null);
-      const same = !!back && eq(back, locked.key);
-      back?.fill(0);
-      if (!same) { await giveUp(); throw new SongSellError(back ? "key-exists" : "key", back ? sayOf("keyExists", kind) : SAY.key); }
       let doc: ProductDoc;
       const author = await Promise.resolve(ports.announce?.author()).catch(() => null) ?? null;
       let also: { sig: string; digest: string } | null = null;
@@ -489,7 +492,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       } catch { await giveUp(); throw new SongSellError("verify", SAY.verify); }
       if (verified.productId !== productId) { await giveUp(); throw new SongSellError("verify", SAY.verify); }
       const bytes = encodeProductDoc(doc);
-      try { await ports.register(productId, new TextDecoder().decode(bytes)); } catch { await giveUp(); throw new SongSellError("register", SAY.register); }
+      try { await ports.register(productId, new TextDecoder().decode(bytes)); } catch (e) { await giveUp(); throw new SongSellError("register", /^FULL:/.test(String((e as Error)?.message ?? e)) ? SAY.full : SAY.register); }
       ports.pending.set({ productId, storeCid: stored.cid, docHash: productDocHash(doc) });
       prepared = { productId, doc, docHash: productDocHash(doc), bytes, verified, cid, storeCid: stored.cid, urls: stored.urls, fingerprint: fp, downloadDays: input.downloadDays, reused: false };
       return prepared;

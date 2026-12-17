@@ -202,17 +202,59 @@ pub fn received_path(path: &str, ext: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-/// 산 파일(화면이 풀고 내용까지 확인한 것)을 **사람이 저장 창에서 고른 자리**에 쓴다. 실행하거나 열지 않는다.
-/// 맥 웹뷰는 `<a download>` 를 막아서(wry: 내려받기 처리기가 없으면 취소) 이 명령이 없으면 저장이 조용히 안 된다.
-#[tauri::command(async)]
-pub fn received_file_save(path: String, ext: String, data: String) -> Result<Value, String> {
-    let to = received_path(&path, &ext)?;
-    if data.len() > SAVE_MAX / 3 * 4 {
-        return Err("파일이 너무 커요.".into());
-    }
+/// 저절로 실행되거나 사람 눈에 안 보이는 자리. 폴더 링크를 다 푼 **진짜 경로**로 본다.
+fn place_ok(dir: &Path) -> bool {
+    const AUTO: &[&str] = &["launchagents", "launchdaemons", "startupitems", "startup", "autostart", "login items"];
+    !dir.components().any(|c| { let n = c.as_os_str().to_string_lossy().to_lowercase(); (n.starts_with('.') && n.len() > 1) || AUTO.contains(&n.as_str()) })
+        && !crate::paths::app_file("x").parent().and_then(|p| p.canonicalize().ok()).is_some_and(|home| dir.starts_with(home))
+}
+/// 고른 자리에 쓴다: 링크는 따라가지 않고(그 이름이 링크면 그만둔다), 옆에 다 쓴 뒤 이름만 바꾼다. 저장 창에서 이미 있는 이름을 고르면 창이 덮어쓸지 먼저 묻는다.
+pub fn received_write(path: &Path, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    let fail = || "이 자리에 저장하지 못했어요. 다른 폴더를 골라 주세요.".to_string();
+    let to = received_path(&path.to_string_lossy(), ext)?;
+    let dir = to.parent().and_then(|d| d.canonicalize().ok()).ok_or_else(fail)?;
+    let name = to.file_name().ok_or_else(fail)?;
+    if !place_ok(&dir) || name.to_string_lossy().starts_with('.') { return Err("이 폴더에는 저장하지 않아요. 문서나 다운로드 같은 폴더를 골라 주세요.".into()); }
+    let to = dir.join(name);
+    if std::fs::symlink_metadata(&to).is_ok_and(|m| !m.file_type().is_file()) { return Err("같은 이름의 바로가기나 폴더가 있어요. 다른 이름으로 저장해 주세요.".into()); }
+    let tmp = dir.join(format!("ravenvault-{}.part", hex::encode(rand::random::<[u8; 8]>())));
+    let done = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| { f.write_all(bytes)?; f.sync_all() }).and_then(|_| std::fs::rename(&tmp, &to));
+    if done.is_err() { let _ = std::fs::remove_file(&tmp); return Err(fail()); }
+    Ok(to)
+}
+/// 이번에 저장한 파일들(「폴더에서 보기」가 여는 것은 이 목록뿐 — 화면은 경로를 넘기지 못한다).
+static SAVED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// 산 파일(화면이 풀고 내용까지 확인한 것)을 저장한다. **저장 창은 여기서 열고, 사람이 고른 자리에만 쓴다**(화면은 이름만 권한다). 실행하거나 열지 않는다.
+/// 답: 그만두면 null, 저장하면 { saved: 번호, size }.
+#[tauri::command]
+pub async fn received_file_save(app: tauri::AppHandle, name: String, ext: String, data: String) -> Result<Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+    if crate::app_lock::is_locked() { return Err("앱이 잠겨 있습니다.".into()); }
+    if !SAVE_EXT.contains(&ext.as_str()) { return Err("이 형식으로는 저장하지 않아요.".into()); }
+    if data.len() > SAVE_MAX / 3 * 4 { return Err("파일이 너무 커요.".into()); }
     let bytes = crate::cert_assets::b64_decode(&data).ok_or("파일을 읽지 못했어요.")?;
-    std::fs::write(&to, &bytes).map_err(|_| "이 자리에 저장하지 못했어요. 다른 폴더를 골라 주세요.".to_string())?;
-    Ok(json!({ "path": to.to_string_lossy(), "size": bytes.len() }))
+    drop(data);
+    let hint: String = name.chars().filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':')).take(120).collect();
+    let e = ext.clone();
+    let picked = tokio::task::spawn_blocking(move || app.dialog().file().set_file_name(hint.trim_start_matches('.')).add_filter(e.to_uppercase(), &[e.as_str()]).blocking_save_file())
+        .await.map_err(|_| "저장 창을 열지 못했어요.".to_string())?;
+    let Some(p) = picked else { return Ok(Value::Null) };
+    if crate::app_lock::is_locked() { return Err("앱이 잠겨 있습니다.".into()); }
+    let p = p.into_path().map_err(|_| "저장할 곳을 다시 골라 주세요.".to_string())?;
+    let size = bytes.len();
+    let to = tokio::task::spawn_blocking(move || received_write(&p, &ext, &bytes)).await.map_err(|_| "이 자리에 저장하지 못했어요. 다른 폴더를 골라 주세요.".to_string())??;
+    let mut l = SAVED.lock().map_err(|_| "저장 목록 오류")?;
+    l.push(to);
+    Ok(json!({ "saved": l.len() - 1, "size": size }))
+}
+/// 저장한 파일이 있는 폴더를 연다(파일은 열지 않는다).
+#[tauri::command]
+pub async fn received_file_reveal(saved: usize) -> Result<(), String> {
+    let p = SAVED.lock().ok().and_then(|l| l.get(saved).cloned()).ok_or("저장한 파일을 찾지 못했어요.")?;
+    if !p.is_file() { return Err("파일이 옮겨졌거나 지워졌어요.".into()); }
+    tauri_plugin_opener::reveal_item_in_dir(p).map_err(|_| "폴더를 열지 못했어요.".to_string())
 }
 
 #[tauri::command(async)]
@@ -261,7 +303,15 @@ fn sats(v: &Value) -> Option<i64> {
 
 /// 입력 서명에서 낸 사람 주소 — 가장 흔한 모양(`<서명> <공개키>` 딱 두 조각 · P2PKH)일 때만. 12-17 장터 구매 가짜 코인 시험에서 드러남:
 /// 이 앱의 노드는 txindex 를 켜지 않는다 → 이전 거래의 출력이 다 쓰이면 노드가 그 거래를 못 찾아 **결제를 확인 못 하고 파일을 영영 못 보냈다.**
-/// 낸 사람 확인은 그대로다: 노드가 이 서명을 받아들였으므로 공개키의 해시가 곧 그 동전의 주소이고, 열람 요청에는 그 주소의 서명이 따로 필요하다.
+///
+/// ## 속일 수 있나(12-17 검토)
+/// 노드가 받아 준 거래라도 이전 출력이 P2PKH 가 **아닐 수는 있다**: 거래를 만든 사람이 `OP_2DROP OP_1` 같은 맨 스크립트 동전을 쓰면서 `<아무 글> <남의 공개키>` 를 적으면
+/// 여기서는 「남」이 낸 것처럼 읽힌다. 그래도 남의 결제로 물건을 받지는 못한다:
+///   ① 입력 서명 칸은 **그 거래를 만든(=돈을 낸) 사람**이 적는다. 다른 사람이 확정된 거래의 칸을 바꿀 수 없다 — 잘못 적으면 자기 돈으로 남에게 물건을 주는 것뿐이다.
+///   ② 열람 요청에는 여기서 나온 주소의 **메시지 서명**이 따로 필요하다(core checkProductLockRequest). 산 사람의 거래 번호만 알아서는 그 주소로 서명할 수 없다.
+///   ③ 보통 지갑의 P2SH·여러 서명·P2PK 입력은 이 모양이 아니라 여기서 걸러진다(여러 서명은 빈 조각으로 시작, P2PK 는 조각 하나, P2SH 는 마지막 조각이 스크립트).
+/// 그래서 순서는: 노드·내 지갑의 이전 거래 → 주소 색인(이 앱 노드는 켜 둔다) → 둘 다 없을 때만 이 모양. 색인이 「아니다」라고 하면 거절한다.
+/// 돈을 **내보내는** 길(원격 판매 전달·직원 환불)은 이 모양만으로 믿지 않는다(`input_owner`).
 fn payer_of_script_sig(hexs: &str) -> Option<String> {
     let b = hex::decode(hexs).ok()?;
     let n = *b.first()? as usize;
@@ -273,6 +323,44 @@ fn payer_of_script_sig(hexs: &str) -> Option<String> {
     let key = rest.get(1..)?;
     let shape = matches!((m, key.first()), (33, Some(2 | 3)) | (65, Some(4)));
     (shape && key.len() == m).then(|| crate::words::base58check(crate::words::MAINNET, &crate::btc::hash160(key)))
+}
+
+/// 거래 한 건: 노드에서, 없으면(색인 없는 노드 · 출력이 다 쓰임) 내 지갑에서.
+pub(crate) async fn read_tx(txid: &str) -> Option<Value> {
+    use crate::raven::call_rpc;
+    if let Ok(t) = call_rpc("getrawtransaction", json!([txid, true])).await { return Some(t); }
+    let w = call_rpc("gettransaction", json!([txid, true])).await.ok()?;
+    let mut t = call_rpc("decoderawtransaction", json!([w["hex"].as_str()?])).await.ok()?;
+    if t["txid"] != txid { return None; }
+    t["confirmations"] = w["confirmations"].clone();
+    t["blockhash"] = w["blockhash"].clone();
+    Some(t)
+}
+pub(crate) async fn height_of(tx: &Value) -> Option<i64> {
+    crate::raven::call_rpc("getblockheader", json!([tx["blockhash"].as_str()?])).await.ok().and_then(|b| b["height"].as_i64())
+}
+/// 주소 색인 답에 「이 거래의 i 번째 입력이 이 주소의 동전을 썼다」가 있나. 순수(시험).
+fn index_row(rows: &Value, txid: &str, i: usize) -> bool {
+    rows.as_array().is_some_and(|l| l.iter().any(|r| r["txid"] == txid && r["index"].as_u64() == Some(i as u64) && r["satoshis"].as_i64().is_some_and(|s| s < 0)))
+}
+/// 주소 색인에 묻는다. None = 색인이 없거나 아직 확정 전이라 모름.
+async fn index_says(tx: &Value, i: usize, address: &str, height: Option<i64>) -> Option<bool> {
+    let h = height?;
+    let a = crate::product_buy::node_addr(address);
+    let rows = crate::raven::call_rpc("getaddressdeltas", json!([{ "addresses": [a], "start": h, "end": h }])).await.ok()?;
+    Some(index_row(&rows, tx["txid"].as_str()?, i))
+}
+/// 이 입력이 쓴 동전의 주인(보통 주소 하나일 때만). **확인된 기록**(이전 거래 · 주소 색인)에서만 — 입력 서명의 모양만으로는 None.
+pub(crate) async fn input_owner(tx: &Value, i: usize, height: Option<i64>) -> Option<String> {
+    let vin = &tx["vin"][i];
+    let (prev, n) = (vin["txid"].as_str()?, vin["vout"].as_u64()?);
+    if let Some(p) = read_tx(prev).await {
+        let o = p["vout"].as_array()?.iter().find(|o| o["n"].as_u64() == Some(n))?;
+        let a = o["scriptPubKey"]["addresses"].as_array().filter(|a| a.len() == 1)?;
+        return (o["scriptPubKey"]["type"] == "pubkeyhash").then(|| a[0].as_str().map(str::to_string)).flatten();
+    }
+    let a = payer_of_script_sig(vin["scriptSig"]["hex"].as_str()?)?;
+    (index_says(tx, i, &a, height).await == Some(true)).then(|| crate::product_buy::node_addr(&a))
 }
 
 /// `getrawtransaction <txid> true` 결과와 입력이 쓴 이전 거래들 → 화면이 쓰는 요약. 순수 함수 — 시험.
@@ -313,41 +401,27 @@ pub fn tx_info_from(tx: &Value, prevs: &std::collections::HashMap<String, Value>
 
 #[tauri::command]
 pub async fn lock_tx_info(txid: String) -> Result<Value, String> {
-    use crate::raven::call_rpc;
     if txid.len() != 64 || !txid.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return Err("거래 번호가 올바르지 않아요.".into());
     }
     let missing = || "노드에서 이 거래를 찾지 못했어요. 노드가 따라잡았는지 확인해 주세요.".to_string();
-    let tx = match call_rpc("getrawtransaction", json!([txid, true])).await {
-        Ok(t) => t,
-        // 받은 돈을 벌써 옮겨 출력이 다 쓰인 거래 — 색인이 없으면 노드는 못 찾지만, 내가 받은 거래라 내 지갑에는 있다.
-        Err(_) => {
-            let w = call_rpc("gettransaction", json!([txid, true])).await.map_err(|_| missing())?;
-            let mut t = call_rpc("decoderawtransaction", json!([w["hex"].as_str().ok_or_else(missing)?])).await.map_err(|_| missing())?;
-            if t["txid"] != txid.as_str() { return Err(missing()); }
-            t["confirmations"] = w["confirmations"].clone();
-            t["blockhash"] = w["blockhash"].clone();
-            t
-        }
-    };
+    // 받은 돈을 벌써 옮겨 출력이 다 쓰인 거래도 내 지갑에는 있다(read_tx).
+    let tx = read_tx(&txid).await.ok_or_else(missing)?;
+    let height = height_of(&tx).await;
     let mut prevs = std::collections::HashMap::new();
     if let Some(vins) = tx["vin"].as_array() {
         if vins.len() > 50 {
             return Err("입력이 너무 많은 거래라 읽지 않아요.".into());
         }
-        for vin in vins {
-            if let Some(p) = vin["txid"].as_str() {
-                if !prevs.contains_key(p) {
-                    // 못 찾으면 비워 둔다 → tx_info_from 이 입력 서명에서 주소를 읽는다(그 모양이 아니면 예전처럼 실패).
-                    if let Ok(ptx) = call_rpc("getrawtransaction", json!([p, true])).await { prevs.insert(p.to_string(), ptx); }
-                }
-            }
+        for (i, vin) in vins.iter().enumerate() {
+            let Some(p) = vin["txid"].as_str() else { continue };
+            if prevs.contains_key(p) { continue; }
+            if let Some(ptx) = read_tx(p).await { prevs.insert(p.to_string(), ptx); continue; }
+            // 이전 거래가 없다 → 주소 색인에 묻는다. 「그 주소 동전이 아니다」면 거절, 색인이 없으면 tx_info_from 이 입력 서명에서 주소를 읽는다.
+            let a = vin["scriptSig"]["hex"].as_str().and_then(payer_of_script_sig).ok_or("거래를 읽지 못했어요.")?;
+            if index_says(&tx, i, &a, height).await == Some(false) { return Err("돈을 보낸 주소를 확인하지 못했어요. 거래를 직접 확인해 주세요.".into()); }
         }
     }
-    let height = match tx["blockhash"].as_str() {
-        Some(h) => call_rpc("getblockheader", json!([h])).await.ok().and_then(|b| b["height"].as_i64()),
-        None => None,
-    };
     tx_info_from(&tx, &prevs, height)
 }
 
@@ -564,8 +638,43 @@ mod tests {
         assert!(received_path("책.pdf", "pdf").is_err());
         std::fs::write(d.0.join("책.pdf"), b"old").unwrap();
         assert!(received_path(&at("책"), "pdf").is_err(), "묻지 않은 이름으로 덮어쓰지 않는다");
-        let r = received_file_save(at("새 책.pdf"), "pdf".into(), "JVBERg==".into()).unwrap();
-        assert_eq!(r["size"], 4);
-        assert_eq!(std::fs::read(d.0.join("새 책.pdf")).unwrap(), b"%PDF");
+        let to = received_write(&d.0.join("새 책.pdf"), "pdf", b"%PDF").unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"%PDF");
+        assert!(std::fs::read_dir(&d.0).unwrap().all(|f| !f.unwrap().file_name().to_string_lossy().ends_with(".part")), "쓰던 조각이 남지 않는다");
+        // 저장 창이 덮어쓰기를 물어본 이름은 바꿔 쓴다.
+        received_write(&d.0.join("새 책.pdf"), "pdf", b"%PDF2").unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"%PDF2");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn 링크와_숨김_폴더와_저절로_실행되는_폴더에는_저장하지_않는다() {
+        let d = Dir::new("save-link");
+        let victim = d.0.join("victim.pdf");
+        std::fs::write(&victim, b"mine").unwrap();
+        std::os::unix::fs::symlink(&victim, d.0.join("책.pdf")).unwrap();
+        assert!(received_write(&d.0.join("책.pdf"), "pdf", b"%PDF").is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"mine", "링크가 가리키는 파일은 그대로");
+        for bad in [".config", "LaunchAgents", "Startup", "autostart"] {
+            let dir = d.0.join(bad); std::fs::create_dir_all(&dir).unwrap();
+            assert!(received_write(&dir.join("책.pdf"), "pdf", b"%PDF").is_err(), "{bad}");
+        }
+        // 겉 이름은 멀쩡해도 숨김 폴더로 이어진 바로가기 폴더면 거절.
+        std::os::unix::fs::symlink(d.0.join(".config"), d.0.join("문서")).unwrap();
+        assert!(received_write(&d.0.join("문서/책.pdf"), "pdf", b"%PDF").is_err());
+        assert!(received_write(&d.0.join(".숨김.pdf"), "pdf", b"%PDF").is_err());
+    }
+    #[test]
+    fn 저장_명령은_경로를_받지_않는다() {
+        let me = include_str!("lockkey.rs");
+        let f = &me[me.find("pub async fn received_file_save").unwrap()..];
+        assert!(!f.lines().next().unwrap().contains("path") && f.find("blocking_save_file").unwrap() < f.find("received_write").unwrap());
+    }
+    #[test]
+    fn 주소_색인은_그_입력이_쓴_것만_증거로_본다() {
+        let t = "ab".repeat(32);
+        let row = |txid: &str, i: u64, s: i64| json!([{ "txid": txid, "index": i, "satoshis": s }]);
+        assert!(index_row(&row(&t, 1, -5), &t, 1));
+        assert!(!index_row(&row(&t, 1, 5), &t, 1), "받은 줄");
+        assert!(!index_row(&row(&t, 0, -5), &t, 1) && !index_row(&row(&"cd".repeat(32), 1, -5), &t, 1) && !index_row(&json!([]), &t, 1));
     }
 }

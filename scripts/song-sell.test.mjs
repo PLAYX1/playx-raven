@@ -70,8 +70,10 @@ function fakeDesk(over = {}) {
     payTo: async k => { st.payToKeys.push(k); return PAY_TO; },
     // 출하와 같은 길: 앱에 실린 대표 서명 일정(embeddedFee) + 지금 높이. 확인 전이면 올리지 않는 규칙은 아래 시험이 본다.
     fee: async () => (over.fee ? over.fee() : S.embeddedFee(NOW_H)),
-    putCipher: async cipher => {
+    putCipher: async (cipher, lock) => {
       st.puts++;
+      // Rust sealed_for_product 와 같이: 열쇠가 먼저 보관돼 있고, 무엇을 잠갔는지 같이 와야 받는다.
+      if (!st.keys.has(`p.${lock?.productId}`) || !lock.path || !lock.plainSize || !/^[a-f0-9]{64}$/.test(lock.plainSha256)) throw new Error('잠그지 않은 파일은 올리지 않아요.');
       if (over.putFails) throw new Error('이 컴퓨터 파일창고(IPFS)가 꺼져 있어요.');
       const cid = 'bafkrei' + sha(cipher).slice(0, 52);
       st.stored.set(cid, cipher.slice());
@@ -1167,4 +1169,10 @@ test('아스트라 7차 P2: 손으로 보낸 것이 알림 간격(2분) 안이�
   for (let i = 0; i < 30; i++) { const r2 = await buy5(pv, 8000 + i); k.chain.set(r2.txid, () => r2.tx(0)); k.post(r2.text); }
   await k.e.tick();
   assert.deepEqual(reads, [B.txid], '새 요청 30건이 와도 결제 확인된 주문을 다시 봤다');
+});
+
+test('잠근 파일 시험 자료: Rust(song_store::sealed_with)가 보는 것과 core sealLockedFile 이 만드는 것이 같은 바이트', async () => {
+  const f = JSON.parse(readFileSync('scripts/fixtures/lock-cipher.json', 'utf8')), b64 = x => new Uint8Array(Buffer.from(x, 'base64'));
+  const s = S.sealLockedFile({ key: unhex(f.key), asset: f.asset, path: f.path, bytes: b64(f.plain), rng: n => new Uint8Array(n).fill(7) });
+  assert.deepEqual([s.plainSize, s.plainSha256, Buffer.from(s.cipher).toString('base64')], [f.plainSize, f.plainSha256, f.cipher]);
 });

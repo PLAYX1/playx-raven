@@ -71,6 +71,8 @@ pub fn is_on() -> bool { read_json(SETTINGS).and_then(|v| v["on"].as_bool()).unw
 /// 「내가 보고 보내기」(기본)여도 산 사람 요청이 쌓여 화면 목록에 보인다. **보내기**(엔진 판정·열쇠 글 만들기)는 여전히 켜졌을 때만.
 pub(crate) fn receiving(on: bool, desk_products: bool) -> bool { on || desk_products }
 pub fn receiving_on() -> bool { receiving(is_on(), !desk_ids().is_empty()) }
+/// 사는 사람에게 알리는 값: 파는 상품이 있으면 지금 저절로 보내는지, 없으면 None.
+pub(crate) fn auto_signal() -> Option<bool> { (!products().is_empty()).then(|| is_on() && !crate::app_lock::is_locked()) }
 /// 이 컴퓨터에서 올린 곡(linkId "desk")의 상품 ID.
 fn desk_ids() -> Vec<String> { products().iter().filter(|p| p["linkId"] == "desk").filter_map(|p| p["productId"].as_str().map(str::to_string)).collect() }
 /// 12-14 7차(페이블 P1): 자동 보내기가 꺼져 있을 때 받는 요청 = 이 컴퓨터에서 올린 곡(desk)의 상품 요청(RVPQ1 · 자산 RVP1:<상품 ID>)만.
@@ -85,6 +87,7 @@ fn set_on(on: bool) -> Result<bool, String> {
     let _g = GATE.lock().map_err(|_| "x")?;
     write_json(SETTINGS, &json!({ "on": on, "changed": now() }))?;
     append_log(&json!({ "at": now_ms(), "kind": if on { "on" } else { "off" } }));
+    crate::seller_status::kick(); // 사는 사람이 보는 「바로 보내요 / 직접 보내요」를 바로 바꾼다
     Ok(on)
 }
 
@@ -178,7 +181,10 @@ pub(crate) fn request_mentions(text: &str, txid: &str, lock_pub: &str) -> bool {
 /* ── 폰이 맡긴 상품(12-06 · wallet-link 'pkey') ────────────────────────── */
 
 const PRODUCTS: &str = "auto-deliver-products.json";
-const PRODUCTS_MAX: usize = 500;
+/// 판매 목록 상한. 🔴 다 차면 **새 등록을 막는다** — 오래된 문서를 지우면 그 상품을 산 사람이 파일을 못 받는다(12-17 고침).
+const PRODUCTS_MAX: usize = 2000;
+const OLDER_MAX: usize = 20;
+pub(crate) const ERR_PRODUCTS_FULL: &str = "FULL:이 컴퓨터가 맡을 수 있는 상품 자리(2000개)가 다 찼어요. 새 상품은 올리지 않았어요.";
 /// 폰이 맡긴 상품 하나를 받는다: 상품 문서 글(공개)은 목록 파일에, 상품 열쇠 K 는 열쇠 폴더(`p.<상품 ID>`, 덮어쓰지 않음)에.
 /// 서명·상품 ID 확인은 화면 엔진(core readDeskProducts)이 쓸 때마다 다시 한다. 같은 상품에 다른 열쇠가 오면 거절(EXISTS).
 pub(crate) fn accept_product(product_id: &str, doc: &str, key_hex: &str, link_id: &str) -> Result<bool, String> {
@@ -233,10 +239,23 @@ fn register_product(product_id: &str, doc: &str, link_id: &str, replace_any: boo
             if !desk_replace_ok(old, doc)? { return Ok(false); }
         }
     }
+    if list.len() >= PRODUCTS_MAX && !list.iter().any(|p| p["productId"] == product_id) {
+        append_log(&json!({ "at": now_ms(), "kind": "products-full", "id": &product_id[..16] }));
+        return Err(ERR_PRODUCTS_FULL.into());
+    }
     let fresh = !list.iter().any(|p| p["productId"] == product_id && p["doc"] == doc);
+    // 문서가 바뀌어도 옛 판은 같이 둔다: 이미 산 사람의 주문은 **그 주문이 가리키는 판**으로 판정해 내준다(src/auto-deliver.ts).
+    let mut older: Vec<Value> = vec![];
+    for p in list.iter().filter(|p| p["productId"] == product_id) {
+        older.extend(p["older"].as_array().cloned().unwrap_or_default());
+        older.push(p["doc"].clone());
+    }
+    older.retain(|d| d.as_str().is_some_and(|d| d != doc));
+    if older.len() > OLDER_MAX { return Err("이 상품은 너무 여러 번 바뀌어서 더 바꿀 수 없어요. 바꾸지 않았어요.".into()); }
     list.retain(|p| p["productId"] != product_id);
-    list.push(json!({ "productId": product_id, "doc": doc, "at": now_ms(), "linkId": link_id }));
-    if list.len() > PRODUCTS_MAX { let cut = list.len() - PRODUCTS_MAX; list.drain(..cut); }
+    let mut row = json!({ "productId": product_id, "doc": doc, "at": now_ms(), "linkId": link_id });
+    if !older.is_empty() { row["older"] = json!(older); }
+    list.push(row);
     write_json(PRODUCTS, &json!({ "products": list }))?;
     drop(_g);
     append_log(&json!({ "at": now_ms(), "kind": "product", "id": &product_id[..16] }));
@@ -463,6 +482,23 @@ mod tests {
     }
 
     #[test]
+    fn 목록이_가득_차도_팔던_상품의_문서는_지우지_않고_새_등록을_막는다() {
+        let _home = Home::new();
+        let id = |i: usize| format!("{i:064x}");
+        let doc = r#"{"v":1,"rev":0}"#;
+        write_json(PRODUCTS, &json!({ "products": (0..PRODUCTS_MAX).map(|i| json!({ "productId": id(i), "doc": doc, "at": 1, "linkId": "desk" })).collect::<Vec<_>>() })).unwrap();
+        let new = id(999_999);
+        crate::lockkey::put_product_key(&new, &"cd".repeat(32)).unwrap();
+        assert_eq!(register_desk_product(&new, doc).unwrap_err(), ERR_PRODUCTS_FULL);
+        assert_eq!(accept_product(&id(999_998), doc, &"cd".repeat(32), "link").unwrap_err(), ERR_PRODUCTS_FULL, "폰이 맡긴 상품도 같다");
+        assert_eq!((products().len(), products()[0]["productId"].clone()), (PRODUCTS_MAX, json!(id(0))), "첫 상품이 그대로 있다");
+        // 이미 있는 상품의 새 판은 받는다.
+        crate::lockkey::put_product_key(&id(5), &"cd".repeat(32)).unwrap();
+        assert!(register_desk_product(&id(5), r#"{"v":1,"rev":1}"#).unwrap());
+        assert_eq!(products().len(), PRODUCTS_MAX);
+    }
+
+    #[test]
     fn 데스크탑에서_만든_곡은_열쇠가_있을_때만_같은_목록에_든다() {
         let _home = Home::new();
         let pid = "ab".repeat(32);
@@ -483,6 +519,7 @@ mod tests {
         assert!(register_desk_product(&pid2, other).is_err(), "같은 판 다른 글 거절");
         assert_eq!(products().iter().find(|p| p["productId"] == pid2.as_str()).unwrap()["doc"], first);
         assert!(register_desk_product(&pid2, r#"{"v":1,"rev":1,"sig":"b"}"#).unwrap(), "더 큰 판은 받는다");
+        assert_eq!(products().iter().find(|p| p["productId"] == pid2.as_str()).unwrap()["older"], json!([first]), "옛 판으로 산 사람이 남아 있다");
         assert!(any_doc_mentions("\"sig\":\"b\""));
         assert!(!any_doc_mentions(""));
         assert!(unregister_desk_product(&pid2).unwrap());

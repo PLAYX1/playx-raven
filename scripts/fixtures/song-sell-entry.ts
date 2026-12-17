@@ -29,3 +29,4 @@ export { quoteFee } from '../../core/creator/fee-policy';
 export { intermediaryFooterHtml } from '../../src/intermediary-footer';
 export { INTERMEDIARY_NOTICE_KO, OPERATOR_INFO_KO } from '../../core/store/intermediary-notice';
 export { judgeProductAuto } from '../../core/creator/auto-deliver-product';
+export { sealLockedFile } from '../../core/creator/lock';
