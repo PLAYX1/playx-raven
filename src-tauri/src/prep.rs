@@ -35,19 +35,24 @@ fn step(what: &str, ok: bool, say: &str) -> Value {
 fn admin_part(raven: &str, app: &str) -> Vec<Value> {
     use std::io::Write;
 
-    let node = crate::paths::app_dir().join("bin").join("ravend.exe");
-    let ipfs = crate::paths::app_dir().join("bin").join("ipfs.exe");
+    // 🔴 12-17 — 여태 `bin\\` 의 파일을 허용했는데 실제로 도는 자리는 `run\\`(services::runnable_copy)
+    //    이거나 깔려 있던 것이다. 규칙은 만들어지는데 윈도우 창은 그대로 떴다. **실제로 켜는 그 파일**을 쓴다.
+    let run = crate::paths::app_dir().join("run");
+    let node = crate::services::which("ravend").map(std::path::PathBuf::from).unwrap_or_else(|| run.join("ravend.exe"));
+    let ipfs = crate::services::which("ipfs").map(std::path::PathBuf::from).unwrap_or_else(|| run.join("ipfs.exe"));
     let done = std::env::temp_dir().join("playx-raven-prep.txt");
     let _ = std::fs::remove_file(&done);
 
+    // 윈도우 창에서 「취소」를 누르면 **막음 규칙**이 생기고, 막음은 허용을 이긴다. 사람이 「방화벽 열기」를
+    // 눌러 여기 왔으니, 우리가 켜는 이 두 파일에 걸린 들어오는 막음만 걷는다. 다른 프로그램 규칙은 안 본다.
     // 한 줄이라도 실패해도 나머지는 계속 간다 — 방화벽이 막혀도 백신 예외는
     // 넣어야 한다. 그래서 각 줄을 try/catch 로 감싸고 결과를 파일에 적는다.
     let ps = format!(
         r#"$r = @()
 try {{ Add-MpPreference -ExclusionPath '{raven}' -ErrorAction Stop; $r += 'av-raven=ok' }} catch {{ $r += 'av-raven=' + $_.Exception.Message }}
 try {{ Add-MpPreference -ExclusionPath '{app}' -ErrorAction Stop; $r += 'av-app=ok' }} catch {{ $r += 'av-app=' + $_.Exception.Message }}
-try {{ $rules = @(Get-NetFirewallRule -DisplayName 'PLAY X Raven node','RavenVault Desktop node' -ErrorAction SilentlyContinue); if ($rules.Count -gt 0) {{ $rules[0] | Set-NetFirewallRule -NewDisplayName 'RavenVault Desktop node' -Direction Inbound -Program '{node}' -Action Allow -ErrorAction Stop; $rules | Select-Object -Skip 1 | Remove-NetFirewallRule -ErrorAction Stop }} else {{ New-NetFirewallRule -Name 'se.erci.playxraven.node' -DisplayName 'RavenVault Desktop node' -Direction Inbound -Program '{node}' -Action Allow -ErrorAction Stop | Out-Null }}; $r += 'fw-node=ok' }} catch {{ $r += 'fw-node=' + $_.Exception.Message }}
-try {{ $rules = @(Get-NetFirewallRule -DisplayName 'PLAY X Raven files','RavenVault Desktop files' -ErrorAction SilentlyContinue); if ($rules.Count -gt 0) {{ $rules[0] | Set-NetFirewallRule -NewDisplayName 'RavenVault Desktop files' -Direction Inbound -Program '{ipfs}' -Action Allow -ErrorAction Stop; $rules | Select-Object -Skip 1 | Remove-NetFirewallRule -ErrorAction Stop }} else {{ New-NetFirewallRule -Name 'se.erci.playxraven.files' -DisplayName 'RavenVault Desktop files' -Direction Inbound -Program '{ipfs}' -Action Allow -ErrorAction Stop | Out-Null }}; $r += 'fw-ipfs=' + 'ok' }} catch {{ $r += 'fw-ipfs=' + $_.Exception.Message }}
+try {{ Get-NetFirewallApplicationFilter -Program '{node}' -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule -ErrorAction Stop; $rules = @(Get-NetFirewallRule -DisplayName 'PLAY X Raven node','RavenVault Desktop node' -ErrorAction SilentlyContinue); if ($rules.Count -gt 0) {{ $rules[0] | Set-NetFirewallRule -NewDisplayName 'RavenVault Desktop node' -Direction Inbound -Program '{node}' -Action Allow -ErrorAction Stop; $rules | Select-Object -Skip 1 | Remove-NetFirewallRule -ErrorAction Stop }} else {{ New-NetFirewallRule -Name 'se.erci.playxraven.node' -DisplayName 'RavenVault Desktop node' -Direction Inbound -Program '{node}' -Action Allow -ErrorAction Stop | Out-Null }}; $r += 'fw-node=ok' }} catch {{ $r += 'fw-node=' + $_.Exception.Message }}
+try {{ Get-NetFirewallApplicationFilter -Program '{ipfs}' -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule -ErrorAction Stop; $rules = @(Get-NetFirewallRule -DisplayName 'PLAY X Raven files','RavenVault Desktop files' -ErrorAction SilentlyContinue); if ($rules.Count -gt 0) {{ $rules[0] | Set-NetFirewallRule -NewDisplayName 'RavenVault Desktop files' -Direction Inbound -Program '{ipfs}' -Action Allow -ErrorAction Stop; $rules | Select-Object -Skip 1 | Remove-NetFirewallRule -ErrorAction Stop }} else {{ New-NetFirewallRule -Name 'se.erci.playxraven.files' -DisplayName 'RavenVault Desktop files' -Direction Inbound -Program '{ipfs}' -Action Allow -ErrorAction Stop | Out-Null }}; $r += 'fw-ipfs=' + 'ok' }} catch {{ $r += 'fw-ipfs=' + $_.Exception.Message }}
 $r -join "`n" | Set-Content -Path '{done}' -Encoding UTF8
 "#,
         raven = raven.replace('\'', "''"),
@@ -295,6 +300,15 @@ mod tests {
     fn 관리자_창은_한_번만_띄운다() {
         let n = 코드만().matches("-Verb RunAs").count();
         assert_eq!(n, 1, "관리자 창을 여러 번 띄우고 있다 — 두 번째는 거절당한다");
+    }
+
+    /// 🔴 12-17 — 허용 규칙이 돌지도 않는 `bin` 폴더를 가리켜서 단추를 눌러도 윈도우 창이 또 떴다.
+    #[test]
+    fn 방화벽_규칙은_실제로_켜는_파일을_가리킨다() {
+        let src = 코드만();
+        assert!(src.contains("services::which(\"ravend\")") && src.contains("services::which(\"ipfs\")"));
+        assert!(!src.contains(".join(\"bin\")"), "아무도 안 쓰는 폴더를 허용하고 있다");
+        assert_eq!(src.matches("$_.Action -eq 'Block'").count(), 2);
     }
 
     /// 한 줄이 실패해도 나머지는 가야 한다. 방화벽이 막혀도 백신 예외는 넣는다.

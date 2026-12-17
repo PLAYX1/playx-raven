@@ -3904,6 +3904,8 @@ async function diskOkToStart(): Promise<boolean> {
   }
 }
 
+/** 윈도우 방화벽 창에 뜨는 이름을 먼저 알려 준다. 이름은 scripts/name-win-binaries.mjs 와 같아야 한다. */
+const WIN_ASK = "윈도우가 「레이븐볼트 노드」나 「레이븐볼트 파일 보관」을 허용할지 물을 수 있어요. 둘 다 이 앱에 든 프로그램이에요. 허용하지 않아도 지갑은 쓸 수 있어요.";
 function bindTurnOn(id: string, cmd: string) {
   const b = document.getElementById(id);
   if (!b) return;
@@ -4654,6 +4656,10 @@ async function paintPartBody(): Promise<void> {
                <p class="meta">${copyHtml("공유기에서 TCP 8767 포트를 이 컴퓨터로 열거나, 설정의 「바깥 접속 자동으로 열기」를 켜고 노드를 다시 시작한 뒤, 컴퓨터를 켜 둔 채 하루쯤 기다려 주세요. 통신사 공유 IP 면 열 수 없습니다.")}</p>
              </div>`
           : "") +
+        // 12-17 깔려 있던 옛 노드를 건너뛰었으면 조용히 넘어가지 않고 한 줄로 말한다.
+        (nv?.skipped_old && nv?.ok !== false
+          ? `<p class="meta" style="margin-top:12px">${escapeHtml(tf("이 컴퓨터에 깔린 옛 레이븐 코어({0}) 대신 새 노드를 써요. 깔린 프로그램과 지갑 파일은 지우지 않아요.", String(nv.skipped_old)))}</p>`
+          : "") +
         // 🔴 못 따라잡는 판이면 **제일 먼저** 말한다. 며칠 기다린 뒤에
         //    알게 되면 그 며칠이 통째로 버려진다.
         (nv?.ok === false
@@ -4702,6 +4708,7 @@ async function paintPartBody(): Promise<void> {
       const s = await invoke<any>("ipfs_status");
       box.innerHTML = !s?.running
         ? card([[t("지금"), t("꺼져 있습니다")]], t("사진과 메뉴판이 여기 들어갑니다. 꺼져 있으면 손님이 사진을 못 봅니다.")) +
+            (/Win/.test(navigator.platform) ? `<p class="meta">${copyHtml(WIN_ASK)}</p>` : "") +
             turnOnBtn("ip-go")
         : card(
             [
@@ -20892,6 +20899,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   //   팝업이 아니라 내 돈 카드 안 한 줄이다. 기다리는 동안에만 보인다.
   void wireFirstWallet({
     invoke, t,
+    windows: /Win/.test(navigator.platform),
     words: () => wordsRestore.open(),
     file: () => { showPage("settings"); jumpToEl("rs-pick"); },
     started: () => { void paintStatusDots(); },

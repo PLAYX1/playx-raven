@@ -173,6 +173,11 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # 체크섬 대조가 끝난 뒤에만. 윈도우 방화벽 창에 「ipfs」 대신 레이븐볼트 이름이 뜨게 한다(12-17).
+      - name: 윈도우 창에 보이는 이름표
+        if: matrix.label == 'windows'
+        run: node scripts/name-win-binaries.mjs src-tauri/vendor
+
       # release.yml 과 같은 방식: 이 빌드 안에서만 tauri.conf.json 의 resources 를 켠다
       # (저장소의 tauri.conf.json 은 바꾸지 않는다 — 커밋되지 않는 CI 작업본).
       - name: 같이 넣은 것 등록 + 업데이트 산출물 끄기
