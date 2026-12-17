@@ -1,5 +1,5 @@
 {
- "source": "ravenvault 저장소 claude/sell-all(2026-12-17 · 커밋 전 작업 트리 ~/wt-rv-sell-all) — 음악 주간 차트(장르별)와 그 의존. 패치 없음",
+ "source": "ravenvault 저장소 claude/sell-all-kinds-1217 ba3f623(2026-12-17) — 음악 주간 차트(장르별)와 그 의존. 패치 없음",
  "files": {
   "core/market/music-chart.ts": "26e995bfbefded37d0cb00292ce840bd9cb899549f8f844739df21126324197d",
   "core/market/listing-translations.ts": "b6f39b8f64200b73620dceb8ef3ae90a32024e26116d814e64489689b18e54e3",
