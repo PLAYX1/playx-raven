@@ -5644,6 +5644,8 @@ function showPage(id: string) {
   }
   currentPage = id;
   rememberCompanionPage(id);
+  // 12-17 실기: 앱을 다시 켜면 마지막 화면으로 돌아오는데, 「노드」 화면은 표시등을 누를 때(toggleDot)만 그려서 빈 채로 열렸다.
+  if (id === "parts" && partTimer === null) window.setTimeout(() => { if (currentPage === "parts" && partTimer === null) toggleDot(partOpen); }, 0);
   raviHome?.page(id);
   document.body.classList.toggle("rv-talk-layout", id === "talk");
   markHome(id === "home");
