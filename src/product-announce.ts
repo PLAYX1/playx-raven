@@ -17,7 +17,7 @@ import { checkEvent, type NostrEvent } from "../core/talk/event";
 import { signMessageWith } from "../core/signer/signmessage";
 import { musicGenreOfDoc, type MusicGenre } from "../core/creator/music-genre";
 import { doorOfDoc } from "../core/creator/deliver-door";
-import { imageRefsOf } from "../core/media/product-media";
+import { imageRefsOf, previewRefOf } from "../core/media/product-media";
 import { productShareUrl } from "../core/creator/product-doc";
 import { verifyProductLock, type VerifiedProductLock } from "../core/creator/product-lock";
 import { activeArcadeBlock, arcadeBlockHit, type ArcadeBlock } from "../core/signed-lists/arcade-block";
@@ -104,7 +104,7 @@ export function announcer(invoke: Invoke, storeKey: StoreKeyPort, storage: Stora
 export type Announcer = ReturnType<typeof announcer>;
 
 /* ── 장터에 보이기 ──────────────────────────────────────────────── */
-export type ProductCard = { productId: string; title: string; /** 표지 그림이 있나(서명 문서 media 칸). */ cover?: boolean; priceAtoms: string; kind: "music" | "book" | "digital"; genre?: MusicGenre; seller: string; /** 알린 이야기 이름(가게 열쇠가 서명으로 묶음). */ author: string; at: number; intro: string };
+export type ProductCard = { productId: string; title: string; /** 표지 그림이 있나(서명 문서 media 칸). */ cover?: boolean; /** 미리듣기 조각이 있나(서명 문서 preview 칸). */ preview?: boolean; priceAtoms: string; kind: "music" | "book" | "digital"; genre?: MusicGenre; seller: string; /** 알린 이야기 이름(가게 열쇠가 서명으로 묶음). */ author: string; at: number; intro: string };
 /** 순위에 넣을 것: products = 화면에 그린 상품 · taken = 확인은 됐지만 그리지 않은 상품의 받는 주소(주소가 겹치는지 보는 데만 쓴다). */
 export type ProductShelf = { cards: ProductCard[]; /** 글은 있는데 문서를 지금 못 읽은 수. */ unread: number; chart: { products: ChartProduct[]; taken: ChartSong[] } };
 const PARALLEL = 4;
@@ -116,7 +116,7 @@ const blocked = (v: VerifiedProductLock, author: string, block: ArcadeBlock) =>
 
 export function cardOf(a: ProductAnnounce, v: VerifiedProductLock): ProductCard {
   const g = v.doc.kind === "music" ? musicGenreOfDoc(v.doc) : "other";
-  return { productId: v.productId, title: v.doc.title, priceAtoms: v.doc.price, kind: v.doc.kind as ProductCard["kind"], ...(v.doc.kind === "music" && g !== "other" ? { genre: g } : {}), seller: v.doc.seller, author: a.author, at: a.createdAt, ...(imageRefsOf(v.doc).length ? { cover: true } : {}),
+  return { productId: v.productId, title: v.doc.title, priceAtoms: v.doc.price, kind: v.doc.kind as ProductCard["kind"], ...(v.doc.kind === "music" && g !== "other" ? { genre: g } : {}), seller: v.doc.seller, author: a.author, at: a.createdAt, ...(imageRefsOf(v.doc).length ? { cover: true } : {}), ...(previewRefOf(v.doc) ? { preview: true } : {}),
     intro: String((v.doc as { x?: { translations?: { ko?: { description?: unknown } } } }).x?.translations?.ko?.description ?? "") };
 }
 export async function readShelf(invoke: Invoke, o: { now?: number; block?: ArcadeBlock } = {}): Promise<ProductShelf> {

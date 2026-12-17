@@ -401,8 +401,10 @@ test('⑧ 끝까지: 올리기 → /r/<상품 ID> 읽힘 → (가짜) 결제 →
   assert.equal(pv.holder.lock.files[0].cipher.urls[0], `https://desk-7.tail1a2b.ts.net/ipfs/${p.storeCid}`, '산 사람은 문서의 주소로 이 컴퓨터에서 받는다');
   const plain = await S.decryptToMemory({ key: k, asset: pv.holder.asset, file: pv.holder.lock.files[0], read: async (o, n) => cipher.slice(o, o + n) });
   assert.equal(hex(plain), hex(SONG.bytes), '원본과 같은 바이트');
-  // 자동 보내기: 이 흐름은 켜는 명령이 없다(화면 코드도 auto_deliver_set 을 부르지 않는다).
-  for (const f of ['src/song-sell-core.ts', 'src/song-sell.ts']) assert.doesNotMatch(readFileSync(f, 'utf8'), /auto_deliver_set/, f);
+  // 자동 보내기: 흐름(core)에는 켜는 명령이 없고, 화면은 처음 한 번 묻는 창(askSend)에서 사람이 「계속」을 누른 뒤 한 곳에서만 켠다.
+  assert.doesNotMatch(readFileSync('src/song-sell-core.ts', 'utf8'), /auto_deliver_set/);
+  const ui = readFileSync('src/song-sell.ts', 'utf8'), ask = ui.slice(ui.indexOf('async function askSend'), ui.indexOf('async function goPress'));
+  assert.equal(ui.split('auto_deliver_set').length - 1, 1); assert.match(ask, /go\.onclick = async \(\) => \{\s*if \(auto\(\)\) \{[\s\S]*auto_deliver_set", \{ on: true \}/);
 });
 /* ── 12-17 책·디지털 파일 · 장르 ── */
 const enc = new TextEncoder();

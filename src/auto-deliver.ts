@@ -66,11 +66,11 @@ export const AUTO_COPY = {
   what: '켜 두면 이 컴퓨터가 결제를 확인하고 구매자에게 열람 키를 저절로 보내요. 돈은 구매자 → 내 지갑으로 곧장 오고, 이 컴퓨터는 돈을 보내지 않아요.',
   rules: '10,000 RVN 이하는 1확인, 그보다 크면 6확인 뒤에 보내요. 이용료(1%) 출력이 함께 있는 결제(레이븐볼트 지갑 결제)만 저절로 보내요.',
   needOn: '이 컴퓨터가 켜져 있고 레이븐볼트가 열려 있어야 해요(창은 닫아도 돼요). 컴퓨터가 꺼져 있으면 구매자는 켤 때까지 기다려요. 켜 둔 동안은 컴퓨터가 잠들지 않게 붙잡아요(화면은 꺼져도 돼요).',
-  locked: '앱이 잠겨 있어(대기화면·매장용) 판매 창구가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.',
+  locked: '앱이 잠겨 있어(대기화면·매장용) 파일 보내기가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.',
   review: '암호 조합(RV-LOCK v1): 독립 검수 전',
   limits: '열쇠를 받은 사람이 파일을 남에게 주는 것은 기술로 막을 수 없어요. 한 번 보낸 열쇠는 거둘 수 없어요.',
   login: '컴퓨터를 켜면 레이븐볼트도 켜기',
-  off: '판매 창구 꺼짐',
+  off: '파일 보내기 꺼짐',
   relay: '인터넷 손님과는 공개 릴레이로만 주고받아요 — 이 컴퓨터는 바깥에서 들어오는 문을 열지 않아요. 곡 링크로 산 결제는 곡마다 다른 받는 주소로 알아보고, 폰에서 올린 곡은 폰이 맡기면 함께 팔아요.',
 } as const;
 
@@ -80,14 +80,14 @@ export type AutoStatus = {
 };
 
 const minutesAgo = (ms: number) => Math.max(0, Math.round(ms / 60_000));
-/** 「판매 창구 켜짐 · 마지막 확인 1분 전」 */
+/** 「파일 보내기 켜짐 · 마지막 확인 1분 전」 */
 /** 사전 틀 + 값(번역은 i18n tf 가 한다 — 값이 섞인 문장도 네 나라 말로). */
 export function statusParts(s: Pick<AutoStatus, 'on' | 'locked' | 'lastCheck'>, now: number): [string, ...number[]] {
   if (!s.on) return [AUTO_COPY.off];
-  if (s.locked) return ['판매 창구 쉬는 중(앱 잠김)'];
-  if (!s.lastCheck) return ['판매 창구 켜짐 · 아직 확인 전'];
+  if (s.locked) return ['파일 보내기 쉬는 중(앱 잠김)'];
+  if (!s.lastCheck) return ['파일 보내기 켜짐 · 아직 확인 전'];
   const m = minutesAgo(now - s.lastCheck);
-  return m < 1 ? ['판매 창구 켜짐 · 마지막 확인 방금'] : m < 60 ? ['판매 창구 켜짐 · 마지막 확인 {0}분 전', m] : ['판매 창구 켜짐 · 마지막 확인 {0}시간 전', Math.round(m / 60)];
+  return m < 1 ? ['파일 보내기 켜짐 · 마지막 확인 방금'] : m < 60 ? ['파일 보내기 켜짐 · 마지막 확인 {0}분 전', m] : ['파일 보내기 켜짐 · 마지막 확인 {0}시간 전', Math.round(m / 60)];
 }
 export function statusLine(s: Pick<AutoStatus, 'on' | 'locked' | 'lastCheck'>, now: number): string {
   const [k, ...v] = statusParts(s, now);

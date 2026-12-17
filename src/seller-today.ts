@@ -113,7 +113,7 @@ export function todayTiles(d: TodayData, now: number, tf: Tf = fill): Tile[] {
   const s = d.sales;
   const sales: Tile = s
     ? { id: 'sales', label: tf(C.sold), big: String(s.sold), go: 'sales',
-        lines: [tf(C.soldLine, s.waiting, s.problems), ...(s.on ? [] : [tf('판매 창구 꺼짐')])],
+        lines: [tf(C.soldLine, s.waiting, s.problems), ...(s.on ? [] : [tf('파일 보내기 꺼짐')])],
         tone: s.problems > 0 ? 'warn' : s.on ? 'ok' : 'idle' }
     : { id: 'sales', label: tf(C.sold), big: '—', lines: [tf(C.unknown)], tone: 'idle', go: 'sales' };
   const talk: Tile = { id: 'talk', label: tf(C.talk), big: d.unread == null ? '—' : d.unread > 99 ? '99+' : String(d.unread), go: 'talk',

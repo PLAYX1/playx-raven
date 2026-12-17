@@ -49,7 +49,7 @@ test('지난주 순위: 산 사람 10명·5곡을 넘으면 사람 수로 줄 �
   assert.match(html, /지난주 \d+\/\d+ ~ \d+\/\d+ · 확정/); assert.match(html, />12명</); assert.ok(html.includes(M.MUSIC_CHART_NOTE)); assert.ok(!html.includes(M.GENRE_NOTE));
   assert.equal((html.match(/data-lm-see=/g) ?? []).length, 5);
   const gh = M.chartHtml(ballad, items, 'ballad');
-  assert.ok(gh.includes('새로 올라온 곡') && gh.includes('장르는 판매자가 고른 값이에요') && !gh.includes('lm-rank') && !gh.includes('명<'));
+  assert.ok(gh.includes('새로 올라온 곡') && gh.includes('판매자가 선택한 장르예요') && !gh.includes('lm-rank') && !gh.includes('명<'));
   const n = r.calls.length; await M.loadCharts(r.invoke, none, NOW); assert.equal(r.calls.length, n, '끝난 주는 한 번만 센다');
 });
 

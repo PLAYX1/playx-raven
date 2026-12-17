@@ -67,7 +67,7 @@ test('칸 다섯: 오늘 팔림(어제 것 빼고) · 안 읽은 쪽지 · 가�
   assert.equal(await page.$eval('[data-tile="disk"] .tdy-num', (e) => e.textContent), '128GB');
   assert.match(await tileText(page, 'disk'), /산 파일 3개 보관 중 · 오늘 보낸 양 1\.5GB/);
   assert.equal(await page.$eval('[data-tile="status"] .tdy-big', (e) => e.textContent), '켜짐');
-  assert.match(await tileText(page, 'status'), /판매 창구 켜짐 · 마지막 확인 2분 전/);
+  assert.match(await tileText(page, 'status'), /파일 보내기 켜짐 · 마지막 확인 2분 전/);
   assert.match(await tileText(page, 'status'), /손님에게 열림으로 보여요 · 4분 전 신호/);
   // 이 컴퓨터 명령만 · 새 네트워크 요청 0
   const calls = await page.evaluate(() => [...new Set(window.__calls.map((c) => c[0]))].sort());
@@ -97,7 +97,7 @@ test('판매 창구 꺼짐 · 신호 없음 · 남은 공간 10GB 아래 · 쪽�
   const { page } = await part({ on: false, unread: 0, board: { running: true, open: false, lastAt: 0 }, seed: { on: true, capMb: 2000, todayBytes: 0, capped: false, files: 0, verified: 0, diskFree: 7_400_000_000, lowDisk: true } });
   assert.equal(await page.$eval('[data-tile="status"] .tdy-big', (e) => e.textContent), '꺼짐');
   assert.match(await tileText(page, 'status'), /손님에게 보낸 신호 없음/);
-  assert.match(await tileText(page, 'sales'), /판매 창구 꺼짐/);
+  assert.match(await tileText(page, 'sales'), /파일 보내기 꺼짐/);
   assert.match(await tileText(page, 'talk'), /다 읽었어요/);
   assert.equal(await page.$eval('[data-tile="disk"] .tdy-num', (e) => e.textContent), '7.4GB');
   assert.match(await tileText(page, 'disk'), /10GB 아래예요/);

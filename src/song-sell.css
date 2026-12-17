@@ -402,3 +402,5 @@ main #page-song-sell :is(.ss-pic-acts, .ss-hear-pick) .ss-btn, main #page-song-s
 .ss-cover .ss-cover-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .ss-cover .ss-cover-img[hidden] { display: none; } .ss-cover:has(.ss-cover-img:not([hidden]))::after { display: none; }
 .ss-page.ss-locked .ss-pics .ss-note, .ss-page.ss-locked .ss-hear-pick :is(input, button), .ss-page.ss-locked .ss-count { display: none; }
 .ss-seen { --line: var(--ss-line); --bg: var(--ss-card-2); --text: var(--ss-ink); } .ss-seen h3 { color: var(--ss-ink); }
+/* 12-17 처음 올릴 때 한 번 묻는 창 */
+.ss-send input { accent-color: var(--brand); } .ss-send b { font-size: 16px; } .ss-send:has(input:checked) { border-color: var(--text); } .cd-check[hidden] { display: none; }

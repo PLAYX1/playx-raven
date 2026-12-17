@@ -114,7 +114,7 @@ test('밤새 판매: 0확인 기다림 → 1확인에 전달(20 RVN ≤ 10,000) 
   clock.t += 120_000; await e.tick();
   const last = rust.s.notifies.at(-1);
   assert.deepEqual([last.sold, last.delivered, last.waiting, last.problems], [1, 1, 0, 1]);
-  assert.equal(ad.statusLine(e.status(), clock.t + 60_000), '판매 창구 켜짐 · 마지막 확인 1분 전');
+  assert.equal(ad.statusLine(e.status(), clock.t + 60_000), '파일 보내기 켜짐 · 마지막 확인 1분 전');
   assert.equal(last.checked, clock.t);
   assert.match(e.summaryLine(), /^1곡 팔림 · 전부 전달됨 · 1건 못 줌\(이유 확인\) · \+19\.8 RVN$/);
 });
@@ -159,7 +159,7 @@ test('노드·열쇠·잠금 문제는 거절이 아니라 다시 시도 · 잠�
   await lockedEngine.tick();
   assert.equal(grantOf(rust, C).state, 'waiting'); assert.equal(grantOf(rust, C).code, 'app-locked');
   assert.equal(lockedEngine.status().locked, true);
-  assert.equal(ad.statusLine(lockedEngine.status(), clock.t), '판매 창구 쉬는 중(앱 잠김)');
+  assert.equal(ad.statusLine(lockedEngine.status(), clock.t), '파일 보내기 쉬는 중(앱 잠김)');
   // 열쇠가 이 컴퓨터에 없음 → 판매자 쪽 문제(천천히 다시) · 거래 없음 → 기다림
   clock.t += 3_600_000;
   await engineOf(rust, chain, clock, { productKey: async () => null }).tick();

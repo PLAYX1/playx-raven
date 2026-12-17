@@ -30,7 +30,7 @@ const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every(
 const random = (n: number) => globalThis.crypto.getRandomValues(new Uint8Array(n));
 
 export const SAY = {
-  sync: "노드가 아직 공개 장부를 따라잡는 중이에요. 다 받은 뒤에 살 수 있어요. 돈은 나가지 않았어요.",
+  sync: "지갑이 아직 최근 거래까지 다 받지 못했어요. 다 받은 뒤에 살 수 있어요. 돈은 나가지 않았어요.",
   fee: "이용료 규칙을 확인하지 못해서 결제하지 않았어요. 돈은 나가지 않았어요.",
   own: "내 상품이에요.",
   moved: "값이나 네트워크 수수료가 바뀌었어요. 새 금액을 확인하고 다시 눌러 주세요. 돈은 나가지 않았어요.",

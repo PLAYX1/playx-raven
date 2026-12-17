@@ -294,7 +294,7 @@ test('실제 앱: 장터를 열면 「중고」 칸에 물건이 보인다 · 40
     assert.ok(m.minBtn >= 44, `${w}: 단추 높이 ${m.minBtn}`); assert.ok(m.inside, `${w}: 칸 밖으로 나감`);
     const text = await page.$eval('#um-host', (e) => e.textContent);
     for (const word of BANNED) assert.ok(!text.includes(word), `${w}: 금지어 「${word}」`);
-    assert.equal(await page.$eval('#um-host', (e) => e.getBoundingClientRect().top < document.querySelector('#page-trade .lm-head').getBoundingClientRect().top), true, '중고 칸은 맞교환 제안 위');
+    assert.equal(await page.$eval('#um-host', (e) => e.getBoundingClientRect().top > document.querySelector('#page-trade .lm-head').getBoundingClientRect().top), true, '중고 칸은 노래·책·작품 목록 아래(12-17 화면 검토)');
     if (SHOTS) {
       await page.evaluate(() => document.querySelector('#um-host').scrollIntoView({ block: 'start' }));
       await new Promise((r) => setTimeout(r, 300));

@@ -517,7 +517,7 @@ for (const width of [400, 1440]) for (const [ext, mime, kind, title] of [['pdf',
       files: [{ path: `file.${ext}`, bytes: BYTES, mime }], details: { label: kind }, now: new Date('2026-10-13T00:00:00Z'), lock: { key: K } }, pin, async (_a, m) => L.signMessageForTest(m, SELLER_KEY));
     const page = await openApp({ width, extra: { fn: a => { const t = setInterval(() => { if (window.__pinned) { clearInterval(t); for (const [cid, arr] of a.pinned) window.__pinned.set(cid, Uint8Array.from(arr)); window.__secrets.set('k.' + a.asset, a.key);
       const inner = window.__TAURI_INTERNALS__.invoke; window.__saved = [];
-      const wrap = async (cmd, args, o) => { if (cmd === 'plugin:dialog|save') { window.__saved.push(args.options.defaultPath); return window.__savePath ?? null; } if (cmd === 'received_file_save') { window.__saved.push(args); return null; } return inner(cmd, args, o); };
+      const wrap = async (cmd, args, o) => { if (cmd === 'received_file_save') { window.__saved.push(args); if (!window.__saveOk) return null; return { saved: 1, size: args.data.length }; } return inner(cmd, args, o); };
       window.__TAURI_INTERNALS__.invoke = wrap; if (window.__TAURI__?.core) window.__TAURI__.core.invoke = wrap;
       localStorage.setItem('rv-market-purchases-v1', JSON.stringify([{ asset: a.asset, title: a.title, txid: a.txid, sellerRvn: '4.95', feeRvn: '0.05', at: '2026-10-13T00:00:00.000Z', manifestCid: a.cid, assetReceived: false }])); } }, 1); },
       arg: { pinned: [...pin.stored.entries()].map(([c, b]) => [c, Array.from(b)]), asset: FILE_ASSET, cid: r.manifestCid, key: hex(K), txid: TXID, title } } });
@@ -531,10 +531,10 @@ for (const width of [400, 1440]) for (const [ext, mime, kind, title] of [['pdf',
       if (process.env.RV_SONG_SELL_SHOTS) await page.screenshot({ path: join(process.env.RV_SONG_SELL_SHOTS, `received-image-open-${width}.png`) }); }
     // 저장: 그만두면 아무것도 안 쓴다 → 자리를 고르면 같은 바이트.
     await page.click('#lk-b-files [data-act="save"]'); await page.waitForFunction(() => /저장하지 않았어요/.test(document.querySelector('#lk-b-say').textContent), { timeout: 20000 });
-    await page.evaluate(x => { window.__savePath = `/tmp/x.${x}`; }, ext);
+    await page.evaluate(() => { window.__saveOk = true; });
     await page.click('#lk-b-files [data-act="save"]'); await page.waitForFunction(() => /저장했어요\. 판매자가 올린 파일과 내용이 같아요/.test(document.querySelector('#lk-b-say').textContent), { timeout: 20000 });
     const saved = await page.evaluate(() => window.__saved);
-    assert.deepEqual(saved.slice(0, 2), [`${title}.${ext}`, `${title}.${ext}`]); assert.deepEqual([saved[2].path, saved[2].ext, saved[2].data], [`/tmp/x.${ext}`, ext, Buffer.from(BYTES).toString('base64')]);
+    assert.deepEqual(saved.map(x => [x.name, x.ext, x.data]), Array(2).fill([`${title}.${ext}`, ext, Buffer.from(BYTES).toString('base64')])); assert.ok(saved.every(x => !('path' in x)), '화면은 저장할 자리를 넘기지 않는다'); assert.equal(await page.$eval('#lk-b-media [data-lk-reveal]', b => b.textContent), '폴더에서 보기');
     await audit(page, '#lk-buyer', `received-${ext}-${width}`);
     assert.deepEqual(page.__errors ?? [], []);
     await page.close();

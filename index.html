@@ -3848,8 +3848,6 @@
         <!-- 11-16 대표 「레이븐볼트 데스크탑도 상품 살 수 있어야지」 — 마주 공동구매. 판매 중 상품이 있을 때만 보인다. 그리는 곳은 src/maju-market.ts. -->
         <div class="mj" id="mj-host" hidden></div>
         <div class="ar" id="ar-host"></div>
-        <!-- 12-07 중고(src/used-market.ts) — 폰·웹 지갑이 올린 중고 글을 보기만 한다(서명·결제 없음). 누르면 그 글의 공개 주소가 기본 브라우저에서 열린다. -->
-        <div class="um" id="um-host"></div>
         <!-- 12-02 v3: 「새로 읽기」는 탭 칩과 섞이지 않게 머리 오른쪽 아이콘 단추(44px). -->
         <div class="lm-head"><h3 class="ar-swap-head">노래·책·작품 사고팔기</h3><button type="button" class="ghost lm-iconbtn" id="lm-refresh" aria-label="새로 읽기" title="새로 읽기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button></div>
         <p class="lede" id="lm-lede">다른 사람이 파는 노래·책·파일·작품을 RVN 으로 사요.</p>
@@ -3862,6 +3860,8 @@
         <div id="lm-chart" aria-live="polite" hidden></div>
         <p class="meta" id="lm-say" role="status"></p>
         <ul class="lm-list" id="lm-list"></ul>
+        <!-- 12-07 중고(src/used-market.ts) — 폰·웹 지갑이 올린 중고 글을 보기만 한다(서명·결제 없음). 누르면 그 글의 공개 주소가 기본 브라우저에서 열린다. -->
+        <div class="um" id="um-host"></div>
       </section>
 
       <section class="page" id="page-assets">
@@ -4459,10 +4459,10 @@
         <div class="card" id="ad-card">
           <h2>자고 있어도 팔기</h2>
           <label class="check"><input type="checkbox" id="ad-on" /> 자고 있어도 팔기 — 결제가 확인되면 열람 키를 저절로 보내요</label>
-          <p class="meta" id="ad-status" role="status">판매 창구 꺼짐</p>
+          <p class="meta" id="ad-status" role="status">파일 보내기 꺼짐</p>
           <p id="ad-summary" role="status"></p>
           <p class="creator-note" id="ad-disk" role="note" hidden>이 컴퓨터의 남은 공간이 10GB 아래예요. 공간을 비워 주세요. 판매 파일은 지우지 않아요.</p>
-          <p class="creator-note" id="ad-locked" role="note" hidden>앱이 잠겨 있어(대기화면·매장용) 판매 창구가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.</p>
+          <p class="creator-note" id="ad-locked" role="note" hidden>앱이 잠겨 있어(대기화면·매장용) 파일 보내기가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.</p>
           <p class="creator-note" role="note">켜 두면 이 컴퓨터가 결제를 확인하고 구매자에게 열람 키를 저절로 보내요. 돈은 구매자 → 내 지갑으로 곧장 오고, 이 컴퓨터는 돈을 보내지 않아요.</p>
           <p class="meta">10,000 RVN 이하는 1확인, 그보다 크면 6확인 뒤에 보내요. 이용료(1%) 출력이 함께 있는 결제(레이븐볼트 지갑 결제)만 저절로 보내요.</p>
           <p class="meta" id="ad-relay">인터넷 손님과는 공개 릴레이로만 주고받아요 — 이 컴퓨터는 바깥에서 들어오는 문을 열지 않아요. 곡 링크로 산 결제는 곡마다 다른 받는 주소로 알아보고, 폰에서 올린 곡은 폰이 맡기면 함께 팔아요.</p>

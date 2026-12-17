@@ -57,7 +57,7 @@ html body main .lm-card .lm-acts button { min-height: 48px !important; min-width
 .lm-genres button { min-height: 44px !important; margin: 0; padding: 4px 14px; border-radius: 16px; background: none; color: var(--text);
   border: 1px solid var(--line); font-size: 14px; white-space: nowrap; box-shadow: none; }
 .lm-genres button[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
-.lm-chart { margin: 10px 0; max-width: 720px; }
+.lm-chart { margin: 10px 0; max-width: 720px; min-width: 0; }
 .lm-sub, .lm-note { font-size: 14px; color: color-mix(in srgb, var(--text) 78%, transparent); }
 .lm-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lm-note { margin: 4px 0 0; line-height: 1.5; }
@@ -72,7 +72,7 @@ html body main .lm-card .lm-acts button { min-height: 48px !important; min-width
 .lm-buyers { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lm-song .lm-songlook { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; color: inherit; text-align: left; box-shadow: none; }
 .lm-song button { flex: none; min-height: 44px !important; margin: 0; white-space: nowrap; }
-/* 종류 칩은 줄을 바꿔 전부 보인다(글자가 잘리지 않게 줄어들지 않는다). */
+/* 종류 칩: 넓은 창에서는 줄을 바꿔 전부, 좁은 창에서는 한 줄로 옆으로 넘긴다. */
 .lm-chips button { flex: none; }
 /* 12-17 올려 판 상품(/r 링크) 카드 · 못 읽었을 때 한 줄 */
 .lm-when { font-size: 14px; color: color-mix(in srgb, var(--text) 78%, transparent); }
@@ -84,3 +84,30 @@ html body main .lm-card .lm-cover { display: grid; place-items: center; position
 .lm-cover svg { width: 44px; height: 44px; } .lm-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg); } .lm-art[data-pb-cover] img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 html body main .lm-prod .lm-acts { display: flex; gap: 8px; } html body main .lm-prod .lm-acts button { min-width: 0; flex: 1 1 0; white-space: nowrap; }
 .lm-list:has(> .pb-got) { grid-template-columns: minmax(0, 720px); }
+/* 12-17 표지 위 미리듣기 · 자세히 · 순위 옆 칸 */
+.lm-coverbox { position: relative; }
+html body main .pb-hearbtn { flex: none; display: inline-grid; place-items: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px !important; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--text); box-shadow: none; }
+html body main .pb-hearbtn:disabled { opacity: .45; }
+html body main .lm-coverhear { position: absolute; right: 12px; bottom: 12px; }
+.lm-nohear { flex: 0 0 44px; } .lm-nosee { flex: 0 0 64px; }
+html body main .lm-song .lm-see { min-width: 64px; padding: 0 14px; }
+.lm-more { margin: 6px 0 0; } .lm-more summary, .lm-how summary { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; color: color-mix(in srgb, var(--text) 78%, transparent); cursor: pointer; }
+.lm-card .lm-more .lm-asset { margin: 0 0 4px; }
+.lm-how { margin-top: 6px; }
+.lm-side { display: none; }
+@media (min-width: 1180px) {
+  .lm-chartgrid:has(.lm-side) { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; align-items: start; }
+  .lm-chartgrid:has(.lm-side) .lm-chart { max-width: none; }
+  .lm-side { display: block; position: sticky; top: 16px; margin: 10px 0; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-sizing: border-box; min-width: 0; }
+  .lm-song.lm-picked { background: color-mix(in srgb, var(--brand) 10%, transparent); box-shadow: -10px 0 0 color-mix(in srgb, var(--brand) 10%, transparent), 10px 0 0 color-mix(in srgb, var(--brand) 10%, transparent); }
+}
+html body main .lm-side .cd-acts { margin-top: 16px; } html body main .lm-side .cd-acts .cd-go { width: 100%; min-height: 52px !important; margin: 0; border-radius: 12px; font-size: 16px; font-weight: 700; white-space: nowrap; background: var(--brand); color: var(--on-brand, #fff); border: 1px solid transparent; }
+@media (max-width: 720px) {
+  .lm-chips, .lm-genres { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -16px; padding: 2px 16px 2px 0; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+  .lm-chips::-webkit-scrollbar, .lm-genres::-webkit-scrollbar { display: none; }
+  .lm-genres button { flex: none; }
+  .lm-song { gap: 8px; } .lm-nohear { flex-basis: 0; }
+}
+:is(.lm-more, .lm-how) summary { list-style: none; } :is(.lm-more, .lm-how) summary::-webkit-details-marker { display: none; }
+:is(.lm-more, .lm-how) summary::after { content: ""; width: 7px; height: 7px; margin: -4px 0 0 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); } :is(.lm-more, .lm-how)[open] summary::after { margin-top: 4px; transform: rotate(225deg); }
+.lm-list.lm-one { grid-template-columns: minmax(0, 1fr); margin: -18px; } .lm-one .lm-card { border: 0; background: none; box-shadow: none; }

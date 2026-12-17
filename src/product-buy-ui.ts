@@ -119,7 +119,7 @@ export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: bo
   const info = api.product(b).then(async v => {
     const f = v.holder.lock.files[0], w = await api.window(b).catch(() => null), left = w?.status === "open" ? Math.max(1, Math.ceil((w.until - Date.now()) / 86_400_000)) : null;
     if (list) { const art = host.querySelector<HTMLElement>(".pb-thumb"); if (art && !art.firstChild) art.innerHTML = kindArt(v.doc.kind as Quote["kind"], 22); }
-    meta.textContent = [(/\.([a-z0-9]{1,5})$/i.exec(f.path)?.[1] ?? "bin").toUpperCase(), sizeText(f.plainSize), ...(list ? [tf("{0}에 삼", day(b.at)), left ? tf("{0}일 안에 다시 받기", left) : ""] : [])].filter(Boolean).join(" · ");
+    meta.textContent = [(/\.([a-z0-9]{1,5})$/i.exec(f.path)?.[1] ?? "bin").toUpperCase(), sizeText(f.plainSize), ...(list ? [tf("산 날 {0}", day(b.at)), left ? tf("{0}일 안에 다시 받기", left) : ""] : [])].filter(Boolean).join(" · ");
     return { path: f.path, kind: v.doc.kind, left };
   });
   const use = async (what: "open" | "save") => {

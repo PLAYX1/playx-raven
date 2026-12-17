@@ -36,7 +36,7 @@ export const KIND_CHART_TEXT: Record<ShelfKind, { tab: string; fresh: string; fe
   digital: { tab: "주간 많이 산 파일", fresh: "새로 올라온 파일", few: "산 사람이 아직 적어 순위 대신 새 파일을 보여 줘요", scope: "컴퓨터 앱에서 올려 받는 주소가 따로인 상품을 세요 · 주소를 같이 쓰는 상품은 세지 않아요" },
 };
 /** 장르를 골랐을 때만 붙는 한 줄(폰 MusicChart.tsx 와 같다). */
-export const GENRE_NOTE = "장르는 판매자가 고른 값이에요";
+export const GENRE_NOTE = "판매자가 선택한 장르예요";
 /** 한 번에 읽는 받는 주소·구매자 주소 상한(폰 musicChartSession 과 같은 값 = 같은 답). */
 const MAX_PAY_ADDRESSES = 40 /* 장터 글·곡 목록. 올려 팔기 상품은 따로 60개(CHART_MAX_PRODUCTS) */, MAX_BUYER_ADDRESSES = 80, PARALLEL = 4;
 
@@ -144,8 +144,10 @@ export function onlyNew(items: readonly MusicItem[], week: ChartWeek, genre: Mus
 export const viewFor = (view: MusicChartView, items: readonly MusicItem[], genre: MusicGenre | null): MusicChartView =>
   (genre ? view.byGenre?.[genre] ?? onlyNew(items, view.week, genre) : view);
 
+/** 미리듣기·보기가 없는 줄의 빈자리 — 같은 목록의 단추가 세로로 맞게. */
+const NO_HEAR = `<span class="lm-nohear" aria-hidden="true"></span>`, NO_SEE = `<span class="lm-nosee" aria-hidden="true"></span>`;
 /**
- * 순위(또는 새로 올라온 것) 목록. 지금 파는 맞교환 글이 있는 줄은 「보기」, 올려 판 상품 줄은 「구매」와 자세히 보기.
+ * 순위(또는 새로 올라온 것) 목록. 지금 살 수 있는 줄은 모두 「보기」(상품 = 상세, 맞교환 = 그 카드로). 사는 것은 상세·카드에서.
  * prods = 화면에 그리는 올려 판 상품. 순위 줄은 더하지 않는다(센 것만) — 새 줄에만 같은 규칙(사람마다 2개)으로 섞는다.
  */
 export function chartHtml(view: MusicChartView, items: readonly MusicItem[], genre: MusicGenre | null = null, prods: readonly ProductCard[] = [], kind: ShelfKind = "music"): string {
@@ -158,18 +160,20 @@ export function chartHtml(view: MusicChartView, items: readonly MusicItem[], gen
     const rank = "rank" in r ? r.rank : null, buyers = "buyers" in r ? r.buyers : null, c = cardOf(r.song);
     const at = c ? -1 : items.findIndex(i => i.asset.split("#")[0] === r.song && i.pubkey === r.issuer), it = at < 0 ? null : items[at];
     const head = `${rank === null ? "" : `<span class="lm-rank">${rank}</span>`}`, count = buyers === null ? "" : `<span class="lm-buyers" aria-label="${esc(tf("산 사람 {0}명", buyers))}">${esc(tf("{0}명", buyers))}</span>`;
-    if (c) return `<li class="lm-song">${head}<button type="button" class="lm-songlook" data-lm-look="${esc(c.productId)}" aria-label="${esc(tf("{0} 자세히 보기", c.title))}"><span class="lm-art"${c.cover ? ` data-pb-cover="${esc(c.productId)}"` : ""}>${kindArt(c.kind, 22)}</span>` +
-      words(c.title, [esc(fmtRvn(Number(c.priceAtoms) / 1e8)), genreText(c.genre)]) + `</button>${count}<button type="button" class="ghost" data-lm-prodbuy="${esc(c.productId)}">${copyHtml("구매")}</button></li>`;
-    return `<li class="lm-song">${head}${art(r.image ?? it?.image)}` +
+    if (c) return `<li class="lm-song" data-lm-row="${esc(c.productId)}">${head}<button type="button" class="lm-songlook" data-lm-look="${esc(c.productId)}" aria-label="${esc(tf("{0} 자세히 보기", c.title))}"><span class="lm-art"${c.cover ? ` data-pb-cover="${esc(c.productId)}"` : ""}>${kindArt(c.kind, 22)}</span>` +
+      words(c.title, [esc(fmtRvn(Number(c.priceAtoms) / 1e8)), genreText(c.genre)]) + `</button>${count}${c.preview ? `<button type="button" class="pb-hearbtn" data-pb-hear="${esc(c.productId)}" aria-label="${esc(tf("{0} 미리듣기", c.title))}"></button>` : hears ? NO_HEAR : ""}<button type="button" class="ghost lm-see" data-lm-look="${esc(c.productId)}">${copyHtml("보기")}</button></li>`;
+    return `<li class="lm-song" data-lm-row="${at < 0 ? "" : `s:${at}`}">${head}${art(r.image ?? it?.image)}` +
       words(r.title, [typeof it?.priceRvn === "number" && it.priceRvn > 0 ? esc(fmtRvn(it.priceRvn)) : "", genreText(it?.genre), r.operator ? copyHtml("운영자가 만든 곡") : "", r.sellerName ? `<span translate="no">${esc(r.sellerName)}</span>` : ""]) + count +
-      (at < 0 ? "" : `<button type="button" class="ghost" data-lm-see="${at}">${copyHtml("보기")}</button>`) + `</li>`;
+      (hears ? NO_HEAR : "") + (at < 0 ? NO_SEE : `<button type="button" class="ghost lm-see" data-lm-see="${at}">${copyHtml("보기")}</button>`) + `</li>`;
   };
   const lines = view.mode === "chart" ? view.rows.filter(keep)
     : newSongs([...view.rows.filter(keep).map(r => ({ ...r, payTo: [] })), ...[...shown.values()].map(c => ({ song: chartKeyOfProduct(c.productId), issuer: c.author, title: c.title, payTo: [], publishedAt: c.at, operator: false }))]);
   const head = view.mode === "chart" ? esc(tf("지난주 {0} · 확정", weekText(view.week))) : copyHtml(copy.fresh);
-  return `<section class="lm-chart"><p class="lm-week">${head}</p>` +
+  const hears = lines.some(l => cardOf(l.song)?.preview), many = lines.some(l => cardOf(l.song) || items.some(i => i.asset.split("#")[0] === l.song && i.pubkey === l.issuer));
+  return `<div class="lm-chartgrid"><section class="lm-chart"><p class="lm-week">${head}</p>` +
     (view.mode === "new" ? `<p class="lm-note">${copyHtml(copy.few)}</p>` : "") +
-    (lines.length ? `<ol class="lm-songs">${lines.map(row).join("")}</ol>` : "") + `<p class="lm-note">${copyHtml(MUSIC_CHART_NOTE)}</p><p class="lm-note">${copyHtml(copy.scope)}</p>` +
-    (genre ? `<p class="lm-note">${copyHtml(GENRE_NOTE)}</p>` : "") + `</section>`;
+    (lines.length ? `<ol class="lm-songs">${lines.map(row).join("")}</ol>` : "") +
+    `<details class="lm-how"><summary>${copyHtml("어떻게 세나요")}</summary><p class="lm-note">${copyHtml(MUSIC_CHART_NOTE)}</p><p class="lm-note">${copyHtml(copy.scope)}</p>` +
+    (genre ? `<p class="lm-note">${copyHtml(GENRE_NOTE)}</p>` : "") + `</details></section>` + (many ? `<aside class="lm-side" id="lm-side" aria-label="${esc(t("고른 상품"))}" aria-live="polite"></aside>` : "") + `</div>`;
 }
 export { chartWeekOf };
