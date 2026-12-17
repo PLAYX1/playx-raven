@@ -537,11 +537,16 @@ pub async fn start_parts(files: bool) -> Result<Value, String> {
             // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
             ipfs_cmd.creation_flags(0x0800_0000 | 0x0000_0200 | 0x0100_0000);
         }
-        match ipfs_cmd
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+        let spawned = ipfs_cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        // 🔴 12-17 실기 — 설치 마법사의 「실행하기」로 켜면 윈도우가 앱을 잡에 묶어 두고 빠져나가기를
+        //    막아 「액세스가 거부되었습니다(os error 5)」로 파일창고만 안 켜졌다. 노드에는 있던 예비 길이
+        //    여기에는 없었다. 떼어 놓기 없이 한 번 더 켠다 — 안 켜지는 것보다 낫다.
+        #[cfg(target_os = "windows")]
+        let spawned = spawned.or_else(|_| {
+            use std::os::windows::process::CommandExt;
+            ipfs_cmd.creation_flags(0x0800_0000 | 0x0000_0200).spawn()
+        });
+        match spawned {
             Ok(child) => {
                 remember("ipfs", child);
                 started.push(json!({ "what": "IPFS", "note": "" }));
@@ -985,6 +990,18 @@ mod tests {
         );
         // 잡에서 안 빠져나오면 앱을 닫을 때 노드도 같이 죽는다.
         assert!(body.contains("BREAKAWAY"), "잡에서 빠져나와야 밤새 산다");
+    }
+
+    /// 🔴 잡이 빠져나가기를 막으면 떼어 놓기는 접근 거부로 실패한다. 노드와 파일창고 둘 다
+    ///    떼어 놓기 없이 한 번 더 켜야 한다(12-17 실기: 설치 직후 첫 실행에서 파일창고만 꺼져 있었다).
+    #[test]
+    fn 떼어_놓기가_막히면_그냥_한_번_더_켠다() {
+        let src = include_str!("services.rs");
+        let i = src.find("let mut ipfs_cmd").expect("파일창고를 켜는 자리가 있어야 한다");
+        let end = src[i..].find("remember(").expect("켠 뒤 기억하는 자리가 있어야 한다");
+        let body = &src[i..i + end];
+        assert!(body.contains(&format!("spawned.{}(", "or_else")), "파일창고에 예비 길이 없다");
+        assert_eq!(body.matches("0x0100_0000").count(), 1, "예비 길에서는 떼어 놓기를 빼야 한다");
     }
 
     /// 🔴 사장이 읽는 문장이다. 여기가 틀리면 코어를 켜 둔 사장이 「노드가
