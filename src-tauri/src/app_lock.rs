@@ -160,6 +160,10 @@ pub(crate) fn still_unlocked(epoch: u64) -> bool {
     !g.state.locked && g.epoch == epoch
 }
 
+/// regtest 시험만: 「그사이 한 번 잠겼다 풀렸다」를 흉내 낸다(세대 번호만 올린다).
+#[cfg(feature = "regtest-harness")]
+pub(crate) fn lock_cycle_for_harness() { if let Ok(mut g) = cell().lock() { g.epoch += 1; } }
+
 /// 시험 전용: 파일·창 없이 메모리에서만 잠근다(실마다 따로인 cell).
 #[cfg(test)]
 pub(crate) fn lock_in_memory_for_test() {
@@ -394,7 +398,7 @@ mod tests {
         "auto_deliver_web", "auto_enable", "sweep_run", "sweep_configure", "ledger_sweep", "split_payment",
         "mark_sent", "publish_offer", "gb_refund_mark",
         // 12-17 오락실 한 판 · 게임 안 아이템 사기 · 값표 쓰기
-        "arcade_pay", "arcade_item_pay", "arcade_picked_items",
+        "arcade_quote", "arcade_pay", "arcade_picked_items",
         // 지갑 파일 내보내기·가져오기·열쇠 인쇄(0.8.7)
         "wallet_export", "wallet_import_prepare", "wallet_import_apply", "wallet_import_cancel", "wallet_file_status", "key_sheet_print",
         // 코어용 wallet.dat 꺼내기 · 끌어다 놓은 백업에서 되살리기(0.9.0)

@@ -7,7 +7,7 @@
  * 🔴 게임은 id 만 보낸다. 값·받는 곳·이름은 서명된 문서(payTo)와 그 files[] sha256 이 덮는 값표(rv-items.json)에서만 찾는다.
  *    값·주소·이름 칸이 실려 오면 모양이 틀린 메시지로 조용히 버린다.
  * 🔴 받는 메시지: 그 게임 iframe 의 창 · 불투명 출처('null') · 정확한 모양만.
- * 데스크탑에서 더한 것: 사람이 세 번 잇달아 그만두면 1분 동안 결제 창을 띄우지 않는다(게임이 창을 연달아 띄우지 못하게).
+ * 데스크탑에서 더한 것: 「가졌나」(owns)는 결제 창을 띄우지 않으니 따로 센다(물건 50개를 한 번에 물어도 된다). 사람이 세 번 잇달아 그만두면 1분 동안 결제 창을 띄우지 않는다(게임이 창을 연달아 띄우지 못하게).
  */
 import { arcadeDocHash, verifyArcadeProduct, type VerifiedArcadeProduct } from "../core/creator/arcade-product";
 import { ARCADE_ITEMS_FILE, ARCADE_ITEMS_LIMITS, ARCADE_ITEM_ID, ArcadeItemsError, arcadeHasItems, arcadeItemsFromFile, encodeArcadeItems, type ArcadeItem, type ArcadeItems } from "../core/creator/arcade-items";
@@ -36,8 +36,8 @@ export function parseItemRequest(data: unknown): ItemRequest | null {
 export const itemReply = (id: string, a: ItemAnswer) =>
   a.owned || !a.reason ? { type: APP_ITEM_TYPE, v: 1, item: id, owned: a.owned } : { type: APP_ITEM_TYPE, v: 1, item: id, owned: false, reason: a.reason };
 
-/** 빈도: 사기는 하나씩 · 1.5초 간격 · 모든 요청 합쳐 1분 30번(웹과 같다) · 세 번 잇달아 그만두면 1분 쉼(데스크탑). */
-export const ITEM_BUY_GAP_MS = 1500, ITEM_MAX_PER_MIN = 30, ITEM_DECLINES = 3, ITEM_QUIET_MS = 60_000;
+/** 빈도: 사기는 하나씩 · 1.5초 간격 · 1분 30번(웹과 같다) · 「가졌나」는 답을 기억해 두고 하므로 1분 240번 · 세 번 잇달아 그만두면 1분 쉼(데스크탑). */
+export const ITEM_BUY_GAP_MS = 1500, ITEM_MAX_PER_MIN = 30, OWNS_MAX_PER_MIN = 240, ITEM_DECLINES = 3, ITEM_QUIET_MS = 60_000;
 
 type Win = { postMessage: (msg: unknown, targetOrigin: string) => void };
 export function itemListener(o: {
@@ -46,14 +46,14 @@ export function itemListener(o: {
   items: () => ArcadeItems | null;
   /** 다른 결제 창(한 판 넣기)이 열려 있나 — 그동안은 'busy'. */
   otherPaying: () => boolean;
-  /** 영수증으로만(러스트 arcade_item_owned). */
-  holds: (id: string) => Promise<boolean>;
+  /** 영수증으로만(러스트 arcade_item_owned). null = 산 기록은 있는데 지금 확인하지 못함 → 「미보유」라 하지 않고 'unavailable'. */
+  holds: (id: string) => Promise<boolean | null>;
   /** 결제 창을 띄운다(사람이 눌러야 보낸다). */
   buy: (item: ArcadeItem) => Promise<ItemAnswer>;
   now?: () => number;
 }) {
   const now = o.now ?? Date.now;
-  let live = true, buying = false, lastBuy = -Infinity, declines = 0, quietUntil = -Infinity, recent: number[] = [];
+  let live = true, buying = false, lastBuy = -Infinity, declines = 0, quietUntil = -Infinity, recent: Record<ItemRequest["kind"], number[]> = { buy: [], owns: [] };
   const reply = (w: Win, id: string, a: ItemAnswer) => { if (live && o.target() === w) w.postMessage(itemReply(id, a), "*"); };
   const no = (reason: ItemReason): ItemAnswer => ({ owned: false, reason });
   return {
@@ -66,9 +66,9 @@ export function itemListener(o: {
       const m = parseItemRequest(e.data);
       if (!m) return;
       const at = now();
-      recent = recent.filter((x) => at - x < 60_000);
-      if (recent.length >= ITEM_MAX_PER_MIN) { reply(w, m.id, no("too-fast")); return; }
-      recent.push(at);
+      const lately = recent[m.kind] = recent[m.kind].filter((x) => at - x < 60_000);
+      if (lately.length >= (m.kind === "buy" ? ITEM_MAX_PER_MIN : OWNS_MAX_PER_MIN)) { reply(w, m.id, no("too-fast")); return; }
+      lately.push(at);
       const item = o.items()?.items.get(m.id);
       if (!item) { reply(w, m.id, no("unknown")); return; }
       if (m.kind === "buy") {
@@ -77,7 +77,7 @@ export function itemListener(o: {
         buying = true; lastBuy = at;
       }
       void Promise.resolve().then(() => o.holds(item.id))
-        .then((has): ItemAnswer | Promise<ItemAnswer> => has ? { owned: true } : m.kind === "owns" ? { owned: false } : o.buy(item))
+        .then((has): ItemAnswer | Promise<ItemAnswer> => has ? { owned: true } : m.kind === "buy" ? o.buy(item) : has === null ? no("unavailable") : { owned: false })
         .catch(() => no("failed"))
         .then((a) => {
           if (m.kind === "buy") {
@@ -157,27 +157,34 @@ const atomsOf = (s: string): bigint | null => {
   const m = /^\s*(\d{1,11})(?:\.(\d{1,8}))?\s*$/.exec(s);
   return m ? BigInt(m[1]) * 100_000_000n + BigInt((m[2] ?? "").padEnd(8, "0") || "0") : null;
 };
-/** 표 → 값표 파일 글. 다 비운 줄은 건너뛴다. 줄이 없으면 text "". 문제가 있으면 줄 번호(1부터)와 이유. */
-export function itemsTextOf(rows: readonly ItemRow[]): { text: string } | { row: number; problem: string } {
+export type ItemField = "title" | "id" | "price";
+/** 값 칸 하나의 문제(없으면 null). 비어 있는 것은 「확인하기」를 누른 뒤에만 문제다. */
+export function priceProblem(price: string): string | null {
+  const atoms = atomsOf(price);
+  if (atoms === null) return "값은 숫자로 적어 주세요(예: 0.5).";
+  if (atoms === 0n) return "값은 0보다 커야 해요. 공짜로 줄 것은 적지 않아도 돼요.";
+  if (atoms > MAX_PRICE_ATOMS) return "값은 10만 RVN 까지 적을 수 있어요.";
+  try { splitPrice(atoms, 100); } catch { return "값이 너무 작아요."; }
+  return null;
+}
+/** 표 → 값표 파일 글. 다 비운 줄은 건너뛴다. 줄이 없으면 text "". 문제가 있으면 줄 번호(1부터)·칸·이유. */
+export function itemsTextOf(rows: readonly ItemRow[]): { text: string } | { row: number; field: ItemField; problem: string } {
   const out: ArcadeItem[] = [];
   for (let i = 0; i < rows.length; i++) {
     const title = rows[i].title.normalize("NFC").trim(), id = rows[i].id.trim(), price = rows[i].price.trim();
     if (!title && !price) continue;
-    const bad = (problem: string) => ({ row: i + 1, problem });
-    if (!title || title.length > ARCADE_ITEMS_LIMITS.title) return bad("이름을 1~60자로 적어 주세요.");
-    if (!ARCADE_ITEM_ID.test(id)) return bad("id 는 영문 소문자·숫자·빼기로 32자까지 적어 주세요.");
-    if (out.some((x) => x.id === id)) return bad("같은 id 가 두 번 있어요.");
-    const atoms = atomsOf(price);
-    if (atoms === null) return bad("값은 숫자로 적어 주세요(예: 0.5).");
-    if (atoms === 0n) return bad("값은 0보다 커야 해요. 공짜로 줄 것은 적지 않아도 돼요.");
-    if (atoms > MAX_PRICE_ATOMS) return bad("값은 10만 RVN 까지 적을 수 있어요.");
-    try { splitPrice(atoms, 100); } catch { return bad("값이 너무 작아요."); }
-    out.push({ id, priceSats: String(atoms), title });
+    const bad = (field: ItemField, problem: string) => ({ row: i + 1, field, problem });
+    if (!title || title.length > ARCADE_ITEMS_LIMITS.title) return bad("title", "이름을 1~60자로 적어 주세요.");
+    if (!ARCADE_ITEM_ID.test(id)) return bad("id", "id 는 영문 소문자·숫자·빼기로 32자까지 적어 주세요.");
+    if (out.some((x) => x.id === id)) return bad("id", "같은 id 가 두 번 있어요.");
+    const wrong = priceProblem(price);
+    if (wrong) return bad("price", wrong);
+    out.push({ id, priceSats: String(atomsOf(price)), title });
   }
   if (!out.length) return { text: "" };
-  if (out.length > ARCADE_ITEMS_LIMITS.items) return { row: ARCADE_ITEMS_LIMITS.items + 1, problem: "50개까지 적을 수 있어요." };
+  if (out.length > ARCADE_ITEMS_LIMITS.items) return { row: ARCADE_ITEMS_LIMITS.items + 1, field: "title", problem: "50개까지 적을 수 있어요." };
   const text = new TextDecoder().decode(encodeArcadeItems(out)), back = readItemsText(text);
-  return "problem" in back ? { row: 1, problem: back.problem } : { text };
+  return "problem" in back ? { row: 1, field: "title", problem: back.problem } : { text };
 }
 
 /** 게임 만드는 사람이 그대로 복사해 쓰는 코드(정본 규격 rv-app-item v1). 브라우저 시험의 시험 게임이 이 글을 그대로 돌린다. */
@@ -194,6 +201,10 @@ function rvItem(kind, id) {
     parent.postMessage({ type: 'rv-app-item', v: 1, [kind]: id }, '*');
   });
 }
+
+// Pay-per-play games: when you receive a credit ({ credit: true, playId }), tell RavenVault you got it.
+// Until then the paid play is kept, and returned the next time the player inserts a coin.
+// parent.postMessage({ type: 'rv-arcade', v: 1, event: 'got', playId: m.playId }, '*');
 
 // When the game starts: unlock what the player already has.
 // rvItem('owns', 'gold-sword').then(function (m) { if (m.owned) unlockSword(); });

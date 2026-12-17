@@ -28,7 +28,7 @@ const out = process.env.B1_SHOTS || resolve(root, 'artifacts/desktop-bundle1'); 
 const origin = 'http://rv-bundle1-fixture.test';
 const WIDTHS = [400, 720, 1280];
 const SELLER = 'RXissueAssetXXXXXXXXXXXXXXXXXaqk3';
-const SEND_CMDS = ['market_purchase_send', 'arcade_pay', 'arcade_item_pay', 'auction_pay', 'auction_sign', 'send_rvn', 'send_asset', 'shop_dm_send', 'swap_take', 'swap_make'];
+const SEND_CMDS = ['market_purchase_send', 'arcade_pay', 'auction_pay', 'auction_sign', 'send_rvn', 'send_asset', 'shop_dm_send', 'swap_take', 'swap_make'];
 
 // 시트 모듈(pay-confirm · seed-leak)을 따로 묶어 진짜 앱 위에 올린다 — 앱 안의 같은 코드가 그리는 창을 그대로 본다.
 const rawTxt = { name: 'raw-txt', setup(b) {
@@ -221,7 +221,7 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       await page.waitForSelector('.pc-wrap .pc-box');
       const pay = await checkScreen(page, '.pc-wrap', '결제 확인');
       assert.deepEqual(pay.filled, ['약 10.002 RVN 보내기'], `${width}: 단추 금액 = 모두 보낼 금액`);
-      for (const want of ['받을 것', '값', '10 RVN', '이용료 1%(0.1 RVN) 포함 · 판매자 9.9 RVN', '네트워크 수수료', '0.00226 RVN', '받는 곳', '무송 베이커리', '인증 가게', SELLER, '모두 보낼 금액', '약 10.002 RVN', '보낸 RVN은 누구도 되돌릴 수 없어요.']) assert.ok(pay.text.includes(want), `${width}: 결제 확인에 「${want}」`);
+      for (const want of ['받을 것', '값', '10 RVN', '이용료 1%(0.1 RVN) 포함 · 판매자 9.9 RVN', '네트워크 수수료', '0.00226 RVN', '받는 곳', '무송 베이커리', '확인 판매자', SELLER, '모두 보낼 금액', '약 10.002 RVN', '보낸 RVN은 누구도 되돌릴 수 없어요.']) assert.ok(pay.text.includes(want), `${width}: 결제 확인에 「${want}」`);
       const payLook = await page.evaluate(() => { const lines = el => { const rg = document.createRange(); rg.selectNodeContents(el); return new Set([...rg.getClientRects()].filter(x => x.width > 2).map(x => Math.round(x.top))).size; };
         const recv = document.querySelector('.pc-recv'), note = document.querySelector('.pc-row small'), g = document.querySelector('.pc-grand');
         return { recv: recv.textContent.replace(/\u00a0/g, ' '), recvLines: lines(recv), noteLines: lines(note), grandRow: g.classList.contains('pc-row') && g.firstElementChild.textContent === '모두 보낼 금액' && g.lastElementChild.textContent.replace(/\u00a0/g, ' ') === '약 10.002 RVN',

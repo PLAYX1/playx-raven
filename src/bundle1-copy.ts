@@ -76,7 +76,7 @@ export const BUNDLE1_COPY: Record<string, [string, string, string]> = {
   "결제는 아직 꺼져 있어요.": ["Payments are not switched on yet.", "支払いはまだオフです。", "付款功能尚未开启。"],
   "기타": ["Other", "その他", "其他"],
   "+ 상품 올리기": ["+ List an item", "+ 商品を出す", "+ 上架商品"],
-  "「검증됨」 — 레이븐볼트가 검토한 인증 가게예요.": ["“Verified” — a shop RavenVault has reviewed.", "「検証済み」— レイヴンボルトが審査した認証ショップです。", "“已验证”— RavenVault 审核过的认证店铺。"],
+  "「검증됨」 — 레이븐볼트가 검토한 확인 판매자예요.": ["“Verified” — a verified seller RavenVault has reviewed.", "「検証済み」— レイヴンボルトが審査した確認済みの販売者です。", "“已验证”— RavenVault 审核过的已验证卖家。"],
   "「보증 · 미검증」 — 자동 점검과 보증만 통과한 판매자예요.": ["“Bonded · unverified” — passed the automatic check and bond only.", "「保証 · 未検証」— 自動点検と保証だけを通過した販売者です。", "“担保 · 未验证”— 只通过了自动检查和担保。"],
   "「미검증」 — 검토하지 않은 판매자예요. 외부 링크로만 볼 수 있어요.": ["“Unverified” — not reviewed. You can only view it through an outside link.", "「未検証」— 審査していない販売者です。外部リンクでのみ見られます。", "“未验证”— 未经审核的卖家，只能通过外部链接查看。"],
   "아직 올라온 상품이 없어요.": ["No items yet.", "まだ商品はありません。", "还没有商品。"],

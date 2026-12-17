@@ -53,7 +53,7 @@ pub fn definitely_unsent(code: i64) -> bool {
     matches!(code, -3 | -5 | -6 | -8 | -13 | -14 | -32700 | -32600 | -32601 | -32602)
 }
 
-/// 「안 나감」 판단(한 번 읽고 단정하지 않는다). first_missing = 처음 못 찾은 때(유닉스 초).
+/// 「안 나감」 판단(같은 지갑 · 동기화 · 빠짐없는 목록을 확인한 **뒤에** · 한 번 읽고 단정하지 않는다). first_missing = 처음 못 찾은 때(유닉스 초).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Missing { Unsent, MarkNow, Wait }
 pub fn missing_decision(age_secs: u64, first_missing: Option<u64>, now: u64, flying: bool) -> Missing {
@@ -148,6 +148,18 @@ pub fn find_sent(list: &Value, p_to: &str, seller: u64, fee: u64, price: u64, si
     hits.into_iter().next()
 }
 
+/// 낼 때의 지갑 표시: 「식별값(씨앗 지문 — 열쇠 아님) 거래수」.
+async fn wallet_mark() -> Option<String> {
+    let id = crate::arcade_money::wallet_id().await.ok().filter(|i| !i.is_empty())?;
+    let n = call_rpc("getwalletinfo", json!([])).await.ok()?["txcount"].as_u64()?;
+    Some(format!("{id} {n}"))
+}
+/// 낼 때와 같은 지갑이고 그 뒤로 거래 기록이 줄지 않았나. 하나라도 모르면 아니다.
+fn same_wallet(then: Option<&str>, now: Option<&str>) -> bool {
+    let cut = |s: Option<&str>| s.and_then(|s| s.trim().split_once(' ').and_then(|(i, n)| Some((i.to_string(), n.parse::<u64>().ok()?)))).filter(|x| !x.0.is_empty());
+    matches!((cut(then), cut(now)), (Some(a), Some(b)) if a.0 == b.0 && b.1 >= a.1)
+}
+
 enum Resolved { Sent(String), Unsent, Unknown }
 /// 결과를 모르는 이 결제를 사실로만 닫아 본다.
 /// · 영수증이 있으면 보냄(망가졌으면 모름) · 기록도 영수증도 없으면 러스트가 보낸 적 없음(기록은 sendmany 전에 남는다) = 안 나감.
@@ -162,7 +174,8 @@ async fn resolve(p: &Pay) -> Result<Resolved, String> {
             Err(_) => Resolved::Unknown,
         });
     };
-    let Ok(list) = call_rpc("listtransactions", json!(["*", 500, 0, true])).await else { return Ok(Resolved::Unknown) };
+    // 500줄에서 끊지 않고 끝까지 넘겨 읽는다(못 읽으면 모름).
+    let Some(list) = crate::arcade_money::all_rows().await.map(Value::Array) else { return Ok(Resolved::Unknown) };
     let since = now_secs().saturating_sub(age.as_secs()) as i64;
     let used = crate::payout_guard::receipt_txids(&dir, "payqr-");
     let settle = |tx: Option<&str>| crate::payout_guard::settle_pending(&dir, &p.lane, &p.pay_ref, &p.intent, tx);
@@ -176,6 +189,9 @@ async fn resolve(p: &Pay) -> Result<Resolved, String> {
         // 충돌·버려진 거래 — 나갔다고도, 안 나갔다고도 단정하지 않는다.
         Some(_) => { let _ = std::fs::remove_file(&mark); Ok(Resolved::Unknown) }
         None => {
+            // 「기록에 없다」는 낸 바로 그 지갑을, 장부 끝까지 따라온 노드에서, 빠짐없이 봤을 때만 뜻이 있다. 아니면 모름(안 나갔다고 풀지 않는다).
+            let kept = std::fs::read_to_string(dir.join(format!("{}.wallet", p.lane))).ok();
+            if !same_wallet(kept.as_deref(), wallet_mark().await.as_deref()) || !crate::arcade_money::synced().await { let _ = std::fs::remove_file(&mark); return Ok(Resolved::Unknown); }
             // 이 기록보다 먼저 적힌 「못 찾음」(지우지 못하고 남은 옛 것)은 쓰지 않는다.
             let born = now_secs().saturating_sub(age.as_secs());
             let first = std::fs::read_to_string(&mark).ok().and_then(|t| t.trim().parse::<u64>().ok()).filter(|t| *t >= born);
@@ -224,6 +240,10 @@ pub async fn pay_qr_rvn(pay_to: String, price_sats: String, pay_ref: String, ass
         }
     }
     let sent = crate::send::with_unlocked(passphrase, || async {
+        // 어느 지갑으로 냈는지 먼저 적는다(없으면 나중에 「안 나감」으로 닫지 않는다).
+        if crate::payout_guard::pending(&dir, &p.lane).is_none() {
+            if let Some(m) = wallet_mark().await { let _ = crate::payout_guard::atomic_write(&dir.join(format!("{}.wallet", p.lane)), m.as_bytes()); }
+        }
         let guard = match crate::payout_guard::begin(&dir, &p.lane, &p.pay_ref, &p.intent) {
             Ok(crate::payout_guard::Begin::Done(txid)) => return Ok(txid),
             Ok(crate::payout_guard::Begin::New(g)) => g,
@@ -357,6 +377,17 @@ pub async fn pay_qr_mine(addresses: Vec<String>) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 다른_지갑이거나_모르면_안_나갔다고_하지_않는다() {
+        assert!(same_wallet(Some("ab 10"), Some("ab 10")) && same_wallet(Some("ab 10"), Some("ab 12")));
+        for (a, b) in [(None, Some("ab 10")), (Some("ab 10"), None), (Some("ab 10"), Some("cd 10")), (Some("ab 10"), Some("ab 9")), (Some(" 10"), Some(" 10")), (Some("ab"), Some("ab 10"))] { assert!(!same_wallet(a, b), "{a:?} {b:?}"); }
+        // 닫기 판단보다 지갑·동기화 확인이 먼저
+        let src = include_str!("pay_qr.rs");
+        let f = &src[src.find("async fn resolve(").unwrap()..];
+        assert!(f.find("all_rows()").unwrap() < f.find("same_wallet(").unwrap() && f.find("synced()").unwrap() < f.find("match missing_decision(").unwrap());
+        assert!(!f[..f.find("fn rejected_say").unwrap()].contains("\"listtransactions\""));
+    }
 
     #[test]
     fn split_matches_used_goods_rule() {

@@ -33,7 +33,7 @@ export type PhoneDeps = {
 
 const SELLER_KEY = "rv-arcade-seller";
 const localSeller = { get: () => { try { return localStorage.getItem(SELLER_KEY) || ""; } catch { return ""; } }, set: (v: string) => { try { localStorage.setItem(SELLER_KEY, v); } catch { /* 없어도 된다 */ } } };
-const STEP_SAY: Record<OpenStep, string> = { pin: "게임 폴더를 IPFS 에 올리는 중", sign: "상품 문서에 서명하는 중", doc: "상품 문서를 IPFS 에 올리는 중", listing: "알림 쪽지를 공개 릴레이에 올리는 중", done: "" };
+const STEP_SAY: Record<OpenStep, string> = { pin: "게임 파일을 공개하는 중", sign: "게임 설명에 서명하는 중", doc: "게임 설명을 공개하는 중", listing: "장터에 알리는 중", done: "" };
 
 const report = (invoke: Invoke, id: string, status: string, step: string, message: string, result: unknown = null) =>
   invoke("arcade_phone_report", { id, status, step, message, result }).catch(() => { /* 일감이 사라졌으면 그만 */ });
@@ -54,7 +54,7 @@ export async function processPhoneJob(deps: PhoneDeps, job: PhoneJob): Promise<"
   if (!c.scan || c.problems.length) { await report(invoke, job.id, "rejected", "check", c.problems.join(" · ")); return "rejected"; }
   if (job.meta.mode === "shop") {
     // 🔴 RVN 이 태워지는 길 — 폰 확인으로 끝내지 않는다. 이 컴퓨터 화면의 확인 칸으로 넘긴다.
-    if (job.status !== "needs-desktop") await report(invoke, job.id, "needs-desktop", "confirm-shop", "가게 이름으로 올리기는 컴퓨터 화면에서 소각액을 확인하고 눌러야 해요.");
+    if (job.status !== "needs-desktop") await report(invoke, job.id, "needs-desktop", "confirm-shop", "가게 이름으로 올리기는 컴퓨터 화면에서 등록 비용을 확인하고 눌러야 해요.");
     deps.onNeedsDesktop?.(job, "shop");
     return "needs-desktop";
   }

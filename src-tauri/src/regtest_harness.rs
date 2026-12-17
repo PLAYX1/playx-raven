@@ -189,18 +189,13 @@ pub async fn keeper_designate(files: serde_json::Value, mine: serde_json::Value)
 }
 pub fn keeper_served() -> Vec<String> { crate::arcade_gw::served_files() }
 
-// ── 12-17 게임 안 아이템 결제: 서명 확인은 단위 시험이 하고, 여기서는 앱이 쓰는 보내기·영수증 함수를 그대로 부른다 ──
-pub async fn arcade_item_buy(key: &str, item: &str, pay_to: &str, price: u64, request_id: &str, passphrase: Option<String>) -> Result<Value, String> {
-    let b = crate::arcade_items::Bill { key: key.into(), item: item.into(), title: "시험 물건".into(), doc_cid: "Qm".into(), pay_to: pay_to.into(), price };
-    crate::arcade_items::pay_bill(&b, request_id, passphrase).await
-}
-pub async fn arcade_item_owned(key: &str, items: &[&str]) -> Result<Vec<String>, String> {
-    crate::arcade_items::arcade_item_owned(key.into(), items.iter().map(|s| s.to_string()).collect()).await
-}
-/// 12-17 한 판 결제(arcade_pay 와 같은 길).
-pub async fn arcade_play(request_id: &str, doc_cid: &str, pay_to: &str, price: u64, passphrase: Option<String>) -> Result<Value, String> {
-    let (seller, fee) = crate::arcade::split_price(price)?;
-    crate::arcade::arcade_pay(request_id.into(), doc_cid.into(), pay_to.into(), price, seller, fee, passphrase).await
-}
-pub fn arcade_play_ack(request_id: &str) -> Result<(), String> { crate::arcade::arcade_ack(request_id.into()) }
-pub fn arcade_item_lane(key: &str, item: &str) -> String { crate::arcade_items::lane_of(key, item) }
+// ── 12-17 오락실 돈: 문서 서명 확인은 단위 시험이 하고, 여기서는 앱이 쓰는 준비·보내기 함수를 그대로 부른다 ──
+pub use crate::arcade_money::Bill as ArcadeBill;
+pub async fn arcade_quote(b: &ArcadeBill) -> Result<Value, String> { crate::arcade_money::quote(b).await }
+pub async fn arcade_pay(token: &str, passphrase: Option<String>) -> Result<Value, String> { crate::arcade_money::pay(token, passphrase).await }
+pub fn arcade_ack(b: &ArcadeBill, txid: &str) -> Result<(), String> { crate::arcade_money::ack(&crate::arcade_money::dir(), &b.key, &b.doc, txid) }
+pub async fn arcade_owned(key: &str, items: &[&str]) -> Value { crate::arcade_money::owned(key, &items.iter().map(|s| s.to_string()).collect::<Vec<_>>()).await }
+pub fn arcade_lane(b: &ArcadeBill) -> String { b.lane() }
+pub fn app_lock_cycle() { crate::app_lock::lock_cycle_for_harness() }
+pub async fn pay_qr_check(pay_to: &str, price: u64, pay_ref: &str, asset: &str) -> Result<Value, String> { crate::pay_qr::pay_qr_rvn_check(pay_to.into(), price.to_string(), pay_ref.into(), Some(asset.into())).await }
+pub async fn pay_qr(pay_to: &str, price: u64, pay_ref: &str, asset: &str) -> Result<Value, String> { crate::pay_qr::pay_qr_rvn(pay_to.into(), price.to_string(), pay_ref.into(), Some(asset.into()), None).await }

@@ -18,7 +18,7 @@ const origin = 'http://rv-creator-cheer.test';
 const MAKER = 'RCafeMakerAddrXXXXXXXXXXXXXXXXwk7q';
 const SHOTS = process.env.CC_SHOTS || '';
 const shot = async (page, name) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: resolve(SHOTS, `cc-${name}.png`) }); } };
-const SEND_CMDS = ['send_rvn', 'send_asset', 'send_many', 'swap_take', 'auction_pay', 'auction_sign', 'market_purchase_send', 'arcade_pay', 'arcade_item_pay'];
+const SEND_CMDS = ['send_rvn', 'send_asset', 'send_many', 'swap_take', 'auction_pay', 'auction_sign', 'market_purchase_send', 'arcade_pay'];
 const BANNED = ['보상', '수익', '이자', '벌기', '시세', '투자', '보장', '보호', '에스크로', '스트리밍', '당근'];
 
 async function open(page) {

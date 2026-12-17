@@ -53,8 +53,8 @@ test('러스트와 같은 시험 문서를 똑같이 읽는다', () => {
 
 test('받는 쪽: 다른 창·다른 출처·모르는 id·연속 요청 · 사람이 누르기 전엔 답이 없다 · 세 번 그만두면 쉰다', async () => {
   const t = A.tableOf(game(), table), sent = [], win = { postMessage: (m, to) => sent.push([m, to]) }, other = { postMessage: () => assert.fail('다른 창') };
-  let clock = 1e6, other_pay = false, held = new Set(), buys = [], answer = async () => ({ owned: true });
-  const h = A.itemListener({ target: () => win, items: () => t, otherPaying: () => other_pay, holds: async id => held.has(id), buy: i => { buys.push(i); return answer(); }, now: () => clock });
+  let clock = 1e6, other_pay = false, held = new Map(), buys = [], answer = async () => ({ owned: true });
+  const h = A.itemListener({ target: () => win, items: () => t, otherPaying: () => other_pay, holds: async id => held.has(id) ? held.get(id) : false, buy: i => { buys.push(i); return answer(); }, now: () => clock });
   const say = (m, source = win, origin = 'null') => h.handle({ source, origin, data: { type: 'rv-app-item', v: 1, ...m } });
   const last = () => sent.at(-1)?.[0];
   say({ buy: 'gold-sword' }, other); say({ buy: 'gold-sword' }, win, 'https://evil.example'); say({ buy: 'gold-sword', priceSats: '1' }); await tick();
@@ -74,10 +74,13 @@ test('받는 쪽: 다른 창·다른 출처·모르는 id·연속 요청 · 사�
   assert.equal(buys.length, 3);
   clock += 2000; say({ buy: 'gold-sword' }); await tick(); assert.equal(last().reason, 'too-fast', '세 번 그만둔 뒤 1분'); assert.equal(buys.length, 3);
   clock += 61_000; answer = async () => { throw new Error('x'); }; say({ buy: 'gold-sword' }); await tick(); assert.equal(last().reason, 'failed'); assert.equal(h.buying, false);
-  held.add('gold-sword'); clock += 2000; const b = buys.length; say({ buy: 'gold-sword' }); await tick();
+  held.set('gold-sword', true); clock += 2000; const b = buys.length; say({ buy: 'gold-sword' }); await tick();
   assert.deepEqual(last(), { type: 'rv-app-item', v: 1, item: 'gold-sword', owned: true }); assert.equal(buys.length, b, '가진 것은 결제 창을 띄우지 않는다');
-  clock += 61_000; const at = sent.length; for (let i = 0; i < 40; i++) say({ owns: 'level-2' }); await tick();
-  assert.equal(sent.slice(at).filter(([m]) => m.reason === 'too-fast').length, 10, '1분 30번까지');
+  clock += 61_000; const at = sent.length; for (let i = 0; i < 250; i++) say({ owns: 'level-2' }); await tick();
+  assert.equal(sent.slice(at).filter(([m]) => m.reason === 'too-fast').length, 10, '「가졌나」는 1분 240번까지');
+  clock += 2000; say({ buy: 'level-2' }); await tick(); assert.notEqual(last().reason, 'too-fast', '「가졌나」를 많이 물어도 사기는 막히지 않는다');
+  held.set('level-2', null); clock += 61_000; say({ owns: 'level-2' }); await tick();
+  assert.deepEqual(last(), { type: 'rv-app-item', v: 1, item: 'level-2', owned: false, reason: 'unavailable' }, '산 기록이 있는데 확인 못 하면 「미보유」라 하지 않는다');
   h.stop(); const end = sent.length; clock += 61_000; say({ owns: 'level-2' }); await tick(); assert.equal(sent.length, end);
 });
 
@@ -99,12 +102,20 @@ test('올리기 표 ⇄ rv-items.json: 지갑 core 와 같은 파일 · 틀린 �
   for (const bad of ['{}', 'x', null, undefined]) assert.equal(A.checkFolder(scan(bad), 'index.html').problems[0].code, 'items', String(bad));
 });
 
+test('물건 50개를 한꺼번에 물어도 모두 답한다', async () => {
+  const items = new Map(Array.from({ length: 50 }, (_, i) => [`i${i}`, { id: `i${i}`, priceSats: '100000000', title: 'a' }])), got = [], w = { postMessage: m => got.push(m) };
+  const h = A.itemListener({ target: () => w, items: () => ({ items }), otherPaying: () => false, holds: async id => id === 'i7', buy: async () => ({ owned: true }) });
+  for (const id of items.keys()) h.handle({ source: w, origin: 'null', data: { type: 'rv-app-item', v: 1, owns: id } });
+  await tick();
+  assert.equal(got.length, 50); assert.deepEqual(got.filter(m => m.reason), []); assert.deepEqual(got.filter(m => m.owned).map(m => m.item), ['i7']);
+});
+
 test('보내는 길은 하나 — 확인 창 뒤 · 값은 다시 만든 계획에서 · 게임이 준 값을 쓰지 않는다 · 금지어 없음', () => {
-  const ui = readFileSync('src/arcade-items-ui.ts', 'utf8'), all = ui + readFileSync('src/arcade-market.ts', 'utf8') + readFileSync('src/arcade-items.ts', 'utf8') + readFileSync('src/arcade-items-editor.ts', 'utf8');
-  assert.equal([...all.matchAll(/"arcade_item_pay"/g)].length, 1);
-  const at = s => { const i = ui.indexOf(s); assert.ok(i > 0, s); return i; };
-  assert.ok(at('prepareItemPay(p') < at('d.confirmPay(') && at('d.confirmPay(') < at('d.ensureUnlocked(') && at('d.ensureUnlocked(') < at('"arcade_item_pay"'));
+  const ui = readFileSync('src/arcade-items-ui.ts', 'utf8');
+  assert.doesNotMatch(ui + readFileSync('src/arcade-market.ts', 'utf8') + readFileSync('src/arcade-items.ts', 'utf8') + readFileSync('src/arcade-items-editor.ts', 'utf8'), /"arcade_pay"|"arcade_quote"|arcade_item_pay/, '보내기는 arcade-pay.ts 에만');
+  assert.ok(ui.indexOf('prepareItemPay(p') < ui.indexOf('await payArcade(plan'));
+  for (const f of ['arcade-pay', 'pay-confirm']) assert.doesNotMatch(readFileSync(`src/${f}.ts`, 'utf8'), /localStorage\.|indexedDB|sessionStorage/);
   assert.doesNotMatch(ui + readFileSync('src/arcade-items.ts', 'utf8'), /localStorage\.|indexedDB|sessionStorage/, '산 기록은 화면 저장소가 아니라 실제 결제 영수증(러스트)에만');
-  const copy = readFileSync('src/arcade-items-copy.ts', 'utf8');
+  const copy = readFileSync('src/arcade-items-copy.ts', 'utf8') + readFileSync('src/arcade-copy.ts', 'utf8').split('\n').slice(-40).join('\n');
   for (const w of ['스트리밍', 'suno', '수노', '당근', '에스크로', '안심결제', '안전거래', '보장', '보호', '보상', '수익', '이자', '벌기', '시세', '투자', '토렌트', '앱스토어', '뽑기']) assert.ok(!copy.toLowerCase().includes(w), w);
 });

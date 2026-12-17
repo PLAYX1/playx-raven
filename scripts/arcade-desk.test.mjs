@@ -90,14 +90,15 @@ test('잠긴 게임·틀린 경로는 열지 않는다 · iframe 길은 CSP fram
 
 test('한 판 넣기: 게임이 물을 때마다 사람이 「한 판 X 넣기」를 눌러야 보낸다 · 미리 넣은 돈 없음 · 다시 내기 막기', () => {
   const ui = readFileSync('src/arcade-market.ts', 'utf8');
-  const calls = [...ui.matchAll(/invoke<[^>]*>\("arcade_pay"|invoke\("arcade_pay"/g)];
-  assert.equal(calls.length, 1, 'arcade_pay 부름은 한 곳');
-  const askAt = ui.indexOf('function askCoin'), goAt = ui.indexOf('go.onclick', askAt), payAt = ui.indexOf('"arcade_pay"');
-  assert.ok(askAt > 0 && goAt > askAt && payAt > goAt, 'arcade_pay 는 askCoin 의 「넣기」 누름 안에서만');
-  assert.match(ui, /askCoin\(p, plan!, coin/, '유료 ask 는 확인 칸으로');
+  const pay = readFileSync('src/arcade-pay.ts', 'utf8');
+  assert.doesNotMatch(ui, /"arcade_pay"|"arcade_quote"/, '화면은 직접 보내지 않는다');
+  assert.equal([...pay.matchAll(/"arcade_pay"/g)].length, 1, 'arcade_pay 부름은 한 곳');
+  const at = x => { const i = pay.indexOf(x); assert.ok(i > 0, x); return i; };
+  assert.ok(at('"arcade_quote"') < at('await d.confirmPay(') && at('await d.confirmPay(') < at('d.ensureUnlocked(t(') && at('d.ensureUnlocked(t(') < at('"arcade_pay"'), '준비 → 사람이 누름 → 지갑 열기 → 보내기');
+  assert.match(pay, /"arcade_pay", \{ token: q\.token, passphrase: null \}/, '보낼 때는 준비 번호뿐 — 값·주소를 싣지 않는다');
   assert.match(ui, /if \(free\) \{ gate\.settle\(\); grant\(\); return; \}/, '무료는 묻지 않고 크레딧');
   assert.doesNotMatch(ui, /localStorage[^\n]*(credit|balance|prepaid)/i, '크레딧·잔액을 저장하지 않는다');
-  assert.match(ui, /isSentUnknown\(e\)/);
+  assert.match(pay, /SENT_UNKNOWN/);
 });
 
 test('문구 표: 화면의 한국어 열쇠마다 영·일·중이 있다 · 단추는 줄바꿈 금지', () => {
@@ -149,9 +150,9 @@ test('「지금 쉬는 중」: 최근 실패만 · 오래되면 잊는다 · 확
 test('🔴 결제 확인 칸 전에 늘 다시 확인 · 못 받으면 「판매자 컴퓨터가 꺼져 있어서…」 · 돈 받는 길 없음', () => {
   const src = readFileSync('src/arcade-market.ts', 'utf8');
   assert.match(src, /판매자 컴퓨터가 꺼져 있어서 지금은 할 수 없어요/);
-  const ask = src.indexOf('askCoin(p, plan!');
+  const ask = src.indexOf('await payPlay(p, plan!');
   const check = src.lastIndexOf('reachNow(p)', ask);
-  assert.ok(check > 0 && ask - check < 600, '확인 칸(askCoin) 바로 앞에 reachNow');
+  assert.ok(check > 0 && ask - check < 600, '확인 창(payPlay) 바로 앞에 reachNow');
   assert.match(src.slice(check, ask), /if \(!ok\)[\s\S]*denyMessage\("failed"\)/);
   const rs = readFileSync('src-tauri/src/arcade.rs', 'utf8');
   assert.match(rs, /\/g\/\{doc_cid\}\/doc/, '문서도 본다');
