@@ -360,8 +360,28 @@ pub fn added_cid(body: &str) -> Option<String> {
     body.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v["Hash"].as_str().map(str::to_string)).last()
 }
 
+/// 맡아 둔 잠근 파일을 파일창고에서 꺼내 임시 파일로(확인용 · 바깥에서 찾지 않는다 offline). 못 꺼내면 None.
+pub(crate) async fn take_out(base: &Path, cid: &str) -> Option<PathBuf> {
+    let (size, _) = indexed_in(base, cid).filter(|(n, _)| *n <= MAX_SONG_CIPHER)?;
+    let r = reqwest::Client::new().post(format!("{}/cat?arg={cid}&offline=true&length={}", crate::ports::IPFS_API, size + 1))
+        .timeout(std::time::Duration::from_secs(120)).send().await.ok().filter(|r| r.status().is_success())?;
+    let bytes = r.bytes().await.ok()?;
+    let dir = base.join("in");
+    tokio::fs::create_dir_all(&dir).await.ok()?;
+    let file = dir.join(new_id());
+    tokio::fs::write(&file, &bytes).await.ok()?;
+    Some(file)
+}
+pub(crate) async fn unpin(cid: &str) {
+    let _ = reqwest::Client::new().post(format!("{}/pin/rm?arg={cid}", crate::ports::IPFS_API)).timeout(std::time::Duration::from_secs(30)).send().await;
+}
+
 /// finish 뒤(뒤에서): 올리기 → 바깥 주소 확인 → 결과 적기.
 pub async fn run(r: Ready) {
+    if r.kind == Kind::SongCipher {
+        let x = r.clone();
+        if !tokio::task::spawn_blocking(move || crate::auto_deliver::arrival_ok(&x.sha256, &x.file)).await.unwrap_or(false) { refuse(&r, crate::song_sell::ERR_NOT_SEALED); return; }
+    }
     let added = ipfs_add(&r.file, r.kind).await;
     let urls = match (&added, r.kind) {
         (Ok(cid), Kind::SongCipher | Kind::Preview) => {

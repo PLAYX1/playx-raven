@@ -35,7 +35,9 @@ impl Node {
     fn args(&self) -> Vec<String> {
         vec!["-regtest".into(), format!("-datadir={}", self.dir.display()), format!("-rpcport={}", self.rpc)]
     }
-    fn start(&self) {
+    fn start(&self) { self.start_wallet(None) }
+    /// wallet = 다른 지갑 파일로 켠다(없으면 원래 지갑).
+    fn start_wallet(&self, wallet: Option<&str>) {
         let mut a = self.args();
         a.extend(
             [
@@ -46,6 +48,7 @@ impl Node {
             .map(|s| s.to_string()),
         );
         a.push(format!("-port={}", self.p2p));
+        if let Some(w) = wallet { a.push(format!("-wallet={w}")); }
         a.push(match self.connect {
             Some(p) => format!("-connect=127.0.0.1:{p}"),
             None => "-connect=0".into(),
@@ -215,6 +218,22 @@ async fn buy_a_book_and_a_song_end_to_end_on_regtest() {
     let shop: Value = serde_json::from_slice(&std::fs::read(root.join("shop.json")).unwrap()).unwrap();
 
     let run = |role: &'static str, kill: &'static str, mining: bool| tokio::task::block_in_place(|| stage.run(&net, role, kill, mining));
+    // ⓪ 사기 확인 창을 띄운 사이 **다른 지갑으로** 바꿔 켰다 → 서명하지 않는다(12단어 지갑은 씨앗 번호가 같아 지문으로는 모른다).
+    let mark = || { let w = net.b.cli(&["getwalletinfo"]); w["hdseedid"].as_str().or(w["hdmasterkeyid"].as_str()).unwrap_or("").to_string() };
+    let before = mark();
+    let mut swap = stage.node("swap", "");
+    let t = Instant::now();
+    while !root.join("swap-ready").exists() {
+        assert!(swap.try_wait().unwrap().is_none() && t.elapsed() < Duration::from_secs(60), "사기 확인을 못 열었다");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    tokio::task::block_in_place(|| { net.b.stop(); net.b.start_wallet(Some("other.dat")); net.sync(); });
+    println!("  지갑 씨앗 번호: 바꾸기 전 {before} / 뒤 {} (같음 = {})", mark(), before == mark());
+    std::fs::write(root.join("swap-done"), "1").unwrap();
+    assert!(tokio::task::block_in_place(|| swap.wait().unwrap()).success(), "지갑이 바뀌면 서명하지 않는다");
+    tokio::task::block_in_place(|| { net.b.stop(); net.b.start(); net.sync(); });
+    assert_eq!(sent(&net.b).len(), 0);
+    assert!(!net.b.home.join("product-buys.json").exists(), "서명한 적이 없다");
     // ① 책: 목록 → 결제 → 열쇠 → 파일.
     assert!(run("book", "", true), "책 사고 받기");
     assert_eq!(sent(&net.b).len(), 1);

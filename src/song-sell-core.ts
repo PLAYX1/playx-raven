@@ -34,7 +34,7 @@ import { introProblem, type IntroProblem } from "../core/market/product-info";
 import { songSourceOf, withProductExt } from "../core/creator/product-translations";
 import { magicProblem, songUploadProblem } from "../core/creator/upload-limits";
 import { judgeProductAuto } from "../core/creator/auto-deliver-product";
-import { applyAutoStep, enqueueAutoRequest, ledgerOfQueue, type AutoQueue } from "../core/creator/auto-deliver";
+import { applyAutoStep, enqueueAutoRequest, ledgerOfQueue, type AutoOrder, type AutoQueue } from "../core/creator/auto-deliver";
 import type { LedgerEntry, LockLedger, LockTx } from "../core/creator/lock";
 import type { SignDigest } from "../core/signer/signmessage";
 import { FILE_PRODUCT_MAX_BYTES, fileProductPath, fileProductProblem, isFileProductKind, type FileProductKind } from "../core/creator/product-file";
@@ -662,8 +662,11 @@ export function handDeliver(p: { requestText: string; product: VerifiedProductLo
  */
 export function manualDeliverQueue(p: { queue: AutoQueue; requestText: string; product: VerifiedProductLock; key: Uint8Array; tx: LockTx | null; nowMs: number; rng?: Rng }):
   { queue: AutoQueue; id: string | null; grant: string | null; wait: boolean; code: string | null } {
-  const en = enqueueAutoRequest(p.queue, p.requestText, p.nowMs);
-  if (!en.id) return { queue: p.queue, id: null, grant: null, wait: false, code: "queue" };
+  const put = enqueueAutoRequest(p.queue, p.requestText, p.nowMs), id = put.id;
+  if (!id) return { queue: p.queue, id: null, grant: null, wait: false, code: "queue" };
+  // 「거래가 안 보임」은 나중에 바뀐다(노드가 늦게 따라잡음 · 거래를 다시 보냄) — 사람이 누르면 처음부터 다시 본다. 다른 거절은 그대로.
+  const again = (o: AutoOrder): AutoOrder => o.id === id && o.state === "refused" && o.code === "tx-missing" ? { ...o, state: "waiting", code: undefined, received: p.nowMs, conf: 0, tries: 0, nextAt: p.nowMs } : o;
+  const en = { id, queue: { ...put.queue, orders: put.queue.orders.map(again) } };
   const before = en.queue.orders.find(o => o.id === en.id)!;
   if (before.state === "delivered") return { queue: en.queue, id: en.id, grant: before.grant ?? null, wait: false, code: null };
   if (before.state === "refused") return { queue: en.queue, id: en.id, grant: null, wait: false, code: before.code ?? "refused" };

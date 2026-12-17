@@ -192,7 +192,86 @@ pub(crate) fn accept_product(product_id: &str, doc: &str, key_hex: &str, link_id
         return Err("상품 모양이 올바르지 않아요.".into());
     }
     crate::lockkey::put_product_key(product_id, key_hex)?;
-    register_product(product_id, doc, link_id, true)
+    let known = products_strict()?.iter().any(|p| p["productId"] == product_id && p["doc"] == doc);
+    if known || held_files(&crate::song_store::base_dir(), doc).is_empty() { return register_product(product_id, doc, link_id, true); }
+    // 12-17 3차: 그 파일이 이 컴퓨터에 이미 있다 → 받은 열쇠로 **정말 잠긴 파일인지 본 뒤에만** 판매 목록에 둔다.
+    let row = json!({ "productId": product_id, "doc": doc, "linkId": link_id, "at": now_ms() });
+    {
+        let _g = CHECK_GATE.lock().map_err(|_| "x")?;
+        let mut list = read_list(CHECKING, "products")?;
+        list.retain(|p| p["productId"] != product_id);
+        if list.len() >= PRODUCTS_MAX || products_strict()?.len() >= PRODUCTS_MAX { return Err(ERR_PRODUCTS_FULL.into()); }
+        list.push(row);
+        write_json(CHECKING, &json!({ "products": list }))?;
+    }
+    #[cfg(not(test))]
+    tauri::async_runtime::spawn(check_waiting());
+    Ok(true)
+}
+
+/* ── 폰이 맡긴 파일 확인(12-17 3차 · 페이블) ───────────────────────────── */
+
+/// 확인을 기다리는 상품(파일창고를 못 읽으면 다음 바퀴에 다시 본다).
+const CHECKING: &str = "auto-deliver-checking.json";
+static CHECK_GATE: Mutex<()> = Mutex::new(());
+/// 파일 없음 = 빈 목록, 읽기·해석 오류 = 오류(빈 목록으로 보고 덮어쓰면 팔던 상품이 사라진다).
+fn read_list(name: &str, key: &str) -> Result<Vec<Value>, String> {
+    let bad = || "이 컴퓨터의 판매 목록을 읽지 못했어요. 아무것도 바꾸지 않았어요.".to_string();
+    let b = match std::fs::read(path(name)) { Ok(b) => b, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), Err(_) => return Err(bad()) };
+    serde_json::from_slice::<Value>(&b).ok().and_then(|v| v[key].as_array().cloned()).ok_or_else(bad)
+}
+fn doc_files(doc: &str) -> Vec<Value> { serde_json::from_str::<Value>(doc).ok().and_then(|v| v["lock"]["files"].as_array().cloned()).unwrap_or_default() }
+/// 이 문서가 파는 파일 가운데 이 컴퓨터가 맡아 둔 것 = (문서 칸, 보관 CID). 잠근 파일의 지문으로 찾는다(지문이 없는 옛 문서는 CID 로).
+fn held_files(base: &std::path::Path, doc: &str) -> Vec<(Value, String)> {
+    let index = crate::song_store::read_index(base);
+    doc_files(doc).into_iter().filter_map(|f| {
+        let hit = index.iter().find(|v| v["kind"] == "song-cipher" && (f["cipher"]["sha256"].is_string() && v["sha256"] == f["cipher"]["sha256"] || f["cid"].is_string() && v["cid"] == f["cid"]))?;
+        Some((f, hit["cid"].as_str()?.to_string()))
+    }).collect()
+}
+/// 문서의 파일 칸대로 이 상품 열쇠로 잠긴 파일인가.
+fn sealed_as(product_id: &str, f: &Value, file: &std::path::Path) -> bool {
+    let (Some(p), Some(size), Some(sha)) = (f["path"].as_str(), f["plainSize"].as_u64(), f["plainSha256"].as_str()) else { return false };
+    let Some(key) = crate::lockkey::get_named_key(&format!("p.{product_id}")).ok().flatten().and_then(|h| hex::decode(h).ok()).and_then(|b| <[u8; 32]>::try_from(b).ok()) else { return false };
+    crate::song_store::sealed_with(file, &key, &format!("RVP1:{product_id}"), p, size, sha)
+}
+/// 기다리던 상품 하나를 끝낸다. got = 파일창고에서 꺼낸 (문서 칸, CID, 파일). 전부 맞으면 등록, 하나라도 틀리면 등록하지 않고 그 파일을 보관에서 뺀다.
+/// 돌려주는 값 = 파일창고에서도 빼야 할 CID.
+fn settle(base: &std::path::Path, row: &Value, got: &[(Value, String, std::path::PathBuf)]) -> Result<Vec<String>, String> {
+    let (pid, doc) = (row["productId"].as_str().unwrap_or(""), row["doc"].as_str().unwrap_or(""));
+    crate::lockkey::get_named_key(&format!("p.{pid}"))?;   // 열쇠 자리를 못 읽는 것은 「틀림」이 아니다 — 다음 바퀴에 다시
+    let bad: Vec<String> = got.iter().filter(|(f, _, file)| !sealed_as(pid, f, file)).map(|(_, cid, _)| cid.clone()).collect();
+    if bad.is_empty() { register_product(pid, doc, row["linkId"].as_str().unwrap_or(""), true)?; }
+    let _g = CHECK_GATE.lock().map_err(|_| "x")?;
+    let mut list = read_list(CHECKING, "products")?;
+    list.retain(|p| p != row);
+    write_json(CHECKING, &json!({ "products": list }))?;
+    if !bad.is_empty() { append_log(&json!({ "at": now_ms(), "kind": "product-refused", "id": pid.get(..16).unwrap_or(""), "code": "not-sealed" })); }
+    // 다른 상품 문서가 쓰는 파일이면 그대로 둔다.
+    Ok(bad.into_iter().filter(|cid| !any_doc_mentions(cid) && crate::song_store::forget_in(base, cid)).collect())
+}
+/// 기다리는 상품을 하나씩 본다. 파일창고가 꺼져 있으면 그대로 두고 다음 바퀴에.
+async fn check_waiting() {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let base = crate::song_store::base_dir();
+    let Ok(rows) = read_list(CHECKING, "products") else { return };
+    'row: for row in rows {
+        let mut got = vec![];
+        for (f, cid) in held_files(&base, row["doc"].as_str().unwrap_or("")) {
+            let Some(file) = crate::song_store::take_out(&base, &cid).await else { for (_, _, p) in &got { let _ = std::fs::remove_file(p); } continue 'row };
+            got.push((f, cid, file));
+        }
+        let (b, r) = (base.clone(), row);
+        let gone = tokio::task::spawn_blocking(move || { let x = settle(&b, &r, &got); for (_, _, p) in &got { let _ = std::fs::remove_file(p); } x }).await;
+        for cid in gone.ok().and_then(Result::ok).unwrap_or_default() { crate::song_store::unpin(&cid).await; }
+    }
+}
+/// 폰이 보낸 잠근 파일이 도착했다(파일창고에 올리기 **전**): 이미 맡은 상품의 문서가 말하는 파일이면 그 상품 열쇠로 잠겼는지 본다. 모르는 파일이면 그대로 통과(상품이 나중에 오면 그때 본다).
+pub(crate) fn arrival_ok(sha256: &str, file: &std::path::Path) -> bool {
+    let Ok(list) = products_strict() else { return false };
+    list.iter().all(|p| p["doc"].as_str().map(doc_files).unwrap_or_default().iter().filter(|f| f["cipher"]["sha256"] == sha256)
+        .all(|f| p["productId"].as_str().is_some_and(|pid| sealed_as(pid, f, file))))
 }
 /// 12-14 데스크탑에서 만든 곡(song_sell.rs): 상품 열쇠는 이미 `p.<상품 ID>` 에 있다 — 문서 글만 폰이 맡긴 상품과 **같은 목록**에 둔다.
 /// 그래서 판매 창구 엔진(src/auto-deliver.ts readDeskProducts)이 폰 곡과 똑같이 판정한다. 열쇠가 없으면 거절.
@@ -220,7 +299,7 @@ pub(crate) fn desk_replace_ok(old_doc: &str, new_doc: &str) -> Result<bool, Stri
 pub(crate) fn unregister_desk_product(product_id: &str) -> Result<bool, String> {
     if !hex64(product_id) { return Err("상품 모양이 올바르지 않아요.".into()); }
     let _g = GATE.lock().map_err(|_| "x")?;
-    let mut list = products();
+    let mut list = products_strict()?;
     let before = list.len();
     list.retain(|p| !(p["productId"] == product_id && p["linkId"] == "desk"));
     if list.len() == before { return Ok(false); }
@@ -229,11 +308,12 @@ pub(crate) fn unregister_desk_product(product_id: &str) -> Result<bool, String> 
 }
 /// 판매 목록의 어느 문서 글에든 이 글자(곡 CID)가 적혀 있나 — 적혀 있으면 그 곡은 빼지 않는다.
 pub(crate) fn any_doc_mentions(needle: &str) -> bool {
-    !needle.is_empty() && products().iter().any(|p| p["doc"].as_str().is_some_and(|d| d.contains(needle)))
+    // 목록을 못 읽었으면 쓰는 파일로 본다(모르는 채로 빼지 않는다).
+    !needle.is_empty() && products_strict().map_or(true, |l| l.iter().any(|p| p["doc"].as_str().is_some_and(|d| d.contains(needle))))
 }
 fn register_product(product_id: &str, doc: &str, link_id: &str, replace_any: bool) -> Result<bool, String> {
     let _g = GATE.lock().map_err(|_| "x")?;
-    let mut list = read_json(PRODUCTS).and_then(|v| v["products"].as_array().cloned()).unwrap_or_default();
+    let mut list = products_strict()?;
     if !replace_any {
         if let Some(old) = list.iter().find(|p| p["productId"] == product_id).and_then(|p| p["doc"].as_str()) {
             if !desk_replace_ok(old, doc)? { return Ok(false); }
@@ -261,7 +341,9 @@ fn register_product(product_id: &str, doc: &str, link_id: &str, replace_any: boo
     append_log(&json!({ "at": now_ms(), "kind": "product", "id": &product_id[..16] }));
     Ok(fresh)
 }
-fn products() -> Vec<Value> { read_json(PRODUCTS).and_then(|v| v["products"].as_array().cloned()).unwrap_or_default() }
+fn products_strict() -> Result<Vec<Value>, String> { read_list(PRODUCTS, "products") }
+/// 켜짐 신호·받기 판단용(못 읽으면 없는 것으로 = 닫힌 쪽). 목록을 **고치거나 주문을 판정하는** 곳은 products_strict 만 쓴다.
+fn products() -> Vec<Value> { products_strict().unwrap_or_default() }
 
 /* ── 기록 ────────────────────────────────────────────────────────────── */
 
@@ -294,6 +376,7 @@ pub fn start(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async {
         loop {
             // 12-06 Nostr 문: 릴레이에서 요청을 받아 오고(받은 칸) 상태·열쇠 글을 올린다 — 나가기만 한다(들어오는 포트 없음).
+            if path(CHECKING).exists() { check_waiting().await; }
             if receiving_on() { let _ = crate::auto_deliver_door::tick().await; if is_on() { wake(); } }
             tokio::time::sleep(std::time::Duration::from_secs(TICK_SECS)).await;
         }
@@ -324,10 +407,11 @@ pub(crate) fn delivered_since(sec: i64) -> u64 {
 /// 켜기·대기열·받은 요청·최근 기록을 한 번에.
 #[tauri::command(async)]
 pub fn auto_deliver_state() -> Result<Value, String> {
-    let queue = std::fs::read_to_string(path(QUEUE)).ok();
+    // 못 읽은 것을 「없음」으로 주지 않는다 — 엔진이 빈 대기열로 덮어쓰거나, 내 상품이 아니라며 산 사람을 거절한다.
+    let queue = match std::fs::read_to_string(path(QUEUE)) { Ok(s) => Some(s), Err(e) if e.kind() == std::io::ErrorKind::NotFound => None, Err(_) => return Err("주문 대기열을 읽지 못했어요.".into()) };
     // doorPub = 손님이 Nostr 로 요청을 보낼 내 창구 공개키(곡 링크·판매자 상태판에 싣는 그것). 가게 열쇠가 없으면 null(만들지 않는다).
     // products = 폰이 맡긴 상품 문서 글(공개 정보 · 열쇠는 없다).
-    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40), "doorPub": crate::auto_deliver_door::door_pub(), "products": products(),
+    Ok(json!({ "on": is_on(), "queue": queue, "inbox": inbox_items(), "log": log_tail(40), "doorPub": crate::auto_deliver_door::door_pub(), "products": products_strict()?,
         // 12-06 「보관 + 자동 전달」로 건네받은 다른 내 컴퓨터의 매니페스트 곡(엔진 mine 에 더함)
         "handedMine": crate::keepers::handed_mine() }))
 }
@@ -498,6 +582,82 @@ mod tests {
         assert_eq!(products().len(), PRODUCTS_MAX);
     }
 
+    #[test]
+    fn 폰이_맡긴_상품은_파일이_그_열쇠로_잠겼을_때만_등록한다() {
+        use base64::Engine;
+        let _home = Home::new();
+        let f: Value = serde_json::from_str(include_str!("../../scripts/fixtures/lock-cipher.json")).unwrap();
+        let s = |k: &str| f[k].as_str().unwrap().to_string();
+        let (pid, base) = (s("asset")[5..].to_string(), crate::song_store::base_dir());
+        let cipher = base64::engine::general_purpose::STANDARD.decode(s("cipher")).unwrap();
+        let cid = format!("bafkrei{}", "a".repeat(52));
+        let doc_of = |sha: &str, plain: &str| json!({ "v": 1, "rev": 0, "lock": { "files": [{ "path": s("path"), "cid": cid, "plainSize": f["plainSize"], "plainSha256": plain, "cipher": { "sha256": sha } }] } }).to_string();
+        let put = |name: &str, b: &[u8]| { std::fs::create_dir_all(&base).unwrap(); let p = base.join(name); std::fs::write(&p, b).unwrap(); (p, hex::encode(Sha256::digest(b))) };
+        let hold = |sha: &str| std::fs::write(base.join("index.json"), json!([{ "cid": cid, "kind": "song-cipher", "size": cipher.len(), "sha256": sha, "mime": "", "at": 1 }]).to_string()).unwrap();
+        let has = || products().iter().any(|p| p["productId"] == pid.as_str());
+        let waiting = || read_list(CHECKING, "products").unwrap();
+        let plain = vec![b'x'; cipher.len()];
+        // ① 원본이 이미 공개 보관에 있다(모양만 잠근 크기) → 등록하지 않고 보관에서 뺀다.
+        let (bad, bad_sha) = put("bad", &plain);
+        hold(&bad_sha);
+        accept_product(&pid, &doc_of(&bad_sha, &s("plainSha256")), &s("key"), "link").unwrap();
+        assert!(!has(), "확인하기 전에는 팔지 않는다");
+        let row = waiting()[0].clone();
+        let one = held_files(&base, row["doc"].as_str().unwrap());
+        assert_eq!(one.len(), 1);
+        assert_eq!(settle(&base, &row, &[(one[0].0.clone(), cid.clone(), bad.clone())]).unwrap(), vec![cid.clone()]);
+        assert!(!has() && waiting().is_empty() && crate::song_store::read_index(&base).is_empty());
+        // ② 이 열쇠로 잠근 파일 → 확인 뒤 등록.
+        let (good, good_sha) = put("good", &cipher);
+        hold(&good_sha);
+        let doc = doc_of(&good_sha, &s("plainSha256"));
+        accept_product(&pid, &doc, &s("key"), "link").unwrap();
+        assert!(!has());
+        let row = waiting()[0].clone();
+        assert!(settle(&base, &row, &[(held_files(&base, &doc)[0].0.clone(), cid.clone(), good.clone())]).unwrap().is_empty());
+        assert!(has() && waiting().is_empty() && crate::song_store::read_index(&base).len() == 1);
+        // 이미 맡은 같은 상품이 다시 와도 또 확인하지 않는다.
+        accept_product(&pid, &doc, &s("key"), "link").unwrap();
+        assert!(waiting().is_empty());
+        // ③ 상품이 먼저 오고 파일이 나중에: 도착한 파일을 파일창고에 올리기 전에 본다.
+        assert!(arrival_ok(&good_sha, &good));
+        assert!(!arrival_ok(&good_sha, &bad), "같은 지문이라고 했지만 잠기지 않은 파일");
+        assert!(arrival_ok(&bad_sha, &bad), "모르는 파일은 상품이 올 때 본다");
+        std::fs::write(base.join("index.json"), "[]").unwrap();
+        let other = "cd".repeat(32);
+        accept_product(&other, &doc, &s("key"), "link").unwrap();
+        assert!(products().iter().any(|p| p["productId"] == other.as_str()), "파일이 아직 없으면 바로 등록");
+        assert!(!arrival_ok(&good_sha, &good), "다른 상품의 열쇠로는 열리지 않는다");
+        // ④ 다른 상품 문서가 쓰는 파일은 빼지 않는다.
+        hold(&good_sha);
+        let third = "ef".repeat(32);
+        accept_product(&third, &doc, &s("key"), "link").unwrap();
+        assert!(settle(&base, &waiting()[0], &[(held_files(&base, &doc)[0].0.clone(), cid.clone(), good)]).unwrap().is_empty());
+        assert!(!products().iter().any(|p| p["productId"] == third.as_str()) && crate::song_store::read_index(&base).len() == 1);
+    }
+    #[test]
+    fn 판매_목록을_못_읽으면_빈_목록으로_보지_않는다() {
+        let _home = Home::new();
+        let (pid, doc) = ("ab".repeat(32), r#"{"v":1,"rev":0}"#);
+        crate::lockkey::put_product_key(&pid, &"cd".repeat(32)).unwrap();
+        assert!(auto_deliver_state().unwrap()["products"].as_array().unwrap().is_empty(), "파일이 없으면 빈 목록");
+        for bad in [&b"{\"products\":[{\"prod"[..], b"", b"{}", b"{\"products\":3}"] {
+            std::fs::write(path(PRODUCTS), bad).unwrap();
+            assert!(register_desk_product(&pid, doc).is_err());
+            assert!(accept_product(&pid, doc, &"cd".repeat(32), "link").is_err());
+            assert!(unregister_desk_product(&pid).is_err());
+            assert!(auto_deliver_state().is_err(), "엔진이 내 상품이 없다고 보고 주문을 거절하지 않게");
+            assert!(any_doc_mentions("bafy"), "모르면 쓰는 파일로 본다(빼지 않는다)");
+            assert_eq!(std::fs::read(path(PRODUCTS)).unwrap(), bad, "덮어쓰지 않는다");
+        }
+        std::fs::remove_file(path(PRODUCTS)).unwrap();
+        std::fs::create_dir(path(PRODUCTS)).unwrap();
+        assert!(register_desk_product(&pid, doc).is_err(), "읽기 오류");
+        std::fs::remove_dir(path(PRODUCTS)).unwrap();
+        // 주문 대기열도 같다: 못 읽은 것을 빈 대기열로 주면 엔진이 덮어쓴다.
+        std::fs::create_dir(path(QUEUE)).unwrap();
+        assert!(auto_deliver_state().is_err());
+    }
     #[test]
     fn 데스크탑에서_만든_곡은_열쇠가_있을_때만_같은_목록에_든다() {
         let _home = Home::new();

@@ -385,7 +385,7 @@ export function wireLockBuyer(deps: BuyerDeps) {
     const { p } = cur;
     say('결제 거래를 읽는 중…');
     let inputs: string[] = [];
-    try { inputs = (await deps.invoke<{ inputAddresses?: string[] }>('lock_tx_info', { txid: p.txid }))?.inputAddresses ?? []; }
+    try { const r = await deps.invoke<{ inputAddresses?: string[] } | null>('lock_tx_info', { txid: p.txid }); if (!r) throw new Error('없음'); inputs = r.inputAddresses ?? []; }
     catch { say('노드에서 이 결제 거래를 찾지 못했어요 → 노드가 따라잡았는지 확인하고 다시 눌러 주세요.', 'creator-bad'); return; }
     // 열람 키쌍: 같은 결제로 다시 만들어도 같은 키쌍을 쓴다(허가 글이 이미 왔을 수 있다).
     let priv = await secrets.get(`b.${p.txid}`).catch(() => null);

@@ -168,6 +168,10 @@ pub(crate) fn lock_in_memory_for_test() {
     g.epoch += 1;
 }
 
+/// 시험 전용: 메모리에서만 푼다(잠금 차례는 그대로 — 잠갔다 푼 것으로 남는다).
+#[cfg(test)]
+pub(crate) fn unlock_in_memory_for_test() { cell().lock().unwrap_or_else(|e| e.into_inner()).state = State::default(); }
+
 pub fn state() -> State {
     cell().lock().unwrap_or_else(|e| e.into_inner()).state.clone()
 }

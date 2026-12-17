@@ -38,6 +38,7 @@ import { openConfirm } from "./confirm-dialog";
 import { fillLook, lookHtml } from "./product-look";
 import { PREVIEW_SECONDS, SHOTS_MAX, coverInside, cutPreview, previewLength, previewStartMax, previewStartOf, publicImage, type PreviewCut } from "./product-public";
 import type { LockTx } from "../core/creator/lock";
+import { invokeTxInfo } from "./auto-deliver";
 
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 const RVN_ADDRESS = /^R[1-9A-HJ-NP-Za-km-z]{25,34}$/;
@@ -974,11 +975,9 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
         const kr = await deps.invoke<{ hex?: string | null }>("lock_secret_get", { name: productKeyName(req.productId) });
         if (!kr?.hex) { show(t("이 상품의 잠금 정보가 이 컴퓨터에 없어요.")); return; }
         const key = Uint8Array.from(kr.hex.match(/../g) ?? [], h => parseInt(h, 16));
-        let tx: LockTx | null = null;
-        try {
-          const r = await deps.invoke<{ txid: string; confirmations: number; blockHeight: number | null; inputAddresses: string[]; outputs: Array<{ atoms: string; scriptHex: string }> }>("lock_tx_info", { txid: req.request.txid });
-          tx = r?.txid === req.request.txid ? { txid: r.txid, confirmations: Number(r.confirmations) || 0, blockHeight: r.blockHeight ?? null, inputAddresses: r.inputAddresses ?? [], outputs: r.outputs ?? [] } : null;
-        } catch { tx = null; }
+        let tx: LockTx | null;
+        try { tx = await invokeTxInfo(deps.invoke)(req.request.txid); }
+        catch { key.fill(0); show(t("노드에서 결제를 확인하지 못했어요. 노드가 켜져 있는지 보고 잠시 뒤 다시 눌러 주세요.")); return; }
         let r: ReturnType<typeof manualDeliverQueue>;
         try { r = manualDeliverQueue({ queue: readAutoQueue(st?.queue ?? null), requestText: text, product, key, tx, nowMs: deps.now?.() ?? Date.now() }); }
         finally { key.fill(0); }

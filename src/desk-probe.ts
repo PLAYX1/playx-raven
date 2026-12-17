@@ -60,8 +60,32 @@ export function probeProductOrder(o: Pick<AutoOrder, 'request'>, product: Verifi
   return { kind: 'refuse', code: v.code };
 }
 
+/** 「조회됐는데 거래가 없던」 시간 — missMs = 지금까지 센 시간, missAt = 이어서 셀 시각(조회에 실패한 뒤에는 없음). 대기열 글에 같이 남는다. */
+type MissClock = AutoOrder & { missMs?: number; missAt?: number | null };
+/**
+ * 12-17 3차(아스트라 B): 거래가 안 보여 거절하는 7일(core)은 **노드가 제대로 답한 시간만** 센다.
+ * 노드가 꺼졌거나 따라잡는 중이라 못 읽은 시간까지 세면, 정상 결제가 거절된다. 규칙은 core 그대로 쓰고 기준 시각만 맞춰 준다.
+ */
+export function withMissClock(q: AutoQueue, id: string, step: Probe, nowMs: number, apply: (q: AutoQueue) => AutoQueue): AutoQueue {
+  const o: MissClock | undefined = q.orders.find(x => x.id === id);
+  if (!o || o.state !== 'waiting') return apply(q);
+  const edit = (from: AutoQueue, f: (x: MissClock) => MissClock): AutoQueue => ({ ...from, orders: from.orders.map(x => x.id === id ? f(x) : x) });
+  const missing = step.kind === 'judged' && !step.verdict.ok && step.verdict.code === 'tx-missing';
+  if (!missing) {
+    const blind = step.kind === 'fault';
+    return edit(apply(q), x => { const { missMs, missAt: _, ...rest } = x; return blind && x.state === 'waiting' ? { ...rest, ...(missMs ? { missMs } : {}), missAt: null } : rest; });
+  }
+  const since = o.missAt === undefined ? (o.code === 'node' ? null : o.received) : o.missAt;
+  const missMs = (o.missMs ?? 0) + (since === null ? 0 : Math.max(0, nowMs - since));
+  return edit(apply(edit(q, x => ({ ...x, received: nowMs - missMs }))), x => {
+    const { missMs: _m, missAt: _a, ...rest } = x;
+    return x.state === 'waiting' ? { ...rest, received: o.received, missMs, missAt: nowMs } : { ...rest, received: o.received };
+  });
+}
+
 /** 본 결과를 대기열에 적는다. paid 는 기다림 그대로(code 'paid') — 보내는 것은 사람(또는 켜진 자동 보내기)이 열쇠로 다시 판정할 때만. */
-export function applyProbe(q: AutoQueue, id: string, r: Probe, nowMs: number): AutoQueue {
+export const applyProbe = (q: AutoQueue, id: string, r: Probe, nowMs: number): AutoQueue => withMissClock(q, id, r, nowMs, x => probed(x, id, r, nowMs));
+function probed(q: AutoQueue, id: string, r: Probe, nowMs: number): AutoQueue {
   const o = q.orders.find(x => x.id === id);
   if (!o || o.state !== 'waiting') return q;
   // 12-14 7차(아스트라 P1-2): 결제가 한 번 보인 주문(paid · 확인 수 기다림)은 조회 실패·거래 안 보임으로 「결제 전」이 되지 않는다 —

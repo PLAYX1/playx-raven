@@ -45,9 +45,12 @@ const PENDING_TTL: Duration = Duration::from_secs(300);
 const SIGNED_TTL_MS: i64 = 10 * 60_000;
 const LEDGER: &str = "product-buys.json";
 const ORDERS: &str = "product-orders.json";
-/// 주문 기록 파일 상한(한 건 ≈ 8KB → 수천 건). 넘으면 **새 주문을 막는다** — 옛 주문을 지우지 않는다.
-const ORDERS_MAX: usize = 64 * 1024 * 1024;
-const ORDER_MAX: usize = 96 * 1024;
+/// 주문 기록 파일이 이만큼 차면(한 건 ≈ 8KB → 수천 건) **새 주문만** 막는다. 이미 낸 주문의 뒤 기록(거래 번호·열람 허가·완료)은
+/// 파일 크기와 상관없이 적는다 — 돈을 낸 뒤에 「자리가 없다」고 하면 산 것을 못 받는다. 옛 주문은 지우지 않는다.
+const ORDERS_NEW_MAX: usize = 48 * 1024 * 1024;
+/// 새 주문 한 건 · 뒤 기록까지 더한 한 건. 차이가 열람 허가·영수증이 들어갈 자리다.
+const ORDER_NEW_MAX: usize = 64 * 1024;
+const ORDER_MAX: usize = 128 * 1024;
 const FILE_MAX: u64 = 201 * 1024 * 1024;
 const PROBE_MAX: u64 = 8 * 1024 * 1024;
 /// core `PREVIEW_RELAY_MAX_BYTES` · `PRODUCT_IMAGE_MAX_BYTES` 과 같은 값.
@@ -264,7 +267,8 @@ async fn hold() -> Result<Hold, String> {
     }
     Err(ERR_BUSY.into())
 }
-/// 지금 연 지갑의 지문. 씨앗 번호(hdseedid)는 지갑마다 다르고 비밀이 아니다 — 그래도 지문만 적는다.
+/// 지금 연 지갑의 지문 — **참고용이다.** 🔴 12단어로 만든 지갑은 이 노드에서 씨앗 번호(hdseedid)가 모두 같다(실제 노드에서 확인 12-17) —
+/// 지문이 같다고 같은 지갑이 아니다. 어느 지갑인지는 늘 `mine`(낸 주소가 지금 지갑 것인가)과 함께 본다.
 fn wallet_mark(info: &Value) -> Option<String> {
     let id = info["hdseedid"].as_str().or_else(|| info["hdmasterkeyid"].as_str()).filter(|s| !s.is_empty())?;
     Some(sha_hex(format!("rv-buy-wallet:1\n{id}").as_bytes()))
@@ -272,10 +276,11 @@ fn wallet_mark(info: &Value) -> Option<String> {
 async fn wallet_now() -> Result<String, String> {
     Ok(wallet_mark(&call_rpc("getwalletinfo", json!([])).await?).unwrap_or_else(|| "no-seed".into()))
 }
-/// 이 줄의 결제를 한 체인·지갑인가. 낸 주소도 지금 지갑의 것이어야 한다(씨앗 번호가 없는 옛 지갑까지 덮는다).
+/// 이 주소로 지금 지갑이 서명할 수 있나(보기만 하는 주소는 아니다). 못 물었으면 아니다.
+async fn mine(address: &str) -> bool { call_rpc("validateaddress", json!([address])).await.is_ok_and(|v| v["ismine"] == true && v["iswatchonly"] != true) }
+/// 이 줄의 결제를 한 체인·지갑인가. 지문만으로는 지갑을 가릴 수 없어 낸 주소도 지금 지갑의 것이어야 한다.
 async fn same_place(e: &Entry, chain: &str) -> bool {
-    !e.chain.is_empty() && !e.wallet.is_empty() && e.chain == chain && wallet_now().await.ok().as_deref() == Some(e.wallet.as_str())
-        && call_rpc("validateaddress", json!([e.payer])).await.is_ok_and(|v| v["ismine"] == true)
+    !e.chain.is_empty() && !e.wallet.is_empty() && e.chain == chain && wallet_now().await.ok().as_deref() == Some(e.wallet.as_str()) && mine(&e.payer).await
 }
 
 fn ledger_path() -> PathBuf { crate::paths::app_file(LEDGER) }
@@ -362,7 +367,7 @@ async fn inputs_of(decoded: &Value) -> Result<(Vec<(String, u32)>, u64, String),
     Ok((list, sum, payer.ok_or("결제할 동전의 주소로 확인 서명을 할 수 없어서 만들지 않았어요. 돈은 나가지 않았어요.")?))
 }
 
-async fn synced() -> bool {
+pub(crate) async fn synced() -> bool {
     call_rpc("getblockchaininfo", json!([])).await.is_ok_and(|i| crate::market::tip_from(&i)["synced"] == true || regtest_ready(&i))
 }
 /// 시험 빌드에서만: 가짜 사슬은 새 블록이 없어 「다 따라잡음」이 되지 않는다.
@@ -427,7 +432,7 @@ pub async fn product_buy_sign(id: String, total_atoms: String, lock_pub: String,
     };
     if p.epoch != epoch { return Err(ERR_LOCKED.into()); }   // 준비한 뒤 잠갔다 풀었다 → 다시 확인
     if total_atoms != p.total.to_string() { return Err("화면에 보인 총액과 달라서 결제하지 않았어요. 돈은 나가지 않았어요.".into()); }
-    if ensure_sales_allowed().await? != p.chain || wallet_now().await? != p.wallet { return Err("네트워크나 지갑이 바뀌어서 결제하지 않았어요. 돈은 나가지 않았어요.".into()); }
+    if ensure_sales_allowed().await? != p.chain || wallet_now().await? != p.wallet || !mine(&p.payer).await { return Err("네트워크나 지갑이 바뀌어서 결제하지 않았어요. 돈은 나가지 않았어요.".into()); }
     if !synced().await { return Err(ERR_SYNC.into()); }
     // 결제 직전에 지금 판을 한 번 더 — 확인하지 못하면 결제하지 않는다.
     let (now, doc) = live_facts(&p.facts.product_id).await?;
@@ -486,7 +491,7 @@ pub fn order_merged(old: Option<&Value>, new: &Value) -> Option<Value> {
     let s = |k: &str| n.get(k).and_then(Value::as_str);
     let txid_ok = match n.get("txid") { Some(Value::Null) => true, Some(Value::String(t)) => hex64(t), _ => false };
     if n.get("v").and_then(Value::as_i64) != Some(1) || !hex64(s("id")?) || !hex64(s("productId")?) || !hex64(s("door")?) || s("title")?.len() > 4096
-        || n.get("at")?.as_i64().is_none() || !n.get("receipt")?.is_object() || !txid_ok || new.to_string().len() > ORDER_MAX { return None; }
+        || n.get("at")?.as_i64().is_none() || !n.get("receipt")?.is_object() || !txid_ok || new.to_string().len() > if old.is_some() { ORDER_MAX } else { ORDER_NEW_MAX } { return None; }
     let Some(old) = old.and_then(Value::as_object) else { return Some(new.clone()) };
     let set = |k: &str| old.get(k).filter(|v| !v.is_null());
     for k in ["id", "productId", "door"] { if old.get(k) != n.get(k) { return None; } }
@@ -500,9 +505,10 @@ fn read_orders() -> Result<Vec<Value>, String> {
     let Some(t) = product_orders_read()? else { return Ok(vec![]) };
     serde_json::from_str::<Vec<Value>>(&t).map_err(|_| ERR_LEDGER.into())
 }
-fn write_orders(list: &[Value]) -> Result<(), String> {
+/// fresh = 새 주문이 하나 늘어나는 쓰기인가(그때만 자리를 따진다).
+fn write_orders(list: &[Value], fresh: bool) -> Result<(), String> {
     let b = serde_json::to_vec(list).map_err(|_| ERR_SAVE)?;
-    if b.len() > ORDERS_MAX { return Err(ERR_FULL.into()); }
+    if fresh && b.len() > ORDERS_NEW_MAX { return Err(ERR_FULL.into()); }
     let p = crate::paths::app_file(ORDERS);
     crate::payout_guard::atomic_write(&p, &b).map_err(|_| ERR_SAVE.to_string())?;
     if std::fs::read(&p).ok().as_deref() != Some(&b[..]) { return Err(ERR_SAVE.into()); }
@@ -516,7 +522,7 @@ pub async fn product_order_put(order: Value) -> Result<(), String> {
     let at = list.iter().position(|o| o["id"] == order["id"]);
     let next = order_merged(at.map(|i| &list[i]), &order).ok_or(ERR_SAVE)?;
     match at { Some(i) if list[i] == next => return Ok(()), Some(i) => list[i] = next, None => list.push(next) }
-    write_orders(&list)
+    write_orders(&list, at.is_none())
 }
 /// 결제 직전의 새 주문 자리 잡기(core `claim`): 같은 상품에 돈이 나갔을 수 있는 주문이 있으면 적지 않고 false. 확실히 안 나간 옛 줄은 새 줄로 바꾼다.
 #[tauri::command(async)]
@@ -528,7 +534,7 @@ pub async fn product_order_claim(order: Value) -> Result<bool, String> {
     if list.iter().any(|o| same(o) && !order_drop_ok(o, &ledger)) || ledger.iter().any(|e| e.live() && next["productId"] == e.product_id.as_str()) { return Ok(false); }
     list.retain(|o| !same(o));
     list.push(next);
-    write_orders(&list)?;
+    write_orders(&list, true)?;
     Ok(true)
 }
 /// 이 주문 줄을 지워도 되나 = 돈이 나갔을 수 없나. 서명까지 갔으면 원장이 「안 나감」이라고 할 때만. 순수(시험).
@@ -545,7 +551,7 @@ pub async fn product_order_drop(id: String) -> Result<(), String> {
     let Some(i) = list.iter().position(|o| o["id"] == id.as_str()) else { return Ok(()) };
     if !order_drop_ok(&list[i], &read_ledger()?) { return Err(ERR_KEPT.into()); }
     list.remove(i);
-    write_orders(&list)
+    write_orders(&list, false)
 }
 
 /// 열쇠 자리가 지금 정말 쓰고 읽히나(결제 **전에** 묻는다). 시험 파일은 바로 지운다.
@@ -1091,6 +1097,26 @@ mod tests {
         assert_eq!(read_orders().unwrap().len(), 230);
     }
     #[tokio::test]
+    async fn 기록이_가득_차도_이미_낸_주문의_뒤_기록은_남고_새_결제만_막는다() {
+        let _home = Home::new();
+        let base = fx()["orders"][0].clone();
+        let nth = |i: usize| { let mut o = base.clone(); o["id"] = json!(format!("{i:064x}")); o["productId"] = json!(format!("{i:064x}")); o["receipt"] = json!({ "x": "a".repeat(60_000) }); o };
+        // 64MiB 바로 아래까지 채운다(한 건이 들어갈 자리가 없을 때까지).
+        let one = nth(0).to_string().len() + 1;
+        let list: Vec<Value> = (0..(64 * 1024 * 1024 - 2) / one).map(nth).collect();
+        let paid = nth(3);
+        std::fs::write(crate::paths::app_file(ORDERS), serde_json::to_vec(&list).unwrap()).unwrap();
+        let mut early = base.clone(); early["id"] = json!("ef".repeat(32)); early["productId"] = json!("ef".repeat(32)); early["txid"] = Value::Null; early.as_object_mut().unwrap().remove("requestText");
+        assert_eq!(product_order_claim(early.clone()).await.unwrap_err(), ERR_FULL, "새 결제는 막는다");
+        assert_eq!(product_order_put(early).await.unwrap_err(), ERR_FULL);
+        // 이미 있는 주문 여러 건에 열람 허가·완료를 더한다(상한을 넘는다).
+        for i in 0..12 { let mut o = nth(i); o["grant"] = json!(format!("RVLG1.{}", "g".repeat(8000))); o["done"] = json!(true); product_order_put(o).await.unwrap(); }
+        let l = read_orders().unwrap();
+        assert!(std::fs::metadata(crate::paths::app_file(ORDERS)).unwrap().len() > 64 * 1024 * 1024);
+        assert_eq!((l.len(), &l[3]["done"], &l[3]["txid"]), (list.len(), &json!(true), &paid["txid"]));
+        assert!(product_order_put({ let mut o = nth(4); o["grant"] = json!("x".repeat(200_000)); o }).await.is_err(), "한 건이 너무 커지는 것은 막는다");
+    }
+    #[tokio::test]
     async fn 같은_상품에_돈이_나갔을_수_있는_주문이_있으면_새_주문을_적지_않는다() {
         let _home = Home::new();
         let (o, mut e) = (fx()["orders"][0].clone(), entry());
@@ -1115,7 +1141,12 @@ mod tests {
         assert!(hold().await.is_ok());
     }
     #[test]
-    fn 지갑_지문은_씨앗마다_다르다() {
+    fn 지갑_지문은_씨앗_번호에서_나오지만_그것만으로_지갑을_가리지_않는다() {
+        // 12단어 지갑은 씨앗 번호가 모두 같다 — 서명·다시 보내기는 낸 주소가 지금 지갑 것인지를 함께 본다(가짜 코인 시험이 지갑을 바꿔 확인한다).
+        let me = include_str!("product_buy.rs");
+        let body = |f: &str| { let a = &me[me.find(f).unwrap()..]; &a[..a.find("\n}").unwrap()] };
+        assert!(body("pub async fn product_buy_sign(").contains("!mine(&p.payer).await"));
+        assert!(body("async fn same_place(").contains("mine(&e.payer).await"));
         let m = |v: Value| wallet_mark(&v);
         assert_eq!(m(json!({ "hdseedid": "aa" })), m(json!({ "hdmasterkeyid": "aa" })));
         assert_ne!(m(json!({ "hdseedid": "aa" })), m(json!({ "hdseedid": "bb" })));

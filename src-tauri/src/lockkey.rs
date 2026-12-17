@@ -223,6 +223,12 @@ pub fn received_write(path: &Path, ext: &str, bytes: &[u8]) -> Result<PathBuf, S
     if done.is_err() { let _ = std::fs::remove_file(&tmp); return Err(fail()); }
     Ok(to)
 }
+pub const ERR_SAVE_LOCKED: &str = "앱이 잠겨서 저장하지 않았어요. 잠금을 풀고 다시 저장해 주세요.";
+/// 저장 창을 띄운 뒤의 쓰기: 창이 떠 있는 동안 **한 번이라도 잠겼으면**(다시 풀었어도) 쓰지 않는다.
+fn picked_write(epoch: u64, path: &Path, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    if !crate::app_lock::still_unlocked(epoch) { return Err(ERR_SAVE_LOCKED.into()); }
+    received_write(path, ext, bytes)
+}
 /// 이번에 저장한 파일들(「폴더에서 보기」가 여는 것은 이 목록뿐 — 화면은 경로를 넘기지 못한다).
 static SAVED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
@@ -231,7 +237,7 @@ static SAVED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new())
 #[tauri::command]
 pub async fn received_file_save(app: tauri::AppHandle, name: String, ext: String, data: String) -> Result<Value, String> {
     use tauri_plugin_dialog::DialogExt;
-    if crate::app_lock::is_locked() { return Err("앱이 잠겨 있습니다.".into()); }
+    let epoch = crate::app_lock::unlocked_epoch().ok_or(ERR_SAVE_LOCKED)?;
     if !SAVE_EXT.contains(&ext.as_str()) { return Err("이 형식으로는 저장하지 않아요.".into()); }
     if data.len() > SAVE_MAX / 3 * 4 { return Err("파일이 너무 커요.".into()); }
     let bytes = crate::cert_assets::b64_decode(&data).ok_or("파일을 읽지 못했어요.")?;
@@ -241,10 +247,9 @@ pub async fn received_file_save(app: tauri::AppHandle, name: String, ext: String
     let picked = tokio::task::spawn_blocking(move || app.dialog().file().set_file_name(hint.trim_start_matches('.')).add_filter(e.to_uppercase(), &[e.as_str()]).blocking_save_file())
         .await.map_err(|_| "저장 창을 열지 못했어요.".to_string())?;
     let Some(p) = picked else { return Ok(Value::Null) };
-    if crate::app_lock::is_locked() { return Err("앱이 잠겨 있습니다.".into()); }
     let p = p.into_path().map_err(|_| "저장할 곳을 다시 골라 주세요.".to_string())?;
     let size = bytes.len();
-    let to = tokio::task::spawn_blocking(move || received_write(&p, &ext, &bytes)).await.map_err(|_| "이 자리에 저장하지 못했어요. 다른 폴더를 골라 주세요.".to_string())??;
+    let to = tokio::task::spawn_blocking(move || picked_write(epoch, &p, &ext, &bytes)).await.map_err(|_| "이 자리에 저장하지 못했어요. 다른 폴더를 골라 주세요.".to_string())??;
     let mut l = SAVED.lock().map_err(|_| "저장 목록 오류")?;
     l.push(to);
     Ok(json!({ "saved": l.len() - 1, "size": size }))
@@ -326,15 +331,24 @@ fn payer_of_script_sig(hexs: &str) -> Option<String> {
 }
 
 /// 거래 한 건: 노드에서, 없으면(색인 없는 노드 · 출력이 다 쓰임) 내 지갑에서.
-pub(crate) async fn read_tx(txid: &str) -> Option<Value> {
-    use crate::raven::call_rpc;
-    if let Ok(t) = call_rpc("getrawtransaction", json!([txid, true])).await { return Some(t); }
-    let w = call_rpc("gettransaction", json!([txid, true])).await.ok()?;
-    let mut t = call_rpc("decoderawtransaction", json!([w["hex"].as_str()?])).await.ok()?;
-    if t["txid"] != txid { return None; }
+pub(crate) async fn read_tx(txid: &str) -> Option<Value> { find_tx(txid).await.ok().flatten() }
+const ERR_TX_READ: &str = "노드에서 거래를 읽지 못했어요. 노드가 켜져 있는지 확인해 주세요.";
+/// 노드의 답이 「그런 거래가 없다」(-5)인가. 꺼짐·바쁨·켜지는 중·그 밖의 오류는 아니다. 순수(시험).
+fn says_none(e: &crate::raven::RpcFailure) -> bool { e.code == Some(-5) }
+/// `read_tx` 와 같되 **「없다」(Ok(None))와 「못 읽었다」(Err)를 가른다.**
+async fn find_tx(txid: &str) -> Result<Option<Value>, String> {
+    use crate::raven::call_rpc_detailed;
+    let raw = match call_rpc_detailed("getrawtransaction", json!([txid, true])).await { Ok(t) => return Ok(Some(t)), Err(e) => says_none(&e) };
+    let w = match call_rpc_detailed("gettransaction", json!([txid, true])).await {
+        Ok(w) => w,
+        Err(e) if raw && says_none(&e) => return Ok(None),
+        Err(_) => return Err(ERR_TX_READ.into()),
+    };
+    let mut t = call_rpc_detailed("decoderawtransaction", json!([w["hex"].as_str().ok_or(ERR_TX_READ)?])).await.map_err(|_| ERR_TX_READ)?;
+    if t["txid"] != txid { return Err(ERR_TX_READ.into()); }
     t["confirmations"] = w["confirmations"].clone();
     t["blockhash"] = w["blockhash"].clone();
-    Some(t)
+    Ok(Some(t))
 }
 pub(crate) async fn height_of(tx: &Value) -> Option<i64> {
     crate::raven::call_rpc("getblockheader", json!([tx["blockhash"].as_str()?])).await.ok().and_then(|b| b["height"].as_i64())
@@ -404,9 +418,11 @@ pub async fn lock_tx_info(txid: String) -> Result<Value, String> {
     if txid.len() != 64 || !txid.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return Err("거래 번호가 올바르지 않아요.".into());
     }
-    let missing = || "노드에서 이 거래를 찾지 못했어요. 노드가 따라잡았는지 확인해 주세요.".to_string();
-    // 받은 돈을 벌써 옮겨 출력이 다 쓰인 거래도 내 지갑에는 있다(read_tx).
-    let tx = read_tx(&txid).await.ok_or_else(missing)?;
+    // 받은 돈을 벌써 옮겨 출력이 다 쓰인 거래도 내 지갑에는 있다(find_tx).
+    let Some(tx) = find_tx(&txid).await? else {
+        // 「없다」(null)는 다 따라잡은 노드가 답했을 때만. 따라잡는 중이면 아직 못 본 것일 수 있다.
+        return if crate::product_buy::synced().await { Ok(Value::Null) } else { Err("노드가 아직 공개 장부를 따라잡는 중이에요. 잠시 뒤 다시 해 주세요.".into()) };
+    };
     let height = height_of(&tx).await;
     let mut prevs = std::collections::HashMap::new();
     if let Some(vins) = tx["vin"].as_array() {
@@ -667,7 +683,27 @@ mod tests {
     fn 저장_명령은_경로를_받지_않는다() {
         let me = include_str!("lockkey.rs");
         let f = &me[me.find("pub async fn received_file_save").unwrap()..];
-        assert!(!f.lines().next().unwrap().contains("path") && f.find("blocking_save_file").unwrap() < f.find("received_write").unwrap());
+        assert!(!f.lines().next().unwrap().contains("path") && f.find("blocking_save_file").unwrap() < f.find("picked_write").unwrap());
+        assert!(f.find("unlocked_epoch").unwrap() < f.find("blocking_save_file").unwrap(), "잠금 차례는 저장 창을 열기 전에 적는다");
+    }
+    #[test]
+    fn 저장_창이_떠_있는_동안_잠갔다_풀면_쓰지_않는다() {
+        let d = Dir::new("epoch");
+        let to = d.0.join("책.pdf");
+        let epoch = crate::app_lock::unlocked_epoch().unwrap();
+        crate::app_lock::lock_in_memory_for_test();
+        assert_eq!(picked_write(epoch, &to, "pdf", b"%PDF").unwrap_err(), ERR_SAVE_LOCKED);
+        crate::app_lock::unlock_in_memory_for_test();
+        assert!(!crate::app_lock::is_locked());
+        assert_eq!(picked_write(epoch, &to, "pdf", b"%PDF").unwrap_err(), ERR_SAVE_LOCKED, "풀었어도 그 창은 무효");
+        assert!(!to.exists());
+        assert!(picked_write(crate::app_lock::unlocked_epoch().unwrap(), &to, "pdf", b"%PDF").is_ok());
+    }
+    #[test]
+    fn 거래_없음은_노드가_없다고_답한_것뿐이다() {
+        let e = |code| crate::raven::RpcFailure { code, message: "x".into() };
+        assert!(says_none(&e(Some(-5))));
+        for c in [None, Some(-28), Some(-1), Some(crate::raven::CODE_BUSY), Some(crate::raven::CODE_DOWN)] { assert!(!says_none(&e(c)), "{c:?}"); }
     }
     #[test]
     fn 주소_색인은_그_입력이_쓴_것만_증거로_본다() {

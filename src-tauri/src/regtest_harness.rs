@@ -221,7 +221,7 @@ async fn product_cmd(cmd: &str, a: &Value) -> Result<Value, String> {
         "auto_deliver_store" => crate::auto_deliver::auto_deliver_store(s("queue")).map(|_| Value::Null),
         "auto_deliver_inbox_drop" => crate::auto_deliver::auto_deliver_inbox_drop(serde_json::from_value(a["ids"].clone()).unwrap_or_default()).map(Value::from),
         "auto_deliver_note" => crate::auto_deliver::auto_deliver_note(a["line"].clone()).map(|_| Value::Null),
-        "lock_tx_info" => { let mut t = crate::lockkey::lock_tx_info(s("txid")).await?; let l: Vec<Value> = t["inputAddresses"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(|x| main(x).into()).collect(); t["inputAddresses"] = l.into(); Ok(t) }
+        "lock_tx_info" => { let mut t = crate::lockkey::lock_tx_info(s("txid")).await?; if t.is_null() { return Ok(t); } let l: Vec<Value> = t["inputAddresses"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(|x| main(x).into()).collect(); t["inputAddresses"] = l.into(); Ok(t) }
         "lock_secret_get" => crate::lockkey::lock_secret_get(s("name")),
         "lock_secret_put" => crate::lockkey::lock_secret_put(s("name"), s("hex")),
         "product_buy_prepare" => crate::product_buy::product_buy_prepare(s("productId"), a["order"].clone()).await,

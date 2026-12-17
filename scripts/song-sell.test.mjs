@@ -1178,3 +1178,48 @@ test('잠근 파일 시험 자료: Rust(song_store::sealed_with)가 보는 것�
   const s = S.sealLockedFile({ key: unhex(f.key), asset: f.asset, path: f.path, bytes: b64(f.plain), rng: n => new Uint8Array(n).fill(7) });
   assert.deepEqual([s.plainSize, s.plainSha256, Buffer.from(s.cipher).toString('base64')], [f.plainSize, f.plainSha256, f.cipher]);
 });
+
+/* ── 12-17 3차(아스트라 B): 노드가 못 읽은 시간은 「거래 없음」 7일에 넣지 않는다 ── */
+const DAY = 86_400_000;
+for (const isOn of [false, true]) test(`노드 조회 실패가 8일 이어져도 거절하지 않고, 노드가 돌아오면 ${isOn ? '보낸다' : '결제를 확인한다'}`, async () => {
+  const { p, doc, pv, key } = await deskShop();
+  const A = await buy5(pv, 1), k = deskEngine({ products: [{ productId: p.productId, doc, linkId: 'desk' }], on: isOn, key });
+  const one = () => k.q().orders.find(o => o.txid === A.txid);
+  k.post(A.text); k.chain.set(A.txid, () => { throw new Error('노드가 답하지 않아요'); });
+  for (let i = 0; i < 16; i++) { await k.e.tick(); k.clock.t += DAY / 2; }
+  assert.deepEqual([one().state, one().code], ['waiting', 'node'], '조회 실패 = 잠깐의 실패');
+  // 노드가 돌아왔지만 아직 거래가 안 보인다 → 이제부터 7일을 센다.
+  k.chain.delete(A.txid);
+  for (let i = 0; i < 12; i++) { await k.e.tick(); k.clock.t += DAY / 2; }
+  assert.deepEqual([one().state, one().code], ['waiting', 'tx-missing'], '조회된 시간 6일');
+  k.chain.set(A.txid, () => A.tx(6));
+  await k.e.tick();
+  assert.equal(isOn ? one().state : one().code, isOn ? 'delivered' : 'paid');
+  // 조회가 되는데 정말 없으면 7일 뒤 거절한다(중간의 실패 시간은 뺀다).
+  const B = await buy5(pv, 2), b = () => k.q().orders.find(o => o.txid === B.txid);
+  k.post(B.text);
+  const look = async (days, fail) => { if (fail) k.chain.set(B.txid, () => { throw new Error('x'); }); else k.chain.delete(B.txid); for (let i = 0; i < days * 2; i++) { await k.e.tick(); k.clock.t += DAY / 2; } };
+  await look(4); await look(5, true); await look(3); assert.equal(b().state, 'waiting', '4일 + 3일 안쪽');
+  await look(2); assert.deepEqual([b().state, b().code], ['refused', 'tx-missing']);
+  assert.equal(b().received < k.clock.t - 13 * DAY, true, '받은 시각은 그대로 남는다');
+});
+
+test('거래 조회: 「없음」(null)만 없음이고 나머지 실패는 던진다', async () => {
+  const txid = 'ab'.repeat(32);
+  assert.equal(await S.invokeTxInfo(async () => null)(txid), null);
+  await assert.rejects(S.invokeTxInfo(async () => { throw new Error('노드가 켜지지 않았어요'); })(txid));
+  await assert.rejects(S.invokeTxInfo(async () => ({ txid: 'cd'.repeat(32) }))(txid), '다른 거래의 답');
+  const out = await S.invokeTxInfo(async () => ({ txid, confirmations: 2, outputs: [] }))(txid);
+  assert.equal(out.confirmations, 2);
+});
+
+test('직접 보내기: 거래가 안 보여 거절됐던 주문은 다시 확인하고, 확정 거절은 그대로', async () => {
+  const { pv, key } = await deskShop(), A = await buy5(pv, 1), now = 1_800_000_000_000;
+  const en = S.enqueueAutoRequest(S.readAutoQueue(null), A.text, now - 9 * DAY);
+  const refused = code => ({ ...en.queue, orders: en.queue.orders.map(o => ({ ...o, state: 'refused', code })) });
+  const send = (code, tx) => S.manualDeliverQueue({ queue: refused(code), requestText: A.text, product: pv, key, tx, nowMs: now });
+  assert.ok(send('tx-missing', A.tx(6)).grant);
+  const still = send('tx-missing', null);
+  assert.deepEqual([still.grant, still.wait, still.queue.orders[0].state], [null, true, 'waiting'], '아직 안 보이면 기다림으로');
+  for (const code of ['signature', 'not-payer', 'fee-missing']) assert.deepEqual([send(code, A.tx(6)).grant, send(code, A.tx(6)).code], [null, code]);
+});

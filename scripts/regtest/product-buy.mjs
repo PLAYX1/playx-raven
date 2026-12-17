@@ -109,6 +109,11 @@ if (role === 'book') {
   assert.ok(s.cards.every(c => c.cover), '표지가 서명된 문서에 있다');
   for (const [kind, what, want] of [['book', 'image', COVER], ['music', 'preview', HEAR]]) { const f = await invoke('product_public_file', { productId: shop[kind].id, what, index: 0 }); assert.equal(sha(Buffer.from(f.data, 'base64')), sha(want)); log('공개', what, f.mime); }
   const b = await buy('book'); await api.receive(b, st => log('상태', st.stage)); await open(b, 'book');
+} else if (role === 'swap') {
+  const q = await api.quote(shop.book.id);
+  writeFileSync(`${DIR}/swap-ready`, '1');
+  for (;;) { try { readFileSync(`${DIR}/swap-done`); break; } catch { await wait(200); } }
+  await assert.rejects(api.pay(q), e => /지갑이 바뀌어서/.test(e.message)); assert.deepEqual(sends, []); log('지갑이 바뀌면 서명하지 않는다');
 } else if (role === 'song') { await buy('music'); throw new Error('여기까지 오면 안 됨'); }
 else if (role === 'song-not-paid') { assert.equal((await api.status(shop.music.id)).state, 'none'); log('서명만 하고 꺼짐 → 아직 안 샀다'); await buy('music'); throw new Error('여기까지 오면 안 됨'); }
 else if (role === 'song-resume') {

@@ -95,9 +95,7 @@ pub fn accepted_id(status: u16, body: &Value) -> Option<String> {
     (status == 200 && body["ok"] == true && hex64(id)).then(|| id.to_string())
 }
 
-async fn pin_rm(cid: String) {
-    let _ = reqwest::Client::new().post(format!("{}/pin/rm?arg={cid}", crate::ports::IPFS_API)).timeout(std::time::Duration::from_secs(30)).send().await;
-}
+async fn pin_rm(cid: String) { crate::song_store::unpin(&cid).await }
 
 pub const ERR_NOT_SEALED: &str = "파일이 제대로 잠기지 않아서 올리지 않았어요. 다시 해 주세요.";
 /// 화면이 말한 상품 번호의 열쇠(이 컴퓨터 열쇠 폴더 `p.<상품 번호>` — 화면이 열쇠를 넘기지 않는다)로 정말 잠긴 파일인가.

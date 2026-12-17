@@ -1,6 +1,6 @@
 import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '../core/creator/lock';
 import { DESK_QUEUE_EVENT, withDeskQueue } from './desk-queue-lock';
-import { applyProbe, deskProductIds, enqueueKeeping, manualSummary, orderProduct, probeProductOrder, type ProductOf, PROBE_PER_TICK, PROBE_RECHECK } from './desk-probe';
+import { applyProbe, deskProductIds, enqueueKeeping, manualSummary, orderProduct, probeProductOrder, type ProductOf, PROBE_PER_TICK, PROBE_RECHECK, withMissClock } from './desk-probe';
 import { decodeProductLockRequest } from '../core/creator/product-lock';
 import { lockCipherSize, verifyManifest, type CreatorManifest } from '../core/creator/manifest';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
@@ -111,13 +111,13 @@ export function invokeStore(invoke: Invoke): AutoStore {
   };
 }
 
-/** 노드 답(lock_tx_info)을 core LockTx 로. 못 읽으면 null(거래 없음과 같게 — 기다림으로 다시 본다). */
+/** 노드 답(lock_tx_info)을 core LockTx 로. null = 다 따라잡은 노드가 「그런 거래가 없다」고 답함. 그 밖의 실패(꺼짐·따라잡는 중·읽기 오류)는 던진다 — 거래 없음과 다르다. */
 export function invokeTxInfo(invoke: Invoke) {
   return async (txid: string): Promise<LockTx | null> => {
-    try {
-      const r = await invoke<{ txid: string; confirmations: number; blockHeight: number | null; inputAddresses: string[]; outputs: Array<{ atoms: string; scriptHex: string }> }>('lock_tx_info', { txid });
-      return r?.txid === txid ? { txid, confirmations: Number(r.confirmations) || 0, blockHeight: r.blockHeight ?? null, inputAddresses: r.inputAddresses ?? [], outputs: r.outputs ?? [] } : null;
-    } catch (e) { if (isLockErr(e)) throw e; return null; }
+    const r = await invoke<{ txid: string; confirmations: number; blockHeight: number | null; inputAddresses: string[]; outputs: Array<{ atoms: string; scriptHex: string }> } | null>('lock_tx_info', { txid });
+    if (r === null) return null;
+    if (r?.txid !== txid) throw new Error('거래를 읽지 못했어요.');
+    return { txid, confirmations: Number(r.confirmations) || 0, blockHeight: r.blockHeight ?? null, inputAddresses: r.inputAddresses ?? [], outputs: r.outputs ?? [] };
   };
 }
 
@@ -332,7 +332,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       for (const o of dueAutoOrders(q, now())) {
         let step: AutoStep;
         try { step = await judge(o, q); } catch { step = { kind: 'fault', code: 'internal' }; }
-        q = applyAutoStep(q, o.id, step, now());
+        q = withMissClock(q, o.id, step, now(), x => applyAutoStep(x, o.id, step, now()));
         await store.save(q);   // 주문마다 저장 — 중간에 꺼져도 열쇠 글은 이미 적힌 것만 나간다
         const after = q.orders.find(x => x.id === o.id);
         if (after?.state === 'delivered') { delivered++; await store.note({ kind: 'delivered', order: o.id.slice(0, 16), asset: o.asset, conf: after.conf, need: after.need }); }
