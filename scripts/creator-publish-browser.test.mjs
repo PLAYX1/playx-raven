@@ -638,7 +638,7 @@ test('buyer: list → detail → auto-check → preview → confirm (fee split) 
   await page.click('#mk-c-pay');
   await page.waitForFunction(() => /보냈어요/.test(document.querySelector('#mk-c-say').textContent));
   assert.deepEqual(await page.evaluate(() => window.__buys), [{ asset: 'RV.B.SEA_BOOK', sellerAddress: RECEIVING, priceAtoms: '30000000000', sellerAtoms: '28500000000', feeAtoms: '1500000000', feeBps: 500, tier: 'bonded' }]);
-  assert.match(await text(page, '#mk-purchases'), /바다 이야기 · RV\.B\.SEA_BOOK · 판매자 285 RVN \+ 수수료 15 RVN · 거래 abababababab….*자산은 받지 않았어요/);
+  assert.match(await text(page, '#mk-purchases'), /바다 이야기.*결제.*자세히.*판매자에게 285 RVN.*이용료 15 RVN.*거래 번호 (ab)+.*RV\.B\.SEA_BOOK.*지갑에 들어온 자산은 없어요/s);
   // Music: preview player limited to its window.
   await page.click('#mk-c-cancel'); await page.click('#mk-d-back');
   await openItem(page, 'RV.M.MORNING_SONG');
@@ -767,7 +767,7 @@ test('purchase: the confirm screen only PREPARES (nothing sent), shows seller/fe
   await page.click('#mk-c-pay');
   await page.waitForFunction(() => /보냈어요/.test(document.querySelector('#mk-c-say').textContent));
   assert.deepEqual((await page.evaluate(() => window.__pcalls)).map(c => c[0]), ['prepare', 'send']);
-  assert.match(await text(page, '#mk-purchases'), /바다 이야기 · RV\.B\.SEA_BOOK · 판매자 285 RVN \+ 수수료 15 RVN \+ 네트워크 0\.00226 RVN · 거래 cdcdcdcdcdcd….*자산은 받지 않았어요/);
+  assert.match(await text(page, '#mk-purchases'), /바다 이야기.*판매자에게 285 RVN.*이용료 15 RVN.*공개 장부 수수료 0\.00226 RVN.*거래 번호 (cd)+.*지갑에 들어온 자산은 없어요/s);
   const rec = JSON.parse(await page.evaluate(() => localStorage.getItem('rv-market-purchases-v1')))[0];
   assert.equal(rec.assetReceived, false); assert.equal(rec.tier, 'bonded'); assert.equal(rec.networkFeeRvn, '0.00226'); assert.equal(rec.memoScript, '6a0452564450'); assert.equal(rec.sellerAddress, RECEIVING);
   // 두 번 눌러도 다시 보내지 않는다.

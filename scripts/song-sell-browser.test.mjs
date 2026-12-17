@@ -1046,8 +1046,8 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     const openBuy = async () => { await page.evaluate(() => [...document.querySelectorAll('#lm-list .lm-card')].find(c => c.querySelector('h3').textContent === '첫눈').querySelector('[data-lm-buy]').click()); await page.waitForSelector('.cd-box [data-lm-go]', { timeout: 10000 }); };
     await openBuy();
     assert.deepEqual(rust.st.takes, [false]); assert.equal(await page.$eval('[data-lm-go]', b => b.disabled), true);
-    const box = await page.$eval('.cd-box', e => ({ h: e.querySelector('h3').textContent, text: e.innerText, go: e.querySelector('[data-lm-go]').textContent, total: e.querySelector('.cd-total dd').textContent, in: e.contains(document.activeElement), r: e.getBoundingClientRect().toJSON() }));
-    assert.equal(box.h, '첫눈'); assert.equal(box.total, '3.03 RVN'); assert.match(box.go, /^3\.03 RVN 보내고 구매$/); assert.equal(box.in, true, '초점이 창 안');
+    const box = await page.$eval('.cd-box', e => ({ h: e.querySelector('h3').textContent, text: e.innerText, go: e.querySelector('[data-lm-go]').textContent.replace(/\u00a0/g, ' '), total: e.querySelector('.cd-total dd').textContent.replace(/\u00a0/g, ' '), in: e.contains(document.activeElement), r: e.getBoundingClientRect().toJSON() }));
+    assert.equal(box.h, '첫눈'); assert.equal(box.total, '3.04 RVN', '파는 사람 3 + 이용료 0.03 + 공개 장부 0.01'); assert.match(box.go, /^3\.04 RVN 보내고 구매$/); assert.equal(box.in, true, '초점이 창 안');
     assert.equal(box.text.split('당사자가 아닙니다').length - 1, 1, '당사자 안내는 한 번'); assert.match(box.text, /되돌릴 수 없어요/);
     assert.ok(Math.abs(box.r.left + box.r.width / 2 - width / 2) < 12, '가운데'); await snap(page, `market-4-buy-confirm-${tag}`);
     await page.evaluate(() => document.querySelector('[data-lm-go]').click()); await new Promise(r => setTimeout(r, 200));
@@ -1137,6 +1137,8 @@ test('장터: 상품 문서를 지금 못 읽으면(503) 그 상품은 안 그�
   await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, 'market-7-all-1440-light');
   // 새로 올라온 곡(순위 화면 아래): 올려 판 곡도 보이지만 순위 셈에는 없다.
   await page.click('#lm-chips [data-lm-cat="music"]'); await page.waitForSelector('#lm-music [data-lm-view="chart"]'); await page.click('[data-lm-view="chart"]'); await page.waitForSelector('#lm-chart .lm-rank', { timeout: 15000 });
+  assert.ok(!(await textOf(page, '#lm-chart')).includes('늦은 버스'), '순위에는 올려 판 곡을 넣지 않는다');
+  await page.click('[data-lm-genre="ballad"]'); await page.waitForSelector('#lm-chart [data-lm-wallet]', { timeout: 10000 });
   assert.ok((await textOf(page, '#lm-chart')).includes('늦은 버스')); assert.match(await textOf(page, '#lm-chart'), /올려 팔기로 올린 곡은 아직 세지 않아요/);
   await page.$eval('#lm-chart [data-lm-wallet]', e => e.scrollIntoView({ block: 'center' })); await snap(page, 'market-8-new-songs-1440-light');
   await page.setViewport({ width: 400, height: 900 }); await page.$eval('#lm-chart [data-lm-wallet]', e => e.scrollIntoView({ block: 'center' })); await snap(page, 'market-8-new-songs-400-light');

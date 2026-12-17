@@ -311,13 +311,13 @@ const MARKUP = `
           <button type="button" class="ss-btn ss-ghost ss-copy" id="ss-hand-copy" hidden>${copyHtml("글 복사")}</button>
         </details>
       </section>
-      <section class="ss-mine" id="ss-mine" hidden aria-label="${esc(t("내가 올린 상품"))}">
-        <div class="ss-head"><span class="ss-head-title">${copyHtml("내가 올린 상품")}</span><button type="button" class="ss-btn ss-ghost" id="ss-mine-refresh">${copyHtml("새로 보기")}</button></div>
-        <p class="ss-mine-door" id="ss-mine-door" hidden><span>${copyHtml("창구가 꺼져 있어요")}</span><button type="button" class="ss-btn" id="ss-mine-door-on">${copyHtml("켜기")}</button></p>
-        <ul class="ss-mine-list" id="ss-mine-list"></ul>
-        <p class="ss-note" id="ss-mine-note">${copyHtml("장터 목록에는 60일 동안 보여요. 그 전에 다시 알리면 이어져요.")}</p>
-      </section>
     </div>
+    <section class="ss-mine" id="ss-mine" hidden aria-label="${esc(t("내가 올린 상품"))}">
+      <div class="ss-head"><span class="ss-head-title">${copyHtml("내가 올린 상품")}</span><button type="button" class="ss-btn ss-ghost" id="ss-mine-refresh">${copyHtml("새로 보기")}</button></div>
+      <p class="ss-mine-door" id="ss-mine-door" hidden><span>${copyHtml("창구가 꺼져 있어요")}</span><button type="button" class="ss-btn" id="ss-mine-door-on">${copyHtml("켜기")}</button></p>
+      <ul class="ss-mine-list" id="ss-mine-list"></ul>
+      <p class="ss-note" id="ss-mine-note">${copyHtml("장터 목록에는 60일 동안 보여요. 그 전에 다시 알리면 이어져요.")}</p>
+    </section>
   </div>
 `;
 

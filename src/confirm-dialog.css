@@ -28,3 +28,4 @@ html body .cd-box .cd-acts .ghost { flex: 0 0 auto; }
   html body .cd-box .cd-acts { flex-direction: column; }
   html body .cd-box .cd-acts button { width: 100%; }
 }
+.cd-box .lm-confirm { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }

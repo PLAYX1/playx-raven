@@ -10,7 +10,7 @@
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .lm-card { display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden; margin: 0; }
 .lm-card .lm-body { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.lm-card h3 { margin: 4px 0 0; font-size: 17px; overflow-wrap: anywhere; }
+.lm-card h3 { margin: 4px 0 0; font-size: 17px; color: var(--text); overflow-wrap: anywhere; }
 .lm-card p { margin: 0; overflow-wrap: anywhere; }
 .lm-sum { color: var(--muted); font-size: 14px; white-space: pre-wrap; }
 .lm-asset { font-size: 14px; }
@@ -24,6 +24,9 @@
 .lm-pic-ask .meta { font-size: 13px; }
 .lm-acts { margin-top: 8px; }
 .lm-acts button { min-height: 44px; }
+/* 카드 단추: 같은 줄 카드끼리 아래를 맞추고, 「구매」 두 글자가 정사각형이 되지 않게 */
+.lm-card .lm-body { flex: 1 1 auto; } .lm-card .lm-acts { margin-top: auto; padding-top: 10px; }
+html body main .lm-card .lm-acts button { min-height: 48px !important; min-width: 112px; padding: 0 20px; }
 /* 살 수 없는 것 — 회색으로, 이유는 또렷하게. */
 .lm-off { opacity: .62; filter: grayscale(1); }
 .lm-off .lm-why { opacity: 1; }

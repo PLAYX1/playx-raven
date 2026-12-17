@@ -433,7 +433,7 @@ test('buyer panel: request signed by the paying address → grant → decrypt in
   const grant = L.createLockGrant({ manifest: r.manifest, key: r.key, request: { asset: ASSET, txid: TXID, lockPub: req.lockPub } });
   await setValue(page, '#lk-b-grant', grant); await page.click('#lk-b-accept');
   await page.waitForFunction(() => !document.querySelector('#lk-b-open-box').hidden);
-  assert.match(await text(page, '#lk-b-state'), /열람 키가 이 컴퓨터에 있어요/);
+  assert.match(await text(page, '#lk-b-state'), /파일을 열 준비가 됐어요/);
   assert.equal(await page.$eval('#lk-b-request-box', e => e.hidden), true);
   await audit(page, '#lk-buyer', 'buyer-panel-open');
   // 변조된 암호문 → 열지 않는다
@@ -453,7 +453,7 @@ test('buyer panel: request signed by the paying address → grant → decrypt in
   await page.evaluate(() => { window.__delay = 0; });
   await page.click('#lk-b-files-slot button');
   await page.waitForFunction(() => document.querySelector('#lk-b-audio'), { timeout: 20000 });
-  assert.match(await text(page, '#lk-b-say'), /풀었어요\. 파일 내용이 상품 정보의 지문과 같아요/);
+  assert.match(await text(page, '#lk-b-say'), /파일을 열었어요\. 판매자가 올린 파일과 내용이 같아요/);
   const got = await page.evaluate(async () => { const b = await (await fetch(document.querySelector('#lk-b-audio').src)).arrayBuffer(); const h = await crypto.subtle.digest('SHA-256', b); return { size: b.byteLength, sha: Array.from(new Uint8Array(h), x => x.toString(16).padStart(2, '0')).join('') }; });
   assert.deepEqual(got, { size: TRACK.length, sha: createHash('sha256').update(TRACK).digest('hex') });
   // 닫으면 재생 주소를 거둔다
@@ -508,26 +508,32 @@ for (const [width, theme] of [[390, 'light'], [390, 'dark'], [1440, 'light'], [1
 }
 
 /* ═════════════ E. 12-17 책·디지털 파일을 산 사람 ═════════════ */
-for (const width of [400, 1440]) {
-  test(`buyer panel: a bought PDF opens in memory and is offered as a saved file at ${width} (same bytes · type from the real content)`, { timeout: 120_000 }, async () => {
-    const FILE_ASSET = 'RV.X.BOOK_E2E', PDF = new Uint8Array(Buffer.from('%PDF-1.7\n작은 책 한 권'));
+for (const width of [400, 1440]) for (const [ext, mime, kind, title] of [['pdf', 'application/pdf', '책', '작은 책'], ['png', 'image/png', '그림', '포스터']]) {
+  test(`buyer panel: a bought ${ext} at ${width} — named after the product, opened here only when the app can show it, saved through the save dialog (same bytes)`, { timeout: 120_000 }, async () => {
+    const FILE_ASSET = 'RV.X.BOOK_E2E', BYTES = ext === 'pdf' ? new Uint8Array(Buffer.from('%PDF-1.7\n작은 책 한 권')) : PNG;
     const K = L.newProductKey(), pin = new L.MockPinAdapter();
-    const r = await L.legacyManifestForTest({ type: 'digital', asset: FILE_ASSET, title: '작은 책', description: '', priceAtoms: RVN(5), creatorAddress: SELLER, receivingAddress: RECEIVING,
-      files: [{ path: 'file.pdf', bytes: PDF, mime: 'application/pdf' }], details: { label: '책' }, now: new Date('2026-10-13T00:00:00Z'), lock: { key: K } }, pin, async (_a, m) => L.signMessageForTest(m, SELLER_KEY));
+    const r = await L.legacyManifestForTest({ type: 'digital', asset: FILE_ASSET, title, description: '', priceAtoms: RVN(5), creatorAddress: SELLER, receivingAddress: RECEIVING,
+      files: [{ path: `file.${ext}`, bytes: BYTES, mime }], details: { label: kind }, now: new Date('2026-10-13T00:00:00Z'), lock: { key: K } }, pin, async (_a, m) => L.signMessageForTest(m, SELLER_KEY));
     const page = await openApp({ width, extra: { fn: a => { const t = setInterval(() => { if (window.__pinned) { clearInterval(t); for (const [cid, arr] of a.pinned) window.__pinned.set(cid, Uint8Array.from(arr)); window.__secrets.set('k.' + a.asset, a.key);
-      localStorage.setItem('rv-market-purchases-v1', JSON.stringify([{ asset: a.asset, title: '작은 책', txid: a.txid, sellerRvn: '4.95', feeRvn: '0.05', at: '2026-10-13T00:00:00.000Z', manifestCid: a.cid, assetReceived: false }])); } }, 1); },
-      arg: { pinned: [...pin.stored.entries()].map(([c, b]) => [c, Array.from(b)]), asset: FILE_ASSET, cid: r.manifestCid, key: hex(K), txid: TXID } } });
+      const inner = window.__TAURI_INTERNALS__.invoke; window.__saved = [];
+      const wrap = async (cmd, args, o) => { if (cmd === 'plugin:dialog|save') { window.__saved.push(args.options.defaultPath); return window.__savePath ?? null; } if (cmd === 'received_file_save') { window.__saved.push(args); return null; } return inner(cmd, args, o); };
+      window.__TAURI_INTERNALS__.invoke = wrap; if (window.__TAURI__?.core) window.__TAURI__.core.invoke = wrap;
+      localStorage.setItem('rv-market-purchases-v1', JSON.stringify([{ asset: a.asset, title: a.title, txid: a.txid, sellerRvn: '4.95', feeRvn: '0.05', at: '2026-10-13T00:00:00.000Z', manifestCid: a.cid, assetReceived: false }])); } }, 1); },
+      arg: { pinned: [...pin.stored.entries()].map(([c, b]) => [c, Array.from(b)]), asset: FILE_ASSET, cid: r.manifestCid, key: hex(K), txid: TXID, title } } });
     await page.click('#market-open'); await page.waitForFunction(() => document.querySelector('.mk-open-lock'));
     await page.click('.mk-open-lock'); await page.waitForFunction(() => !document.querySelector('#lk-b-open-box').hidden);
-    const open = async path => {
-      await page.click(`#lk-b-files [data-path="${path}"]`);
-      await page.waitForFunction(p => document.querySelector('#lk-b-download')?.textContent.includes(p), { timeout: 20000 }, path);
-      return page.evaluate(async () => { const a = document.querySelector('#lk-b-download'); const b = await (await fetch(a.href)).blob(); return { name: a.download, type: b.type, bytes: Array.from(new Uint8Array(await b.arrayBuffer())) }; });
-    };
-    assert.deepEqual(await open('file.pdf'), { name: 'file.pdf', type: 'application/pdf', bytes: Array.from(PDF) });
-    assert.equal(await page.$('#lk-b-audio'), null);
-    await audit(page, '#lk-buyer', `received-file-${width}`);
-    if (process.env.RV_SONG_SELL_SHOTS) { const c = await page.$('#lk-buyer'); await c.scrollIntoView(); await page.screenshot({ path: join(process.env.RV_SONG_SELL_SHOTS, `received-file-${width}.png`) }); }
+    const row = await page.$eval('#lk-b-files > li', e => ({ name: e.querySelector('b').textContent, acts: [...e.querySelectorAll('button')].map(b => `${b.textContent}${b.classList.contains('ghost') ? '(보조)' : ''}`), bullet: getComputedStyle(e.parentElement).listStyleType }));
+    assert.deepEqual(row, { name: title, acts: ext === 'pdf' ? ['저장'] : ['열기', '저장(보조)'], bullet: 'none' });
+    assert.equal(await page.$eval('#lk-b-note', e => e.checkVisibility()), false, '이미 열 수 있으면 기다리라는 말을 안 보인다');
+    if (process.env.RV_SONG_SELL_SHOTS) { await page.$eval('#lk-buyer', e => e.scrollIntoView({ block: 'center' })); await page.screenshot({ path: join(process.env.RV_SONG_SELL_SHOTS, `received-${ext === 'pdf' ? 'file' : 'image'}-${width}.png`) }); }
+    if (ext === 'png') { await page.click('#lk-b-files [data-act="open"]'); await page.waitForFunction(() => document.querySelector('#lk-b-view')?.naturalWidth > 0, { timeout: 20000 }); assert.match(await text(page, '#lk-b-say'), /파일을 열었어요/); }
+    // 저장: 그만두면 아무것도 안 쓴다 → 자리를 고르면 같은 바이트.
+    await page.click('#lk-b-files [data-act="save"]'); await page.waitForFunction(() => /저장하지 않았어요/.test(document.querySelector('#lk-b-say').textContent), { timeout: 20000 });
+    await page.evaluate(x => { window.__savePath = `/tmp/x.${x}`; }, ext);
+    await page.click('#lk-b-files [data-act="save"]'); await page.waitForFunction(() => /저장했어요\. 판매자가 올린 파일과 내용이 같아요/.test(document.querySelector('#lk-b-say').textContent), { timeout: 20000 });
+    const saved = await page.evaluate(() => window.__saved);
+    assert.deepEqual(saved.slice(0, 2), [`${title}.${ext}`, `${title}.${ext}`]); assert.deepEqual([saved[2].path, saved[2].ext, saved[2].data], [`/tmp/x.${ext}`, ext, Buffer.from(BYTES).toString('base64')]);
+    await audit(page, '#lk-buyer', `received-${ext}-${width}`);
     assert.deepEqual(page.__errors ?? [], []);
     await page.close();
   });
