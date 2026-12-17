@@ -323,6 +323,10 @@ pub async fn product_buy_prepare(product_id: String, order: Value) -> Result<Val
     Ok(reply)
 }
 
+/// 시험 빌드에서만: 앱이 꺼졌다 켜진 것처럼 메모리를 비운다(디스크는 그대로).
+#[cfg(feature = "regtest-harness")]
+pub fn forget_memory() { if let Ok(mut g) = PENDING.lock() { *g = None; } if let Ok(mut g) = SEEN.lock() { g.clear(); } }
+
 #[tauri::command(async)]
 pub fn product_buy_cancel() { if let Ok(mut g) = PENDING.lock() { *g = None; } }
 
@@ -690,6 +694,20 @@ pub fn public_mime(image: bool, b: &[u8]) -> Option<&'static str> {
     let h = b.get(o..o + 3)?;
     (h[0] == 0xff && h[1] & 0xe0 == 0xe0 && h[1] & 0x18 != 0x08 && h[1] & 0x06 == 0x02 && !matches!(h[2] >> 4, 0 | 15) && h[2] & 0x0c != 0x0c).then_some("audio/mpeg")
 }
+/// sha256 → CIDv1-raw 글자(core `cidV1RawOf` 와 같다).
+pub fn cid_v1_raw(sha: &str) -> Option<String> {
+    let mut b = vec![0x01, 0x55, 0x12, 0x20];
+    b.extend(hex::decode(sha).ok().filter(|h| h.len() == 32)?);
+    let (mut out, mut acc, mut bits) = (String::from("b"), 0u32, 0);
+    for x in b { acc = acc << 8 | x as u32; bits += 8; while bits >= 5 { out.push(b"abcdefghijklmnopqrstuvwxyz234567"[(acc >> (bits - 5) & 31) as usize] as char); bits -= 5; } acc &= (1 << bits) - 1; }
+    if bits > 0 { out.push(b"abcdefghijklmnopqrstuvwxyz234567"[(acc << (5 - bits) & 31) as usize] as char); }
+    Some(out)
+}
+/// 그림에는 주소 칸이 없다 — 잠긴 파일을 내주는 서명된 판매자 주소에서 지문 번호로 찾는다.
+fn image_urls(f: &Facts, i: usize) -> Vec<String> {
+    let Some(cid) = f.images.get(i).and_then(|h| cid_v1_raw(h)) else { return vec![] };
+    f.urls.iter().filter_map(|u| u.split_once("/ipfs/")).map(|(host, _)| format!("{host}/ipfs/{cid}")).collect()
+}
 fn prune_public(dir: &std::path::Path) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut l: Vec<_> = rd.flatten().filter_map(|e| { let m = e.metadata().ok()?; Some((m.modified().ok()?, m.len(), e.path())) }).collect();
@@ -698,14 +716,14 @@ fn prune_public(dir: &std::path::Path) {
     for (_, n, p) in l { if sum <= PUBLIC_KEEP { break; } if std::fs::remove_file(p).is_ok() { sum -= n; } }
 }
 /// 서명 문서에 지문이 적힌 공개 파일 하나. sha256·크기·실제 형식이 맞는 것만 화면에 준다.
-/// 받는 곳 = 이 컴퓨터가 둔 것 → 고정 창구(`/r/<상품>/image/<n>` · `/preview`) → (미리듣기만) 문서에 서명된 판매자 주소.
+/// 받는 곳 = 이 컴퓨터가 둔 것 → 고정 창구(`/r/<상품>/image/<n>` · `/preview`) → 문서에 서명된 판매자 주소(그림은 같은 주소의 지문 번호).
 #[tauri::command(async)]
 pub async fn product_public_file(product_id: String, what: String, index: Option<usize>) -> Result<Value, String> {
     if !SEEN.lock().map_err(|_| ERR_FILE)?.contains_key(&product_id) { live_facts(&product_id).await?; }
     let f = SEEN.lock().map_err(|_| ERR_FILE)?.get(&product_id).cloned().ok_or(ERR_FILE)?;
     let image = what == "image";
     let (sha, size, urls, path) = match what.as_str() {
-        "image" => { let i = index.unwrap_or(0); (f.images.get(i).filter(|h| hex64(h)).cloned().ok_or(ERR_FILE)?, None, vec![], format!("image/{i}")) }
+        "image" => { let i = index.unwrap_or(0); (f.images.get(i).filter(|h| hex64(h)).cloned().ok_or(ERR_FILE)?, None, image_urls(&f, i), format!("image/{i}")) }
         "preview" => { let (h, n, u) = f.preview.clone().ok_or(ERR_FILE)?; (h, Some(n), u, "preview".to_string()) }
         _ => return Err(ERR_FILE.into()),
     };
@@ -756,6 +774,17 @@ mod tests {
         assert!(edit(&|d| d["lock"]["files"][0]["cipher"]["urls"] = json!(["https://evil.example/x"])).is_none(), "파일 주소를 고친 문서");
         assert!(edit(&|d| { d.as_object_mut().unwrap().remove("sig"); }).is_none());
         assert!(facts_of(&f["doc"], &"0".repeat(64)).is_none(), "다른 상품 번호");
+    }
+
+    #[test]
+    fn 그림은_서명된_판매자_주소에서_지문_번호로_찾는다() {
+        // scripts/product-buy.test.mjs 가 같은 값을 core cidV1RawOf 로 맞춰 본다.
+        assert_eq!(cid_v1_raw(&"ab".repeat(32)).unwrap(), "bafkreiflvov2xk5lvov2xk5lvov2xk5lvov2xk5lvov2xk5lvov2xk5lvm");
+        assert!(cid_v1_raw("ab").is_none());
+        let mut f = facts();
+        f.images = vec!["ab".repeat(32)];
+        assert_eq!(image_urls(&f, 0), vec![f.urls[0].split("/ipfs/").next().unwrap().to_string() + "/ipfs/bafkreiflvov2xk5lvov2xk5lvov2xk5lvov2xk5lvov2xk5lvov2xk5lvm"]);
+        assert!(image_urls(&f, 1).is_empty());
     }
 
     #[test]

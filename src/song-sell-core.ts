@@ -12,7 +12,7 @@
  *   · 곡 주소: 폰은 데스크탑이 준 바깥 주소를 registerSellerLocations 로 Range 확인한다. 여기는 그 데스크탑 자신이라, 보관 자리(song_store.rs)가
  *     바깥 주소 중 그 CID 를 실제로 Range(206)로 내주는 곳만 돌려준 것을 쓰고, 목록의 크기·sha256 을 내 암호문과 다시 맞춘다. 잠금 칸의 cid 는 폰과 같이 cidV1RawOf(암호문 sha256).
  *   · 제목 번역: 폰은 라비로 10개 언어 제목을 붙여 보려다 안 되면 뺀다. 여기는 붙이지 않는다(= 폰의 「안 되면 뺀다」 쪽). 소개를 적으면 x.translations.ko 한 칸.
- *   · 미리듣기: 폰 postSong 은 곡 미리듣기 칸을 싣지 않는다 → 여기도 싣지 않는다(화면의 재생은 이 컴퓨터 안에서 원본을 듣는 것뿐).
+ *   · 12-17 표지·맛보기 그림(media 칸)과 미리듣기(preview 칸 — 최대 30초 조각 · 잠그지 않은 공개 파일). 원본은 계속 잠긴다. 안 고르면 칸 없음 = 폰 postSong 과 같은 바이트.
  *   · 같은 상품 ID 의 열쇠가 이미 이 컴퓨터에 있으면(취소 뒤 다시 누름) 그 열쇠로 잠근다 — 데스크탑 ensureProductKey 와 같은 규칙. 다른 열쇠를 쓰려 하면 Rust 가 EXISTS 로 거절한다.
  * 12-17 책·디지털 파일: 곡과 **같은 길**(지갑 폰 musicSession.postFile 과 같다). 다른 것은 넷뿐 — 파일 검사 fileProductProblem(80MB) · 경로 fileProductPath ·
  *   잠금 칸에 format 없음(옛 앱이 모르는 값을 거절한다 — 경로의 확장자가 형식) · 이용료 종류(kind). 곡은 칸·바이트·상품 ID 가 예전 그대로이고, 장르를 고른 때만 x.genre 가 붙는다.
@@ -27,7 +27,10 @@ import { EMBEDDED_FEE_TRACK, EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT } from "../core/cr
 import { candidateCeilingBps, feeActivation, kindAppliedBps } from "../core/creator/fee-policy";
 import { ProductExtError, validateProductExt, verifyProductDocExt } from "../core/product-ext/ext";
 import { DOWNLOAD_DAY_CHOICES, DOWNLOAD_DEFAULT_DAYS, isDownloadDays, songFormatOf, type SongFormat } from "../core/creator/download-terms";
-import { cidV1RawOf } from "../core/creator/media-ref";
+import { cidV1RawOf, type MediaHashItem } from "../core/creator/media-ref";
+import { productPreviewProblem } from "../core/creator/product-preview";
+import { PRODUCT_IMAGES_MAX, imageMimeOf, publicFileProblem } from "../core/media/product-media";
+import { introProblem, type IntroProblem } from "../core/market/product-info";
 import { songSourceOf, withProductExt } from "../core/creator/product-translations";
 import { magicProblem, songUploadProblem } from "../core/creator/upload-limits";
 import { judgeProductAuto } from "../core/creator/auto-deliver-product";
@@ -56,7 +59,9 @@ export const TITLE_MAX = 80;
 export type SongFile = { name: string; mime: string; bytes: Uint8Array };
 export type SongSellInput = { title: string; priceText: string; downloadDays: number; intro?: string; song: SongFile | null; rights: boolean;
   /** 종류(없으면 곡). song 칸에는 종류와 상관없이 고른 파일이 온다. */ kind?: SellKind;
-  /** 곡 장르(선택). 안 고르면 칸 없음 = 옛 바이트 그대로. 책·파일에는 싣지 않는다. */ genre?: MusicGenre | null };
+  /** 곡 장르(선택). 안 고르면 칸 없음 = 옛 바이트 그대로. 책·파일에는 싣지 않는다. */ genre?: MusicGenre | null;
+  /** 공개 그림(첫 장 = 표지 · 모두 4장까지). product-public.ts 가 다시 그린 바이트. */ images?: readonly Uint8Array[];
+  /** 공개 미리듣기 조각(곡만). */ preview?: { bytes: Uint8Array; seconds: number } | null };
 export const kindOf = (i: Pick<SongSellInput, "kind">): SellKind => i.kind ?? MUSIC_KIND;
 
 /* ── 수수료 일정(폰과 같은 자리 · 같은 대체값) ─────────────────────────── */
@@ -131,6 +136,18 @@ export function songProblems(song: SongFile | null, rights: boolean, downloadDay
     const big = songUploadProblem(song.name, song.bytes.length); if (big) out.push(big);
     const fake = magicProblem(song.name, song.bytes); if (fake) out.push(fake);
   }
+  return out;
+}
+/** 소개 글 문제(core introProblem — 사는 화면도 같은 규칙으로 걸러 보인다) → 화면 말. */
+export const INTRO_SAY: Record<IntroProblem, string> = {
+  shape: "소개를 300자 안으로 다시 적어 주세요.", link: "소개에는 링크를 넣을 수 없어요.", address: "소개에는 지갑 주소를 넣을 수 없어요.",
+  "coin-trade": "소개에는 코인을 사고파는 말을 넣을 수 없어요.", banned: "소개에 쓸 수 없는 말이 있어요. 다르게 적어 주세요.",
+};
+/** 공개되는 것(소개·그림·미리듣기) 검사 — 규칙은 core. */
+export function openProblems(i: Pick<SongSellInput, "intro" | "images" | "preview">): string[] {
+  const intro = (i.intro ?? "").trim(), p = intro ? introProblem(intro) : null, out = p ? [INTRO_SAY[p]] : [];
+  if ((i.images?.length ?? 0) > PRODUCT_IMAGES_MAX || i.images?.some(b => publicFileProblem("image", b))) out.push("그림을 다시 골라 주세요.");
+  if (i.preview && publicFileProblem("preview", i.preview.bytes)) out.push("미리듣기를 다시 만들어 주세요.");
   return out;
 }
 /** 파일 이름 → 잠금 안의 경로(폰 songPath 와 같다). */
@@ -226,6 +243,8 @@ export type SongSellPorts = {
   fee(): Promise<FeeContext>;
   /** 잠근 곡을 내 곡 보관 자리에 둔다 → { cid(보관 자리 CID), urls(바깥에서 받을 주소), sha256, size(목록 값) }. */
   putCipher(cipher: Uint8Array): Promise<StoredCipher>;
+  /** 잠그지 않는 공개 파일(표지·맛보기·미리듣기)을 같은 자리에 둔다. */
+  putPublic(bytes: Uint8Array, mime: string): Promise<{ cid: string; urls: string[] }>;
   /** 올리지 않기로 한 잠근 곡을 보관 자리에서 뺀다(Rust: 이번에 둔 곡 · 어느 상품 문서에도 안 적힌 것만). */
   dropCipher(cid: string): Promise<void>;
   keys: { get(name: string): Promise<Uint8Array | null>; put(name: string, key: Uint8Array): Promise<void> };
@@ -265,6 +284,7 @@ export const SAY = {
   door: "산 사람이 파일을 받아 갈 창구를 준비하지 못했어요. 지갑과 노드가 켜져 있는지 확인한 뒤 다시 눌러 주세요.",
   store: "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.",
   storeUrls: "이 컴퓨터에 곡은 두었지만, 바깥에서 받을 주소가 아직 열리지 않았어요. 바깥 연결(테일스케일·터널)을 확인해 주세요.",
+  openStore: "표지나 미리듣기를 이 컴퓨터에 두지 못했어요. 다시 눌러 주세요. 아무것도 올라가지 않았어요.",
   key: "이 컴퓨터에 잠금 정보를 저장하지 못했어요. 올리지 않았어요.",
   keyLost: "이 컴퓨터에 이 상품의 잠금 정보가 없어요. 지금 올리면 산 사람이 파일을 열 수 없어서 올리지 않았어요.",
   keyWrong: "이 컴퓨터에 있는 잠금 정보가 전에 올린 곡과 맞지 않아요. 지금 올리면 산 사람이 곡을 열 수 없어서 올리지 않았어요.",
@@ -299,7 +319,7 @@ export type Prepared = { productId: string; doc: ProductDoc; docHash: string; by
 export type Posted = Prepared & { state: "published" };
 
 /** 같은 곡·같은 칸이면 같은 준비물(다시 누를 때 새로 잠그지 않고 같은 바이트를 다시 올린다). */
-export const inputFingerprint = (i: SongSellInput) => sha256Hex(new TextEncoder().encode(JSON.stringify([i.title.trim(), i.priceText.trim(), i.downloadDays, (i.intro ?? "").trim(), i.song ? sha256Hex(i.song.bytes) : null, i.song?.name ?? null, kindOf(i), i.genre ?? null])));
+export const inputFingerprint = (i: SongSellInput) => sha256Hex(new TextEncoder().encode(JSON.stringify([...(i.images ?? []).map(b => sha256Hex(b)), i.preview && kindOf(i) === MUSIC_KIND ? [sha256Hex(i.preview.bytes), i.preview.seconds] : null, i.title.trim(), i.priceText.trim(), i.downloadDays, (i.intro ?? "").trim(), i.song ? sha256Hex(i.song.bytes) : null, i.song?.name ?? null, kindOf(i), i.genre ?? null])));
 
 export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean } = {}) {
   const enabled = opts.enabled ?? SONG_SELL_ENABLED;
@@ -374,11 +394,27 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     staleSet(keep);
   }
 
+  async function putOpenFiles(input: SongSellInput): Promise<Pick<ProductBody, "media" | "preview">> {
+    const media: MediaHashItem[] = [];
+    for (const b of input.images ?? []) {
+      const sha256 = sha256Hex(b), r = await ports.putPublic(b, imageMimeOf(b)!);
+      // 그림에는 주소 칸이 없다 — 지문에서 나온 번호로 찾으므로 보관한 번호가 그 번호여야 한다.
+      if (r.cid !== cidV1RawOf(sha256)) throw new SongSellError("store", SAY.openStore);
+      if (!media.some(m => m.sha256 === sha256)) media.push({ sha256, cid: r.cid });
+    }
+    if (!input.preview || kindOf(input) !== MUSIC_KIND) return { media };
+    const { bytes, seconds } = input.preview, r = await ports.putPublic(bytes, "audio/wav");
+    if (!r.urls.length) throw new SongSellError("store-urls", sayOf("storeUrls", kindOf(input)));
+    const preview = { seconds, cipher: { urls: r.urls, sha256: sha256Hex(bytes), size: bytes.length } };
+    if (productPreviewProblem(preview, MUSIC_KIND)) throw new SongSellError("store", SAY.openStore);
+    return { media, preview };
+  }
+
   async function prepare(input: SongSellInput): Promise<Prepared> {
     if (!enabled) throw new SongSellError("closed", SAY.closed);
     const kind = kindOf(input), file = isFileProductKind(kind);
     if (!SELL_KINDS.includes(kind)) throw new SongSellError("problems", SAY.verify, [SAY.verify]);
-    const problems = songProblems(input.song, input.rights, input.downloadDays, kind);
+    const problems = [...songProblems(input.song, input.rights, input.downloadDays, kind), ...openProblems(input)];
     if (problems.length || !input.song || !input.rights) throw new SongSellError("problems", problems[0] ?? rightsProblem(kind), problems);
     const song = input.song;
     // 12-14 3차(아스트라 P1-1): 수수료 일정이 서명 확인 전이면 올리지 않는다. 확인 전 일정에서는 폰 구매 견적이 0% 주문을 만드는데
@@ -404,8 +440,11 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     try { payTo = await ports.payTo(`desk/${sha256Hex(song.bytes).slice(0, 24)}`, kind); } catch { throw new SongSellError("seller", SAY.payTo); }
     const c = draftSongBody(input, { seller, payTo, fee });
     if (!c.ok) throw new SongSellError("problems", c.problems[0], c.problems);
+    // 12-17 공개 파일(표지·맛보기 그림·미리듣기): 상품 번호가 이 칸까지 덮으므로 본문을 만들기 전에 이 컴퓨터에 먼저 둔다. 잠그지 않는 파일이라 열쇠와는 상관없다.
+    let open: Pick<ProductBody, "media" | "preview">;
+    try { open = await putOpenFiles(input); } catch (e) { throw e instanceof SongSellError ? e : new SongSellError("store", SAY.openStore); }
     let draft: ProductBody;
-    try { draft = withSongExt(c.value, song, (input.intro ?? "").slice(0, INTRO_MAX), file ? null : input.genre, door); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
+    try { draft = withSongExt({ ...c.value, ...open }, song, (input.intro ?? "").slice(0, INTRO_MAX), file ? null : input.genre, door); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
     const productId = productIdOf(draft);
     const name = productKeyName(productId);
     let had_doc: string | null;

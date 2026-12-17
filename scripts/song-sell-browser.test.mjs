@@ -9,12 +9,14 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import { deflateRawSync } from 'node:zlib';
 import { resolve, join, extname, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import { installFixture } from './desktop-fixture.mjs';
 import { musicScene } from './fixtures/market-music-scene.mjs';
+import { world, sell, SHOP as BUY_SHOP } from './fixtures/product-buy-world.mjs';
 import { shelfScene, gamesScene, makeProduct, makeNote, TALK, USED } from './fixtures/market-shelf-scene.mjs';
 
 globalThis.navigator ??= { language: 'ko' };
@@ -30,7 +32,7 @@ new Function('require', 'exports', 'module', builtM.outputFiles[0].text)(createR
 const M = modM.exports;
 // 장터 목록 알림(scripts/fixtures/product-announce-entry.ts) · 게임 카드(arcade-entry.ts) — 장터 화면을 실제처럼 채우는 데만 쓴다.
 const bundle = async name => { const b = await build({ entryPoints: [join(root, `scripts/fixtures/${name}.ts`)], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent', loader: { '.css': 'empty', '.txt': 'text' } }); const m = { exports: {} }; new Function('require', 'exports', 'module', b.outputFiles[0].text)(createRequire(import.meta.url), m.exports, m); return m.exports; };
-const A = await bundle('product-announce-entry'), GAMES = gamesScene(await bundle('arcade-entry')), AUTHOR = A.pubOf(TALK).slice(2);
+const B = await bundle('product-buy-entry'), A = await bundle('product-announce-entry'), GAMES = gamesScene(await bundle('arcade-entry')), AUTHOR = A.pubOf(TALK).slice(2);
 const hex = b => Buffer.from(b).toString('hex');
 const sha = b => createHash('sha256').update(b).digest('hex');
 const SHOP = Uint8Array.from(Buffer.from('11'.repeat(32), 'hex'));
@@ -52,8 +54,12 @@ const announceSig = (id, author) => { const d = S.signMessageDigest(A.announceMe
 function fakeRust(opts = {}) {
   const st = { signs: 0, sessions: new Map(), stored: new Map(), keys: new Map(), products: [], server: new Map(), byId: new Map(), publishes: 0, failPublish: opts.failPublish ?? 0, publishDelay: opts.publishDelay ?? 700, autoOn: opts.autoOn ?? false, queue: null, dropped: [],
     talk: opts.talk === undefined ? AUTHOR : opts.talk, relay: opts.relay ?? 'ok', notes: opts.shelf?.notes ?? [], docs: opts.shelf?.docs ?? {}, myNotes: [], announces: [], accepted: [],
-    inbox: [], txs: new Map(), files: new Map(), readbackOff: opts.readbackOff ?? false, unregisters: 0 };
+    inbox: [], open: [], txs: new Map(), files: new Map(), readbackOff: opts.readbackOff ?? false, unregisters: 0 };
+  const W = opts.world, pub = opts.publicFiles ?? {};
   async function call(cmd, a) {
+    if (cmd === 'product_public_file') { const f = pub[a.productId]?.[a.what === 'image' ? a.index ?? 0 : 'preview']; if (!f) throw new Error('없음'); return { mime: a.what === 'image' ? 'image/png' : 'audio/wav', data: Buffer.from(f).toString('base64') }; }
+    if (cmd === 'product_orders_read' && !W) return null;
+    if (W && (/^product_(buy|orders|key|door|file)_/.test(cmd) || cmd === 'market_chain_tip' || (/^lock_secret_/.test(cmd) && /^b\./.test(a.name)) || (cmd === 'product_announce_doc' && W.items.some(x => x.v.productId === a.productId)))) { if (opts.slowSend && cmd === 'product_buy_send') await new Promise(r => setTimeout(r, opts.slowSend)); return W.invoke(cmd, a); }
     switch (cmd) {
       case 'store_key_info': return { store_key: SHOP_PUB };
       case 'store_sign_doc': {
@@ -83,10 +89,10 @@ function fakeRust(opts = {}) {
       case 'work_pay_address': return { address: PAY_TO, label: `song:${a.key}`, made: true };
       case 'song_sell_store': {
         const b = a.body;
-        if (b.action === 'start') { const id = 's' + st.sessions.size; st.sessions.set(id, { size: b.size, sha: b.sha256, parts: [] }); return { status: 200, body: { ok: true, id, chunkBytes: 32768 } }; }
+        if (b.action === 'start') { const id = 's' + st.sessions.size; st.sessions.set(id, { kind: b.kind, mime: b.mime, size: b.size, sha: b.sha256, parts: [] }); return { status: 200, body: { ok: true, id, chunkBytes: 32768 } }; }
         if (b.action === 'chunk') { st.sessions.get(b.id).parts.push(Buffer.from(b.data, 'base64')); return { status: 200, body: { ok: true } }; }
         if (b.action === 'finish') { const s = st.sessions.get(b.id); s.bytes = Buffer.concat(s.parts); return { status: 200, body: { ok: true, id: b.id, status: 'working' } }; }
-        if (b.action === 'status') { const s = st.sessions.get(b.id); const cid = 'bafkrei' + sha(s.bytes).slice(0, 52); st.stored.set(cid, s.bytes); return { status: 200, body: { ok: true, status: 'done', cid, urls: [`https://desk-7.tail1a2b.ts.net/ipfs/${cid}`], sha256: sha(s.bytes), size: s.bytes.length } }; }
+        if (b.action === 'status') { const s = st.sessions.get(b.id); const cid = s.kind === 'public' ? S.cidV1RawOf(sha(s.bytes)) : 'bafkrei' + sha(s.bytes).slice(0, 52); if (s.kind === 'public') st.open.push({ mime: s.mime, bytes: s.bytes }); st.stored.set(cid, s.bytes); return { status: 200, body: { ok: true, status: 'done', cid, urls: [`https://desk-7.tail1a2b.ts.net/ipfs/${cid}`], sha256: sha(s.bytes), size: s.bytes.length } }; }
         if (b.action === 'drop') { if (st.products.some(p => p.doc.includes(b.cid))) return { ok: false, dropped: false }; st.stored.delete(b.cid); st.dropped.push(b.cid); return { ok: true, dropped: true }; }
         return { status: 200, body: { ok: true } };
       }
@@ -141,7 +147,8 @@ function fakeRust(opts = {}) {
 }
 const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
   'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
-  'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
+  'product_public_file', 'product_orders_read', 'product_orders_write', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_get', 'product_file_read', 'market_chain_tip',
+  ...['prepare', 'cancel', 'sign', 'send', 'resend', 'ledger', 'confirmations', 'kept_doc', 'done'].map(x => `product_buy_${x}`), 'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
 /** 시험 자리(song-sell-flag songSellTestFee): 높이를 모르는 실린 서명 일정(정산 줄은 숫자 없음). 출하 빌드에는 이 자리가 없다.
  *  fee: null = 출하 길(실린 서명 일정 + 가짜 노드 chain_overview 높이) · { unverified: true } = 확인 전 일정. */
 const TEST_FEE = {};
@@ -1026,8 +1033,7 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     await top(); await snap(page, `market-1-genre-${tag}`); await oneLine();
     await page.click('[data-lm-genre=""]'); assert.equal((await shown()).length, 8);
     await page.$eval('#lm-list .lm-prod', e => e.scrollIntoView({ block: 'center' })); await snap(page, `market-5-song-product-${tag}`);
-    await page.click('#lm-list .lm-prod [data-lm-wallet]'); await page.waitForFunction(() => true); await new Promise(r => setTimeout(r, 200));
-    assert.deepEqual(rust.st.opened, [`https://ravenvault.ex.erci.se/r/${rust.st.notes[0].tags.find(t => t[0] === 'd')[1].split(':').pop()}`], '사는 곳은 지갑 — 상품 링크만 연다'); assert.equal(rust.st.takes, undefined);
+    assert.deepEqual(await page.$eval('#lm-list .lm-prod .lm-acts', e => [...e.querySelectorAll('button')].map(b => b.textContent)), ['구매', '자세히']); assert.equal(rust.st.opened, undefined, '브라우저로 보내지 않는다');
     await top();
     await page.click('[data-lm-view="chart"]');
     await page.waitForSelector('#lm-chart .lm-rank', { timeout: 15000 });
@@ -1137,10 +1143,166 @@ test('장터: 상품 문서를 지금 못 읽으면(503) 그 상품은 안 그�
   await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, 'market-7-all-1440-light');
   // 새로 올라온 곡(순위 화면 아래): 올려 판 곡도 보이지만 순위 셈에는 없다.
   await page.click('#lm-chips [data-lm-cat="music"]'); await page.waitForSelector('#lm-music [data-lm-view="chart"]'); await page.click('[data-lm-view="chart"]'); await page.waitForSelector('#lm-chart .lm-rank', { timeout: 15000 });
-  assert.ok(!(await textOf(page, '#lm-chart')).includes('늦은 버스'), '순위에는 올려 판 곡을 넣지 않는다');
-  await page.click('[data-lm-genre="ballad"]'); await page.waitForSelector('#lm-chart [data-lm-wallet]', { timeout: 10000 });
-  assert.ok((await textOf(page, '#lm-chart')).includes('늦은 버스')); assert.match(await textOf(page, '#lm-chart'), /올려 팔기로 올린 곡은 아직 세지 않아요/);
-  await page.$eval('#lm-chart [data-lm-wallet]', e => e.scrollIntoView({ block: 'center' })); await snap(page, 'market-8-new-songs-1440-light');
-  await page.setViewport({ width: 400, height: 900 }); await page.$eval('#lm-chart [data-lm-wallet]', e => e.scrollIntoView({ block: 'center' })); await snap(page, 'market-8-new-songs-400-light');
+  assert.ok(!(await textOf(page, '#lm-chart')).includes('늦은 버스'), '아무도 안 산 곡은 순위에 없다');
+  await page.click('[data-lm-genre="ballad"]'); await page.waitForSelector('#lm-chart [data-lm-prodbuy]', { timeout: 10000 });
+  assert.ok((await textOf(page, '#lm-chart')).includes('늦은 버스')); assert.match(await textOf(page, '#lm-chart'), /컴퓨터 앱에서 올려 받는 주소가 따로인 곡을 세요/);
+  await page.$eval('#lm-chart [data-lm-prodbuy]', e => e.scrollIntoView({ block: 'center' })); await snap(page, 'market-8-new-songs-1440-light');
+  await page.setViewport({ width: 400, height: 900 }); await page.$eval('#lm-chart [data-lm-prodbuy]', e => e.scrollIntoView({ block: 'center' })); await snap(page, 'market-8-new-songs-400-light');
+  assert.deepEqual(errors, []); await page.close();
+});
+
+/* ── 12-17 장터에서 사고 받기: 상품 모습(표지·미리듣기·맛보기·소개) → 구매 확인 → 받기 → 산 파일 ── */
+const drawn = {};
+/** 표지·쪽·화면 그림(그 자리에서 그린 것). */
+async function draw(name, w, h, html) {
+  if (drawn[name]) return drawn[name];
+  const p = await browser.newPage(); await p.setViewport({ width: w, height: h }); await p.setContent(`<style>*{box-sizing:border-box}body{margin:0;width:${w}px;height:${h}px;font-family:'Apple SD Gothic Neo',sans-serif;overflow:hidden}</style>${html}`);
+  const b = Buffer.from(await p.screenshot({ type: 'png' })); await p.close(); return (drawn[name] = b);
+}
+async function publicScene() {
+  const song = await draw('song', 640, 640, `<div style="height:640px;background:linear-gradient(170deg,#1d2b52,#6b4a7a 58%,#e39a6b);color:#fff;padding:44px;position:relative"><div style="position:absolute;right:70px;top:90px;width:120px;height:120px;border-radius:50%;background:#ffe9c4"></div><div style="position:absolute;left:0;right:0;bottom:0;height:190px;background:#12182c"></div><b style="position:absolute;left:44px;bottom:60px;font-size:64px">늦은 버스</b></div>`);
+  const book = await draw('book', 600, 800, `<div style="height:800px;background:#f3ead6;color:#3c3124;padding:60px;border:14px solid #7a8f5a"><b style="font-size:66px;line-height:1.25">동네<br>산책<br>안내서</b><p style="font-size:28px;margin-top:40px">골목 열두 곳</p></div>`);
+  const page1 = await draw('page1', 600, 800, `<div style="height:800px;background:#fff;color:#333;padding:56px;font-size:24px;line-height:1.8"><b style="font-size:34px">1. 우물 골목</b><p>버스 정류장에서 오른쪽으로 돌면 낮은 담이 이어집니다. 담 끝의 감나무가 첫 번째 표지입니다.</p></div>`);
+  const page2 = await draw('page2', 600, 800, `<div style="height:800px;background:#fff;color:#333;padding:56px;font-size:24px;line-height:1.8"><b style="font-size:34px">2. 시장 뒷길</b><p>오전에는 생선 가게가, 오후에는 꽃집이 문을 엽니다.</p></div>`);
+  const file = await draw('file', 800, 500, `<div style="height:500px;background:#e8eef7;color:#1c2c4c;display:grid;place-items:center;font-size:88px;font-style:italic">가나다라 마바사</div>`);
+  const hear = wav(2, 22050), pub = (...l) => l.map(b => { const h = sha(b); return { sha256: h, cid: S.cidV1RawOf(h) }; });
+  const ko = (title, description) => ({ translations: { ko: { title, description } } });
+  const items = [
+    sell(B, { kind: 'music', title: '늦은 버스', price: '450000000', media: pub(song), preview: { seconds: 2, cipher: { urls: ['https://seller-desk.example.org/ipfs/' + S.cidV1RawOf(sha(hear))], sha256: sha(hear), size: hear.length } }, x: { genre: 'ballad', ...ko('늦은 버스', '막차를 기다리며 쓴 노래예요. 기타 하나로 시작해 뒤에는 건반이 들어와요.') } }),
+    sell(B, { kind: 'book', title: '동네 산책 안내서', price: '700000000', media: pub(book, page1, page2), x: ko('동네 산책 안내서', '걸어서 한 시간, 골목 열두 곳 이야기') }),
+    sell(B, { kind: 'digital', title: '손글씨 글꼴 묶음', price: '50000000', media: pub(file), x: ko('손글씨 글꼴 묶음', '바로 쓰는 손글씨 글꼴 열두 벌이에요') }),
+  ];
+  const id = items.map(x => x.v.productId), now = Math.floor(Date.now() / 1000);
+  return { items, id, w: world(B, items), notes: items.map((x, i) => makeNote(B, BUY_SHOP, x.v, { at: now - 600 * (i + 1) })), publicFiles: { [id[0]]: { 0: song, preview: hear }, [id[1]]: { 0: book, 1: page1, 2: page2 }, [id[2]]: { 0: file } } };
+}
+const spaced = s => s.replace(/\u00a0/g, ' ');
+for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
+  const tag = `${width}-${theme}`;
+  test(`사고 받기 ${tag}: 표지·미리듣기·맛보기·소개 → 확인 창 → 결제 한 번 → 파일 → 산 파일 · 모르는 결제는 다시 내지 않음`, async () => {
+    const sc = await publicScene(), { w, id } = sc, rust = fakeRust({ world: w, shelf: { notes: sc.notes, docs: {} }, publicFiles: sc.publicFiles });
+    const { page, errors } = await openPage({ width, theme, rust, reduced: true, enter: false });
+    await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
+    await page.waitForFunction(() => document.querySelectorAll('#page-trade.on #lm-list .lm-prod').length === 3, { timeout: 20000 });
+    for (const i of [1, 2, 3]) { await page.$eval(`#lm-list .lm-prod:nth-child(${i})`, e => e.scrollIntoView({ block: 'center' })); await page.waitForFunction(n => document.querySelector(`#lm-list .lm-prod:nth-child(${n}) .lm-cover img`)?.naturalWidth > 0, { timeout: 10000 }, i); }
+    await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `buy-0-cards-${tag}`);
+    const card = (i, what) => `#lm-list .lm-prod[data-lm-prod="${id[i]}"] [${what}]`;
+    const shut = async () => { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.cd-box')); };
+    const boxText = () => page.$eval('.cd-box', e => e.innerText).then(spaced);
+    const clean = async () => { const r = await page.evaluate(() => { const b = document.querySelector('.cd-box'); return { over: b.scrollWidth > b.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth + 1, tall: [...b.querySelectorAll('button')].filter(x => x.checkVisibility() && x.textContent.trim()).filter(x => { const g = document.createRange(); g.selectNodeContents(x); return new Set([...g.getClientRects()].map(q => Math.round(q.top))).size > 1; }).map(x => x.textContent) }; }); assert.deepEqual(r, { over: false, tall: [] }); const t = await boxText(); for (const f of FORBIDDEN) assert.ok(!t.includes(f), `${f}: ${t}`); };
+    // 자세히: 표지 → 제목·판매자 → 미리듣기/맛보기 → 소개 → 값·구매.
+    for (const [i, name, want] of [[0, 'song', /늦은 버스[\s\S]*노래 · 발라드[\s\S]*판매자[\s\S]*미리듣기 2초[\s\S]*막차를 기다리며[\s\S]*4\.5 RVN[\s\S]*90일[\s\S]*구매/], [1, 'book', /동네 산책 안내서[\s\S]*맛보기[\s\S]*골목 열두 곳[\s\S]*7 RVN[\s\S]*구매/], [2, 'file', /손글씨 글꼴 묶음[\s\S]*열두 벌[\s\S]*0\.5 RVN[\s\S]*구매/]]) {
+      await page.$eval(card(i, 'data-lm-look'), b => b.click()); await page.waitForFunction(() => document.querySelector('.cd-box .pb-cover img')?.naturalWidth > 0, { timeout: 10000 });
+      if (i === 0) await page.waitForFunction(() => document.querySelector('.cd-box audio')?.duration > 1.5, { timeout: 10000 });
+      if (i === 1) { await page.waitForFunction(() => document.querySelectorAll('.cd-box .pb-shot img').length === 2); }
+      assert.match(await boxText(), want); assert.ok(!(await boxText()).includes('지난주'), '확정 집계가 없으면 사람 수를 말하지 않는다'); await clean(); await snap(page, `buy-1-look-${name}-${tag}`);
+      await page.$eval('.cd-box', e => { e.scrollTop = e.scrollHeight; }); await snap(page, `buy-1-look-${name}-end-${tag}`); await shut();
+    }
+    assert.equal(w.count('product_buy_prepare'), 0, '보기만 해서는 거래를 만들지 않는다');
+    // 책: 확인 창 → 취소하면 아무것도 안 보냄 → 다시 열어 산다.
+    const confirm = async i => { await page.$eval(card(i, 'data-lm-prodbuy'), b => b.click()); await page.waitForSelector('.cd-box [data-pb-go]', { timeout: 15000 }); };
+    await confirm(1); assert.equal(await page.$eval('[data-pb-go]', b => b.disabled), true);
+    assert.match(await boxText(), /동네 산책 안내서[\s\S]*책 · PDF[\s\S]*판매자[\s\S]*값\s*7 RVN[\s\S]*그중 이용료 1%\s*0\.07 RVN[\s\S]*공개 장부 수수료[\s\S]*모두\s*7\.00226 RVN[\s\S]*다시 받기\s*90일[\s\S]*되돌릴 수 없어요[\s\S]*7\.00226 RVN 보내고 구매/);
+    await clean(); await snap(page, `buy-2-confirm-${tag}`); await page.$eval('.cd-box', e => { e.scrollTop = e.scrollHeight; }); await snap(page, `buy-2-confirm-end-${tag}`);
+    await page.evaluate(() => document.querySelector('[data-pb-go]').click()); await shut(); assert.equal(w.chain.length, 0); assert.ok(w.count('product_buy_cancel') >= 1);
+    await confirm(1); await page.click('[data-pb-agree]'); await page.click('[data-pb-go]');
+    await page.waitForSelector('.cd-box [data-pb-save]', { timeout: 20000 }); assert.match(await boxText(), /결제하고 파일을 받았어요/); assert.equal(w.chain.length, 1); await clean(); await snap(page, `buy-3-got-book-${tag}`); await shut();
+    // 노래: 자세히 → 구매 → 받아서 그 자리에서 듣기.
+    await page.$eval(card(0, 'data-lm-look'), b => b.click()); await page.waitForSelector('.cd-box [data-pb-buy]'); await page.$eval('[data-pb-buy]', b => b.click());
+    await page.waitForSelector('.cd-box [data-pb-go]', { timeout: 15000 }); await page.click('[data-pb-agree]'); await page.click('[data-pb-go]');
+    await page.waitForSelector('.cd-box [data-pb-open]', { timeout: 20000 }); await page.click('[data-pb-open]'); await page.waitForFunction(() => document.querySelector('.cd-box [data-pb-media] audio') && /같/.test(document.querySelector('.cd-box [data-pb-say]').textContent), { timeout: 10000 });
+    await clean(); await snap(page, `buy-3-got-song-${tag}`); await shut(); assert.equal(w.chain.length, 2);
+    // 파일(1 RVN 미만 → 이용료 줄 없음): 전해졌는지 모르면 다시 내지 않고 같은 거래만 찾는다.
+    w.net = 'lost'; await confirm(2); assert.ok(!(await boxText()).includes('이용료')); await page.click('[data-pb-agree]'); await page.click('[data-pb-go]');
+    await page.waitForSelector('.cd-box [data-pb-retry]', { timeout: 20000 }); assert.match(await boxText(), /다시 결제하지 않았어요/); await clean(); await snap(page, `buy-4-unsure-${tag}`); await shut();
+    const signed = w.count('product_buy_sign'); await page.$eval(card(2, 'data-lm-prodbuy'), b => b.click()); await page.waitForSelector('.cd-box [data-pb-retry]', { timeout: 10000 });
+    w.net = 'ok'; await page.click('[data-pb-retry]'); await page.waitForSelector('.cd-box [data-pb-save]', { timeout: 20000 }); assert.equal(w.count('product_buy_sign'), signed, '새 거래를 만들지 않는다'); assert.equal(w.chain.length, 3); await shut();
+    // 이미 산 것을 또 누르면 결제 대신 다시 받기.
+    await page.$eval(card(1, 'data-lm-prodbuy'), b => b.click()); await page.waitForSelector('.cd-box [data-pb-save]', { timeout: 10000 }); assert.match(await boxText(), /이미 샀어요/); assert.equal(await page.$('.cd-box [data-pb-go]'), null); await shut();
+    // 산 파일 칸.
+    await page.click('#lm-tabs [data-lm-tab="bought"]'); await page.waitForFunction(() => document.querySelectorAll('#lm-list .pb-got [data-pb-save]').length === 3, { timeout: 10000 });
+    await page.$eval('#lm-tabs', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `buy-5-bought-${tag}`);
+    const list = await page.$eval('#lm-list', e => e.innerText); for (const f of FORBIDDEN) assert.ok(!list.includes(f), `${f}: ${list}`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    assert.deepEqual(errors, []); await page.close();
+  });
+}
+
+test('살 수 없을 때: 파일이 안 받아지면 결제 단추가 없고, 확인이 안 되면(503) 거래를 만들지 않고, 판매가 끝났으면 그렇게 말한다', async () => {
+  const sc = await publicScene(), { w, id } = sc, rust = fakeRust({ world: w, shelf: { notes: sc.notes, docs: {} }, publicFiles: {} });
+  const { page, errors } = await openPage({ width: 400, theme: 'light', rust, reduced: true, enter: false });
+  await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
+  await page.waitForFunction(() => document.querySelectorAll('#page-trade.on #lm-list .lm-prod').length === 3, { timeout: 20000 });
+  const tryBuy = async i => { await page.$eval(`#lm-list .lm-prod[data-lm-prod="${id[i]}"] [data-lm-prodbuy]`, b => b.click()); await page.waitForSelector('.cd-box .cd-bad', { timeout: 15000 }); const t = await page.$eval('.cd-box', e => e.innerText); assert.equal(await page.$('.cd-box [data-pb-go]'), null); await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.cd-box')); return t; };
+  sc.items[1].fileDown = true; assert.match(await tryBuy(1), /파일을 받을 수 없어서 결제를 막았어요/);
+  sc.items[0].down = true; assert.match(await tryBuy(0), /돈은 나가지 않았어요/);
+  w.items.splice(2, 1); assert.match(await tryBuy(2), /끝났|돈은 나가지 않았어요/);
+  assert.equal(w.count('product_buy_sign') + w.count('product_buy_send'), 0); assert.equal(w.pend, null, '준비한 거래는 버린다'); assert.equal(w.chain.length, 0); assert.deepEqual(errors, []); await page.close();
+});
+
+/* ── 12-17 올리기: 미리듣기 조각 · 표지(파일 안 그림 제안) · 맛보기 · 소개 규칙 · 「사는 사람이 보는 모습」 ── */
+/** 저장·deflate 만 쓰는 작은 ZIP. */
+function zip(list) {
+  const parts = [], dir = []; let at = 0;
+  const crc = b => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return (~c) >>> 0; };
+  for (const [name, data, pack] of list) {
+    const n = Buffer.from(name), raw = Buffer.from(data), body = pack ? deflateRawSync(raw) : raw, h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(pack ? 8 : 0, 8); h.writeUInt32LE(crc(raw), 14); h.writeUInt32LE(body.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(n.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); h.copy(c, 10, 8, 28); c.writeUInt16LE(0, 30); c.writeUInt32LE(at, 42);
+    parts.push(h, n, body); dir.push(c, n); at += 30 + n.length + body.length;
+  }
+  const d = Buffer.concat(dir), e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(list.length, 8); e.writeUInt16LE(list.length, 10); e.writeUInt32LE(d.length, 12); e.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, d, e]);
+}
+const imgSize = b => { let o = 2; while (o < b.length) { const m = b[o + 1], n = b.readUInt16BE(o + 2); if (m >= 0xc0 && m <= 0xc3) return [b.readUInt16BE(o + 7), b.readUInt16BE(o + 5)]; o += 2 + n; } return null; };
+for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
+  const tag = `${width}-${theme}`;
+  test(`올리기 ${tag}: 노래 미리듣기(고른 곳 30초 · 켜고 끄기) · 표지 · 소개 규칙 · 사는 사람이 보는 모습 → 서명 문서의 media·preview 칸`, async () => {
+    const sc = await publicScene(), cover = join(work, 'cover-song.png'), long = join(work, '늦은 버스.wav'); writeFileSync(cover, sc.publicFiles[sc.id[0]][0]); writeFileSync(long, wav(75));
+    const rust = fakeRust({ publishDelay: 30 }), { page, errors } = await openPage({ width, theme, rust, reduced: true });
+    await addSong(page, long, '4.5'); await page.waitForFunction(() => document.querySelector('#ss-seen audio')?.duration > 1, { timeout: 15000 });
+    assert.equal(await textOf(page, '#ss-hear-range'), '0:25 ~ 0:55'); assert.match(await textOf(page, '#ss-hear-note'), /30초는 누구나 들을 수 있어요/);
+    assert.equal(await page.$eval('#ss-seen audio', a => Math.round(a.duration)), 30);
+    assert.ok(await page.$$eval('#ss-wave i.ss-hearing', l => l.length) > 15, '파형에 들려줄 곳이 보인다');
+    await page.$eval('#ss-hear-at', e => { e.value = '40'; e.dispatchEvent(new Event('input')); });
+    await page.waitForFunction(() => document.getElementById('ss-problems').textContent.includes('미리듣기를 만드는 중')); await page.waitForFunction(() => !document.getElementById('ss-problems').textContent.includes('미리듣기'), { timeout: 15000 });
+    await (await page.$('#ss-pic-file')).uploadFile(cover); await page.waitForFunction(() => document.querySelector('#ss-seen .pb-cover img')?.naturalWidth > 0 && document.getElementById('ss-cover-img').naturalWidth > 0, { timeout: 10000 });
+    const intro = v => page.$eval('#ss-intro', (e, x) => { e.value = x; e.dispatchEvent(new Event('input')); }, v);
+    await intro('여기서 들어요 https://example.com'); assert.match(await textOf(page, '#ss-problems'), /링크를 넣을 수 없어요/); await page.click('#ss-rights'); assert.equal(await page.$eval('#ss-go', b => b.disabled), true);
+    await intro('막차를 기다리며 쓴 노래예요. 기타 하나로 시작해 뒤에는 건반이 들어와요.'); await page.click('[data-genre="ballad"]'); assert.equal(await page.$eval('#ss-go', b => b.disabled), false);
+    const seen = spaced(await page.$eval('#ss-seen', e => e.innerText)); assert.match(seen, /사는 사람이 보는 모습[\s\S]*늦은 버스[\s\S]*노래 · 발라드 · WAV[\s\S]*내 가게[\s\S]*미리듣기 30초[\s\S]*막차를 기다리며[\s\S]*4\.5 RVN/);
+    await page.$eval('#ss-player', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `sell-8-preview-cover-${tag}`); await page.$eval('#ss-seen', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `sell-9-seen-song-${tag}`);
+    await noOverflowAndOneLineButtons(page, width);
+    await page.click('#ss-go'); await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent === '도장 완료', { timeout: 20000 });
+    const v = S.verifyProductLock(JSON.parse(rust.st.products[0].doc)), [img, hear] = rust.st.open;
+    assert.deepEqual(v.doc.media, [{ sha256: sha(img.bytes), cid: S.cidV1RawOf(sha(img.bytes)) }]); assert.deepEqual([v.doc.preview.seconds, v.doc.preview.cipher.sha256, v.doc.preview.cipher.size], [30, sha(hear.bytes), hear.bytes.length]);
+    assert.deepEqual([img.mime, hear.mime], ['image/jpeg', 'audio/wav']); assert.ok(hear.bytes.length < 2 * 1024 * 1024); assert.deepEqual([hear.bytes.readUInt16LE(22), hear.bytes.readUInt32LE(24), hear.bytes.readUInt16LE(34)], [1, 22050, 16]);
+    assert.ok(Math.abs(hear.bytes.readInt16LE(44)) < 50, '앞을 서서히 연다'); assert.equal(await visible(page, '#ss-seen'), false, '올린 뒤에는 미리 보기를 치운다');
+    const body = JSON.parse(rust.st.products[0].doc); assert.equal(v.productId, S.productIdOf((({ sig, ...b }) => b)(body)));
+    assert.deepEqual(errors, []); await page.close();
+  });
+  test(`올리기 ${tag}: 책(EPUB 안 표지 제안 → 눌러야 쓴다 · 맛보기 3장까지) · 파일(화면 그림)`, async () => {
+    const sc = await publicScene(), P = sc.publicFiles[sc.id[1]], epub = join(work, 'walk.epub'), p1 = join(work, 'p1.png'), p2 = join(work, 'p2.png'), f1 = join(work, 'screen.png'), z = join(work, 'font.zip');
+    writeFileSync(epub, zip([['mimetype', 'application/epub+zip'], ['META-INF/container.xml', '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', true],
+      ['OEBPS/book.opf', '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="c" href="img/cover.png" media-type="image/png" properties="cover-image"/></manifest></package>', true], ['OEBPS/img/cover.png', P[0], true]]));
+    writeFileSync(p1, P[1]); writeFileSync(p2, P[2]); writeFileSync(f1, sc.publicFiles[sc.id[2]][0]); writeFileSync(z, zip([['글꼴.txt', '가나다']]));
+    const rust = fakeRust({ publishDelay: 30 }), { page, errors } = await openPage({ width, theme, rust, reduced: true });
+    await pickKind(page, 'book'); await addFile(page, epub, '동네 산책 안내서', '7');
+    await page.waitForFunction(() => document.getElementById('ss-pic-found').checkVisibility() && document.getElementById('ss-pic-found-img').naturalWidth > 0, { timeout: 10000 });
+    assert.equal(await page.$$eval('#ss-pic-row .ss-pic', l => l.length), 0, '누르기 전에는 쓰지 않는다'); await page.$eval('#ss-pics', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `sell-8-epub-cover-${tag}`);
+    await page.click('#ss-pic-use'); for (const f of [p1, p2]) { const n = await page.$$eval('#ss-pic-row .ss-pic', l => l.length); await (await page.$('#ss-pic-file')).uploadFile(f); await page.waitForFunction(k => document.querySelectorAll('#ss-pic-row .ss-pic').length === k + 1, { timeout: 10000 }, n); }
+    await page.$eval('#ss-intro', e => { e.value = '걸어서 한 시간, 골목 열두 곳 이야기'; e.dispatchEvent(new Event('input')); });
+    await page.waitForFunction(() => document.querySelectorAll('#ss-seen .pb-shot img').length === 2); await page.$eval('#ss-pics', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `sell-8-book-pics-${tag}`); await page.$eval('#ss-seen', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `sell-9-seen-book-${tag}`); await noOverflowAndOneLineButtons(page, width);
+    await stampDone(page); const v = S.verifyProductLock(JSON.parse(rust.st.products[0].doc)); assert.equal(v.doc.media.length, 3); assert.equal(v.doc.preview, undefined); assert.deepEqual(imgSize(rust.st.open[0].bytes), [600, 800]);
+    await page.click('#ss-next'); await pickKind(page, 'digital'); await addFile(page, z, '손글씨 글꼴 묶음', '0.5'); assert.equal(await page.$$eval('#ss-pic-row .ss-pic', l => l.length), 0, '앞 상품 그림을 물려받지 않는다');
+    await (await page.$('#ss-pic-file')).uploadFile(f1); await page.waitForFunction(() => document.querySelector('#ss-seen .pb-cover img')?.naturalWidth > 0); await page.$eval('#ss-seen', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `sell-9-seen-file-${tag}`);
+    assert.deepEqual(errors, []); await page.close();
+  });
+}
+test('미리듣기를 끄면 칸이 없다 · 아주 짧은 곡은 절반까지만 · SVG 는 표지로 못 쓴다', async () => {
+  const rust = fakeRust({ publishDelay: 30 }), { page, errors } = await openPage({ width: 1440, rust, reduced: true });
+  await addSong(page); assert.equal(await page.$eval('#ss-seen audio', a => Math.round(a.duration)), 1, '3초 곡은 1초');
+  const svg = join(work, 'x.png'); writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>'); await (await page.$('#ss-pic-file')).uploadFile(svg); await page.waitForFunction(() => /쓸 수 없어요/.test(document.getElementById('ss-pic-say').textContent));
+  await page.click('#ss-hear-on'); await page.waitForFunction(() => !document.querySelector('#ss-seen audio')); assert.match(await textOf(page, '#ss-hear-note'), /미리듣기 없이/);
+  await stampDone(page); const d = JSON.parse(rust.st.products[0].doc); assert.ok(!('preview' in d)); assert.deepEqual(d.media, []); assert.equal(rust.st.open.length, 0);
   assert.deepEqual(errors, []); await page.close();
 });

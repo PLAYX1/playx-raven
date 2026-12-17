@@ -11,3 +11,4 @@ export { OWNER_FEE_BPS } from '../../core/creator/auto-deliver';
 export { PRODUCT_FEE_CAP_ATOMS, MIN_FEE_OUTPUT_ATOMS, PRODUCT_DUST_ATOMS, ORDER_HASH_DOMAIN, feeAmount, orderHash, encodeOrderMemo } from '../../core/creator/product-doc';
 export { paymentPlan } from '../../core/creator/product-buy';
 export { MARKET_FEE_ADDRESS } from '../../core/creator/trade-primitives';
+export { cidV1RawOf } from '../../core/creator/media-ref';

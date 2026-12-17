@@ -34,6 +34,8 @@ pub const fn lock_cipher_size(plain: u64) -> u64 {
 pub const MAX_SONG_CIPHER: u64 = lock_cipher_size(80 * MIB);
 pub const MAX_COVER: u64 = MIB;
 pub const MAX_LOOP: u64 = 8 * MIB;
+/// 12-17 미리듣기 조각(모노 22.05kHz 16bit WAV 최대 30초 ≈ 1.3MB). 잠그지 않는 공개 파일.
+pub const MAX_PREVIEW: u64 = 2 * MIB;
 pub const MAX_LYRICS: u64 = 256 * 1024;
 pub const CHUNK_BYTES: usize = 32 * 1024; // base64 + JSON 이 봉함 평문 한도(shopseal MAX_PLAIN 64 KiB) 안에
 pub const SESSION_TTL_SECS: u64 = 30 * 60;
@@ -42,10 +44,10 @@ pub const MIN_FREE_BYTES: u64 = 10 * GIB;
 const MAX_JOBS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Kind { SongCipher, Cover, Loop, Lyrics }
+pub enum Kind { SongCipher, Cover, Loop, Lyrics, Preview }
 impl Kind {
-    fn name(self) -> &'static str { match self { Kind::SongCipher => "song-cipher", Kind::Cover => "cover", Kind::Loop => "loop", Kind::Lyrics => "lyrics" } }
-    fn max(self) -> u64 { match self { Kind::SongCipher => MAX_SONG_CIPHER, Kind::Cover => MAX_COVER, Kind::Loop => MAX_LOOP, Kind::Lyrics => MAX_LYRICS } }
+    fn name(self) -> &'static str { match self { Kind::SongCipher => "song-cipher", Kind::Cover => "cover", Kind::Loop => "loop", Kind::Lyrics => "lyrics", Kind::Preview => "preview" } }
+    fn max(self) -> u64 { match self { Kind::SongCipher => MAX_SONG_CIPHER, Kind::Cover => MAX_COVER, Kind::Loop => MAX_LOOP, Kind::Lyrics => MAX_LYRICS, Kind::Preview => MAX_PREVIEW } }
 }
 
 /// 폰이 말한 종류·mime → 받을 갈래. 모르는 것은 None.
@@ -54,6 +56,7 @@ pub fn kind_of(kind: &str, mime: &str) -> Option<Kind> {
         ("song-cipher", _) => Some(Kind::SongCipher),
         ("public", "image/jpeg" | "image/png" | "image/webp") => Some(Kind::Cover),
         ("public", "video/mp4" | "video/webm") => Some(Kind::Loop),
+        ("public", "audio/wav") => Some(Kind::Preview),
         ("public", "text/plain" | "application/lrc" | "text/lrc") => Some(Kind::Lyrics),
         _ => None,
     }
@@ -86,6 +89,7 @@ pub fn public_ok(kind: Kind, mime: &str, bytes_head: &[u8], whole: Option<&[u8]>
         (Kind::Cover, "image/webp") => at(0, b"RIFF") && at(8, b"WEBP"),
         (Kind::Loop, "video/mp4") => at(4, b"ftyp"),
         (Kind::Loop, "video/webm") => at(0, &[0x1a, 0x45, 0xdf, 0xa3]),
+        (Kind::Preview, "audio/wav") => at(0, b"RIFF") && at(8, b"WAVE"),
         (Kind::Lyrics, _) => whole.is_some_and(|b| std::str::from_utf8(b).is_ok() && !b.contains(&0)),
         _ => false,
     }
@@ -170,7 +174,7 @@ fn start(base: &Path, body: &Value, free: FreeFn) -> (u16, Value) {
     let (size, sha) = (body["size"].as_u64().unwrap_or(0), body["sha256"].as_str().unwrap_or(""));
     if !is_hex64(sha) { return err("bad-file", "파일 정보가 올바르지 않아요."); }
     if size == 0 || size > kind.max() {
-        return err("too-large", match kind { Kind::SongCipher => "파일이 너무 커요(80MB 까지).", Kind::Cover => "표지 사진은 1MB 까지예요.", Kind::Loop => "표지 영상은 8MB 까지예요.", Kind::Lyrics => "가사가 너무 길어요." });
+        return err("too-large", match kind { Kind::SongCipher => "파일이 너무 커요(80MB 까지).", Kind::Cover => "표지 사진은 1MB 까지예요.", Kind::Loop => "표지 영상은 8MB 까지예요.", Kind::Lyrics => "가사가 너무 길어요.", Kind::Preview => "미리듣기는 2MB 까지예요." });
     }
     if kind == Kind::SongCipher && !lock_size_ok(size) { return err("not-locked", "잠근 파일만 받아요. 잠근 뒤 다시 보내 주세요."); }
     let used = used_bytes(base);
@@ -283,8 +287,8 @@ pub fn complete(base: &Path, r: &Ready, added: Result<String, String>, urls: Vec
                 if std::fs::write(&tmp, serde_json::to_vec_pretty(&list).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, index_path(base)); }
             }
             crate::arcade_gw::set_stored_files(&index_cids(&list));
-            // 공개 곁들이는 CID 만 쓴다(상품 문서 칸) — 주소는 곡에만 돌려준다.
-            let urls = if r.kind == Kind::SongCipher { urls } else { vec![] };
+            // 그림·영상·가사는 CID 만 쓴다(상품 문서 칸) — 주소는 문서에 주소를 적는 곡과 미리듣기에만 돌려준다.
+            let urls = if matches!(r.kind, Kind::SongCipher | Kind::Preview) { urls } else { vec![] };
             put_job(Job { id: r.id.clone(), status: "done".into(), cid, urls, message: String::new(), at: now() });
         }
         Ok(_) => put_job(Job { id: r.id.clone(), status: "failed".into(), cid: String::new(), urls: vec![], message: "파일창고가 이상한 해시를 돌려줬어요.".into(), at: now() }),
@@ -309,12 +313,12 @@ pub fn indexed_in(base: &Path, cid: &str) -> Option<(u64, String)> {
     read_index(base).into_iter().find(|v| v["cid"].as_str() == Some(cid)).and_then(|v| Some((v["size"].as_u64()?, v["sha256"].as_str()?.to_string())))
 }
 
-/// 파일창고에 올리기 — CIDv1 · raw-leaves · pin. 답(줄마다 JSON)의 마지막 Hash.
-async fn ipfs_add(file: &Path) -> Result<String, String> {
+/// 파일창고에 올리기 — CIDv1 · raw-leaves · pin. 그림은 1MiB 까지 블록 하나로 담는다(문서에 주소 칸이 없어 지문에서 나온 CID 로 찾는다). 답(줄마다 JSON)의 마지막 Hash.
+async fn ipfs_add(file: &Path, kind: Kind) -> Result<String, String> {
     let bytes = tokio::fs::read(file).await.map_err(|_| "받은 파일을 읽지 못했어요.".to_string())?;
     let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(bytes).file_name("f"));
     let r = reqwest::Client::new()
-        .post(format!("{}/add?pin=true&cid-version=1&raw-leaves=true&quieter=true", crate::ports::IPFS_API))
+        .post(format!("{}/add?pin=true&cid-version=1&raw-leaves=true&quieter=true{}", crate::ports::IPFS_API, if kind == Kind::Cover { "&chunker=size-1048576" } else { "" }))
         .multipart(form).timeout(std::time::Duration::from_secs(600)).send().await
         .map_err(|_| "이 컴퓨터 파일창고(IPFS)가 꺼져 있어요.".to_string())?;
     if !r.status().is_success() { return Err(format!("파일창고가 거부했어요({}).", r.status().as_u16())); }
@@ -329,9 +333,9 @@ pub fn added_cid(body: &str) -> Option<String> {
 
 /// finish 뒤(뒤에서): 올리기 → 바깥 주소 확인 → 결과 적기.
 pub async fn run(r: Ready) {
-    let added = ipfs_add(&r.file).await;
+    let added = ipfs_add(&r.file, r.kind).await;
     let urls = match (&added, r.kind) {
-        (Ok(cid), Kind::SongCipher) => {
+        (Ok(cid), Kind::SongCipher | Kind::Preview) => {
             // 먼저 내주기 목록에 올려야 바깥 주소 확인(Range 206)이 통과한다.
             let mut cur: HashSet<String> = index_cids(&read_index(&base_dir()));
             cur.insert(cid.clone());
@@ -474,6 +478,11 @@ mod tests {
         let mut mp4 = b"\0\0\0\x18ftypisom".to_vec();
         mp4.extend(vec![2u8; 2000]);
         assert_eq!(send_all(d.path(), "public", "video/mp4", &mp4).unwrap().kind, Kind::Loop);
+        let mut wav = b"RIFF\x24\0\0\0WAVEfmt ".to_vec();
+        wav.extend(vec![3u8; 2000]);
+        assert_eq!(send_all(d.path(), "public", "audio/wav", &wav).unwrap().kind, Kind::Preview);
+        assert_eq!(send_all(d.path(), "public", "audio/wav", &vec![0u8; MAX_PREVIEW as usize + 1]).unwrap_err()["code"], "too-large");
+        assert!(send_all(d.path(), "public", "audio/wav", &wav[4..]).is_err(), "머리가 다르면 거절");
         assert_eq!(send_all(d.path(), "public", "text/plain", "[00:01.00]안녕\n".as_bytes()).unwrap().kind, Kind::Lyrics);
         // 이름만 바꾼 것: png 라면서 실행 파일 머리 · 가사라면서 이진
         let mut exe = b"MZ\x90\0".to_vec();

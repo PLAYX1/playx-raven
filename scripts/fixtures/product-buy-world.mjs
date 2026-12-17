@@ -9,9 +9,9 @@ export const PLAIN = { music: Buffer.concat([Buffer.from('RIFF'), Buffer.from([0
 const PATH = { music: 'song.wav', book: 'book.pdf', digital: 'file.zip' };
 
 /** 서명된 상품 + 잠긴 파일 + 상품 열쇠. */
-export function sell(B, { kind = 'book', title = '동네 산책 안내서', price = '300000000', door = true, rev = null } = {}, shop = SHOP) {
-  const draft = { v: 1, kind, seller: B.pubOf(shop), payTo: B.sellerAddressOf(B.pubOf(shop)), title, price, media: [], feeBps: 300, feeSchedule: B.feeTrackV2Hash(B.EMBEDDED_FEE_TRACK), rev: rev ? 1 : 0, id: rev?.productId ?? null, prev: rev?.docHash ?? null,
-    x: door ? { deliverDoor: B.pubOf(DOOR_KEY).slice(2) } : {} };
+export function sell(B, { kind = 'book', title = '동네 산책 안내서', price = '300000000', door = true, rev = null, media = [], preview = null, x = {} } = {}, shop = SHOP) {
+  const draft = { v: 1, kind, seller: B.pubOf(shop), payTo: B.sellerAddressOf(B.pubOf(shop)), title, price, media, ...(preview ? { preview } : {}), feeBps: 300, feeSchedule: B.feeTrackV2Hash(B.EMBEDDED_FEE_TRACK), rev: rev ? 1 : 0, id: rev?.productId ?? null, prev: rev?.docHash ?? null,
+    x: { ...x, ...(door ? { deliverDoor: B.pubOf(DOOR_KEY).slice(2) } : {}) } };
   const asset = B.productLockAsset(rev?.productId ?? B.productIdOf(draft)), K = B.newProductKey(), path = PATH[kind], s = B.sealLockedFile({ key: K, asset, path, bytes: new Uint8Array(PLAIN[kind]) });
   let lock = B.buildLockSection({ asset, key: K, files: [{ path, plainSize: s.plainSize, plainSha256: s.plainSha256, cid: CID }] });
   lock = B.withCipherLocation(B.withDownloadTerms(lock, { downloadDays: 90, ...(kind === 'music' ? { formats: { [path]: 'wav' } } : {}) }), path, s.cipher, [`https://seller-desk.example.org/ipfs/${CID}`]);

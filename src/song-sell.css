@@ -358,7 +358,7 @@ main #page-song-sell .ss-inbox-go:disabled { border-color: rgba(88, 214, 163, 0.
 .ss-delivery.ss-off { border-color: var(--ss-brass-2); }
 /* 넓은 창: 내 상품 목록은 작품 카드 아래(왼쪽 빈 자리) · 좁은 창: 맨 아래 */
 @media (min-width: 781px) {
-  .ss-grid { grid-template-rows: auto 1fr; } .ss-right { grid-column: 2; grid-row: 1 / span 2; } .ss-mine { grid-column: 1; grid-row: 2; }
+  .ss-grid { grid-template-rows: auto 1fr; } .ss-left { grid-column: 1; grid-row: 1; } .ss-right { grid-column: 2; grid-row: 1 / span 2; } .ss-mine { grid-column: 1; grid-row: 2; }
 }
 /* 「판매 창구」 카드가 같은 화면에 떠 있으면 꺼짐 안내를 두 번 보이지 않는다 */
 .ss-grid:has(#ss-delivery:not([hidden])) .ss-mine-door { display: none; }
@@ -377,3 +377,28 @@ main #page-song-sell .ss-mine-acts .ss-btn, main #page-song-sell #ss-mine-refres
   .ss-grid::before { display: none; }
   .ss-card, .ss-delivery, .ss-confirm, .ss-inbox, .ss-mine { padding: 14px; }
 }
+
+/* 12-17 사기 전에 보고 듣는 것: 미리듣기 조각 · 표지와 맛보기 그림 · 사는 사람이 보는 모습 */
+.ss-left { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ss-wave i.ss-hearing:not(.ss-played) { background: color-mix(in srgb, var(--ss-brass) 46%, transparent) !important; }
+.ss-hear, .ss-pics { margin: 12px 0; padding: 12px; border: 1px solid var(--ss-line); border-radius: 10px; }
+.ss-hear[hidden], .ss-hear-pick[hidden], .ss-pic-found[hidden], .ss-seen[hidden] { display: none; }
+main #page-song-sell .ss-hear-top { display: flex; align-items: center; gap: 10px; min-height: 28px; margin: 0; font-size: 15px !important; font-weight: 600; cursor: pointer; }
+.ss-hear-top input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: #e8b86d; }
+.ss-hear-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.ss-hear-pick input[type="range"] { flex: 1 1 160px; min-width: 0; height: 28px; margin: 0; padding: 0; accent-color: #e8b86d; }
+.ss-hear-range { font-size: 14px; white-space: nowrap; color: var(--ss-ink-2); }
+.ss-hear .ss-note, .ss-pics .ss-note { margin: 8px 0 0; } .ss-pics .ss-say:empty { display: none; }
+.ss-field { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 12px 0 6px; } .ss-pics .ss-field { margin-top: 0; }
+.ss-count { font-size: 13px; color: var(--ss-ink-3); }
+.ss-pic-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ss-pic { position: relative; width: 76px; margin: 0; } .ss-pic img { display: block; width: 76px; height: 76px; object-fit: cover; border-radius: 8px; border: 1px solid var(--ss-line); background: var(--ss-card-2); }
+.ss-pic figcaption { margin-top: 4px; font-size: 13px; color: var(--ss-ink-2); text-align: center; white-space: nowrap; }
+html body main #page-song-sell .ss-pic-out { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 30px; min-width: 0; height: 30px; min-height: 0 !important; margin: 0; padding: 0; border-radius: 50%; border: 1px solid var(--ss-line); background: var(--ss-card); color: var(--ss-ink); }
+.ss-pic-out::after { content: ""; position: absolute; inset: -7px; } .ss-pic-out svg { width: 14px; height: 14px; }
+.ss-pic-found { display: flex; gap: 12px; align-items: center; margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--ss-card-2); } .ss-pic-found > img { flex: none; width: 76px; height: 76px; object-fit: cover; border-radius: 8px; } .ss-pic-found p { margin: 0 0 8px; font-size: 14px; }
+.ss-pic-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+main #page-song-sell :is(.ss-pic-acts, .ss-hear-pick) .ss-btn, main #page-song-sell .ss-pic-add { min-height: 40px !important; padding: 0 14px !important; font-size: 14px !important; white-space: nowrap; }
+.ss-cover .ss-cover-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .ss-cover .ss-cover-img[hidden] { display: none; } .ss-cover:has(.ss-cover-img:not([hidden]))::after { display: none; }
+.ss-page.ss-locked .ss-pics .ss-note, .ss-page.ss-locked .ss-hear-pick :is(input, button), .ss-page.ss-locked .ss-count { display: none; }
+.ss-seen { --line: var(--ss-line); --bg: var(--ss-card-2); --text: var(--ss-ink); } .ss-seen h3 { color: var(--ss-ink); }

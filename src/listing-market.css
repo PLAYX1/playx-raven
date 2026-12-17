@@ -81,6 +81,6 @@ html body main .lm-card .lm-acts button { min-height: 48px !important; min-width
 .lm-shelf-say button { min-height: 44px !important; margin: 0; white-space: nowrap; }
 /* 12-17 올려 판 상품: 표지(없으면 종류 그림)를 누르면 자세히 */
 html body main .lm-card .lm-cover { display: grid; place-items: center; position: relative; width: 100%; min-height: 0 !important; aspect-ratio: 16 / 9; margin: 0; padding: 0; overflow: hidden; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--bg); color: color-mix(in srgb, var(--text) 62%, transparent); }
-.lm-cover svg { width: 44px; height: 44px; } .lm-cover img, .lm-art[data-pb-cover] img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lm-cover svg { width: 44px; height: 44px; } .lm-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg); } .lm-art[data-pb-cover] img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 html body main .lm-prod .lm-acts { display: flex; gap: 8px; } html body main .lm-prod .lm-acts button { min-width: 0; flex: 1 1 0; white-space: nowrap; }
 .lm-list:has(> .pb-got) { grid-template-columns: minmax(0, 720px); }

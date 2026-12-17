@@ -2,14 +2,12 @@
  * 장터 상품(노래·책·파일) 화면 — 자세히 보기 · 구매 확인 창 · 「산 파일」(2026-12-17). 흐름·규칙은 product-buy.ts(지갑 core), 돈 길은 Rust product_buy.rs.
  * 창은 맞교환과 같은 confirm-dialog 하나, 받은 파일 줄·열기·저장은 열람권 화면(lock-ui.ts)과 같은 부품을 쓴다. 이 파일은 상품을 누를 때만 내려받는다.
  */
-import "./product-buy.css";
 import { copyHtml, lang, setCopyText, t, tf } from "./i18n";
-import { fmtRvn } from "./amount-ui";
-import { KIND_LABEL, kindArt } from "./kind-art";
+import { KIND_LABEL } from "./kind-art";
+import { fillLook, lookHtml, lookOf, rvn, short } from "./product-look";
 import { openConfirm, type ConfirmDialog } from "./confirm-dialog";
 import { OPENED_SAY, openableHere, receivedView, saveReceived, sizeText } from "./lock-ui";
-import { MUSIC_GENRE_LABELS, type MusicGenre } from "../core/creator/music-genre";
-import { productInfoOf, type ProductInfo } from "../core/market/product-info";
+import { productInfoOf } from "../core/market/product-info";
 import { BUYER_STAGE_TEXT, type BuyerState } from "../core/creator/auto-deliver-nostr";
 import { DOOR_TEXT } from "../core/creator/door-buyer";
 import { readSongProduct } from "../core/creator/product-receive";
@@ -22,8 +20,6 @@ export type BuyUiDeps = {
   /** 「산 파일」 칸으로 가기. */ goBought?: () => void;
 };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-const rvn = (atoms: string) => fmtRvn(Number(atoms) / 1e8);
-const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const say = (cls: string, html: string) => `<p class="${cls}" role="status">${html}</p>`;
 
 let buyer: ProductBuyer | null = null;
@@ -57,43 +53,10 @@ async function fill(x: HTMLElement, invoke: Invoke) {
   const img = new Image(); img.alt = ""; img.decoding = "async"; img.src = url; x.append(img);
 }
 
-/* ── 상품 모습(자세히 보기 · 올리기 전 「사는 사람이 보는 모습」 이 같이 쓴다) ── */
-export type Look = Pick<ProductInfo, "kind" | "title" | "intro" | "priceAtoms" | "format" | "sizeBytes" | "downloadDays"> & {
-  genre?: MusicGenre | null; seller: string; previewSeconds: number | null; /** 표지 다음의 맛보기 그림 수. */ shots: number; /** 지난주 산 사람 수(확정 집계가 있을 때만). */ buyers?: number | null;
-};
-/** 순서: 표지 → 제목·판매자 → 미리듣기/맛보기 → 설명 → 값·구매 → 지난주 산 사람 수. */
-export function lookHtml(p: Look, buy: string): string {
-  const meta = [copyHtml(KIND_LABEL[p.kind]), p.genre && p.genre !== "other" ? copyHtml(MUSIC_GENRE_LABELS[p.genre]) : "", esc(p.format.toUpperCase()), esc(sizeText(p.sizeBytes))].filter(Boolean).join(" · ");
-  return `<div class="pb-look"><div class="pb-cover" data-pb-slot="0">${kindArt(p.kind)}</div>` +
-    `<h3 translate="no">${esc(p.title)}</h3><p class="pb-meta">${meta}</p><p class="pb-meta">${copyHtml("판매자")} <span translate="no">${esc(short(p.seller))}</span></p>` +
-    (p.previewSeconds ? `<div class="pb-hear"><p class="pb-cap">${esc(tf("미리듣기 {0}초", p.previewSeconds))}</p><div data-pb-audio="1"></div></div>` : "") +
-    (p.shots > 0 ? `<div class="pb-shots"><p class="pb-cap">${copyHtml("맛보기")}</p><div class="pb-strip">${Array.from({ length: p.shots }, (_, i) => `<button type="button" class="pb-shot" data-pb-slot="${i + 1}" aria-label="${esc(tf("맛보기 그림 {0} 크게 보기", i + 1))}"></button>`).join("")}</div></div>` : "") +
-    (p.intro ? `<p class="pb-intro" translate="no">${esc(p.intro)}</p>` : "") +
-    `<div class="pb-price"><b>${esc(rvn(p.priceAtoms))}</b>${p.downloadDays ? `<span class="pb-meta">${esc(tf("{0}일 동안 다시 받을 수 있어요", p.downloadDays))}</span>` : ""}</div>${buy}` +
-    (p.buyers ? `<p class="pb-meta">${esc(tf("지난주 산 사람 {0}명", p.buyers))}</p>` : "") + `</div>`;
-}
-export const lookOf = (i: ProductInfo, buyers: number | null): Look => ({ ...i, seller: i.sellerAddress, previewSeconds: i.preview?.seconds ?? null, shots: Math.max(0, i.images.length - 1), buyers });
-/** 그림·소리 자리를 채운다. urlOf = 몇 번째 그림 · 미리듣기 → 화면 주소(못 받으면 null). */
-export async function fillLook(host: HTMLElement, urlOf: (what: "image" | "preview", index: number) => Promise<string | null>) {
-  const jobs = [...host.querySelectorAll<HTMLElement>("[data-pb-slot]")].map(async s => {
-    const url = await urlOf("image", Number(s.dataset.pbSlot));
-    if (!url) { if (s.matches(".pb-shot")) { s.hidden = true; const box = s.closest<HTMLElement>(".pb-shots"); if (box && !box.querySelector(".pb-shot:not([hidden])")) box.hidden = true; } return; }
-    const img = new Image(); img.alt = ""; img.src = url; s.replaceChildren(img);
-    if (s.matches(".pb-shot")) s.onclick = () => { const big = host.querySelector<HTMLElement>(".pb-cover"); if (big) { const i = new Image(); i.alt = ""; i.src = url; big.replaceChildren(i); big.classList.add("pb-full"); big.scrollIntoView({ block: "nearest" }); } };
-  });
-  const a = host.querySelector<HTMLElement>("[data-pb-audio]");
-  if (a) jobs.push((async () => {
-    const url = await urlOf("preview", 0);
-    if (!url) { setCopyText(a, () => t("지금은 미리듣기를 받지 못했어요.")); return; }
-    const x = new Audio(url); x.controls = true; x.preload = "metadata"; a.replaceChildren(x);
-  })());
-  await Promise.all(jobs);
-}
-
 /* ── 받은 파일 한 줄(창 안 · 「산 파일」 칸) ─────────────────────────── */
 const stageText = (s: BuyerState) => (s.stage === "confirming" && s.need ? tf("결제 확인 중 · {0}/{1}", Math.min(s.conf ?? 0, s.need), s.need) : t(BUYER_STAGE_TEXT[s.stage]));
 /** 열쇠를 기다리고, 오면 열기·저장을 보인다. start = 바로 기다리기 시작. */
-export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: boolean) {
+export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: boolean, onReady?: () => void) {
   const api = theBuyer(deps.invoke);
   host.innerHTML = `<ul class="lk-files"><li><span class="lk-b-name"><b translate="no">${esc(b.title)}</b><small data-pb-meta></small></span><span class="lk-b-acts" data-pb-acts></span></li></ul>` +
     `<p class="pb-say" data-pb-say role="status"></p><div class="lk-media" data-pb-media></div>` +
@@ -129,6 +92,7 @@ export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: bo
     acts.innerHTML = (here ? `<button type="button" data-pb-open>${copyHtml("열기")}</button>` : "") + `<button type="button" data-pb-save${here ? ' class="ghost"' : ""}>${copyHtml("저장")}</button>`;
     acts.querySelector<HTMLElement>("[data-pb-open]")?.addEventListener("click", () => void use("open"));
     acts.querySelector<HTMLElement>("[data-pb-save]")!.addEventListener("click", () => void use("save"));
+    onReady?.();
     if (here) tell("", () => ""); else tell("", () => t("저장한 뒤 다른 앱에서 열어 주세요."));
   };
   const wait = async () => {
@@ -173,9 +137,9 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
     } catch (e) { fail(e); }
   };
   const bought = (b: Bought, fresh: boolean) => {
-    if (!draw(say(fresh ? "cd-good" : "meta", copyHtml(fresh ? "보냈어요. 이제 파일을 받아요." : "이미 샀어요. 다시 결제하지 않아요.")) + `<div data-pb-row></div>` +
-      (fresh ? `<p>${copyHtml("창을 닫아도 장터의 「산 파일」에서 이어서 받아요.")}</p>` : "") + acts(shut))) return;
-    row = fileRow(dlg.box.querySelector<HTMLElement>("[data-pb-row]")!, b, deps, true);
+    if (!draw(say(fresh ? "cd-good" : "meta", `<span data-pb-head>${copyHtml(fresh ? "보냈어요. 이제 파일을 받아요." : "이미 샀어요. 다시 결제하지 않아요.")}</span>`) + `<div data-pb-row></div>` +
+      (fresh ? `<p data-pb-later>${copyHtml("창을 닫아도 장터의 「산 파일」에서 이어서 받아요.")}</p>` : "") + acts(shut))) return;
+    row = fileRow(dlg.box.querySelector<HTMLElement>("[data-pb-row]")!, b, deps, true, () => { if (!fresh || !dlg.open) return; const h = dlg.box.querySelector<HTMLElement>("[data-pb-head]"); if (h) setCopyText(h, () => t("결제하고 파일을 받았어요.")); setCopyText(dlg.box.querySelector<HTMLElement>("[data-pb-later]")!, () => t("장터의 「산 파일」에서 언제든 다시 열 수 있어요.")); });
   };
   const unsure = () => {
     if (!draw(say("cd-bad", copyHtml("결제가 전해졌는지 아직 확인하지 못했어요. 다시 결제하지 않았어요.")) + `<p>${copyHtml("노드에서 이 거래를 먼저 찾아보고, 없으면 같은 거래만 다시 보내요.")}</p>` +

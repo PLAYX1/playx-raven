@@ -133,3 +133,8 @@ test('Rust 와 같은 값 · 같은 글(공유 시험 자료)', () => {
   for (const [price, fee] of f.fees) assert.equal(String(B.feeAmount(BigInt(price), 100).actualAtoms), fee);
   assert.equal(v.docHash, f.docHash);
 });
+
+test('공개 그림 번호: Rust cid_v1_raw 와 core cidV1RawOf 가 같다', () => {
+  const rust = /cid_v1_raw\(&"ab"\.repeat\(32\)\)\.unwrap\(\), "(b[a-z2-7]{58})"/.exec(readFileSync('src-tauri/src/product_buy.rs', 'utf8'))?.[1];
+  assert.equal(B.cidV1RawOf('ab'.repeat(32)), rust);
+});

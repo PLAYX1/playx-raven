@@ -54,6 +54,9 @@ pub fn tags_ok(tags: &Value, author: &str) -> Option<String> {
 
 /// 받은 릴레이 가운데 바깥 것이 있나.
 pub fn outside(ok: &Value) -> bool {
+    // 시험 빌드에서만: 이 컴퓨터 안의 시험 릴레이를 「바깥」으로 친다.
+    #[cfg(feature = "regtest-harness")]
+    if let Ok(u) = std::env::var("RV_HARNESS_RELAY") { return ok.as_array().is_some_and(|l| l.iter().any(|x| x == u.as_str())); }
     ok.as_array().is_some_and(|l| l.iter().filter_map(Value::as_str).any(|u| u.starts_with("wss://")))
 }
 
