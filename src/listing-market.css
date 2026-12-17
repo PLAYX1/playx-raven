@@ -109,5 +109,5 @@ html body main .lm-side .cd-acts { margin-top: 16px; } html body main .lm-side .
   .lm-song { gap: 8px; } .lm-nohear { flex-basis: 0; }
 }
 :is(.lm-more, .lm-how) summary { list-style: none; } :is(.lm-more, .lm-how) summary::-webkit-details-marker { display: none; }
-:is(.lm-more, .lm-how) summary::after { content: ""; width: 7px; height: 7px; margin: -4px 0 0 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); } :is(.lm-more, .lm-how)[open] summary::after { margin-top: 4px; transform: rotate(225deg); }
+:is(.lm-more, .lm-how, .pb-got .lk-b-more) summary::after { content: ""; width: 7px; height: 7px; margin: -4px 0 0 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); } :is(.lm-more, .lm-how, .pb-got .lk-b-more)[open] summary::after { margin-top: 4px; transform: rotate(225deg); }
 .lm-list.lm-one { grid-template-columns: minmax(0, 1fr); margin: -18px; } .lm-one .lm-card { border: 0; background: none; box-shadow: none; }
