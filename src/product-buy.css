@@ -1,0 +1,26 @@
+/* 상품 모습(자세히 보기 · 올리기 전 미리 보기) · 「산 파일」 칸 — src/product-buy-ui.ts */
+.pb-look { display: grid; gap: 0; }
+.pb-cover { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10; margin: 0 0 16px; overflow: hidden; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: color-mix(in srgb, var(--text) 62%, transparent); }
+.pb-cover svg { width: 56px; height: 56px; } .pb-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pb-cover.pb-full { aspect-ratio: auto; } .pb-cover.pb-full img { height: auto; max-height: 60vh; object-fit: contain; }
+.pb-look h3 { margin: 0 0 4px; font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
+.cd-box .pb-look p, .pb-look p { margin: 0; }
+.cd-box .pb-look .pb-meta, .pb-look .pb-meta, .pb-meta { font-size: 14px; line-height: 1.5; color: color-mix(in srgb, var(--text) 76%, transparent); }
+.pb-hear, .pb-shots { margin-top: 16px; } .pb-shots[hidden], .pb-shot[hidden] { display: none; }
+.cd-box .pb-look .pb-cap, .pb-look .pb-cap { margin: 0 0 8px; font-size: 14px; font-weight: 700; }
+.pb-hear audio { display: block; width: 100%; height: 44px; }
+.pb-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+html body .pb-strip .pb-shot { flex: 0 0 96px; width: 96px; height: 96px; min-height: 0 !important; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.pb-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cd-box .pb-look .pb-intro, .pb-look .pb-intro { margin: 16px 0 0; font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pb-price { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pb-price b { font-size: 26px; font-weight: 800; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pb-look .cd-acts + .pb-meta { margin-top: 12px; }
+.cd-rows .pb-part { padding-top: 0; border-top: 0; font-size: 14px; } .cd-rows .pb-part dt { padding-left: 12px; } .cd-rows .pb-part dd { color: color-mix(in srgb, var(--text) 76%, transparent); }
+.cd-rows .cd-total + div { margin-top: 4px; }
+.pb-live::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--text) 60%, transparent); vertical-align: 1px; }
+.pb-live[data-live="on"]::before { background: var(--ok); border-color: var(--ok); }
+.pb-got { margin: 0; padding: 4px 16px 14px; } .pb-got > .lk-files, .cd-box .lk-files { margin: 0; }
+html body main .pb-got .pb-say, .pb-say { margin: 0; font-size: 15px !important; line-height: 1.5; } .pb-say:empty { display: none; }
+.pb-got .cd-bad, .pb-say.cd-bad { color: color-mix(in srgb, var(--danger) 60%, var(--text)); font-weight: 600; } .pb-say.cd-good { color: var(--ok); font-weight: 600; }
+html body .cd-box .lk-b-acts button { min-height: 44px !important; margin: 0; padding: 0 18px; font-size: 15px !important; white-space: nowrap; }

@@ -117,7 +117,7 @@ pub async fn product_announce_doc(product_id: String) -> Result<Value, String> {
             Err(_) => return lost(),
         }
     }
-    match serde_json::from_slice::<Value>(&body) { Ok(doc) if doc.is_object() => Ok(json!({ "status": 200, "doc": doc })), _ => lost() }
+    match serde_json::from_slice::<Value>(&body) { Ok(doc) if doc.is_object() => { crate::product_buy::remember(&product_id, &doc); Ok(json!({ "status": 200, "doc": doc })) }, _ => lost() }
 }
 
 #[cfg(test)]

@@ -36,7 +36,7 @@ test('차트 core 는 지갑과 같은 바이트(vendor-chart-sha256.json)', () 
 
 test('지난주 순위: 산 사람 10명·5곡을 넘으면 사람 수로 줄 세움 · 장르는 그 장르 안에서 같은 문턱 · 읽기 명령 셋만 부름', async () => {
   const scene = musicScene(M, { now: NOW }), r = rust(scene);
-  const view = await M.loadChart(r.invoke, NOW);
+  const none = async () => ({ cards: [], unread: 0, chart: { products: [], taken: [] } }), view = (await M.loadCharts(r.invoke, none, NOW)).music;
   assert.equal(view.mode, 'chart'); assert.equal(view.buyers, 12); assert.equal(view.songs, 5);
   assert.deepEqual(view.rows.map(x => [x.rank, x.song, x.buyers]), [[1, 'RV.M.SONG0', 12], [2, 'RV.M.SONG1', 8], [3, 'RV.M.SONG2', 5], [4, 'RV.M.SONG3', 3], [5, 'RV.M.SONG4', 2]]);
   assert.deepEqual([...new Set(r.calls)].sort(), ['market_chart_address', 'market_music_listings', 'market_song_catalog']);
@@ -50,24 +50,24 @@ test('지난주 순위: 산 사람 10명·5곡을 넘으면 사람 수로 줄 �
   assert.equal((html.match(/data-lm-see=/g) ?? []).length, 5);
   const gh = M.chartHtml(ballad, items, 'ballad');
   assert.ok(gh.includes('새로 올라온 곡') && gh.includes('장르는 판매자가 고른 값이에요') && !gh.includes('lm-rank') && !gh.includes('명<'));
-  const n = r.calls.length; await M.loadChart(r.invoke, NOW); assert.equal(r.calls.length, n, '끝난 주는 한 번만 센다');
+  const n = r.calls.length; await M.loadCharts(r.invoke, none, NOW); assert.equal(r.calls.length, n, '끝난 주는 한 번만 센다');
 });
 
 test('한 장르에 10명·5곡이 모이면 그 장르 순위가 열린다', async () => {
   const scene = musicScene(M, { now: NOW, genres: ['ballad', 'ballad', 'ballad', 'ballad', 'ballad', 'rock'] });
   const read = async list => new Map(await Promise.all(list.map(async a => [a, { complete: true, txs: (await norm(scene.book(a))) }])));
   const norm = async b => b.transactions.map(t => ({ txid: t.txid, blockHash: t.blockHash, blockHeight: t.blockHeight, blockTime: t.blockTime * 1000, outputs: t.vout.map(v => ({ n: v.n, atoms: v.value, scriptHex: v.hex })), inputAddresses: t.vin.map(v => v.addresses[0]) }));
-  const view = await M.computeChart(M.relaySongs(scene.rows), read, NOW), items = scene.listings.map(M.normalizeListing);
+  const view = (await M.computeCharts(M.relaySongs(scene.rows), read, NOW)).music, items = scene.listings.map(M.normalizeListing);
   assert.equal(M.viewFor(view, items, 'ballad').mode, 'chart'); assert.equal(M.viewFor(view, items, 'rock').mode, 'new');
 });
 
 test('문턱 미달·장부 못 읽음 → 순위 없이 새로 올라온 곡 · 릴레이가 안 되면 던진다(화면은 받아 둔 글로 새 곡만)', async () => {
   const W = 7 * 86_400_000;
-  const few = await M.loadChart(rust(musicScene(M, { buyers: 9, now: NOW - W })).invoke, NOW - W);
+  const few = (await M.loadCharts(rust(musicScene(M, { buyers: 9, now: NOW - W })).invoke, async () => null, NOW - W)).music;
   assert.equal(few.mode, 'new'); assert.ok(few.rows.length > 0);
-  const blind = await M.loadChart(rust(musicScene(M, { now: NOW - 2 * W }), { aDown: true, catalogDown: true }).invoke, NOW - 2 * W);
+  const blind = (await M.loadCharts(rust(musicScene(M, { now: NOW - 2 * W }), { aDown: true, catalogDown: true }).invoke, async () => null, NOW - 2 * W)).music;
   assert.equal(blind.mode, 'new'); assert.equal(blind.buyers, 0);
-  await assert.rejects(M.loadChart(rust(musicScene(M, { now: NOW - 3 * W }), { relayDown: true }).invoke, NOW - 3 * W));
+  await assert.rejects(M.loadCharts(rust(musicScene(M, { now: NOW - 3 * W }), { relayDown: true }).invoke, async () => null, NOW - 3 * W));
   const items = musicScene(M, { now: NOW }).listings.map(M.normalizeListing), v = M.onlyNew(items, M.weekOf(NOW), 'rock');
   assert.deepEqual(v.rows.map(x => x.title), ['새벽길']);
 });

@@ -5555,8 +5555,9 @@ function myNotesLine(r: any): string {
 }
 
 /* ── 0.9.17 장터·「내 글」·피드 메뉴 (src/listing-market.ts — 처음 쓸 때 따로 내려받는다) ── */
-const listingDeps = () => ({ invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text), openUrl: (url: string) => openUrl(url) });
-let listingMarket: { enter(open?: "browse" | "mine"): void } | undefined;
+const listingDeps = () => ({ invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text),
+  pickSave: async (name: string, ext: string) => { const p = await pickSavePath({ defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] }); return typeof p === "string" ? p : null; } });
+let listingMarket: { enter(open?: "browse" | "bought" | "mine"): void } | undefined;
 let arcadeMarket: { enter(): void; refresh(): void; upload(p?: import("./arcade-upload").PhonePreset): void } | undefined;
 /** 다음에 장터를 열 때 「게임 올리기」부터(「바로 팔기」 안내에서). */
 let arcadeUploadNext = false;
@@ -21507,6 +21508,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     verifiedIndex: (asset) => mkLists.current().allowlist?.entries?.find((e) => e.asset === asset)?.gameIndex ?? null,
     extraServe: () => listenUi.engine.cids(),
     listen: (ev, cb) => listen(ev, () => cb()) });
+  // 12-17 장터에서 값을 냈는데 아직 못 받은 파일을 이어 받는다(새 결제 없음). 산 것이 없으면 작은 파일 하나만 읽고 끝 — 사는 화면은 있을 때만 내려받는다.
+  window.setTimeout(() => void (async () => {
+    const text = await invoke<string | null>("product_orders_read");
+    if (text && text.length > 2) await (await import("./product-buy-ui")).resumeBuys((cmd, args) => invoke(cmd, args));
+  })().catch(() => {}), 20_000);
   // 12-07 집 곡 받는 주소 카드 — 공식 열쇠가 있는 컴퓨터에서만 보인다(song-payto.ts).
   wireHomeSongPayTo({ invoke: (cmd, args) => invoke(cmd, args), page: $("page-creator") });
   // 12-06 곡 파일 보관 컴퓨터(지정·돕기) — 상태·설정만. 붙잡기·신호는 러스트 30분 바퀴.

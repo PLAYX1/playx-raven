@@ -46,6 +46,11 @@ const ORDERS: &str = "product-orders.json";
 const ORDERS_MAX: usize = 8 * 1024 * 1024;
 const FILE_MAX: u64 = 201 * 1024 * 1024;
 const PROBE_MAX: u64 = 8 * 1024 * 1024;
+/// core `PREVIEW_RELAY_MAX_BYTES` · `PRODUCT_IMAGE_MAX_BYTES` 과 같은 값.
+const PREVIEW_MAX: u64 = 4_000_000;
+const IMAGE_MAX: u64 = 1024 * 1024;
+/// 받아 둔 공개 그림·미리듣기를 이만큼까지만 둔다(넘으면 오래된 것부터 지운다).
+const PUBLIC_KEEP: u64 = 96 * 1024 * 1024;
 
 pub const ERR_LEDGER: &str = "이 컴퓨터의 구매 기록을 읽지 못해서 결제하지 않았어요. 돈은 나가지 않았어요.";
 pub const ERR_DOC: &str = "지금 파는 상품인지 확인하지 못했어요. 돈은 나가지 않았어요. 조금 뒤 다시 해 주세요.";
@@ -92,6 +97,10 @@ pub struct Facts {
     /// 서명된 https 위치(판매자 주소 → 문서가 적은 게이트웨이).
     pub urls: Vec<String>,
     pub cid: Option<String>,
+    /// 잠그지 않은 공개 그림(표지·맛보기)의 sha256. 순서 = 문서 media 칸.
+    pub images: Vec<String>,
+    /// 공개 미리듣기(sha256, 크기, 서명된 주소).
+    pub preview: Option<(String, u64, Vec<String>)>,
 }
 
 fn cid_shape(c: &str) -> bool {
@@ -134,7 +143,12 @@ pub fn facts_of(doc: &Value, product_id: &str) -> Option<Facts> {
     if let (Some(cid), Some(g)) = (&cid, c.get("ipfs").and_then(|i| i.get("gateways")).and_then(Value::as_array)) {
         urls.extend(g.iter().filter_map(Value::as_str).take(3).map(|g| format!("{g}/ipfs/{cid}")));
     }
-    Some(Facts { product_id: id, doc_hash: sha_hex(text.as_bytes()), pay_to: s("payTo")?.to_string(), price: atoms.parse().ok()?, seller: seller.into(), door: door.into(), sha256: sha256.into(), size, urls, cid })
+    let images = o.get("media").and_then(Value::as_array).map(|a| a.iter().take(4).map(|m| m.get("sha256").and_then(Value::as_str).filter(|h| hex64(h)).unwrap_or("").to_string()).collect()).unwrap_or_default();
+    let preview = o.get("preview").and_then(|p| p.get("cipher")).and_then(|c| {
+        let (h, n) = (c.get("sha256")?.as_str().filter(|h| hex64(h))?, c.get("size")?.as_u64().filter(|n| (1..=PREVIEW_MAX).contains(n))?);
+        Some((h.to_string(), n, c.get("urls")?.as_array()?.iter().filter_map(|u| u.as_str().map(str::to_string)).take(3).collect()))
+    });
+    Some(Facts { images, preview, product_id: id, doc_hash: sha_hex(text.as_bytes()), pay_to: s("payTo")?.to_string(), price: atoms.parse().ok()?, seller: seller.into(), door: door.into(), sha256: sha256.into(), size, urls, cid })
 }
 
 /// 이용료 = 값의 1%(내림) → 상한 500 RVN → 0.01 RVN 미만이면 0. core `feeAmount` 와 같은 계산(공유 시험 값).
@@ -171,7 +185,6 @@ async fn live_facts(product_id: &str) -> Result<(Facts, Value), String> {
     match r["status"].as_i64() {
         Some(200) => {
             let f = facts_of(&r["doc"], product_id).ok_or(ERR_DOC)?;
-            SEEN.lock().map_err(|_| ERR_DOC)?.insert(product_id.to_string(), f.clone());
             Ok((f, r["doc"].clone()))
         }
         Some(404) => Err(ERR_GONE.into()),
@@ -180,6 +193,11 @@ async fn live_facts(product_id: &str) -> Result<(Facts, Value), String> {
 }
 /// 이번 실행에서 서명까지 확인한 상품(결제 전 파일 점검이 이 주소만 부른다).
 static SEEN: std::sync::LazyLock<Mutex<HashMap<String, Facts>>> = std::sync::LazyLock::new(Default::default);
+/// 문서를 받을 때마다 부른다(product_announce_doc). 서명이 맞는 것만 기억한다.
+pub(crate) fn remember(product_id: &str, doc: &Value) {
+    let Some(f) = facts_of(doc, product_id) else { return };
+    if let Ok(mut m) = SEEN.lock() { if m.len() >= 500 && !m.contains_key(product_id) { m.clear(); } m.insert(product_id.to_string(), f); }
+}
 
 /* ── 원장 ─────────────────────────────────────────────────────────────── */
 
@@ -654,6 +672,62 @@ pub fn product_file_read(order_hash: String, offset: u64, length: u64) -> Result
     Ok(crate::cert_assets::b64_encode(&b))
 }
 
+/* ── 사기 전에 보는 공개 파일(표지·맛보기 그림·미리듣기) ───────────────── */
+
+/// 바이트가 정말 그 종류인가 — webp·jpeg·png / wav·mp3 만(SVG·HTML 은 어떤 이름이어도 거절). core `imageMimeOf`·`audioMimeOf` 와 같은 뜻.
+pub fn public_mime(image: bool, b: &[u8]) -> Option<&'static str> {
+    if b.len() <= 44 { return None; }
+    if image {
+        if b.starts_with(b"RIFF") && &b[8..12] == b"WEBP" && &b[12..15] == b"VP8" { return Some("image/webp"); }
+        if b.starts_with(&[0xff, 0xd8, 0xff]) { return Some("image/jpeg"); }
+        return (b.starts_with(b"\x89PNG\r\n\x1a\n") && &b[12..16] == b"IHDR").then_some("image/png");
+    }
+    if b.starts_with(b"RIFF") && &b[8..12] == b"WAVE" { return Some("audio/wav"); }
+    let o = if b.starts_with(b"ID3") {
+        if b[6..10].iter().any(|x| *x > 127) { return None; }
+        10 + ((b[6] as usize) << 21 | (b[7] as usize) << 14 | (b[8] as usize) << 7 | b[9] as usize) + if b[5] & 0x10 != 0 { 10 } else { 0 }
+    } else { 0 };
+    let h = b.get(o..o + 3)?;
+    (h[0] == 0xff && h[1] & 0xe0 == 0xe0 && h[1] & 0x18 != 0x08 && h[1] & 0x06 == 0x02 && !matches!(h[2] >> 4, 0 | 15) && h[2] & 0x0c != 0x0c).then_some("audio/mpeg")
+}
+fn prune_public(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut l: Vec<_> = rd.flatten().filter_map(|e| { let m = e.metadata().ok()?; Some((m.modified().ok()?, m.len(), e.path())) }).collect();
+    let mut sum: u64 = l.iter().map(|x| x.1).sum();
+    l.sort();
+    for (_, n, p) in l { if sum <= PUBLIC_KEEP { break; } if std::fs::remove_file(p).is_ok() { sum -= n; } }
+}
+/// 서명 문서에 지문이 적힌 공개 파일 하나. sha256·크기·실제 형식이 맞는 것만 화면에 준다.
+/// 받는 곳 = 이 컴퓨터가 둔 것 → 고정 창구(`/r/<상품>/image/<n>` · `/preview`) → (미리듣기만) 문서에 서명된 판매자 주소.
+#[tauri::command(async)]
+pub async fn product_public_file(product_id: String, what: String, index: Option<usize>) -> Result<Value, String> {
+    if !SEEN.lock().map_err(|_| ERR_FILE)?.contains_key(&product_id) { live_facts(&product_id).await?; }
+    let f = SEEN.lock().map_err(|_| ERR_FILE)?.get(&product_id).cloned().ok_or(ERR_FILE)?;
+    let image = what == "image";
+    let (sha, size, urls, path) = match what.as_str() {
+        "image" => { let i = index.unwrap_or(0); (f.images.get(i).filter(|h| hex64(h)).cloned().ok_or(ERR_FILE)?, None, vec![], format!("image/{i}")) }
+        "preview" => { let (h, n, u) = f.preview.clone().ok_or(ERR_FILE)?; (h, Some(n), u, "preview".to_string()) }
+        _ => return Err(ERR_FILE.into()),
+    };
+    let good = |b: &[u8]| size.is_none_or(|n| n == b.len() as u64) && sha_hex(b) == sha && public_mime(image, b).is_some();
+    let dir = crate::paths::app_file("product-public");
+    let keep = dir.join(&sha);
+    let max = size.unwrap_or(IMAGE_MAX);
+    let mut got = std::fs::read(&keep).ok().filter(|b| good(b));
+    if got.is_none() {
+        if let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(25)).redirect(reqwest::redirect::Policy::none()).build() {
+            if let Ok(r) = c.get(format!("{}/r/{product_id}/{path}", crate::song_sell::share_origin())).send().await { if r.status().as_u16() == 200 { got = capped(r, max).await.filter(|b| good(b)); } }
+        }
+        for u in &urls {
+            if got.is_some() { break; }
+            if let Some(r) = pinned_get(u, None, Duration::from_secs(40)).await { if r.status().as_u16() == 200 { got = capped(r, max).await.filter(|b| good(b)); } }
+        }
+        if let Some(b) = &got { if std::fs::create_dir_all(&dir).is_ok() { let _ = crate::payout_guard::atomic_write(&keep, b); prune_public(&dir); } }
+    }
+    let b = got.ok_or(ERR_FILE)?;
+    Ok(json!({ "mime": public_mime(image, &b), "data": crate::cert_assets::b64_encode(&b) }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,6 +835,17 @@ mod tests {
         for bad in ["http://a.example.org/x", "https://127.0.0.1/x", "https://[::1]/x", "https://10.0.0.4/x", "https://localhost/x", "https://nas.local/x", "https://a.internal/x", "https://u:p@a.example.org/x", "https://a.example.org:8443/x", "https://a.example.org/x#f", "https://router/x", "file:///etc/passwd", "ftp://a.example.org/x"] {
             assert!(file_url(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn 공개_파일은_그림과_소리만() {
+        let pad = |h: &[u8]| { let mut v = h.to_vec(); v.resize(80, 0); v };
+        assert_eq!(public_mime(true, &pad(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR")), Some("image/png"));
+        assert_eq!(public_mime(true, &pad(b"RIFF\0\0\0\0WEBPVP8 ")), Some("image/webp"));
+        assert_eq!(public_mime(false, &pad(b"RIFF\0\0\0\0WAVE")), Some("audio/wav"));
+        assert_eq!(public_mime(false, &pad(&[0xff, 0xfb, 0x90, 0])), Some("audio/mpeg"));
+        for bad in [&b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>"[..], b"<!doctype html><html>", b"GIF89a", b"%PDF-1.4"] { assert!(public_mime(true, &pad(bad)).is_none() && public_mime(false, &pad(bad)).is_none()); }
+        assert!(public_mime(true, &pad(b"RIFF\0\0\0\0WAVE")).is_none() && public_mime(false, &pad(b"RIFF\0\0\0\0WEBPVP8 ")).is_none());
     }
 
     #[tokio::test]

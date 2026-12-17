@@ -6,15 +6,18 @@
  *
  * 🔴 글은 「이런 상품이 있다」는 길잡이일 뿐이다. 제목·값·장르·판매자는 **서명된 지금 판 문서**에서만 읽는다. 글의 r 주소는 부르지 않는다.
  * 🔴 문서를 확인하지 못한 상품은 그리지 않는다(404 = 없음 · 503/끊김 = 「지금은 못 읽었어요」).
- * 🔴 여기서 결제하지 않는다 — 사는 곳은 지갑(/r 링크를 기본 브라우저로).
+ * 🔴 여기서 결제하지 않는다 — 사고 받기는 src/product-buy.ts(지금 판을 다시 확인하고 산다).
  */
 import {
   ANNOUNCE_MAX_AGE_SEC, ANNOUNCE_REFRESH_SEC, announceMessage, announceTags, matchAnnounce, parseAnnounce, selectAnnounces, type AnnounceStatus, type ProductAnnounce,
 } from "../core/market/product-announce";
+import type { ChartProduct } from "../core/market/product-chart";
+import type { ChartSong } from "../core/market/music-chart";
 import { checkEvent, type NostrEvent } from "../core/talk/event";
 import { signMessageWith } from "../core/signer/signmessage";
 import { musicGenreOfDoc, type MusicGenre } from "../core/creator/music-genre";
 import { doorOfDoc } from "../core/creator/deliver-door";
+import { imageRefsOf } from "../core/media/product-media";
 import { productShareUrl } from "../core/creator/product-doc";
 import { verifyProductLock, type VerifiedProductLock } from "../core/creator/product-lock";
 import { activeArcadeBlock, arcadeBlockHit, type ArcadeBlock } from "../core/signed-lists/arcade-block";
@@ -101,8 +104,9 @@ export function announcer(invoke: Invoke, storeKey: StoreKeyPort, storage: Stora
 export type Announcer = ReturnType<typeof announcer>;
 
 /* ── 장터에 보이기 ──────────────────────────────────────────────── */
-export type ProductCard = { productId: string; title: string; priceAtoms: string; kind: "music" | "book" | "digital"; genre?: MusicGenre; seller: string; at: number; intro: string };
-export type ProductShelf = { cards: ProductCard[]; /** 글은 있는데 문서를 지금 못 읽은 수. */ unread: number };
+export type ProductCard = { productId: string; title: string; /** 표지 그림이 있나(서명 문서 media 칸). */ cover?: boolean; priceAtoms: string; kind: "music" | "book" | "digital"; genre?: MusicGenre; seller: string; /** 알린 이야기 이름(가게 열쇠가 서명으로 묶음). */ author: string; at: number; intro: string };
+/** 순위에 넣을 것: products = 화면에 그린 상품 · taken = 확인은 됐지만 그리지 않은 상품의 받는 주소(주소가 겹치는지 보는 데만 쓴다). */
+export type ProductShelf = { cards: ProductCard[]; /** 글은 있는데 문서를 지금 못 읽은 수. */ unread: number; chart: { products: ChartProduct[]; taken: ChartSong[] } };
 const PARALLEL = 4;
 const events = (raw: unknown): NostrEvent[] => (Array.isArray(raw) ? raw : []).map(e => { try { return checkEvent(e); } catch { return null; } }).filter((e): e is NostrEvent => !!e);
 
@@ -112,12 +116,12 @@ const blocked = (v: VerifiedProductLock, author: string, block: ArcadeBlock) =>
 
 export function cardOf(a: ProductAnnounce, v: VerifiedProductLock): ProductCard {
   const g = v.doc.kind === "music" ? musicGenreOfDoc(v.doc) : "other";
-  return { productId: v.productId, title: v.doc.title, priceAtoms: v.doc.price, kind: v.doc.kind as ProductCard["kind"], ...(v.doc.kind === "music" && g !== "other" ? { genre: g } : {}), seller: v.doc.seller, at: a.createdAt,
+  return { productId: v.productId, title: v.doc.title, priceAtoms: v.doc.price, kind: v.doc.kind as ProductCard["kind"], ...(v.doc.kind === "music" && g !== "other" ? { genre: g } : {}), seller: v.doc.seller, author: a.author, at: a.createdAt, ...(imageRefsOf(v.doc).length ? { cover: true } : {}),
     intro: String((v.doc as { x?: { translations?: { ko?: { description?: unknown } } } }).x?.translations?.ko?.description ?? "") };
 }
 export async function readShelf(invoke: Invoke, o: { now?: number; block?: ArcadeBlock } = {}): Promise<ProductShelf> {
   const picked = selectAnnounces(events(await invoke<unknown>("product_announce_list")), { nowSec: Math.floor((o.now ?? Date.now()) / 1000) });
-  const cards: (ProductCard | null)[] = picked.map(() => null);
+  const cards: (ProductCard | null)[] = picked.map(() => null), paid = new Map<string, ChartProduct>(), taken: ChartSong[] = [];
   let next = 0, unread = 0;
   await Promise.all(Array.from({ length: Math.min(PARALLEL, picked.length) }, async () => {
     while (next < picked.length) {
@@ -127,11 +131,15 @@ export async function readShelf(invoke: Invoke, o: { now?: number; block?: Arcad
       if (Number(r?.status) !== 200) { unread++; continue; }
       const v = matchAnnounce(a, r!.doc);                       // 옛 판·다른 가게·위조 = null → 그리지 않는다
       // 받을 창구가 서명 안에 없는 상품은 사도 못 받는다 — 지갑과 같이 그리지 않는다.
-      if (v && doorOfDoc(v.doc) && !blocked(v, a.author, o.block ?? activeArcadeBlock())) cards[i] = cardOf(a, v);
+      if (!v) continue;
+      if (!doorOfDoc(v.doc) || blocked(v, a.author, o.block ?? activeArcadeBlock())) { taken.push({ song: `taken:${v.productId}`, issuer: a.author, title: "", payTo: [], productPayTo: [v.doc.payTo], publishedAt: 0 }); continue; }
+      const c = cards[i] = cardOf(a, v);
+      paid.set(c.productId, { productId: c.productId, kind: c.kind, title: c.title, author: a.author, seller: c.seller, sellerAddress: v.sellerAddress, payTo: v.doc.payTo, prices: [c.priceAtoms], publishedAt: a.createdAt, ...(c.genre ? { genre: c.genre } : {}) });
     }
   }));
   const seen = new Set<string>();
-  return { cards: cards.filter((c): c is ProductCard => !!c && !seen.has(c.productId) && !!seen.add(c.productId)), unread };
+  const shown = cards.filter((c): c is ProductCard => !!c && !seen.has(c.productId) && !!seen.add(c.productId));
+  return { cards: shown, unread, chart: { products: shown.map(c => paid.get(c.productId)!), taken } };
 }
 
 const FRESH_MS = 10 * 60_000;

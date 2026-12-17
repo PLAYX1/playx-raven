@@ -159,7 +159,9 @@ test('상품 문서 새 선택 칸: 데스크탑에는 상품 문서 파서가 �
     if (f === 'src-tauri/src/storesign.rs') { assert.ok(!/productLockProblem|mediaHashItemProblem|downloadDays|"cipher"|"lock"/.test(t.slice(0, t.indexOf('#[cfg(test)]')).replace('o.shift_remove("lock");', '')), '가게 서명이 상품 문서 §38 칸을 직접 읽는다'); continue; }
     // 12-14 데스크탑 곡 팔기: 지갑 core(product-doc·product-lock·product-ext — vendor-sha256 고정)를 그대로 불러 상품 문서를 만들고 확인한다.
     //   §38 칸 시험은 scripts/song-sell.test.mjs(지갑 폰 postSong 과 바이트 대조 · verifyProductDoc/verifyProductLock)에 붙였다. 파서를 새로 쓰지 않는다.
-    if (['src/song-sell-core.ts', 'src/song-sell.ts', 'src-tauri/src/song_sell.rs', 'src/product-announce.ts'].includes(f)) { assert.ok(!/productLockProblem|mediaHashItemProblem/.test(t), `${f} 가 §38 칸을 직접 검사한다 — core 함수만 쓴다`); continue; }
+    if (['src/song-sell-core.ts', 'src/song-sell.ts', 'src-tauri/src/song_sell.rs', 'src/product-announce.ts', 'src/product-buy.ts', 'src/product-buy-ui.ts'].includes(f)) { assert.ok(!/productLockProblem|mediaHashItemProblem/.test(t), `${f} 가 §38 칸을 직접 검사한다 — core 함수만 쓴다`); continue; }
+    // 12-17 사고 받기: product_buy.rs 는 서명된 문서에서 받는 곳·값·파일 위치를 읽어 화면 값을 다시 확인한다(화면을 믿지 않으려고) — 모양 검사는 화면 쪽 core 가 하고, 공유 시험 자료는 scripts/product-buy.test.mjs.
+    if (f === 'src-tauri/src/product_buy.rs') { assert.ok(/signed_by\("RAVENVAULT-PRODUCT-V1"/.test(t)); continue; }
     if (f === 'src/bulk-products-ui.ts') { assert.ok(!/validateProductDoc|verifyProductDoc|productLockProblem|mediaHashItemProblem|downloadDays\b(?!\s*:)/.test(t.replace(/draft\.downloadDays|d\.downloadDays/g, '')), '대량 등록 화면이 상품 문서를 직접 읽는다'); continue; }
     assert.ok(!/RAVENVAULT-PRODUCT-V1|product-doc['"]|productLockProblem|mediaHashItemProblem|downloadDays/.test(t), `상품 문서 파서가 생겼다(${f}) — 지갑 원본을 복사하고 §38 선택 칸 시험을 붙여라`);
   }

@@ -512,6 +512,7 @@ pub fn run() {
             product_buy::product_file_probe,
             product_buy::product_file_get,
             product_buy::product_file_read,
+            product_buy::product_public_file,
             chain_store::chain_store_issue,
             chain_store::chain_store_join,
             chain_store::chain_store_status,

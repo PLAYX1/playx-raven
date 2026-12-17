@@ -431,7 +431,7 @@ mod tests {
         // 12-17 장터 목록 알림(product_announce.rs)
         "product_announce_me", "product_announce_publish", "product_announce_list", "product_announce_mine", "product_announce_products", "product_announce_doc",
         // 12-17 장터 상품 사고 받기(product_buy.rs) — 준비·서명·전송·원장·주문 기록·창구·파일
-        "product_buy_prepare", "product_buy_cancel", "product_buy_sign", "product_buy_send", "product_buy_ledger", "product_buy_resend", "product_buy_confirmations", "product_buy_kept_doc", "product_buy_done", "product_orders_read", "product_orders_write", "product_key_probe", "product_door_query", "product_door_publish", "product_file_probe", "product_file_get", "product_file_read",
+        "product_buy_prepare", "product_buy_cancel", "product_buy_sign", "product_buy_send", "product_buy_ledger", "product_buy_resend", "product_buy_confirmations", "product_buy_kept_doc", "product_buy_done", "product_orders_read", "product_orders_write", "product_key_probe", "product_door_query", "product_door_publish", "product_file_probe", "product_file_get", "product_file_read", "product_public_file",
     ];
 
     fn handler_commands() -> Vec<String> {

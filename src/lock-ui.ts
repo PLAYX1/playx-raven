@@ -56,7 +56,7 @@ const unhexOf = (s: string) => Uint8Array.from(s.match(/../g) ?? [], h => parseI
 const b64 = (s: string): Uint8Array => { const bin = atob(s); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const errText = (e: unknown) => e instanceof LockError ? `${e.code}${e.detail ? ':' + e.detail : ''}` : String((e as Error)?.message ?? e);
-const sizeText = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`;
+export const sizeText = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`;
 
 /* ── 열쇠 보관(Rust) ─────────────────────────────────────────────────── */
 export function secretStore(invoke: Invoke) {
@@ -291,6 +291,29 @@ export function receivedFileName(title: string, path: string, plain: Uint8Array,
   const stem = many ? clean((path.split('/').pop() ?? '').replace(/\.[^.]*$/, '')) : '';
   return { name: `${base}${stem ? ` - ${stem}` : ''}.${ext}`, ext };
 }
+export const OPENED_SAY = '파일을 열었어요. 판매자가 올린 파일과 내용이 같아요.';
+/**
+ * 푼 파일 → 화면 안 재생기(소리·사진·MP4). 소리가 아닌 파일의 형식은 판매자가 적은 말이 아니라 실제 머리와 이름이 맞을 때만 믿는다(core safeReceivedFile). 아니면 null.
+ * 열쇠로 산 옛 상품(아래)과 장터에서 산 파일(product-buy-ui.ts)이 같이 쓴다. url 은 부르는 쪽이 놓아 준다.
+ */
+export function receivedView(path: string, plain: Uint8Array, mime: string, title: string): { node: HTMLElement; url: string } | null {
+  const safe = safeReceivedFile(path, plain), audio = mime.startsWith('audio/');
+  if (!audio && safe.ext === 'bin') return null;
+  const url = URL.createObjectURL(new Blob([plain.slice().buffer as ArrayBuffer], { type: audio ? mime : safe.mime }));
+  const v = document.createElement(audio ? 'audio' : safe.ext === 'mp4' ? 'video' : 'img'); v.src = url;
+  if (v instanceof HTMLImageElement) v.alt = title; else v.controls = true;
+  return { node: v, url };
+}
+/** 푼 파일 저장: 사람이 저장 창에서 고른 자리에 Rust 가 쓴다. */
+export async function saveReceived(deps: Pick<BuyerDeps, 'invoke' | 'pickSave'>, title: string, path: string, plain: Uint8Array, many = false): Promise<{ say: string; cls: '' | 'good' | 'bad' }> {
+  const f = receivedFileName(title, path, plain, many);
+  try {
+    const to = await deps.pickSave(f.name, f.ext);
+    if (!to) return { say: '저장하지 않았어요.', cls: '' };
+    await deps.invoke('received_file_save', { path: to, ext: f.ext, data: base64Encode(plain) });
+    return f.ext === 'bin' ? { say: '저장했어요. 이 앱이 확인하지 못한 형식이에요. 모르는 파일이면 열지 마세요.', cls: '' } : { say: '저장했어요. 판매자가 올린 파일과 내용이 같아요.', cls: 'good' };
+  } catch (e) { return { say: tf('저장하지 못했어요({0}).', errText(e)), cls: 'bad' }; }
+}
 export const READ_WINDOW = 4 * 1024 * 1024;
 export function wireLockBuyer(deps: BuyerDeps) {
   const secrets = secretStore(deps.invoke);
@@ -394,7 +417,7 @@ export function wireLockBuyer(deps: BuyerDeps) {
   function paintFiles() {
     if (!cur) return;
     const { p, m } = cur, files = m.lock!.files;
-    const ul = document.createElement('ul'); ul.id = 'lk-b-files';
+    const ul = document.createElement('ul'); ul.id = 'lk-b-files'; ul.className = 'lk-files';
     for (const lf of files) {
       const li = document.createElement('li');
       const name = document.createElement('span'); name.className = 'lk-b-name';
@@ -458,24 +481,15 @@ export function wireLockBuyer(deps: BuyerDeps) {
     } finally { busy = false; }
   }
   function show(lf: LockFile, plain: Uint8Array, mime: string) {
-    // 소리가 아닌 파일의 형식은 판매자가 적은 말이 아니라 실제 머리와 이름이 맞을 때만 믿는다(core safeReceivedFile).
-    const safe = safeReceivedFile(lf.path, plain), audio = mime.startsWith('audio/');
-    if (!audio && safe.ext === 'bin') { say('파일 이름과 실제 내용이 달라서 열지 않았어요.', 'creator-bad'); return; }
-    const url = URL.createObjectURL(new Blob([plain.slice().buffer as ArrayBuffer], { type: audio ? mime : safe.mime })); urls.push(url);
-    const tag = audio ? 'audio' : safe.ext === 'mp4' ? 'video' : 'img';
-    const v = document.createElement(tag); v.src = url; v.id = audio ? 'lk-b-audio' : 'lk-b-view';
-    if (v instanceof HTMLImageElement) v.alt = cur?.p.title ?? ''; else v.controls = true;
-    el('lk-b-media').replaceChildren(v);
-    say('파일을 열었어요. 판매자가 올린 파일과 내용이 같아요.', 'creator-good');
+    const v = receivedView(lf.path, plain, mime, cur?.p.title ?? '');
+    if (!v) { say('파일 이름과 실제 내용이 달라서 열지 않았어요.', 'creator-bad'); return; }
+    urls.push(v.url); v.node.id = v.node.tagName === 'AUDIO' ? 'lk-b-audio' : 'lk-b-view';
+    el('lk-b-media').replaceChildren(v.node);
+    say(OPENED_SAY, 'creator-good');
   }
   async function keep(p: BuyerPurchase, lf: LockFile, plain: Uint8Array, many: boolean) {
-    const f = receivedFileName(p.title, lf.path, plain, many);
-    try {
-      const path = await deps.pickSave(f.name, f.ext);
-      if (!path) { say('저장하지 않았어요.'); return; }
-      await deps.invoke('received_file_save', { path, ext: f.ext, data: base64Encode(plain) });
-      say(f.ext === 'bin' ? '저장했어요. 이 앱이 확인하지 못한 형식이에요. 모르는 파일이면 열지 마세요.' : '저장했어요. 판매자가 올린 파일과 내용이 같아요.', f.ext === 'bin' ? 'creator-bad' : 'creator-good');
-    } catch (e) { say(tf('저장하지 못했어요({0}).', errText(e)), 'creator-bad'); }
+    const r = await saveReceived(deps, p.title, lf.path, plain, many);
+    say(r.say, r.cls && `creator-${r.cls}`);
   }
   return { open, close: closeAll };
 }
