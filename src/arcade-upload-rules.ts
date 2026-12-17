@@ -14,6 +14,7 @@ import {
 import { checkAssetNameV3 } from "../core/creator/asset-name-v3";
 import { BURN_RVN } from "../core/creator/asset-name";
 import { MARKET_FEE_ADDRESS } from "../core/creator/trade-primitives";
+import { ARCADE_ITEMS_FILE, readItemsText } from "./arcade-items";
 import { ARCADE_FILE_MAX, arcadeFileProblemText, arcadeFileTypeOk, arcadeMagicProblem } from "../core/creator/arcade-file-check";
 
 /** 공유 사이트가 게임 파일 하나를 내줄 수 있는 크기(release-site/og/g-page.mjs GAME_FILE_MAX = core arcade-file-check ARCADE_FILE_MAX). */
@@ -24,7 +25,8 @@ export const SITE_FILE_MAX = ARCADE_FILE_MAX;
  * 사이트도 같은 규칙(core/creator/arcade-file-check.ts)으로 안 맞는 파일을 내주지 않으니, 올리기 전에 막아 돈만 받고 안 열리는 일을 없앤다.
  * 옛 러스트(heads 없음)면 머리 검사만 건너뛴다(종류·크기 검사는 그대로).
  */
-export type FolderScan = { folder: string; files: ArcadeFile[]; skipped: string[]; badNames: string[]; htmlTexts: Record<string, string>; heads?: Record<string, string> };
+export type FolderScan = { folder: string; files: ArcadeFile[]; skipped: string[]; badNames: string[]; htmlTexts: Record<string, string>; heads?: Record<string, string>;
+  /** 12-17 폴더에 있는 rv-items.json 글(없으면 칸 없음 · 너무 크거나 글이 아니면 null). */ itemsText?: string | null };
 export type Problem = { code: string; path?: string; say: string };
 
 /** 러스트 arcade_pick_folder 답 → 모양을 믿지 않고 고친 값. 틀리면 null. */
@@ -39,7 +41,8 @@ export function scanOf(raw: unknown): FolderScan | null {
   const heads: Record<string, string> = {};
   if (r.heads && typeof r.heads === "object") for (const [k, v] of Object.entries(r.heads as Record<string, unknown>)) if (typeof v === "string" && /^(?:[0-9a-f]{2}){0,128}$/.test(v)) heads[k] = v;
   return { folder: typeof r.folder === "string" ? r.folder : "", files: files.map((f) => ({ path: f.path, sha256: f.sha256, size: f.size })), skipped: strs(r.skipped), badNames: strs(r.badNames), htmlTexts: texts,
-    ...(r.heads && typeof r.heads === "object" ? { heads } : {}) };
+    ...(r.heads && typeof r.heads === "object" ? { heads } : {}),
+    ...(files.some((f) => f.path === ARCADE_ITEMS_FILE) ? { itemsText: typeof r.itemsText === "string" ? r.itemsText : null } : {}) };
 }
 
 export const isHtml = (p: string) => /\.html?$/i.test(p);
@@ -86,6 +89,11 @@ export function checkFolder(scan: FolderScan, entry: string | null): { problems:
     // 빈 파일은 앞 바이트도 비어 있다 — 크기 0 일 때만 「빈 파일」로 본다.
     const code = arcadeMagicProblem(f.path, f.size === 0 ? new Uint8Array(0) : bytes);
     if (code && !(code === "empty" && f.size > 0)) problems.push({ code: "file-" + code, path: f.path, say: arcadeFileProblemText(code, f.path) });
+  }
+  // 12-17 게임 안에서 파는 값표가 틀리면 사는 사람에게는 「없는 것」이 된다 — 올리기 전에 막는다.
+  if (scan.files.some((f) => f.path === ARCADE_ITEMS_FILE)) {
+    const r = readItemsText(scan.itemsText ?? "");
+    if ("problem" in r) problems.push({ code: "items", path: ARCADE_ITEMS_FILE, say: r.problem });
   }
   for (const p of scan.badNames) problems.push({ code: "name", path: p, say: `파일 이름에는 영문·숫자·점·밑줄·빼기만 쓸 수 있어요(한글·빈칸·바로가기는 안 돼요): ${p}` });
   const entries = entryCandidates(scan.files);

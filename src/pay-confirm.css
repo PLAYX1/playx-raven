@@ -15,6 +15,9 @@
 .pc-to code { font-size: 13px; overflow-wrap: anywhere; word-break: break-all; background: var(--side); border-radius: 8px; padding: 8px 10px; }
 .pc-note { margin-top: 10px; font-size: 14px; color: var(--muted); line-height: 1.55; }
 .pc-warn { margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--danger); }
+/* 어두운 화면의 --danger 는 단추 바탕용 짙은 빨강이라 글자로는 안 읽힌다. */
+:root[data-theme="dark"] .pc-warn { color: #ff8a80; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pc-warn { color: #ff8a80; } }
 .pc-box .askrow button { white-space: nowrap; flex-shrink: 0; }
 .pc-field { display: grid; gap: 4px; margin-top: 10px; font-size: 14px; color: var(--muted); }
 .pc-field input, .pc-field textarea { width: 100%; margin-top: 0; font-size: 15px; font-family: inherit; padding: 10px 12px; border-radius: 10px; box-sizing: border-box; }

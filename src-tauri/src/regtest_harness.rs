@@ -188,3 +188,13 @@ pub async fn keeper_designate(files: serde_json::Value, mine: serde_json::Value)
     crate::keepers::keeper_designation_publish(files.as_array().cloned().unwrap_or_default(), mine.as_array().cloned().unwrap_or_default()).await
 }
 pub fn keeper_served() -> Vec<String> { crate::arcade_gw::served_files() }
+
+// ── 12-17 게임 안 아이템 결제: 서명 확인은 단위 시험이 하고, 여기서는 앱이 쓰는 보내기·영수증 함수를 그대로 부른다 ──
+pub async fn arcade_item_buy(key: &str, item: &str, pay_to: &str, price: u64, request_id: &str, passphrase: Option<String>) -> Result<Value, String> {
+    let b = crate::arcade_items::Bill { key: key.into(), item: item.into(), title: "시험 물건".into(), doc_cid: "Qm".into(), pay_to: pay_to.into(), price };
+    crate::arcade_items::pay_bill(&b, request_id, passphrase).await
+}
+pub async fn arcade_item_owned(key: &str, items: &[&str]) -> Result<Vec<String>, String> {
+    crate::arcade_items::arcade_item_owned(key.into(), items.iter().map(|s| s.to_string()).collect()).await
+}
+pub fn arcade_item_lane(key: &str, item: &str) -> String { crate::arcade_items::lane_of(key, item) }

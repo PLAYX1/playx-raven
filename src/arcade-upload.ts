@@ -23,6 +23,7 @@ import type { ArcadeProduct } from "./arcade-model";
 import { publishListing, runOpenUpload, type OpenStep } from "./arcade-open";
 import type { PhoneMeta } from "./arcade-phone-upload";
 import { mountMaker } from "./arcade-maker";
+import { itemsConfirmRow, mountItemsEditor } from "./arcade-items-editor";
 import { payoutDefault, payoutLabel, shortAddr, type Payout } from "./money-places";
 import { goReady, previewUrl } from "./mcp-local-rules";
 
@@ -284,6 +285,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
       `<label>${copyHtml("시작 파일")}<select data-up-entry="1">${entries.map((p) => `<option>${esc(p)}</option>`).join("")}</select></label>` +
       `<label>${copyHtml("판매 대금 받는 주소 (비우면 이 지갑의 새 주소)")}<input data-up-payto="1" maxlength="40" autocomplete="off" spellcheck="false" translate="no" value="${esc(saved)}" /></label>` +
       `<div data-up-paynote="1"></div>` +
+      `<div data-up-items="1"></div>` +
       `<div data-up-check="1"></div>` +
       `<div class="row"><button type="button" data-up-review="1">${copyHtml("확인하기")}</button></div>` +
       `</div>`;
@@ -309,7 +311,8 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     title.oninput = () => { if (!tag.dataset.touched) tag.value = suggestTag(title.value); };
     tag.oninput = () => { tag.dataset.touched = "1"; };
     const recheck = () => {
-      const c = checkFolder(s, $<HTMLSelectElement>("[data-up-entry]").value || null);
+      // 라비·값표가 파일을 더한 뒤에는 새로 잰 폴더로 본다.
+      const c = checkFolder(scan ?? s, $<HTMLSelectElement>("[data-up-entry]").value || null);
       $("[data-up-check]").innerHTML =
         (c.problems.length ? `<p class="danger"><b>${copyHtml("이대로는 올릴 수 없어요")}</b></p>${listHtml(c.problems, "bad")}` : `<p class="ok">${copyHtml("폴더 검사를 통과했어요.")}</p>`) +
         listHtml(c.warnings, "warn");
@@ -322,7 +325,8 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
       invoke: deps.invoke, errText: deps.errText, getScan: () => scan, setScan,
       field: <T extends HTMLElement>(sel: string) => host.querySelector<T>(sel),
     });
-    $("[data-up-review]").onclick = () => void review(recheck);
+    const itemsEd = mountItemsEditor($("[data-up-items]"), { invoke: deps.invoke, errText: deps.errText, getScan: () => scan, setScan });
+    $("[data-up-review]").onclick = () => void itemsEd.commit().then((ok) => { if (ok) return review(recheck); $("[data-up-step]").innerHTML = ""; });
     if (o.preset) fillPreset(o.preset.meta, recheck);
   }
 
@@ -367,7 +371,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     step.innerHTML = confirmBox({
       title, priceText, burn: copyHtml("없음 (0 RVN · 체인 거래 없음)"),
       rows: `<div class="kv"><b>${copyHtml("올리는 곳")}</b><span>${copyHtml("일반 판매자")} · <code translate="no">${esc(id)}</code>${prior ? ` · ${esc(tf("{0}판", version))}` : ""}</span></div>` +
-        firstFreeRow(priceSats, firstFree) + payRow(payTo),
+        firstFreeRow(priceSats, firstFree) + itemsConfirmRow(scan) + payRow(payTo),
       notes: [`${copyHtml("「올리기」를 누르면 게임 폴더와 상품 문서가 공개 IPFS 에, 알림 쪽지가 공개 릴레이에 올라가요. 게임 파일은 이 컴퓨터가 지켜요 — 켜 두어야 사람들이 받을 수 있어요.")} ${copyHtml("한 번 공개된 파일은 되돌릴 수 없어요. 내리면 장터 목록에서만 사라져요.")}`,
         copyHtml("장터에는 「일반 판매자」로 보여요. 사는 사람은 첫 결제 전에 「일반 판매자 게임이에요」 안내를 봐요. 신고가 쌓이면 레이븐볼트가 숨길 수 있어요.")],
     });
@@ -431,7 +435,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     const priceText = priceSats === "0" ? t("무료") : `${(Number(priceSats) / 1e8).toString()} RVN`;
     step.innerHTML = confirmBox({
       title, priceText, burn: esc(tf("{0} RVN", tn.burnRvn)), burnNote: `+ ${copyHtml("공개 장부 수수료(노드가 정함, 조금)")}`,
-      rows: `<div class="kv"><b>${copyHtml("자산")}</b><span><code translate="no">${esc(tn.name)}</code></span></div>` + firstFreeRow(priceSats, firstFree) + payRow(payTo),
+      rows: `<div class="kv"><b>${copyHtml("자산")}</b><span><code translate="no">${esc(tn.name)}</code></span></div>` + firstFreeRow(priceSats, firstFree) + itemsConfirmRow(scan) + payRow(payTo),
       notes: [copyHtml("「올리기」를 누르면 게임 폴더와 상품 문서가 공개 IPFS 에 올라가고, 위 RVN 이 소각돼요. 되돌릴 수 없어요."),
         copyHtml(target.mode === "new" ? "고유 자산은 이름을 바꾸거나 나중에 다시 가리키게 할 수 없어요. 값을 바꾸려면 새 꼬리표로 다시 올려요." : "재발행은 수량을 늘리지 않고 붙은 상품 문서만 새 판으로 바꿔요.")],
     });

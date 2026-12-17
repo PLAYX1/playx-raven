@@ -35,6 +35,8 @@
 
 - 한 판 넣기 통로(2026-11-13, 지갑 저장소 `claude/rv-buy-phone` 의 새 파일 — 같은 바이트): `core/creator/arcade-credit.ts`(게임 iframe ⇄ 지갑 postMessage v1 · 빈도 제한 · 미리 넣은 돈 없음). `vendor-sha256.json` 갱신.
 
+- 게임 안에서 파는 것(2026-12-17, 지갑 저장소 `claude/rv-sell-all` 작업 폴더의 파일 — 같은 바이트): `core/creator/arcade-items.ts`(값표 `rv-items.json` · rv-app-item v1). 화면 쪽(`phone/ui/arcade/item-host.ts`)은 같은 규칙을 `src/arcade-items.ts` 에 옮겼다. `vendor-sha256.json` 갱신.
+
 복사하지 않은 것: `core/creator/purchase.ts`(구매자 거래 — 지갑의 직접 결제 부품에 기댄다)와 시험 파일. 구매자 쪽 거래 시험은 지갑 저장소에서 돈다. 데스크탑은 `purchase.ts` 대신 공통 순수 부품(`purchase-plan.ts`·`payment-allowlist.ts`·`owner-id.ts`)을 쓰고, 러스트 거래 검사는 같은 공유 벡터로 시험한다.
 
 `manifest.ts` 는 `core/wallet-offline/base58check.ts`(이미 같은 바이트로 복사돼 있음)와 `core/playx-asset-proof/crypto.ts` 의 `concatBytes` 를 쓴다.

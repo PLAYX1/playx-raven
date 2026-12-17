@@ -206,3 +206,27 @@ html body main .ar-cf-acts .row button[data-up-go]:disabled { opacity: 1; backgr
 .mcp-local-body .sx-row { align-items: flex-start; gap: 10px; }
 .mcp-code { display: block; margin-top: 4px; font-size: 12.5px; word-break: break-all; user-select: all; }
 .mcp-btn { white-space: nowrap; flex-shrink: 0; }
+
+/* 12-17 게임 안에서 파는 것 — 카드·상세 알약 · 목록 · 올리기 표 */
+.ar-iaprow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.ar-iap { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; white-space: nowrap; color: var(--text); }
+.ar-iap svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--ravi, #e7731f); }
+.ar-iap-range { font-size: 13px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ar-iap-range[hidden] { display: none; }
+.ar-iap-list summary, .ar-items summary { cursor: pointer; min-height: 36px !important; line-height: 32px; display: list-item; }
+.ar-iap-list ul { list-style: none; margin: 4px 0; padding: 0; max-height: 260px; overflow-y: auto; }
+.ar-iap-list li { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.ar-iap-list li span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ar-iap-list li b { white-space: nowrap; flex-shrink: 0; }
+.ar-iap-say { display: flex; align-items: flex-start; gap: 12px; }
+.ar-iap-say > div { flex: 1 1 auto; min-width: 0; }
+.ar-iap-say p { margin: 0 0 4px; }
+.ar-iap-names { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.ar-items { padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.ar-items p { margin: 4px 0; }
+.ar-items [data-it-say]:empty { display: none; }
+.ar-items-rows { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
+.ar-items-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1fr) 44px; gap: 8px; align-items: end; }
+.ar-items-row button { width: 44px; min-width: 0; min-height: 44px; padding: 0; margin: 0; display: inline-flex; align-items: center; justify-content: center; }
+.ar-items-dev pre { margin: 6px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); overflow-x: auto; font-size: 12.5px; line-height: 1.5; white-space: pre; user-select: text; }
+@media (max-width: 620px) { .ar-items-row { grid-template-columns: minmax(0, 1fr) 96px 44px; } .ar-items-row label:first-child { grid-column: 1 / -1; } }

@@ -43,6 +43,12 @@ export type PaySheet = {
   coin?: "RVN" | "BTC";
   /** 아래 안내 한 줄(기본 「판매자에게 바로 가요…」). */
   note?: string;
+  /** 12-17 안내 한 줄 더(기본 안내 아래). */
+  extraNote?: string;
+  /** 12-17 어디에서 사는 것인가(게임 이름) — 「받을 것」 위 한 줄. 판매자 글이라 번역하지 않는다. */
+  from?: string;
+  /** 12-17 창이 뜬 뒤 이 시간(밀리초) 동안 보내기 단추를 잠근다 — 게임을 빠르게 누르던 손이 그대로 결제를 누르지 않게. */
+  armMs?: number;
 };
 
 const atoms = (v: string | number | bigint | null | undefined): bigint | null => {
@@ -62,6 +68,9 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 const RVN_ADDRESS = /^[Rr][1-9A-HJ-NP-Za-km-z]{25,34}$/;
 
 let opened: Promise<boolean> | null = null;
+/** 지금 열린 창이 무엇을 묻고 있나. 다른 결제가 그 사이 물으면 이 창의 답을 물려받지 않는다(한 번 누르기 = 결제 하나). */
+let openedFor = "";
+const sheetKey = (s: PaySheet) => JSON.stringify([s.title ?? "", s.receive, String(s.priceAtoms), String(s.feeAtoms), s.payTo, s.coin ?? "RVN"]);
 
 /** 판매자에게 가는 몫 — 이용료가 값 안이면 값 − 이용료, 아니면 값 그대로(낙찰자가 1% 를 더 낸다). */
 export function sellerShare(s: Pick<PaySheet, "priceAtoms" | "feeAtoms" | "feeIncluded">): bigint {
@@ -71,7 +80,7 @@ export function sellerShare(s: Pick<PaySheet, "priceAtoms" | "feeAtoms" | "feeIn
 
 /** 보내도 되면 true. 받는 곳이 RVN 주소 모양이 아니거나 금액이 이상하면 창 대신 false(보내지 않는다). */
 export function confirmPayment(s: PaySheet): Promise<boolean> {
-  if (opened) return opened;
+  if (opened) return openedFor === sheetKey(s) ? opened : Promise.resolve(false);
   const price = atoms(s.priceAtoms), fee = atoms(s.feeAtoms) ?? 0n, net = atoms(s.networkFeeAtoms);
   const btc = s.coin === "BTC";
   const addrOk = btc ? checkBtcAddress(String(s.payTo || "")).ok : RVN_ADDRESS.test(String(s.payTo || "").trim());
@@ -79,6 +88,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
   const total = payTotal(s);
   // BTC 는 수수료까지 정확히 알고 보낸다 — 어림(약)·반올림 없이 8자리 그대로.
   const rvnText = (a: bigint) => btc ? fmtSats(a, { code: "BTC" }) : fmtSats(a);
+  openedFor = sheetKey(s);
   opened = new Promise<boolean>((resolve) => {
     const wrap = document.createElement("div");
     wrap.className = "pc-wrap";
@@ -96,6 +106,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
       `<div class="askbox pc-box" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
       `<h3 id="pc-title">${esc(t(s.title || "결제 확인"))}</h3>` +
       // v4: 「CAFE#TICKET01 · 1개」 한 줄 — 「· 1개」가 홀로 다음 줄로 떨어지지 않게 붙임 빈칸(NBSP)으로 묶는다.
+      (s.from ? row("게임 이름", `<span translate="no">${esc(s.from)}</span>`) : "") +
       (btc ? "" : row("받을 것", `<span class="pc-recv">${esc(s.receive)}${qty ? `<span class="pc-qty">\u00a0·\u00a0${esc(qty).replace(/ /g, "\u00a0")}</span>` : ""}</span>`)) +
       row(btc ? "보낼 금액" : "값", esc(rvnText(price)), priceNote) +
       (fee > 0n && !s.feeIncluded ? row("1% 이용료", esc(rvnText(fee)), t("낙찰자가 1%를 더 내요")) : "") +
@@ -105,6 +116,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
       `<code translate="no">${esc(String(s.payTo).trim())}</code></div></div>` +
       `<div class="pc-row pc-grand"><span>${esc(t(s.ok === "내기" ? "모두 내는 금액" : "모두 보낼 금액"))}</span><b>${esc(grand)}</b></div>` +
       `<p class="pc-note">${esc(t(s.note || "판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}</p>` +
+      (s.extraNote ? `<p class="pc-note">${esc(t(s.extraNote))}</p>` : "") +
       `<p class="pc-warn">${esc(t(btc ? "보낸 BTC는 누구도 되돌릴 수 없어요." : "보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
       `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +
       `<button type="button" data-pc-go>${esc(tf(verb, approx))}</button></div></div>`;
@@ -123,6 +135,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     };
     go.onclick = () => done(true);
     stop.onclick = () => done(false);
+    if (s.armMs) { go.disabled = true; setTimeout(() => { go.disabled = false; }, s.armMs); }
     wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) done(false); });
     window.addEventListener("keydown", onKey, true);
     document.body.append(wrap);

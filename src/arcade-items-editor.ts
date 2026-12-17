@@ -1,0 +1,87 @@
+/*
+ * 「게임 올리기」의 「게임 안에서 팔 것」 표 — 이름·id·값을 적으면 게임 폴더에 rv-items.json 을 만들어 넣는다(서명하는 files[] 에 들어간다). (2026-12-17)
+ * 이미 폴더에 있으면 읽어서 보여 준다. 파일은 「확인하기」를 누를 때만 쓴다(러스트 arcade_picked_items — 고른 폴더 · 이 이름 하나만).
+ */
+import { t, tf, copyHtml, setCopyText } from "./i18n";
+import { fmtSats } from "./amount-ui";
+import { scanOf, type FolderScan } from "./arcade-upload-rules";
+import { ARCADE_ITEMS_LIMITS, GAME_SNIPPET, itemsTextOf, rangeOf, readItemsText, rvnField, suggestItemId, type ItemRow } from "./arcade-items";
+import { rangeText } from "./arcade-items-ui";
+
+type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const ICON_X = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+
+/** 확인 칸에 보일 줄(값표가 없으면 빈 글). */
+export function itemsConfirmRow(scan: FolderScan | null): string {
+  const r = scan?.itemsText ? readItemsText(scan.itemsText) : null;
+  if (!r || "problem" in r) return "";
+  return `<div class="kv"><b>${copyHtml("게임 안에서 팔 것")}</b><span>${esc(tf("{0}개", r.items.length))} · ${esc(rangeText(rangeOf(r.items)!))}` +
+    `<small class="ar-iap-names" translate="no">${r.items.map((i) => `${esc(i.title)} ${esc(fmtSats(BigInt(i.priceSats)))}`).join(" · ")}</small></span></div>`;
+}
+
+export function mountItemsEditor(box: HTMLElement, d: { invoke: Invoke; errText: (e: unknown) => string; getScan: () => FolderScan | null; setScan: (s: FolderScan) => void }) {
+  const first = d.getScan()?.itemsText ?? "";
+  const read = first ? readItemsText(first) : null;
+  let rows: (ItemRow & { auto: boolean })[] = read && "items" in read ? read.items.map((i) => ({ title: i.title, id: i.id, price: rvnField(i.priceSats), auto: false })) : [];
+  let dirty = false;
+  box.innerHTML =
+    `<details class="ar-items"${first ? " open" : ""}><summary><b>${copyHtml("게임 안에서 팔 것 (없어도 돼요)")}</b></summary>` +
+    `<p class="meta">${copyHtml("한 번 사면 계속 열리는 것(무기·스테이지 등)을 적어요. 무료 게임에도 넣을 수 있어요. 적은 값은 게임과 함께 서명돼서 나중에 남이 바꿀 수 없어요.")}</p>` +
+    (read && "problem" in read ? `<p class="danger">${copyHtml(read.problem)}</p>` : first ? `<p class="ok">${copyHtml("폴더에 있던 rv-items.json 을 읽었어요.")}</p>` : "") +
+    `<div class="ar-items-rows" data-it-rows="1"></div>` +
+    `<div class="row"><button type="button" class="ghost" data-it-add="1">${copyHtml("한 줄 더하기")}</button></div>` +
+    `<p class="danger" data-it-say="1" role="status"></p>` +
+    `<p class="meta">${copyHtml("고쳐 올릴 때 이미 판 것의 id 는 바꾸지 마세요. 바꾸면 산 사람에게 다시 잠겨요.")}</p>` +
+    `<details class="ar-items-dev"><summary>${copyHtml("게임 만드는 사람에게: 붙여 넣는 코드")}</summary>` +
+    `<p class="meta">${copyHtml("게임은 id 만 보내요. 값과 이름은 이 표에서만 나오고, 결제 창은 레이븐볼트가 띄워요. 게임이 열릴 때 owns 로 먼저 물어 산 것을 열어 주세요.")}</p>` +
+    `<pre translate="no"><code>${esc(GAME_SNIPPET)}</code></pre><div class="row"><button type="button" class="ghost" data-it-copy="1">${copyHtml("코드 복사")}</button></div></details></details>`;
+  const $ = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
+  const say = (text: string) => { $("[data-it-say]").textContent = text; };
+
+  function paint(focusLast = false) {
+    const host = $("[data-it-rows]");
+    host.innerHTML = rows.map((r, i) =>
+      `<div class="ar-items-row" data-it-row="${i}">` +
+      `<label>${copyHtml("이름")}<input data-it-title="1" maxlength="60" autocomplete="off" translate="no" value="${esc(r.title)}" /></label>` +
+      `<label>${copyHtml("id (영문)")}<input data-it-id="1" maxlength="32" autocomplete="off" spellcheck="false" translate="no" value="${esc(r.id)}" /></label>` +
+      `<label>${copyHtml("값 (RVN)")}<input data-it-price="1" inputmode="decimal" autocomplete="off" value="${esc(r.price)}" /></label>` +
+      `<button type="button" class="ghost" data-it-del="1" aria-label="${esc(t("이 줄 지우기"))}" title="${esc(t("이 줄 지우기"))}">${ICON_X}</button></div>`).join("");
+    host.querySelectorAll<HTMLElement>("[data-it-row]").forEach((el) => {
+      const i = Number(el.dataset.itRow), r = rows[i], f = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
+      const title = f<HTMLInputElement>("[data-it-title]"), id = f<HTMLInputElement>("[data-it-id]"), price = f<HTMLInputElement>("[data-it-price]");
+      title.oninput = () => { r.title = title.value; dirty = true; say(""); if (r.auto) { r.id = title.value.trim() ? suggestItemId(title.value, i + 1, rows.filter((x) => x !== r).map((x) => x.id)) : ""; id.value = r.id; } };
+      id.oninput = () => { r.id = id.value; r.auto = false; dirty = true; say(""); };
+      price.oninput = () => { r.price = price.value; dirty = true; say(""); };
+      f("[data-it-del]").onclick = () => { rows = rows.filter((x) => x !== r); dirty = true; say(""); paint(); };
+    });
+    $<HTMLButtonElement>("[data-it-add]").disabled = rows.length >= ARCADE_ITEMS_LIMITS.items;
+    if (focusLast) host.querySelector<HTMLInputElement>("[data-it-row]:last-child [data-it-title]")?.focus();
+  }
+  $("[data-it-add]").onclick = () => { if (rows.length < ARCADE_ITEMS_LIMITS.items) { rows.push({ title: "", id: "", price: "", auto: true }); paint(true); } };
+  $("[data-it-copy]").onclick = async () => {
+    const b = $("[data-it-copy]");
+    try { await navigator.clipboard.writeText(GAME_SNIPPET); setCopyText(b, () => t("복사했어요")); } catch { setCopyText(b, () => t("복사하지 못했어요")); }
+  };
+  paint();
+
+  return {
+    /** 「확인하기」 직전: 고친 것이 있으면 폴더에 쓰고 폴더를 다시 잰다. 거짓 = 표에 고칠 것이 있다. */
+    async commit(): Promise<boolean> {
+      say("");
+      if (!dirty) return true;
+      const made = itemsTextOf(rows);
+      const open = () => { $<HTMLDetailsElement>("details").open = true; box.scrollIntoView({ block: "center" }); };
+      if ("problem" in made) { open(); say(`${tf("{0}번째 줄", made.row)}: ${t(made.problem)}`); return false; }
+      if (made.text !== (d.getScan()?.itemsText ?? "")) {
+        try {
+          const next = scanOf(await d.invoke("arcade_picked_items", { text: made.text }));
+          if (!next) throw new Error(t("폴더를 읽지 못했어요."));
+          d.setScan(next);
+        } catch (e) { open(); say(d.errText(e)); return false; }
+      }
+      dirty = false;
+      return true;
+    },
+  };
+}

@@ -393,6 +393,8 @@ mod tests {
         "swap_make_lot", "swap_offer", "swap_take", "fulfil_sale", "deliver_remote_sale", "auto_fulfil",
         "auto_deliver_web", "auto_enable", "sweep_run", "sweep_configure", "ledger_sweep", "split_payment",
         "mark_sent", "publish_offer", "gb_refund_mark",
+        // 12-17 오락실 한 판 · 게임 안 아이템 사기 · 값표 쓰기
+        "arcade_pay", "arcade_item_pay", "arcade_picked_items",
         // 지갑 파일 내보내기·가져오기·열쇠 인쇄(0.8.7)
         "wallet_export", "wallet_import_prepare", "wallet_import_apply", "wallet_import_cancel", "wallet_file_status", "key_sheet_print",
         // 코어용 wallet.dat 꺼내기 · 끌어다 놓은 백업에서 되살리기(0.9.0)

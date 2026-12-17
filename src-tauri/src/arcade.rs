@@ -26,8 +26,8 @@ const DOC_MAX: usize = 512 * 1024;
 /// 한 번에 살펴볼 자산 수 · 문서를 받아 볼 자산 수.
 const LIST_MAX: usize = 500;
 const DOCS_MAX: usize = 60;
-const SITE: &str = "https://ravenvault.ex.erci.se";
-const LOCAL_GATEWAY: crate::ports::Addr = crate::ports::IPFS_GW;
+pub(crate) const SITE: &str = "https://ravenvault.ex.erci.se";
+pub(crate) const LOCAL_GATEWAY: crate::ports::Addr = crate::ports::IPFS_GW;
 /// 21억 RVN 상한(atoms) — MAX_PRICE_ATOMS 보다 넉넉하지 않게.
 const MAX_ATOMS: u64 = 21_000_000_000 * 100_000_000;
 
@@ -60,7 +60,7 @@ pub(crate) fn product_like(name: &str) -> bool {
     name.starts_with("RVLT/") && (name.matches('/').count() >= 2 || name.contains('#'))
 }
 
-async fn get_capped(url: &str) -> Option<Vec<u8>> {
+pub(crate) async fn get_capped(url: &str) -> Option<Vec<u8>> {
     let r = client().get(url).send().await.ok()?;
     if !r.status().is_success() {
         return None;

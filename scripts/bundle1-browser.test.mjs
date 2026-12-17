@@ -28,7 +28,7 @@ const out = process.env.B1_SHOTS || resolve(root, 'artifacts/desktop-bundle1'); 
 const origin = 'http://rv-bundle1-fixture.test';
 const WIDTHS = [400, 720, 1280];
 const SELLER = 'RXissueAssetXXXXXXXXXXXXXXXXXaqk3';
-const SEND_CMDS = ['market_purchase_send', 'arcade_pay', 'auction_pay', 'auction_sign', 'send_rvn', 'send_asset', 'shop_dm_send', 'swap_take', 'swap_make'];
+const SEND_CMDS = ['market_purchase_send', 'arcade_pay', 'arcade_item_pay', 'auction_pay', 'auction_sign', 'send_rvn', 'send_asset', 'shop_dm_send', 'swap_take', 'swap_make'];
 
 // 시트 모듈(pay-confirm · seed-leak)을 따로 묶어 진짜 앱 위에 올린다 — 앱 안의 같은 코드가 그리는 창을 그대로 본다.
 const rawTxt = { name: 'raw-txt', setup(b) {

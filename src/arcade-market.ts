@@ -5,7 +5,7 @@
  *   · 카드에서 가장 큰 글은 값(사는 사람이 먼저 보는 것). 판매자 확인 여부는 색만이 아니라 글(「확인 판매자」·「일반 판매자」)로도 말한다.
  *   · 장르 칩 = 「전체」 + 게임이 실제로 있는 장르만(둘 이상일 때만 줄을 그린다).
  *   · 게임은 앱 창 안 iframe — sandbox="allow-scripts" 만(같은 출처 권한·팝업·폼·최상위 이동 없음), referrerpolicy no-referrer, allow 비움.
- *     지갑은 iframe 의 메시지를 듣지 않는다 — 게임에는 결제 통로가 없다. 주소는 arcade-model gameUrl(확인된 게임 길 하나)뿐.
+ *     게임에서 듣는 것은 「한 판 넣기」(arcade-credit)와 12-17 「게임 안에서 사기」(arcade-items — id 만) 둘뿐이고, 둘 다 사람이 확인 창에서 눌러야 보낸다. 주소는 arcade-model gameUrl(확인된 게임 길 하나)뿐.
  *   · 🔴 결제: 앱이 **준비**하고(문서 다시 확인 → 나누기 → 확인 칸), 사람이 「읽었어요」에 표시하고 「정말 내기」를 눌러야 보낸다. 자동으로 보내는 길은 없다.
  *     보낸 뒤 「보냈는지 모름」(SENT_UNKNOWN)이면 다시 내는 단추를 살리지 않는다(장터 사기 화면과 같은 규칙).
  *   · 🔴 예시(가짜) 게임을 그리지 않는다. 올라온 게임이 없으면 「아직 올라온 게임이 없어요」.
@@ -21,6 +21,8 @@ import {
   ArcadeDocError, atomsToRvn, coverUrl, previewUrl, filterByGenre, filterProducts, gameUrl, genreLabel, genresPresent, isResting, noteReach, playsWithoutPay, prepareArcadePay,
   productBlocked, productsFromSources, sortProducts, type ArcadeProduct, type ReachLog,
 } from "./arcade-model";
+import { itemListener, sellsInside } from "./arcade-items";
+import { buyItem, fillRanges, itemsPill, loadTable, paintItemList } from "./arcade-items-ui";
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 export interface ArcadeDeps {
@@ -68,8 +70,9 @@ export function readKeys(k: string): string[] {
   try { const v = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length <= 80).slice(-500) : []; } catch { return []; }
 }
 export function addKey(k: string, id: string): void { try { localStorage.setItem(k, JSON.stringify([...new Set([...readKeys(k), id])].slice(-500))); } catch { /* 없어도 된다 */ } }
-/** 유료 일반 판매자 게임이고 아직 안내를 확인하지 않았으면 true. */
-export const needsOpenNotice = (p: Pick<ArcadeProduct, "id" | "verified" | "priceSats">, noticed: readonly string[]) => !p.verified && p.priceSats > 0 && !noticed.includes(p.id);
+/** 돈이 나갈 수 있는(유료이거나 게임 안에서 파는 것이 있는) 일반 판매자 게임이고 아직 안내를 확인하지 않았으면 true. */
+export const needsOpenNotice = (p: Pick<ArcadeProduct, "id" | "verified" | "priceSats"> & Partial<Pick<ArcadeProduct, "doc">>, noticed: readonly string[]) =>
+  !p.verified && (p.priceSats > 0 || (!!p.doc && sellsInside({ doc: p.doc }))) && !noticed.includes(p.id);
 const REPORT_REASONS: [string, string][] = [["scam", "사기·돈만 받고 안 됨"], ["harmful", "나쁜 내용"], ["copy", "남의 게임을 베낌"], ["other", "기타"]];
 
 /** 표지 그림(있으면). 못 받으면 그림만 숨기고 색 칸·아이콘 자리는 그대로 둔다. */
@@ -101,6 +104,7 @@ export function cardHtml(p: ArcadeProduct, resting = false): string {
     `<span class="ar-title" translate="no">${esc(p.title)}</span>` +
     `<span class="ar-shop"><span translate="no">${esc(p.sellerName)}</span> · ${copyHtml(genreLabel(p.genre))}</span>` +
     `<span class="ar-who">${sellerLine(p)}</span>` +
+    (sellsInside(p) ? `<span class="ar-iaprow">${itemsPill(p)}</span>` : "") +
     (resting ? restBadge : "") +
     `</span></button></li>`;
 }
@@ -147,7 +151,9 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     `<div class="ar-empty" role="status"><p class="ar-empty-title">${copyHtml("게임 목록을 읽지 못했어요")}</p>` +
     `<p class="meta">${esc(failed)}</p><div class="row"><button type="button" class="ghost" data-ar-reload="1">${copyHtml("다시 읽기")}</button></div></div>`;
 
+  const ranges = (root: HTMLElement) => void fillRanges(root, deps.invoke, (id) => items?.find((x) => x.id === id) ?? (current?.id === id ? current : undefined));
   function wire() {
+    ranges(host);
     host.querySelectorAll<HTMLElement>("[data-ar-genre]").forEach((b) => { b.onclick = () => { genre = (b.dataset.arGenre || "all") as ArcadeGenre | "all"; paint(); }; });
     host.querySelectorAll<HTMLElement>("[data-ar-open]").forEach((b) => {
       b.onclick = () => { const p = items?.find((x) => x.id === b.dataset.arOpen); if (p) { current = p; view = "game"; paint(); host.scrollIntoView({ block: "start" }); } };
@@ -207,6 +213,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       b.onclick = () => { const p = items?.find((x) => x.id === b.dataset.arOpen); if (p) { current = p; cameFromAll = true; view = "game"; paint(); host.scrollIntoView({ block: "start" }); } };
     });
     wireCardReport(box);
+    ranges(box);
   }
 
   function paintAll() {
@@ -248,6 +255,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       (p.verified ? `<p class="meta">${copyHtml("레이븐볼트에 가게 이름을 등록한 판매자예요 · 게임 내용은 심사하지 않아요")}</p>`
         : `<p class="ar-note">${copyHtml("누구나 0 RVN 으로 올릴 수 있는 일반 판매자 게임이에요. 서명은 맞지만 레이븐볼트가 판매자를 확인하지 않았어요(RVLT 가게 자산 없음).")}</p>`) +
       `<p class="meta">${copyHtml(free ? "무료 게임이에요. 한 판마다 바로 시작해요." : "오락실처럼 한 판마다 넣는 게임이에요. 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.")}</p>` +
+      (sellsInside(p) ? `<div class="ar-iaprow">${itemsPill(p)}</div><div data-ar-items="1"></div>` : "") +
       action +
       `<div data-ar-step="1"></div>` +
       `<div class="row ar-report-row"><button type="button" class="ghost ar-report" data-ar-report="1">${copyHtml("신고")}</button></div>` +
@@ -255,6 +263,8 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       `</div></article>` +
       `<div class="ar-stage" data-ar-stage="1" hidden></div>`;
     wire();
+    const inside = host.querySelector<HTMLElement>("[data-ar-items]");
+    if (inside) void paintItemList(inside, deps.invoke, p);
     const pv = host.querySelector<HTMLVideoElement>("[data-ar-preview]");
     if (pv) { pv.addEventListener("error", () => { pv.hidden = true; }); pv.muted = true; void pv.play?.()?.catch(() => { /* 자동 재생 막힘 — 표지 그대로 */ }); }
     host.querySelector<HTMLElement>("[data-ar-play]")?.addEventListener("click", (e) => {
@@ -349,10 +359,14 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     setCopyText(step, () => t("게임 파일을 받을 수 있는지 확인하는 중…"));
     const reachable = await reachNow(p);
     if (btn) btn.disabled = false;
+    if (current !== p || !step.isConnected) return;
     if (!reachable) {
       step.innerHTML = `<p class="danger">${copyHtml(RESTING_TEXT)}</p><p class="meta">${copyHtml("돈은 받지 않았어요. 나중에 다시 눌러 주세요.")}</p>`;
       return;
     }
+    // 12-17 게임 안에서 파는 값표를 먼저 받아 둔다(게임이 열리자마자 「가졌나」를 물어도 바로 답하게). 못 받으면 파는 것 없이 연다.
+    const table = await loadTable(deps.invoke, p);
+    if (current !== p || !stage.isConnected) return;
     step.innerHTML = "";
     session?.close();
     stage.hidden = false;
@@ -369,13 +383,26 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     const coin = stage.querySelector<HTMLElement>("[data-ar-coin]")!;
     const gate = creditGate();
     const reply = (m: unknown) => { try { frame.contentWindow?.postMessage(m, "*"); } catch { /* 닫힌 판 */ } };
+    // 게임 안에서 사기(rv-app-item): 게임은 id 만 · 값은 확인된 값표에서만 · 한 판 넣기와 겹치지 않는다(결제 창은 한 번에 하나).
+    const shop = itemListener({
+      target: () => frame.contentWindow, items: () => deps.confirmPay ? table : null, otherPaying: () => gate.asking,
+      holds: async (id) => (await deps.invoke<string[]>("arcade_item_owned", { productKey: p.id, itemIds: [id] })).includes(id),
+      buy: async (item) => {
+        const a = await buyItem(p, table!, item, { ...deps, confirmPay: deps.confirmPay!, say: coin, alive: () => session === me });
+        const inside = host.querySelector<HTMLElement>("[data-ar-items]");
+        if (a.owned && inside) void paintItemList(inside, deps.invoke, p);
+        return a;
+      },
+    });
     const grant = () => { const id = newPlayId((n) => crypto.getRandomValues(new Uint8Array(n))); gate.grant(id); reply(creditMessage(id)); };
     const onMessage = (e: MessageEvent) => {
       // 🔴 이 게임 iframe 이 보낸 것만(sandbox 라 origin 은 'null'). 다른 창·다른 모양은 조용히 무시.
       if (e.source !== frame.contentWindow || e.origin !== "null") return;
+      shop.handle(e);
       const m = parseGameMessage(e.data);
       if (!m) return;
       if (m.kind === "over") { gate.over(m.playId); return; }
+      if (shop.buying) { reply(denyMessage("busy")); return; }
       const ok = gate.ask(Date.now());
       if (ok !== "ok") { reply(denyMessage(ok)); return; }
       if (free) { gate.settle(); grant(); return; }
@@ -392,7 +419,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       });
     };
     window.addEventListener("message", onMessage);
-    const close = () => { window.removeEventListener("message", onMessage); stage.innerHTML = ""; stage.hidden = true; if (session === me) session = null; };
+    const close = () => { shop.stop(); window.removeEventListener("message", onMessage); stage.innerHTML = ""; stage.hidden = true; if (session === me) session = null; };
     const me = { close };
     session = me;
     stage.querySelector<HTMLElement>("[data-ar-close]")!.onclick = close;

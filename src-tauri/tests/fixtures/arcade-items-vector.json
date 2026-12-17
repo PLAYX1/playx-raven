@@ -1,0 +1,8 @@
+{
+ "_about": "일회용 키로 서명한 시험 문서(키는 버렸다). arcade_items.rs 와 scripts/arcade-items.test.mjs 가 함께 본다.",
+ "key": "RRsuRGSGpLS7wNyfab36WoNyvFogPW5B9Q/star-run",
+ "payTo": "RLXreEma1AsNfmYJfXbuxh7NqXoD9goWet",
+ "docHash": "718561f5af056a0125b049844f8558f9169f59f280a8d37a024187370f331b85",
+ "doc": "{\"cid\":\"Qm99999999999999999999999999999999999999999999\",\"description\":\"줄\\n바꿈\\t\\\"따옴표\\\" \\\\ é\",\"entry\":\"index.html\",\"feeBps\":100,\"files\":[{\"path\":\"index.html\",\"sha256\":\"aaa9402664f1a41f40ebbc52c9993eb66aeb366602958fdfaa283b71e64db123\",\"size\":1},{\"path\":\"rv-items.json\",\"sha256\":\"1564c30b02d0f06e9742ed4658d3e533f66d70aee34c6261ec614b741f709465\",\"size\":170}],\"format\":\"rv-arcade-product\",\"id\":\"star-run\",\"kind\":\"arcade-game\",\"payTo\":\"RLXreEma1AsNfmYJfXbuxh7NqXoD9goWet\",\"priceSats\":\"0\",\"seller\":\"RRsuRGSGpLS7wNyfab36WoNyvFogPW5B9Q\",\"sig\":\"H/Em/8c7ErN4Va+oIn/lL43QKp8zkno4/jkVJpfVP44YdKsmYNujFhEvKlisEgCRBoT1azmv4kYjFmfF+aFW6ac=\",\"title\":\"별 달리기 ★\",\"v\":1,\"version\":3,\"x\":{\"arcade\":{\"genre\":\"action\",\"minutes\":3,\"mode\":\"solo\",\"network\":\"none\"}}}",
+ "table": "{\"format\":\"rv-arcade-items\",\"items\":[{\"id\":\"gold-sword\",\"priceSats\":\"150000000\",\"title\":\"황금 칼 \\\"A\\\"\"},{\"id\":\"level-2\",\"priceSats\":\"50000\",\"title\":\"Level 2\"}],\"v\":1}"
+}
