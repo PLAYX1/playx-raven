@@ -263,7 +263,17 @@ pub fn known_pools() -> Value {
 pub async fn mining_address() -> Result<String, String> {
     // 🔴 누를 때마다 새 주소를 만들면 풀에 쌓인 몫(최소 지급액 아래)이 옛 주소에 흩어진다. 하나만 쓴다.
     let rpc = |m: &'static str, p: Value| async move { call_rpc(m, p).await };
-    Ok(crate::song_payto::address_for(&rpc, "mining", None).await?.address)
+    Ok(crate::song_payto::address_for(&rpc, "mining", None).await.map_err(|e| no_address(&e))?.address)
+}
+
+/// 🔴 12-17 실측: 지갑이 없거나 노드가 꺼져 있으면 「Could not read …\\.cookie」가 그대로 떴다.
+/// 노드에 말을 못 건 경우는 할 일을 말하고, 그 밖의 까닭은 그대로 전한다. 두 번 감싸지 않는다.
+fn no_address(e: &str) -> String {
+    const SAY: &str = "캔 RVN을 받을 지갑이 아직 준비되지 않았어요. 첫 화면에서 지갑을 만들고 RVN 노드가 켜진 뒤 다시 눌러 주세요.";
+    if e == SAY || e.contains(".cookie") || e.contains("rpcuser") || e.contains("not running") || e.contains("onnection refused") || e.contains("error sending request") {
+        return SAY.into();
+    }
+    if e.starts_with("받을 주소를") { e.into() } else { format!("받을 주소를 준비하지 못했어요: {e}") }
 }
 
 /// Everything that has arrived at mining-labelled addresses.
@@ -535,12 +545,18 @@ pub fn miner_plan() -> Value {
     let Some(card) = my_card() else {
         return json!({ "gpu": gpu, "can_mine": false, "ready": false });
     };
-    let want = kit::order(card.vendor)[0];
+    let want = kit::suggest(card.vendor).unwrap_or(kit::Kind::Kawpow);
     let found = kit::resolve("", card.vendor).ok();
     let kind = found.as_ref().map(|f| f.0).unwrap_or(want);
+    // 이 프로그램·카드로 전력을 줄일 수 있나. 못 줄이면 화면도 100% 로 셈해야 한다 — 전기료를 적게 말하면 거짓이다.
+    let can_limit = kit::args(kind, &kit::Order {
+        pool: "p:1", address: "", worker: "", power: 70, vendor: card.vendor, default_watts: kit::shared_watts(kit_cards()), os: kit::this_os(),
+    }).1;
     json!({
         "gpu": gpu,
         "can_mine": true,
+        "can_limit": can_limit,
+        "amd": card.vendor == kit::Vendor::Amd,
         "ready": found.is_some(),
         "miner": kind.name(),
         "maker_fee": kind.maker_fee(),
@@ -568,7 +584,7 @@ pub async fn miner_start(binary: String, pool: String, worker: String, power: u3
         p if kit::pool_ok(p) => p.to_string(),
         _ => return Err("풀 주소는 「이름:포트」 모양이어야 해요.".into()),
     };
-    let address = mining_address().await.map_err(|e| format!("받을 주소를 준비하지 못했어요: {e}"))?;
+    let address = mining_address().await.map_err(|e| no_address(&e))?;
     if !kit::address_ok(address.trim()) {
         return Err("받을 주소가 없습니다. 주소 없이 캐면 그 몫은 아무에게도 가지 않습니다.".into());
     }
@@ -586,6 +602,35 @@ pub async fn miner_start(binary: String, pool: String, worker: String, power: u3
     }))
 }
 
+/// 윈도우: 앱이 **어떻게 죽든** 채굴기도 같이 꺼지게 묶는다. 윈도우가 앱의 손잡이를 닫는 순간 묶음이 통째로 끝난다.
+/// 12-17 실측: 앱만 강제로 끄면 채굴기가 257W 로 계속 돌았다(다시 켜야 멈췄다). 못 묶어도 채굴은 한다 — `sweep_left` 가 남아 있다.
+#[cfg(windows)]
+fn tie_to_app(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    // 묶음 하나를 앱이 사는 동안 쥔다(일부러 닫지 않는다). 채굴기만 들어간다.
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() { return 0; }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+        if SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), size) == 0 {
+            CloseHandle(job);
+            return 0;
+        }
+        job as usize
+    });
+    if job != 0 { unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _); } }
+}
+#[cfg(not(windows))]
+fn tie_to_app(_child: &Child) {}
+
 fn launch(kind: kit::Kind, path: &std::path::Path, args: &[String], pool: &str, power_set: bool) -> Result<(), String> {
     let mut g = MINER.lock().map_err(|_| "잠시 뒤 다시 눌러 주세요.")?;
     if g.is_some() { return Err("이미 채굴 중입니다.".into()); }
@@ -599,6 +644,7 @@ fn launch(kind: kit::Kind, path: &std::path::Path, args: &[String], pool: &str, 
     #[cfg(unix)]
     { use std::os::unix::process::CommandExt; c.process_group(0); }
     let mut child = c.spawn().map_err(|e| format!("채굴기를 켜지 못했습니다: {e}"))?;
+    tie_to_app(&child);
     if let Some(out) = child.stdout.take() { listen(out); }
     if let Some(err) = child.stderr.take() { listen(err); }
     remember(child.id(), path);
@@ -660,6 +706,15 @@ pub fn stop_on_exit() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn 지갑이_없으면_할_일을_말한다() {
+        let a = no_address("Could not read C:\\x\\.cookie, and raven.conf has no rpcuser/rpcpassword.");
+        assert!(a.contains("지갑을 만들고") && !a.contains("cookie"));
+        assert_eq!(no_address(&a), a);
+        let b = no_address("디스크가 가득 찼어요");
+        assert_eq!((b.as_str(), no_address(&b)), ("받을 주소를 준비하지 못했어요: 디스크가 가득 찼어요", b.clone()));
+    }
 
     /// 가짜 채굴기로 켜기 → 살아 있음 → 무리째 끄기, 그리고 스스로 꺼진 이유까지.
     #[test]

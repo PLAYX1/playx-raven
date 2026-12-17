@@ -69,6 +69,12 @@ pub fn order(v: Vendor) -> Vec<Kind> {
     }
 }
 
+/// 아직 없을 때 **받으라고 권할** 것. 이미 받아 둔 것이 있으면 `order` 가 먼저다.
+///
+/// 12-17 체육관 컴퓨터 실측: T-Rex 는 크롬이 「위험한 파일」로 막고 받을 길을 주지 않는다. 막힌 것을 뚫으라고
+/// 하지 않는다 — 소스가 공개돼 있고 떼는 몫이 없는 kawpowminer 를 권한다(엔비디아·AMD 둘 다 된다).
+pub fn suggest(v: Vendor) -> Option<Kind> { (v != Vendor::Other).then_some(Kind::Kawpow) }
+
 /// 풀·주소·이름에 허용하는 글자. 나머지는 명령에 싣지 않는다.
 pub fn pool_ok(p: &str) -> bool {
     let Some((host, port)) = p.rsplit_once(':') else { return false };
@@ -302,13 +308,13 @@ fn missing(k: Kind) -> String { format!("{} 파일이 없어요. 받아서 압�
 
 // ── 풀 ────────────────────────────────────────────────────────────────
 
+/// 12-17 Ravenminer 를 뺐다 — 지급이 기본으로 꺼져 있어, 저절로 골라 주면 캔 몫이 지갑에 안 온다.
 /// 2026-12-16 에 채굴 인사(mining.subscribe)로 답을 받은 자리만. 추천이 아니라 출발점이다.
 pub const POOLS: &[(&str, &str)] = &[
     ("2Miners", "asia-rvn.2miners.com:6060"),
     ("HeroMiners", "kr.ravencoin.herominers.com:1140"),
     ("WoolyPooly", "pool.woolypooly.com:55555"),
     ("Nanopool", "rvn-asia1.nanopool.org:10400"),
-    ("Ravenminer", "stratum.ravenminer.com:3838"),
 ];
 
 /// 채굴기처럼 인사해 보고 걸린 시간. 주소·이름은 보내지 않는다.
@@ -428,6 +434,13 @@ mod tests {
         assert_eq!(worker_name(" "), "shop");
         for p in ["-x:1", "a b:1", "host", "host:0", "host:99999", "a@b:1"] { assert!(!pool_ok(p), "{p}"); }
         for (_, u) in POOLS { assert!(pool_ok(u), "{u}"); }
+    }
+
+    #[test]
+    fn 막히지_않고_받을_수_있는_것을_권한다() {
+        for v in [Vendor::Nvidia, Vendor::Amd] { assert!(suggest(v).is_some_and(|k| k == Kind::Kawpow && k.fits(v))); }
+        assert_eq!(suggest(Vendor::Other), None);
+        assert!(POOLS.iter().all(|(n, _)| *n != "Ravenminer"), "지급이 꺼진 풀을 저절로 고른다");
     }
 
     #[cfg(unix)]

@@ -16048,16 +16048,21 @@ async function paintMinerPlan(): Promise<any> {
   if (!p.can_mine) ($("mn-other") as HTMLDetailsElement).open = true;
   if (!minerOn) $("mn-more").textContent = p.path || "";
 
+  // 전력을 못 줄이는 프로그램이면 100% 로 못 박고 그대로 셈한다(12-17 — 추천이 kawpowminer 로 바뀌며 필요해졌다).
+  const power = $("mn-power") as HTMLInputElement, capped = p.can_mine && p.can_limit === false;
+  if (power.disabled !== capped) { power.disabled = capped; power.value = capped ? "100" : "70"; void calcMining(); void showPowerCurve(); }
+
   const box = $("mn-ready");
   if (!p.can_mine) { box.innerHTML = ""; return p; }
   const fee = p.maker_fee
     ? tf("채굴 프로그램을 만든 곳이 캔 것의 {0}%를 가져가요. 레이븐볼트 몫은 없어요.", p.maker_fee)
     : t("채굴 프로그램을 만든 곳이 떼는 몫이 없어요.");
+  const amd = p.amd ? `<br />${escapeHtml(t("AMD 카드는 아직 실제 컴퓨터로 시험하지 못했어요. 안 되면 알려 주세요."))}` : "";
   box.innerHTML = p.ready
-    ? `<div class="meta">${escapeHtml(tf("채굴 프로그램을 찾았어요: {0}. 나머지는 앱이 맞춰요.", `${p.miner} (${String(p.path || "").split(/[\\/]/).slice(-2, -1)[0] || ""})`))}<br />${escapeHtml(fee)}</div>`
+    ? `<div class="meta">${escapeHtml(tf("채굴 프로그램을 찾았어요: {0}. 나머지는 앱이 맞춰요.", `${p.miner} (${String(p.path || "").split(/[\\/]/).slice(-2, -1)[0] || ""})`))}<br />${escapeHtml(fee)}${amd}</div>`
     : `<div class="meta"><b>${escapeHtml(tf("처음 한 번, 채굴 프로그램 {0}만 받으면 돼요.", p.miner))}</b><br />
          <ol class="mn-steps">${["아래 「공식 페이지에서 받기」를 눌러요. 윈도우라면 이름에 win이 들어간 파일을 받아요.", "받은 파일의 압축을 다운로드 폴더에 풀어요.", "여기로 돌아와 「다시 찾기」를 눌러요."].map((x) => `<li>${escapeHtml(t(x))}</li>`).join("")}</ol>
-         ${escapeHtml(t("채굴 프로그램은 백신이 자주 막아서 앱에 넣어 두지 않았어요. 경고가 뜨면 공식 페이지에서 받은 파일이 맞는지 먼저 확인하세요."))}<br />${escapeHtml(fee)}</div>
+         ${escapeHtml(t("채굴 프로그램은 백신이 자주 막아서 앱에 넣어 두지 않았어요. 경고가 뜨면 공식 페이지에서 받은 파일이 맞는지 먼저 확인하세요."))}<br />${escapeHtml(fee)}${amd}</div>
        <div class="row sx-acts"><button id="mn-get" class="sx-primary">${escapeHtml(t("공식 페이지에서 받기"))}</button><button class="ghost" id="mn-again">${escapeHtml(t("다시 찾기"))}</button></div>`;
   document.getElementById("mn-get")?.addEventListener("click", () => void invoke("open_external", { url: p.url }).catch(() => {}));
   document.getElementById("mn-again")?.addEventListener("click", () => void paintMinerPlan());
@@ -16174,6 +16179,10 @@ async function showPowerCurve() {
     const mh = g ? (g.mh * c.hash_ratio).toFixed(1) : "";
     const w = g ? Math.round(g.watts * (p / 100)) : "";
 
+    if (($("mn-power") as HTMLInputElement).disabled) {
+      $("mn-powernote").textContent = t("이 채굴 프로그램으로는 전력을 줄일 수 없어서 100%로 셈했어요.");
+      return;
+    }
     $("mn-powernote").innerHTML =
       `<b>${p}%</b> ${tf("— 해시 {0}%{1}", Math.round(c.hash_ratio * 100), mh ? tf(" (약 {0} MH/s)", mh) : "")}` +
       `${w ? ` · ${w}W` : ""} · ${c.noise}` +
