@@ -531,6 +531,7 @@ pub async fn start_parts(files: bool) -> Result<Value, String> {
         //    파일창고도 같이 죽어서, 손님이 밤에 사진을 못 본다.
         let mut ipfs_cmd = crate::quiet::cmd(&path);
         ipfs_cmd.args(["daemon", "--migrate=true"]);
+        ipfs_cmd.args(ipfs_light_args(&ipfs_config_text()));
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
@@ -931,9 +932,29 @@ pub async fn open_shop() -> Result<Value, String> {
     Ok(json!({ "services": svc, "health": health }))
 }
 
+/// 12-18 키오스크 실측 — kubo 기본(auto)은 바깥에서 닿는 컴퓨터를 **남의 길 찾기 안내소(DHT 서버)**로 만든다.
+/// 그래서 상대가 2만 3천까지 붙고 N100 의 CPU 13~19% 를 내내 썼다. 우리 파일을 알리고 내주는 데는 필요 없는 일이라
+/// 손님 쪽(autoclient)으로 켠다. 사람이 설정에 직접 적어 둔 값(Routing.Type)이 있으면 그것을 따른다.
+fn ipfs_light_args(config: &str) -> &'static [&'static str] {
+    match serde_json::from_str::<Value>(config) {
+        Ok(v) if v.pointer("/Routing/Type").map_or(true, |t| t.is_null() || t.as_str() == Some("")) => &["--routing=autoclient"],
+        _ => &[],
+    }
+}
+fn ipfs_config_text() -> String {
+    let dir = std::env::var("IPFS_PATH").map(std::path::PathBuf::from).unwrap_or_else(|_| crate::paths::home().join(".ipfs"));
+    std::fs::read_to_string(dir.join("config")).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::node_why;
+
+    #[test]
+    fn ipfs_light_routing_respects_hand_set_value() {
+        for c in [r#"{"Routing":{}}"#, r#"{}"#, r#"{"Routing":{"Type":null}}"#] { assert_eq!(super::ipfs_light_args(c), &["--routing=autoclient"]); }
+        for c in [r#"{"Routing":{"Type":"dhtserver"}}"#, "", "깨진 글"] { assert!(super::ipfs_light_args(c).is_empty()); }
+    }
 
     /// 🔴 12-17 실측: 옛 레이븐 코어가 깔린 컴퓨터에서 함께 든 새 노드 대신 옛 것을 켰다.
     #[test]
