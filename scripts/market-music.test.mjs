@@ -93,9 +93,21 @@ test('장르 칸: 음악 글의 아는 값만 · 모르는 값·다른 종류는
   assert.ok(!M.chartHtml(M.onlyNew([{ asset: 'A#1', pubkey: 'p', title: '<img src=x onerror=1>', pay: 'x', publishedAt: 1, image: '' }], M.weekOf(NOW), null), []).includes('<img'), '남이 적은 제목은 글자로만');
 });
 
+test('올려 판 책도 센다(받는 주소 = 파일마다 따로) · 같은 파일을 두 번 올려 주소가 겹치면 둘 다 안 센다 · 값이 다른 돈은 안 센다', async () => {
+  const addr = i => M.addressAt(i, M.addressOfPublicKey), week = M.weekOf(NOW), id = i => String(i).padStart(64, '0');
+  const book = (i, payTo = addr(300 + i)) => ({ productId: id(i), kind: 'book', title: `책 ${i}`, author: String(i).repeat(64).slice(0, 64), seller: `s${i}`, sellerAddress: addr(400 + i), payTo, prices: ['300000000'], publishedAt: week.start / 1000 - 1000 });
+  let n = 0;
+  const tx = (to, buyer, sats = 297000000) => ({ txid: (++n).toString(16).padStart(64, '0'), blockHash: 'b'.repeat(64), blockHeight: 900000 + n, blockTime: week.start + 3600_000 * n, outputs: [{ n: 0, atoms: String(sats), scriptHex: M.p2pkhScriptHex(to) }, { n: 1, atoms: '3000000', scriptHex: M.p2pkhScriptHex(M.PLATFORM_ADDRESS) }], inputAddresses: [addr(buyer)] });
+  const view = async (books, txs) => (await M.computeCharts(M.chartSongsFromProducts(books), async l => new Map(l.map(a => [a, { complete: true, txs: txs.filter(t => t.outputs[0].scriptHex === M.p2pkhScriptHex(a) || t.inputAddresses.includes(a)) }])), NOW)).book;
+  const books = [1, 2, 3, 4, 5].map(i => book(i)), txs = Array.from({ length: 12 }, (_, b) => tx(books[b < 5 ? 0 : b % 5].payTo, 2000 + b));
+  const v = await view(books, txs); assert.equal(v.mode, 'chart'); assert.equal(v.rows[0].song, M.chartKeyOfProduct(id(1))); assert.equal(v.buyers, 12);
+  const twin = await view([...books, book(6, books[0].payTo)], txs); assert.ok(!(twin.rows ?? []).some(r => 'buyers' in r && [id(1), id(6)].map(M.chartKeyOfProduct).includes(r.song)), '주소가 겹친 둘은 세지 않는다');
+  assert.equal((await view(books, books.map((b, i) => tx(b.payTo, 2100 + i, 100000000)))).buyers, 0, '값과 다른 돈');
+});
+
 test('화면 문구 금지어 0 · 순위에 상·혜택 없음', () => {
   const BAN = ['스트리밍', 'streaming', 'suno', '수노', '당근', '에스크로', 'escrow', '안심결제', '안전거래', '보장', '보호', '환불보장', '보상', '수익', '이자', '벌기', '시세', '투자', '토렌트', 'torrent', '앱스토어', '아무파일', '뽑기', '열쇠'];
-  for (const f of ['src/market-music.ts', 'src/listing-market.ts', 'src/song-sell.ts']) {
+  for (const f of ['src/market-music.ts', 'src/listing-market.ts', 'src/song-sell.ts', 'src/product-look.ts', 'src/product-public.ts', 'src/product-buy.ts', 'src/sell-all-copy.ts']) {
     const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
     const shown = [...src.matchAll(/"([^"\n]*[가-힣][^"\n]*)"/g)].map(m => m[1]);
     for (const w of BAN) for (const s of shown) assert.ok(!s.toLowerCase().includes(w), `${f} ${w}: ${s}`);

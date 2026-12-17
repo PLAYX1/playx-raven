@@ -24,3 +24,4 @@ html body .pb-strip .pb-shot { flex: 0 0 96px; width: 96px; height: 120px; min-h
 html body main .pb-got .pb-say, .pb-say { margin: 0; font-size: 15px !important; line-height: 1.5; } .pb-say:empty { display: none; }
 .pb-got .cd-bad, .pb-say.cd-bad { color: color-mix(in srgb, var(--danger) 60%, var(--text)); font-weight: 600; } .pb-say.cd-good { color: var(--ok); font-weight: 600; }
 html body .cd-box .lk-b-acts button { min-height: 44px !important; margin: 0; padding: 0 18px; font-size: 15px !important; white-space: nowrap; }
+.pb-got .pb-say:empty { display: none; }

@@ -316,7 +316,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
   let fresh = false;
   const shelfSay = document.createElement("p"); shelfSay.className = "lm-shelf-say"; shelfSay.hidden = true; list.after(shelfSay);
   /** 올려 판 상품 안내 — 카드마다 되풀이하지 않고 목록 위에 한 번만. */
-  const when = document.createElement("p"); when.className = "lm-when"; when.hidden = true; list.before(when); setCopyText(when, () => t("올려 판 노래·책·파일은 판매자 컴퓨터가 켜져 있을 때 받아요"));
+  const when = document.createElement("p"); when.className = "lm-when"; when.hidden = true; chart.before(when); setCopyText(when, () => t("올려 판 노래·책·파일은 판매자 컴퓨터가 켜져 있을 때 받아요"));
 
   async function paint() {
     const my = ++seq;

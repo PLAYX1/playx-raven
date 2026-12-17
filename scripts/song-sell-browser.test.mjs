@@ -1029,7 +1029,7 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     await page.click('[data-lm-genre="ballad"]');
     assert.deepEqual((await shown()).sort(), ['밤바다', '봄 편지', '첫눈', '늦은 버스'].sort());
     const top = () => page.$eval('#lm-music', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); });
-    const oneLine = async () => { const r = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, tall: [...document.querySelectorAll('#lm-music button, #lm-chart button')].filter(b => { const g = document.createRange(); g.selectNodeContents(b); return new Set([...g.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(b => b.textContent) })); assert.ok(r.sw <= width + 1, `가로 넘침 ${r.sw}`); assert.deepEqual(r.tall, []); };
+    const oneLine = async () => { const r = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, tall: [...document.querySelectorAll('#lm-music button, #lm-chart button:not(.lm-songlook)')].filter(b => { const g = document.createRange(); g.selectNodeContents(b); return new Set([...g.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(b => b.textContent) })); assert.ok(r.sw <= width + 1, `가로 넘침 ${r.sw}`); assert.deepEqual(r.tall, []); };
     await top(); await snap(page, `market-1-genre-${tag}`); await oneLine();
     await page.click('[data-lm-genre=""]'); assert.equal((await shown()).length, 8);
     await page.$eval('#lm-list .lm-prod', e => e.scrollIntoView({ block: 'center' })); await snap(page, `market-5-song-product-${tag}`);

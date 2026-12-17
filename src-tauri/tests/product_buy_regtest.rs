@@ -228,7 +228,7 @@ async fn buy_a_book_and_a_song_end_to_end_on_regtest() {
     assert_eq!(two.len(), 2, "노래 결제 한 번");
     // Rust 도 답을 적기 전에 꺼진 것처럼: 원장을 「보내는 중」으로 되돌린다(디스크에는 그 상태까지만 남는다).
     let mut l = ledger(&net.b);
-    let e = l.as_array_mut().unwrap().iter_mut().find(|e| e["product_id"] == shop["music"]["id"]).unwrap();
+    let e = l.as_array_mut().unwrap().iter_mut().find(|e| e["product_id"] == shop["music"]["id"] && e["state"] != "dead").unwrap();
     assert_eq!(e["state"], "sent");
     e["state"] = json!("sending");
     std::fs::write(net.b.home.join("product-buys.json"), serde_json::to_vec(&l).unwrap()).unwrap();
