@@ -37,6 +37,7 @@ import { SELLER_TODAY_COPY } from "./seller-today-copy";
 import { USED_MARKET_COPY } from "./used-market-copy";
 import { SONG_PAYTO_COPY } from "./song-payto-copy";
 import { SONG_SELL_COPY } from "./song-sell-copy";
+import { SELL_ALL_COPY } from "./sell-all-copy";
 import { MCP_LOCAL_COPY } from "./mcp-local-copy";
 import { DESKTOP_COPY, PROMO_COPY, SETTINGS_TALK_090_COPY, TALK_RAVI_DISCUSS_COPY } from "./desktop-copy";
 import { CREATE_COPY } from "./create-copy";
@@ -5973,6 +5974,10 @@ for (const [source, values] of Object.entries(SONG_PAYTO_COPY)) {
 }
 // 12-14 데스크탑 곡 팔기(src/song-sell-copy.ts) — 이미 있는 낱말은 그대로.
 for (const [source, values] of Object.entries(SONG_SELL_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-17 노래·책·파일 올려 팔기 · 장터 「노래」 장르·주간 순위(src/sell-all-copy.ts) — 이미 있는 낱말은 그대로.
+for (const [source, values] of Object.entries(SELL_ALL_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 // 12-09 AI 연결(MCP) 설정 카드 · AI 초안 확인 칸(src/mcp-local-copy.ts) — 이미 있는 낱말은 그대로.
