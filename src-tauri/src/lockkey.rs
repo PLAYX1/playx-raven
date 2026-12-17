@@ -551,6 +551,7 @@ mod tests {
 
     #[test]
     fn export_then_import_restores_the_key_and_refuses_wrong_paper_key() {
+        let _env = crate::paths::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());   // 앱 자료 폴더를 바꾸는 다른 시험과 겹치지 않게(백업 암호 정보를 거기서 읽는다)
         let d = Dir::new("export");
         let store = d.0.join("store");
         let dest = d.0.join("dest");

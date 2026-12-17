@@ -164,7 +164,7 @@ for (const width of [1120, 1440]) {
       assert.equal(Math.max(...sizes), sizes[0], `제목 글자 크기 ${sizes}`);
       assert.match((await page.$eval('#ar-host .ar-row', e => e.textContent)).replace(/\u00a0/g, ' '), /한 판 1 RVN/);
       assert.match(await page.$eval('#ar-host .ar-row', e => e.textContent), /확인 판매자/);
-      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 4, '전체 + 장르 3');
+      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 0, '게임이 여섯 이하면 첫 화면에는 장르 칩이 없다(아래 종류 칩과 겹친다)');
       assert.deepEqual(await noWrapButtons(page), []);
       assert.ok(await overflowX(page) <= 1);
       await shot(page, `arcade-row-${width}-${theme}.png`);
@@ -172,6 +172,7 @@ for (const width of [1120, 1440]) {
 
       await page.click('#ar-host [data-ar-more]');
       await page.waitForSelector('#ar-host [data-ar-all] .ar-grid');
+      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 4, '「더 보기」에는 전체 + 장르 3');
       assert.equal(await page.$eval('#page-trade', p => getComputedStyle(p.querySelector('.lm-bar')).display), 'none', '목록을 보는 동안 맞교환 줄은 접는다');
       await shot(page, `arcade-all-${width}.png`);
 

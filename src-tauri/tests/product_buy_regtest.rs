@@ -280,6 +280,7 @@ async fn buy_a_book_and_a_song_end_to_end_on_regtest() {
     // ⑦ 게임 결제와 상품 구매가 **같은 동전**을 두고 겨룬다 → 한쪽만 나가고, 진 쪽은 「안 나감」으로 바로 끝난다(「모름」으로 묶이지 않는다).
     std::fs::write(root.join("game-pay-to"), net.a.cli(&["getnewaddress"]).as_str().unwrap()).unwrap();
     std::env::set_var("RV_HARNESS_FEE_ADDRESS", net.a.cli(&["getnewaddress"]).as_str().unwrap());
+    net.a.cli(&["sendtoaddress", net.b.cli(&["getnewaddress"]).as_str().unwrap(), "20"]);   // 이긴 쪽이 낸 뒤에도 진 쪽이 다시 살 잔액
     let one_coin = || {
         net.mine(1);
         let (to, all) = (net.b.cli(&["getnewaddress"]), net.b.cli(&["getbalance"]));
