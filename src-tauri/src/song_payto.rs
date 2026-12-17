@@ -270,7 +270,7 @@ fn my_pubkey() -> Option<String> {
     crate::shopkey::pubkey_of(&sk).ok()
 }
 
-async fn fetch_catalog() -> Result<Value, String> {
+pub(crate) async fn fetch_catalog() -> Result<Value, String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))

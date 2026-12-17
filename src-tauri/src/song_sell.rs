@@ -1,10 +1,10 @@
-//! 데스크탑 곡 팔기(2026-12-14) — 판매자가 곡 파일을 데스크탑에 놓고, 권리 확인 한 번 · 「잠금 풀고 도장 찍기」 한 번으로
+//! 데스크탑 노래·책·파일 팔기(2026-12-14 곡 · 12-17 책·디지털 파일 — 같은 명령·같은 순서, 종류는 서명된 문서의 kind 칸에만 있다) — 판매자가 곡 파일을 데스크탑에 놓고, 권리 확인 한 번 · 「잠금 풀고 도장 찍기」 한 번으로
 //! 이 컴퓨터가 곡을 잠그고(화면 TS = 지갑 core lock.ts 그대로) · 잠근 곡을 내 곡 보관 자리(song_store.rs, 폰이 맡기는 자리와 같은 곳)에 두고 ·
 //! 상품 문서를 가게 열쇠로 서명(storesign.rs store_sign_doc)하고 · 공개 문서 창구(POST /api/publish)에 올린 뒤 · /r/<판 해시> 로 다시 읽어 확인한다.
 //! 폰 `musicSession.postSong` 과 같은 순서·같은 core 함수다. 새 암호 없음.
 //!
 //! ## 🔴 규칙
-//! * 스위치 [`SONG_SELL_ENABLED`] 가 false 면 이 파일의 명령은 **모두 거절**한다(출하 기본값 false — 화면 src/song-sell-flag.ts 와 같은 값, 시험이 맞춰 본다).
+//! * 스위치 [`SONG_SELL_ENABLED`] 가 false 면 이 파일의 명령은 **모두 거절**한다(2026-12-17 대표 결정으로 켬 — 화면 src/song-sell-flag.ts 와 같은 값, 시험이 맞춰 본다).
 //!   옛 발행 잠금(src/creator-pause.ts CREATOR_PUBLISH_PAUSED)과는 별개다 — 그 잠금은 풀지 않는다.
 //! * 앱 잠금 중에는 lib.rs 문지기가 이 명령들을 거절한다(`app_lock` MUST_DENY 시험에 넣었다).
 //! * 열쇠(상품 열쇠 K)는 이 파일로 오지 않는다 — K 는 기존 `lock_secret_put/get`(`p.<상품 ID>`, 덮어쓰지 않음)으로만 간다.
@@ -12,10 +12,10 @@
 //! * 바깥으로 나가는 주소는 [`SHARE_ORIGIN`] 하나(올리기 `/api/publish` · 확인 `/r/<해시>`). 화면 CSP 는 넓히지 않았다(요청은 Rust 가 한다).
 use serde_json::{json, Value};
 
-/// 🔴 출하 기본값 false. 켜는 것은 대표 결정 뒤 이 줄과 src/song-sell-flag.ts 를 함께 바꾼다(scripts/song-sell.test.mjs 가 둘이 같은지 본다).
-pub const SONG_SELL_ENABLED: bool = false;
+/// 2026-12-17 대표 결정 「다 넣어」로 켬. 다시 끄려면 이 줄과 src/song-sell-flag.ts 를 함께 바꾼다(scripts/song-sell.test.mjs 가 둘이 같은지 본다).
+pub const SONG_SELL_ENABLED: bool = true;
 pub const SHARE_ORIGIN: &str = "https://ravenvault.ex.erci.se";
-pub const ERR_CLOSED: &str = "곡 팔기는 아직 열리지 않았어요.";
+pub const ERR_CLOSED: &str = "올려 팔기는 아직 열리지 않았어요.";
 const DOC_MAX: usize = 16_384;
 
 fn hex64(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
@@ -108,7 +108,7 @@ pub async fn song_sell_store(body: Value) -> Result<Value, String> {
         if gone { tauri::async_runtime::spawn(pin_rm(cid)); }
         return Ok(json!({ "ok": true, "dropped": gone }));
     }
-    let ((status, out), ready) = tokio::task::spawn_blocking(move || crate::song_store::handle(&body)).await.map_err(|_| "곡 보관 자리를 읽지 못했어요.".to_string())?;
+    let ((status, out), ready) = tokio::task::spawn_blocking(move || crate::song_store::handle(&body)).await.map_err(|_| "파일 보관 자리를 읽지 못했어요.".to_string())?;
     if let Some(r) = ready { tauri::async_runtime::spawn(crate::song_store::run(r)); }
     if out["status"] == "done" { if let Some(c) = out["cid"].as_str() { note_draft(c); } }
     Ok(json!({ "status": status, "body": with_index_facts(&base, out) }))
@@ -226,8 +226,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shipped_closed_and_every_command_refuses_when_closed() {
-        assert!(!SONG_SELL_ENABLED, "출하 기본값은 꺼짐");
+    fn shipped_open_and_every_command_still_checks_the_switch() {
+        assert!(SONG_SELL_ENABLED, "2026-12-17 대표 결정으로 켬");
         assert_eq!(open(false).unwrap_err(), ERR_CLOSED);
         assert!(open(true).is_ok());
         let me = include_str!("song_sell.rs");
@@ -261,6 +261,8 @@ mod tests {
         let v: Value = serde_json::from_str(&t).unwrap();
         assert_eq!(v["kind"], "product");
         assert_eq!(v["chain"][0], ok);
+        // 책·디지털도 같은 문(종류를 여기서 가리지 않는다 — 서버가 문서를 다시 확인한다)
+        for k in ["book", "digital"] { assert!(publish_body(&json!({ "v": 1, "kind": k, "rev": 0, "sig": "abc" })).is_ok(), "{k}"); }
         assert!(publish_body(&json!({ "v": 1, "rev": 0 })).is_err(), "서명 없음");
         assert!(publish_body(&json!({ "v": 1, "rev": 1, "sig": "x" })).is_err(), "rev 0 만");
         assert!(publish_body(&json!([1])).is_err());

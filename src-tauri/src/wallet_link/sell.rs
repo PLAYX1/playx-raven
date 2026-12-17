@@ -381,7 +381,7 @@ impl SellOps for ProdOps {
         crate::swap::swap_offer_at(asset.into(), amount, price, at, pass).await
     }
     async fn publish(&self, hex: &str, title: &str, summary: &str, category: &str, image: Option<String>) -> Result<Value, String> {
-        crate::market_listing::market_publish_listing(hex.into(), title.into(), summary.into(), category.into(), image).await
+        crate::market_listing::market_publish_listing(hex.into(), title.into(), summary.into(), category.into(), image, None).await
     }
     async fn cancel(&self, d: &str, pass: Option<String>) -> Result<Value, String> {
         crate::market_listing::market_cancel_listing(d.into(), pass).await

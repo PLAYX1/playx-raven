@@ -195,7 +195,7 @@ pub(crate) fn register_desk_product(product_id: &str, doc: &str) -> Result<bool,
         return Err("상품 모양이 올바르지 않아요.".into());
     }
     if !matches!(crate::lockkey::get_named_key(&format!("p.{product_id}")), Ok(Some(_))) {
-        return Err("이 곡의 잠금 정보가 이 컴퓨터에 없어요. 올리지 않았어요.".into());
+        return Err("이 상품의 잠금 정보가 이 컴퓨터에 없어요. 올리지 않았어요.".into());
     }
     register_product(product_id, doc, "desk", false)
 }

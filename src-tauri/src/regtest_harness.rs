@@ -22,7 +22,7 @@ pub async fn swap_take(hex: String, broadcast: bool, passphrase: Option<String>)
     crate::swap::swap_take(hex, broadcast, passphrase, None).await
 }
 pub async fn market_publish_listing(offer_hex: String, title: String, summary: String, category: String) -> Result<Value, String> {
-    crate::market_listing::market_publish_listing(offer_hex, title, summary, category, None).await
+    crate::market_listing::market_publish_listing(offer_hex, title, summary, category, None, None).await
 }
 pub async fn market_browse(category: Option<String>) -> Result<Value, String> {
     crate::market_listing::market_browse(category, None).await

@@ -14,6 +14,8 @@
  *   · 제목 번역: 폰은 라비로 10개 언어 제목을 붙여 보려다 안 되면 뺀다. 여기는 붙이지 않는다(= 폰의 「안 되면 뺀다」 쪽). 소개를 적으면 x.translations.ko 한 칸.
  *   · 미리듣기: 폰 postSong 은 곡 미리듣기 칸을 싣지 않는다 → 여기도 싣지 않는다(화면의 재생은 이 컴퓨터 안에서 원본을 듣는 것뿐).
  *   · 같은 상품 ID 의 열쇠가 이미 이 컴퓨터에 있으면(취소 뒤 다시 누름) 그 열쇠로 잠근다 — 데스크탑 ensureProductKey 와 같은 규칙. 다른 열쇠를 쓰려 하면 Rust 가 EXISTS 로 거절한다.
+ * 12-17 책·디지털 파일: 곡과 **같은 길**(지갑 폰 musicSession.postFile 과 같다). 다른 것은 넷뿐 — 파일 검사 fileProductProblem(80MB) · 경로 fileProductPath ·
+ *   잠금 칸에 format 없음(옛 앱이 모르는 값을 거절한다 — 경로의 확장자가 형식) · 이용료 종류(kind). 곡은 칸·바이트·상품 ID 가 예전 그대로이고, 장르를 고른 때만 x.genre 가 붙는다.
  * 🔴 스위치(src/song-sell-flag.ts)가 꺼져 있으면 아무것도 부르지 않는다. 권리 확인이 없으면 서명을 부르지 않는다.
  */
 import { sha256Hex } from "../core/creator/bytes";
@@ -32,16 +34,27 @@ import { judgeProductAuto } from "../core/creator/auto-deliver-product";
 import { applyAutoStep, enqueueAutoRequest, ledgerOfQueue, type AutoQueue } from "../core/creator/auto-deliver";
 import type { LedgerEntry, LockLedger, LockTx } from "../core/creator/lock";
 import type { SignDigest } from "../core/signer/signmessage";
+import { FILE_PRODUCT_MAX_BYTES, fileProductPath, fileProductProblem, isFileProductKind, type FileProductKind } from "../core/creator/product-file";
+import { withMusicGenre, type MusicGenre } from "../core/creator/music-genre";
 import { SONG_SELL_ENABLED } from "./song-sell-flag";
 
 export const MUSIC_KIND = "music" as const;
+/** 이 화면에서 올릴 수 있는 종류. */
+export type SellKind = typeof MUSIC_KIND | FileProductKind;
+export const SELL_KINDS: readonly SellKind[] = [MUSIC_KIND, "book", "digital"];
+export { FILE_PRODUCT_MAX_BYTES };
+export { FILE_PRODUCT_EXT, fileProductMime, isFileProductKind } from "../core/creator/product-file";
+export { MUSIC_GENRES, MUSIC_GENRE_LABELS, type MusicGenre } from "../core/creator/music-genre";
 export const SONG_MAX_BYTES = 200 * 1024 * 1024;
 export const DAY_CHOICES = DOWNLOAD_DAY_CHOICES;
 export const DEFAULT_DAYS = DOWNLOAD_DEFAULT_DAYS;
 export const INTRO_MAX = 300;
 export const TITLE_MAX = 80;
 export type SongFile = { name: string; mime: string; bytes: Uint8Array };
-export type SongSellInput = { title: string; priceText: string; downloadDays: number; intro?: string; song: SongFile | null; rights: boolean };
+export type SongSellInput = { title: string; priceText: string; downloadDays: number; intro?: string; song: SongFile | null; rights: boolean;
+  /** 종류(없으면 곡). song 칸에는 종류와 상관없이 고른 파일이 온다. */ kind?: SellKind;
+  /** 곡 장르(선택). 안 고르면 칸 없음 = 옛 바이트 그대로. 책·파일에는 싣지 않는다. */ genre?: MusicGenre | null };
+export const kindOf = (i: Pick<SongSellInput, "kind">): SellKind => i.kind ?? MUSIC_KIND;
 
 /* ── 수수료 일정(폰과 같은 자리 · 같은 대체값) ─────────────────────────── */
 export type FeeContext = { track: FeeTrackV2; verified: boolean; launchHeight: number; /** 지금 체인 높이(알면). 정산 줄은 이 높이에 **적용 중인** 단계로 계산한다. */ height?: number };
@@ -65,7 +78,7 @@ export function embeddedFee(height?: number): FeeContext {
 export const feeVerified = (fee: FeeContext | null): boolean => !!fee && fee.verified && isVerifiedFeeTrackV2(fee.track);
 
 /** 서명 문서에 적히는 이용료 상한(문서 feeBps = 종류의 후보 상한 · core). 화면은 「이용료 최대 N%」로만 쓴다. */
-export const feeCeilingBps = (): number => candidateCeilingBps(feeKindOf(MUSIC_KIND));
+export const feeCeilingBps = (kind: SellKind = MUSIC_KIND): number => candidateCeilingBps(feeKindOf(kind));
 /**
  * 정산 한 줄(판매가 · 이용료 · 받을 금액). 문서와 같은 수수료 일정 · **지금 높이에 적용 중인** 단계(core kindAppliedBps · feeActivation —
  * 폰 구매 견적 quoteFee 와 같은 함수)에서만 계산한다. 일정이 서명 확인 전이거나 높이를 모르면 숫자를 지어내지 않는다.
@@ -79,11 +92,11 @@ export function settlementAtBps(atoms: string, bps: number): { feeBps: number; f
   const { amounts, fee: f } = orderFee(BigInt(atoms), bps, {}, { capAtoms: PRODUCT_FEE_CAP_ATOMS, minOutputAtoms: MIN_FEE_OUTPUT_ATOMS });
   return { feeBps: bps, feeAtoms: String(f.actualAtoms), sellerAtoms: String(amounts.totalAtoms - f.actualAtoms) };
 }
-export function settlementOf(fee: FeeContext | null, atoms: string | null): Settlement {
+export function settlementOf(fee: FeeContext | null, atoms: string | null, sell: SellKind = MUSIC_KIND): Settlement {
   if (!fee || !feeVerified(fee) || !atoms || !Number.isSafeInteger(fee.height)) return { verified: false };
   const height = fee.height as number;
   try {
-    const kind = feeKindOf(MUSIC_KIND);
+    const kind = feeKindOf(sell);
     const bps = Math.min(kindAppliedBps({ kind, track: fee.track, height, activation: feeActivation({ height, launchHeight: fee.launchHeight }) }), candidateCeilingBps(kind));
     return { verified: true, ...settlementAtBps(atoms, bps) };
   } catch { return { verified: false }; }
@@ -92,9 +105,19 @@ export function settlementOf(fee: FeeContext | null, atoms: string | null): Sett
 /* ── 칸 검사(폰 music-adapter songProblems 와 같은 말) ─────────────────── */
 export const DOWNLOAD_DAYS_PROBLEM = "다시 받기 기간을 30일부터 3650일 사이의 날 수로 정해 주세요.";
 export const RIGHTS_PROBLEM = "내가 만들었거나 허락받은 곡인지 확인해 주세요.";
-export function songProblems(song: SongFile | null, rights: boolean, downloadDays: unknown): string[] {
+export const FILE_RIGHTS_PROBLEM = "내가 만들었거나 팔아도 된다고 허락받은 파일인지 확인해 주세요.";
+export const FILE_NEEDED = "팔 파일을 골라 주세요.";
+export const rightsProblem = (kind: SellKind): string => (kind === MUSIC_KIND ? RIGHTS_PROBLEM : FILE_RIGHTS_PROBLEM);
+export function songProblems(song: SongFile | null, rights: boolean, downloadDays: unknown, kind: SellKind = MUSIC_KIND): string[] {
   const out: string[] = [];
   if (!isDownloadDays(downloadDays)) out.push(DOWNLOAD_DAYS_PROBLEM);
+  // 책·디지털: 파일 규칙은 지갑 core 한 곳(확장자 · 파일 머리 · 80MB · 압축 안 실행 파일). 폰 file-adapter fileProblems 와 같은 순서·같은 말.
+  if (isFileProductKind(kind)) {
+    const problem = song ? fileProductProblem(kind, song.name, song.bytes) : FILE_NEEDED;
+    if (problem) out.push(problem);
+    if (!rights) out.push(FILE_RIGHTS_PROBLEM);
+    return out;
+  }
   if (!song) out.push("곡 파일을 골라 주세요.");
   else if (!/^audio\//.test(song.mime)) out.push("소리 파일(mp3·m4a·wav 등)만 올릴 수 있어요.");
   else if (song.bytes.length < 1) out.push("빈 파일이에요. 다른 파일을 골라 주세요.");
@@ -135,24 +158,25 @@ const PRODUCT_PROBLEM: Record<string, string> = {
   "product-price": "가격을 다시 확인해 주세요.",
 };
 /** 폰 adapter.draftProduct 와 같은 칸(공유 몫 0 · 사진 없음). */
-export function draftSongBody(input: { title: string; priceText: string }, at: { seller: string; payTo: string; fee: FeeContext }): { ok: true; value: ProductBody } | { ok: false; problems: string[] } {
+export function draftSongBody(input: { title: string; priceText: string; kind?: SellKind }, at: { seller: string; payTo: string; fee: FeeContext }): { ok: true; value: ProductBody } | { ok: false; problems: string[] } {
   const title = input.title.trim().normalize("NFC"), problems: string[] = [];
   if (!title) problems.push("제목을 적어 주세요.");
   const price = priceAtoms(input.priceText);
   if (!price) problems.push(priceProblem(input.priceText) ?? PRICE_PROBLEM);
   if (problems.length || !price) return { ok: false, problems };
+  const kind = kindOf(input);
   const body: ProductBody = {
-    v: 1, kind: MUSIC_KIND, seller: at.seller, payTo: at.payTo, title, price, media: [],
-    feeBps: candidateCeilingBps(feeKindOf(MUSIC_KIND)), feeSchedule: feeTrackV2Hash(at.fee.track), rev: 0, id: null, prev: null,
+    v: 1, kind, seller: at.seller, payTo: at.payTo, title, price, media: [],
+    feeBps: candidateCeilingBps(feeKindOf(kind)), feeSchedule: feeTrackV2Hash(at.fee.track), rev: 0, id: null, prev: null,
   };
   try { validateProductDoc({ ...body, sig: "" }); validateProductExt(body); }
   catch (e) { return { ok: false, problems: [(e instanceof ProductError || e instanceof ProductExtError) && PRODUCT_PROBLEM[(e as { code: string }).code] || "상품 정보를 다시 확인해 주세요."] }; }
   return { ok: true, value: body };
 }
 
-/** 잠그기 전 본문: x.songSource(곡 지문) · 소개가 있으면 x.translations.ko(제목·소개). 상품 ID 는 이 본문에서 나온다. */
-export function withSongExt(body: ProductBody, song: SongFile, intro?: string): ProductBody {
-  let draft = withProductExt(body as ProductBody & { x?: Record<string, never> }, "songSource", songSourceOf(song.bytes)) as ProductBody;
+/** 잠그기 전 본문: 곡이면 x.genre(고른 때만) · x.songSource(파일 지문 — 책·디지털도 같은 칸) · 소개가 있으면 x.translations.ko(제목·소개). 상품 ID 는 이 본문에서 나온다. */
+export function withSongExt(body: ProductBody, song: SongFile, intro?: string, genre?: MusicGenre | null): ProductBody {
+  let draft = withProductExt(withMusicGenre(body as ProductBody & { x?: Record<string, never> }, genre) as ProductBody & { x?: Record<string, never> }, "songSource", songSourceOf(song.bytes)) as ProductBody;
   const i = (intro ?? "").trim();
   if (i) draft = withProductExt(draft as ProductBody & { x?: Record<string, never> }, "translations", { ko: { title: draft.title, description: i } }) as ProductBody;
   return draft;
@@ -160,16 +184,16 @@ export function withSongExt(body: ProductBody, song: SongFile, intro?: string): 
 
 export type LockedSong = { key: Uint8Array; label: string; path: string; cipher: Uint8Array; plainSize: number; plainSha256: string; keyId: string };
 /** 곡을 상품 열쇠 K 로 잠근다(폰 lockSong 과 같다 — key 를 주면 그 열쇠로). */
-export function lockSong(p: { productId: string; song: SongFile; key?: Uint8Array; rng?: Rng }): LockedSong {
-  const label = productLockAsset(p.productId), path = songPath(p.song.name);
+export function lockSong(p: { productId: string; song: SongFile; key?: Uint8Array; rng?: Rng; /** 책·디지털 파일의 경로(core fileProductPath). 없으면 곡 경로. */ path?: string }): LockedSong {
+  const label = productLockAsset(p.productId), path = p.path ?? songPath(p.song.name);
   const key = p.key ? p.key.slice() : newProductKey(p.rng);
   const sealed = sealLockedFile({ key, asset: label, path, bytes: p.song.bytes, rng: p.rng });
   return { key, label, path, cipher: sealed.cipher, plainSize: sealed.plainSize, plainSha256: sealed.plainSha256, keyId: lockKeyId(label, key) };
 }
 /** 잠금 칸(폰 songLockSection 과 같다). */
-export function songLockSection(l: LockedSong, cid: string, urls: readonly string[], terms: { downloadDays: number; format: SongFormat }) {
+export function songLockSection(l: LockedSong, cid: string, urls: readonly string[], terms: { downloadDays: number; /** 곡만. 책·디지털 파일은 적지 않는다(경로의 확장자가 형식). */ format?: SongFormat }) {
   const base = buildLockSection({ asset: l.label, key: l.key, files: [{ path: l.path, plainSize: l.plainSize, plainSha256: l.plainSha256, cid }], deliver: ["manual"] });
-  const termed = withDownloadTerms(base, { downloadDays: terms.downloadDays, formats: { [l.path]: terms.format } });
+  const termed = withDownloadTerms(base, { downloadDays: terms.downloadDays, ...(terms.format ? { formats: { [l.path]: terms.format } } : {}) });
   return withCipherLocation(termed, l.path, l.cipher, urls);
 }
 
@@ -191,7 +215,7 @@ export type SongSellPorts = {
   /** 가게 열쇠 서명(Rust store_sign_doc · 확인 창). 본문의 seller 가 가게 열쇠가 아니면 Rust 가 거절한다. */
   signerFor(kind: "product", body: ProductBody): SignDigest;
   /** 이 곡만의 받는 주소(Rust work_pay_address — 있으면 다시 쓰고 없을 때만 만든다). */
-  payTo(key: string): Promise<string>;
+  payTo(key: string, kind: SellKind): Promise<string>;
   fee(): Promise<FeeContext>;
   /** 잠근 곡을 내 곡 보관 자리에 둔다 → { cid(보관 자리 CID), urls(바깥에서 받을 주소), sha256, size(목록 값) }. */
   putCipher(cipher: Uint8Array): Promise<StoredCipher>;
@@ -226,7 +250,7 @@ export class SongSellError extends Error {
   sent = false;
 }
 export const SAY = {
-  closed: "곡 팔기는 아직 열리지 않았어요.",
+  closed: "올려 팔기는 아직 열리지 않았어요.",
   fee: "이용료 규칙이 확인된 뒤 올릴 수 있어요.",
   accepted: "장터가 받았어요 · 확인이 늦어지고 있어요",
   seller: "가게 서명을 준비하지 못했어요. 지갑과 노드가 켜져 있는지 확인해 주세요.",
@@ -248,6 +272,14 @@ export const SAY = {
   conflict: "같은 상품의 다른 판이 이미 올라가 있어서 올리지 못했어요.",
   readback: "올렸지만 장터에서 아직 확인되지 않았어요. 잠시 뒤 다시 눌러 주세요.",
 } as const;
+/** 책·디지털 파일일 때의 말(뜻은 SAY 와 같고 「곡」만 뺀다). */
+export const FILE_SAY: Partial<Record<keyof typeof SAY, string>> = {
+  store: "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요.",
+  storeUrls: "이 컴퓨터에 파일은 두었지만, 바깥에서 받을 주소가 아직 열리지 않았어요. 바깥 연결(테일스케일·터널)을 확인해 주세요.",
+  keyExists: "이 파일에는 이미 다른 잠금 정보가 있어요. 덮어쓰지 않았고 올리지 않았어요.",
+  days: "이 파일은 이미 다른 다시 받기 기간으로 도장을 찍어 두었어요. 그때 고른 기간으로 두고 다시 눌러 주세요.",
+};
+export const sayOf = (key: keyof typeof SAY, kind: SellKind): string => (kind === MUSIC_KIND ? undefined : FILE_SAY[key]) ?? SAY[key];
 
 const HEX64 = /^[a-f0-9]{64}$/;
 const eq = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -256,7 +288,7 @@ export type Prepared = { productId: string; doc: ProductDoc; docHash: string; by
 export type Posted = Prepared & { state: "published" };
 
 /** 같은 곡·같은 칸이면 같은 준비물(다시 누를 때 새로 잠그지 않고 같은 바이트를 다시 올린다). */
-export const inputFingerprint = (i: SongSellInput) => sha256Hex(new TextEncoder().encode(JSON.stringify([i.title.trim(), i.priceText.trim(), i.downloadDays, (i.intro ?? "").trim(), i.song ? sha256Hex(i.song.bytes) : null, i.song?.name ?? null])));
+export const inputFingerprint = (i: SongSellInput) => sha256Hex(new TextEncoder().encode(JSON.stringify([i.title.trim(), i.priceText.trim(), i.downloadDays, (i.intro ?? "").trim(), i.song ? sha256Hex(i.song.bytes) : null, i.song?.name ?? null, kindOf(i), i.genre ?? null])));
 
 export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean } = {}) {
   const enabled = opts.enabled ?? SONG_SELL_ENABLED;
@@ -280,7 +312,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       verified = verifyProductLock(doc, { expectedId: productId, expectedSeller: seller });
     } catch { throw new SongSellError("verify", SAY.verify); }
     const lock = (doc as unknown as { lock?: { downloadDays?: number; files?: Array<{ cid?: string; cipher?: { urls?: string[] } }> } }).lock;
-    if (lock?.downloadDays !== input.downloadDays) throw new SongSellError("problems", SAY.days, [SAY.days]);
+    if (lock?.downloadDays !== input.downloadDays) { const say = sayOf("days", kindOf(input)); throw new SongSellError("problems", say, [say]); }
     const back = await ports.keys.get(productKeyName(productId)).catch(() => null);
     const has = !!back && back.length > 0; back?.fill(0);
     if (!has) throw new SongSellError("key", SAY.key);
@@ -329,8 +361,10 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
 
   async function prepare(input: SongSellInput): Promise<Prepared> {
     if (!enabled) throw new SongSellError("closed", SAY.closed);
-    const problems = songProblems(input.song, input.rights, input.downloadDays);
-    if (problems.length || !input.song || !input.rights) throw new SongSellError("problems", problems[0] ?? RIGHTS_PROBLEM, problems);
+    const kind = kindOf(input), file = isFileProductKind(kind);
+    if (!SELL_KINDS.includes(kind)) throw new SongSellError("problems", SAY.verify, [SAY.verify]);
+    const problems = songProblems(input.song, input.rights, input.downloadDays, kind);
+    if (problems.length || !input.song || !input.rights) throw new SongSellError("problems", problems[0] ?? rightsProblem(kind), problems);
     const song = input.song;
     // 12-14 3차(아스트라 P1-1): 수수료 일정이 서명 확인 전이면 올리지 않는다. 확인 전 일정에서는 폰 구매 견적이 0% 주문을 만드는데
     // (core fee-policy kindAppliedBps → 0), 데스크탑 판매 창구 판정은 늘 1% 를 요구한다(core auto-deliver-product judgeProductAuto
@@ -349,11 +383,11 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     const seller = await ports.seller().catch(() => null);
     if (!seller) throw new SongSellError("seller", SAY.seller);
     let payTo: string;
-    try { payTo = await ports.payTo(`desk/${sha256Hex(song.bytes).slice(0, 24)}`); } catch { throw new SongSellError("seller", SAY.payTo); }
+    try { payTo = await ports.payTo(`desk/${sha256Hex(song.bytes).slice(0, 24)}`, kind); } catch { throw new SongSellError("seller", SAY.payTo); }
     const c = draftSongBody(input, { seller, payTo, fee });
     if (!c.ok) throw new SongSellError("problems", c.problems[0], c.problems);
     let draft: ProductBody;
-    try { draft = withSongExt(c.value, song, (input.intro ?? "").slice(0, INTRO_MAX)); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
+    try { draft = withSongExt(c.value, song, (input.intro ?? "").slice(0, INTRO_MAX), file ? null : input.genre); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
     const productId = productIdOf(draft);
     const name = productKeyName(productId);
     let had_doc: string | null;
@@ -361,29 +395,29 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     if (had_doc) { prepared = await reuse(had_doc, productId, seller, input, fp); return prepared; }
     await sweepStale(productId);
     const had = await ports.keys.get(name).catch(() => { throw new SongSellError("key", SAY.key); });
-    const locked = lockSong({ productId, song, key: had ?? undefined, rng: ports.rng });
+    const locked = lockSong({ productId, song, key: had ?? undefined, rng: ports.rng, path: file ? fileProductPath(song.name) : undefined });
     had?.fill(0);
     let stored: StoredCipher | null = null;
     const giveUp = async () => { if (stored) await ports.dropCipher(stored.cid).catch(() => undefined); };
     try {
-      try { stored = await ports.putCipher(locked.cipher); } catch (e) { throw new SongSellError("store", e instanceof Error && e.message ? e.message : SAY.store); }
+      try { stored = await ports.putCipher(locked.cipher); } catch (e) { throw new SongSellError("store", e instanceof Error && e.message ? e.message : sayOf("store", kind)); }
       // 보관 자리가 적은 크기·sha256 = 내 암호문(바뀌거나 잘리면 산 사람이 열 수 없다).
       const sha = sha256Hex(locked.cipher);
-      if (stored.size !== locked.cipher.length || stored.sha256 !== sha) { await giveUp(); throw new SongSellError("store", SAY.store); }
-      if (!stored.urls.length) { await giveUp(); throw new SongSellError("store-urls", SAY.storeUrls); }
+      if (stored.size !== locked.cipher.length || stored.sha256 !== sha) { await giveUp(); throw new SongSellError("store", sayOf("store", kind)); }
+      if (!stored.urls.length) { await giveUp(); throw new SongSellError("store-urls", sayOf("storeUrls", kind)); }
       const cid = cidV1RawOf(sha);
       let body: ProductBody;
-      try { body = attachProductLock(draft, songLockSection(locked, cid, stored.urls, { downloadDays: input.downloadDays, format: songFormatOf(song.name, song.mime) })); }
-      catch { await giveUp(); throw new SongSellError("store-urls", SAY.storeUrls); }
+      try { body = attachProductLock(draft, songLockSection(locked, cid, stored.urls, { downloadDays: input.downloadDays, format: file ? undefined : songFormatOf(song.name, song.mime) })); }
+      catch { await giveUp(); throw new SongSellError("store-urls", sayOf("storeUrls", kind)); }
       // K 보관이 서명·공개보다 먼저 — 다시 읽어 같은지 본다. 다른 열쇠가 이미 있으면 Rust 가 거절(EXISTS) → 올리지 않는다.
       if (!had) {
         try { await ports.keys.put(name, locked.key); }
-        catch (e) { await giveUp(); throw /EXISTS/.test(String((e as Error)?.message ?? e)) ? new SongSellError("key-exists", SAY.keyExists) : new SongSellError("key", SAY.key); }
+        catch (e) { await giveUp(); throw /EXISTS/.test(String((e as Error)?.message ?? e)) ? new SongSellError("key-exists", sayOf("keyExists", kind)) : new SongSellError("key", SAY.key); }
       }
       const back = await ports.keys.get(name).catch(() => null);
       const same = !!back && eq(back, locked.key);
       back?.fill(0);
-      if (!same) { await giveUp(); throw new SongSellError(back ? "key-exists" : "key", back ? SAY.keyExists : SAY.key); }
+      if (!same) { await giveUp(); throw new SongSellError(back ? "key-exists" : "key", back ? sayOf("keyExists", kind) : SAY.key); }
       let doc: ProductDoc;
       try { doc = await signProductDoc(ports.signerFor("product", body), body); }
       catch { await giveUp(); throw new SongSellError("sign", SAY.sign); }

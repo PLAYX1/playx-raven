@@ -1,6 +1,6 @@
 // 🔴 맨 먼저 — 앱 CSP(Tauri nonce) 가 막는 style="…" 속성을 CSSOM 으로 되살린다(src/style-attrs.ts).
 import "./style-attrs";
-import { songSellOpen, songSellTestFee } from "./song-sell-flag"; // 12-14 데스크탑 곡 팔기 스위치(출하 기본 꺼짐)
+import { songSellOpen, songSellTestFee } from "./song-sell-flag"; // 12-14 데스크탑 노래·책·파일 팔기 스위치(12-17 켬)
 import "./display-mode"; // 설정 「표시 방식」 칸 + 레이아웃 토큰(docs/design/window-modes.md)
 void import("./settings-nav"); // 0.9.0 설정 왼쪽 목록·주제 바꾸기·바로 가기(src/settings-nav.ts) — 레인A. 시작 묶음 1000KB 예산 때문에 따로 싣는다
 import { applyBadges, badgeSectionHtml, badgesOf, forgetMyAddress, gateChipHtml, gateOfRoom, gateOptionsHtml, loadBadges, paintComposerGate, setRoomGates } from "./talk-badges"; // 11-08 기여 표시
@@ -6314,9 +6314,15 @@ async function onDropped(paths: string[]) {
   }
   // 12-14 3차(아스트라 P1-6): 입구 카드가 「곡 파일을 여기에 놓아 주세요」라고 하니, 스위치가 켜져 있으면 「내 상품 올리기」에 놓은 곡 파일은
   // 옛 편집기(발행 잠금)가 아니라 곡 팔기 화면으로 보낸다. 곡이 아닌 파일·폴더는 예전 길 그대로.
-  if (currentPage === "creator" && songSellOpen() && paths.length && paths.every((p) => /\.(wav|flac|mp3|m4a|ogg|opus|aiff?)$/i.test(p))) {
+  // 12-17 책(PDF·EPUB) 하나도 같은 길로(옛 편집기는 발행이 잠겨 있다). 압축·사진·영상은 게임·폴더 상품과 겹쳐 예전 길 그대로 — 「파일」 칸에서 놓는다.
+  const sellKind = currentPage === "creator" && songSellOpen() && paths.length
+    ? paths.every((p) => /\.(wav|flac|mp3|m4a|ogg|opus|aiff?)$/i.test(p)) ? "music" as const : paths.length === 1 && /\.(pdf|epub)$/i.test(paths[0]) ? "book" as const : null
+    : null;
+  if (sellKind) {
     showPage("song-sell");
-    await (await songSellMount()).dropPaths(paths);
+    const screen = await songSellMount();
+    await screen.pickKind(sellKind);
+    await screen.dropPaths(paths);
     return;
   }
   // 끌어놓기 발행 화면: 놓은 파일·폴더를 그대로 상품으로(러스트가 「방금 놓은 것」만 읽는다 — drop_publish.rs).

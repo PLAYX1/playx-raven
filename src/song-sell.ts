@@ -1,5 +1,5 @@
 /*
- * 데스크탑 곡 팔기 화면(2026-12-14) — 「내 상품 올리기」 안 입구 「곡 올려 팔기」에서만 연다(스위치 src/song-sell-flag.ts).
+ * 데스크탑 곡 팔기 화면(2026-12-14 · 12-17 책·디지털 파일) — 「내 상품 올리기」 안 입구 「노래·책·파일 올려 팔기」에서만 연다(스위치 src/song-sell-flag.ts).
  * 흐름·규칙은 src/song-sell-core.ts(지갑 core 그대로). 이 파일은 화면과 Rust 연결 자리만 가진다.
  *
  * 화면 약속(승인 시안 12판 #frame-7 · 12-14 2차 아스트라·네온·페이블 고침):
@@ -13,14 +13,16 @@
  *   · 서명·보관 뒤 실패는 그렇다고 적고, 다시 누르면 같은 문서를 다시 올린다(다시 서명하지 않음). 「처음부터 다시」는 장터에 없다고 확인될 때만 치운다.
  *   · 「팔리면 어떻게 보낼까요」 고름 표시는 **실제** 자동 보내기 상태만 따른다. 눌러도 바뀌지 않고 설정 칸으로 안내한다(여기서 켜거나 끄지 않는다).
  *   · 끝나면 「다음 곡 올리기」.
+ *   · 12-17 맨 위에서 노래 / 책 / 파일을 고른다. 책·파일은 파형·재생·LP 없이 단정한 파일 카드(사진 파일이면 그 사진), 노래에는 장르 칩(안 골라도 된다).
  *   · 움직임 줄이기: 큰 도장 없이 제목 옆 작은 인장만.
  * style="…" 속성은 쓰지 않는다(CSP) — 모양은 song-sell.css.
  */
 import "./song-sell.css";
-import { copyHtml, t, tf } from "./i18n";
+import { copyHtml, setCopyText, t, tf } from "./i18n";
 import {
   DAY_CHOICES, DEFAULT_DAYS, INTRO_MAX, SAY, TITLE_MAX, SongSellError, atomsText, feeCeilingBps, manualDeliverQueue, priceAtoms, priceProblem, productKeyName, settlementOf, songProblems, songSellSession, unsignedZeroFee, embeddedFee, feeVerified,
-  type FeeContext, type PendingDraft, type SongFile, type SongSellInput, type SongSellPorts, type DiscardResult,
+  FILE_PRODUCT_EXT, MUSIC_GENRES, MUSIC_GENRE_LABELS, MUSIC_KIND, SELL_KINDS, fileProductMime, isFileProductKind, FILE_PRODUCT_MAX_BYTES,
+  type FeeContext, type PendingDraft, type SongFile, type SongSellInput, type SongSellPorts, type DiscardResult, type SellKind, type MusicGenre,
 } from "./song-sell-core";
 import { readDeskProducts, type DeskProduct } from "../core/creator/auto-deliver-product";
 import { readAutoQueue } from "../core/creator/auto-deliver";
@@ -62,8 +64,8 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
   return {
     seller: async () => (await storeKey.info())?.storeKey ?? null,
     signerFor: (kind, body) => storeKey.signerFor(kind, body as never),
-    payTo: async key => {
-      const r = await invoke<{ address?: string }>("work_pay_address", { kind: "music", key });
+    payTo: async (key, kind) => {
+      const r = await invoke<{ address?: string }>("work_pay_address", { kind, key });
       const a = String(r?.address ?? "");
       if (!RVN_ADDRESS.test(a)) throw new Error("address");
       return a;
@@ -73,16 +75,16 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
       : async () => embeddedFee(await chainNextHeight(invoke)),
     async putCipher(cipher) {
       const started = await store({ action: "start", kind: "song-cipher", mime: "", size: cipher.length, sha256: sha256Hex(cipher) });
-      if (started.status !== 200 || typeof started.body.id !== "string") throw said(started.body, "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.");
+      if (started.status !== 200 || typeof started.body.id !== "string") throw said(started.body, "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요.");
       const id = started.body.id;
       for (let off = 0; off < cipher.length;) {
         const piece = cipher.subarray(off, Math.min(cipher.length, off + CHUNK));
         const r = await store({ action: "chunk", id, offset: off, data: base64Encode(piece) });
-        if (r.status !== 200) { await store({ action: "cancel", id }).catch(() => undefined); throw said(r.body, "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요."); }
+        if (r.status !== 200) { await store({ action: "cancel", id }).catch(() => undefined); throw said(r.body, "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요."); }
         off += piece.length;
       }
       const fin = await store({ action: "finish", id });
-      if (fin.status !== 200) throw said(fin.body, "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.");
+      if (fin.status !== 200) throw said(fin.body, "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요.");
       const pollMs = opt.pollMs ?? 1500, maxWait = opt.maxWaitMs ?? 3 * 60_000;
       for (let waited = 0; waited <= maxWait; waited += pollMs) {
         const r = await store({ action: "status", id });
@@ -91,7 +93,7 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
           const urls = Array.isArray(r.body.urls) ? r.body.urls.filter((u): u is string => typeof u === "string").slice(0, 3) : [];
           return { cid: String(r.body.cid ?? ""), urls, sha256: String(r.body.sha256 ?? ""), size: Number(r.body.size) || 0 };
         }
-        if (st === "failed" || r.status !== 200) throw said({ error: r.body.message ?? r.body.error }, "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.");
+        if (st === "failed" || r.status !== 200) throw said({ error: r.body.message ?? r.body.error }, "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요.");
         await sleep(pollMs);
       }
       throw new Error("이 컴퓨터가 오래 답하지 않아요. 다시 해 주세요.");
@@ -160,6 +162,24 @@ export type SongSellScreenDeps = {
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const MIME_BY_EXT: Record<string, string> = { wav: "audio/wav", flac: "audio/flac", mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg", opus: "audio/ogg", aiff: "audio/aiff", aif: "audio/aiff" };
 const AUDIO_PATH = /\.(wav|flac|mp3|m4a|ogg|opus|aiff?)$/i;
+const extName = (name: string) => /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+/** 놓은 파일의 형식 이름(브라우저가 준 값 · 없으면 확장자로). 책·파일은 core 표. */
+const mimeFor = (kind: SellKind, name: string, given = "") => (isFileProductKind(kind) ? fileProductMime(extName(name)) : given || MIME_BY_EXT[extName(name)] || "");
+const takesPath = (kind: SellKind, path: string) => (isFileProductKind(kind) ? FILE_PRODUCT_EXT[kind].includes(extName(path)) : AUDIO_PATH.test(path));
+const PICTURE = /^image\/(png|jpeg|webp|gif)$/;
+/** 종류마다 다른 말 한 곳. */
+const KIND_COPY: Record<SellKind, { tab: string; noun: string; drop: string; formats: string; accept: string; title: string; keep: string; rights: string; next: string; unlock: string; wrong: string; stamped: string; taken: string }> = {
+  music: { tab: "노래", noun: "곡", drop: "곡 파일을 여기에 놓아 주세요", formats: "WAV · FLAC · MP3 · M4A", accept: "audio/*,.wav,.flac,.mp3,.m4a", title: "곡 제목",
+    keep: "잠근 곡은 이 컴퓨터에 보관해요 · 회사 서버가 아니에요", rights: "이 노래는 내가 만들었거나 팔 권리가 있어요", next: "다음 곡 올리기", unlock: "곡에 도장을 찍으려면 지갑을 열어야 해요.",
+    wrong: "소리 파일(mp3·m4a·wav 등)만 올릴 수 있어요.", stamped: "도장을 찍은 곡이 있어요. 「장터에 다시 올리기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 곡은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요." },
+  book: { tab: "책", noun: "책", drop: "책 파일을 여기에 놓아 주세요", formats: "PDF · EPUB · 80MB 까지", accept: ".pdf,.epub", title: "책 제목",
+    keep: "잠근 파일은 이 컴퓨터에 보관해요 · 회사 서버가 아니에요", rights: "내가 만들었거나 팔아도 된다고 허락받은 파일이에요", next: "다음 책 올리기", unlock: "파일에 도장을 찍으려면 지갑을 열어야 해요.",
+    wrong: "책은 PDF·EPUB 파일만 올릴 수 있어요.", stamped: "도장을 찍은 파일이 있어요. 「장터에 다시 올리기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 파일은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요." },
+  digital: { tab: "파일", noun: "파일", drop: "팔 파일을 여기에 놓아 주세요", formats: "PDF · EPUB · ZIP · 사진 · 소리 · 영상(MP4) · 80MB 까지", accept: FILE_PRODUCT_EXT.digital.map(e => `.${e}`).join(","), title: "상품 이름",
+    keep: "잠근 파일은 이 컴퓨터에 보관해요 · 회사 서버가 아니에요", rights: "내가 만들었거나 팔아도 된다고 허락받은 파일이에요", next: "다음 파일 올리기", unlock: "파일에 도장을 찍으려면 지갑을 열어야 해요.",
+    wrong: "PDF·EPUB·ZIP·사진·소리·영상(MP4) 파일만 올릴 수 있어요.", stamped: "도장을 찍은 파일이 있어요. 「장터에 다시 올리기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 파일은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요." },
+};
+const sizeText = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const dayLabel = (n: number) => (n % 365 === 0 ? tf("{0}년", n / 365) : tf("{0}일", n));
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const AUDIO_PROBLEM = "이 파일을 소리로 읽지 못했어요. 1초 이상 재생되는 곡 파일을 골라 주세요.";
@@ -173,34 +193,50 @@ const SEAL_OUTLINE = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 2
 const PLAY = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3l8 5-8 5z" fill="currentColor"/></svg>`;
 const PAUSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>`;
 
+const SONG_NOTE = "듣기는 이 컴퓨터 안에서만 해요. 미리듣기 파일은 올리지 않아요.";
+const FILE_NOTE = "파일은 잠가서 올려요. 산 사람이 받은 파일을 남에게 주는 것까지는 막을 수 없어요.";
+const line = (d: string) => `<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const KIND_ICON: Record<SellKind, string> = {
+  music: line("M7.5 14.5V5l8-1.8v9.3M7.5 14.5a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0ZM15.5 12.5a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0Z"),
+  book: line("M10 5.2C8.3 4 6 3.6 3 3.8v11.4c3-.2 5.3.2 7 1.4 1.7-1.2 4-1.6 7-1.4V3.8c-3-.2-5.3.2-7 1.4ZM10 5.2v11.4"),
+  digital: line("M5 2.8h6.5L15.5 7v10.2H5ZM11.3 3v4.2h4"),
+};
 const MARKUP = `
-  <h1>${copyHtml("곡 올려 팔기")}</h1>
-  <p class="meta">${copyHtml("곡 파일을 놓고, 권리를 확인하고, 도장을 한 번 찍으면 장터에 올라가요.")}</p>
+  <h1>${copyHtml("노래·책·파일 올려 팔기")}</h1>
+  <p class="meta">${copyHtml("파일을 놓고, 권리를 확인하고, 도장을 한 번 찍으면 장터에 올라가요.")}</p>
+  <div class="ss-kinds" id="ss-kinds" role="radiogroup" aria-label="${esc(t("무엇을 팔까요"))}">
+    ${SELL_KINDS.map(k => `<button type="button" class="ss-kind" role="radio" data-kind="${k}" aria-checked="${k === MUSIC_KIND}" tabindex="${k === MUSIC_KIND ? 0 : -1}">${KIND_ICON[k]}<span>${copyHtml(KIND_COPY[k].tab)}</span></button>`).join("")}
+  </div>
   <div class="ss-grid">
     <section class="ss-card" id="ss-work" aria-label="${esc(t("작품 카드"))}">
       <div class="ss-head"><span class="ss-head-title">${copyHtml("작품 카드")}</span><span class="ss-pill" id="ss-state-pill">${copyHtml("파일 놓기 대기")}</span></div>
       <label class="ss-drop" id="ss-drop">
-        <span class="ss-drop-big">${copyHtml("곡 파일을 여기에 놓아 주세요")}</span>
-        <span class="ss-drop-sub"><span>WAV · FLAC · MP3 · M4A</span><span>${copyHtml("놓으면 바로 알아봐요")}</span></span>
+        <span class="ss-drop-big" id="ss-drop-big">${copyHtml(KIND_COPY.music.drop)}</span>
+        <span class="ss-drop-sub"><span id="ss-drop-formats">${copyHtml(KIND_COPY.music.formats)}</span><span>${copyHtml("놓으면 바로 알아봐요")}</span></span>
         <span class="ss-btn ss-ghost">${copyHtml("파일 고르기")}</span>
         <input type="file" id="ss-file" accept="audio/*,.wav,.flac,.mp3,.m4a" />
       </label>
       <div class="ss-filled" id="ss-filled" hidden>
         <div class="ss-meta-row">
-          <div class="ss-cover-wrap" aria-hidden="true"><span class="ss-cover-disc"></span><span class="ss-cover"><span class="ss-cover-moon"></span></span></div>
+          <div class="ss-doc" id="ss-doc" aria-hidden="true" hidden></div>
+          <div class="ss-cover-wrap" id="ss-cover" aria-hidden="true"><span class="ss-cover-disc"></span><span class="ss-cover"><span class="ss-cover-moon"></span></span></div>
           <div class="ss-meta">
             <input class="ss-title" id="ss-title" type="text" maxlength="${TITLE_MAX}" aria-label="${esc(t("곡 제목"))}" placeholder="${esc(t("곡 제목"))}" />
             <div class="ss-price"><input id="ss-price" type="text" inputmode="decimal" aria-label="${esc(t("판매가"))}" placeholder="5" /><span>RVN</span></div>
             <div class="ss-file-name mono" id="ss-file-name"></div>
           </div>
         </div>
-        <div class="ss-player">
+        <div class="ss-player" id="ss-player">
           <button type="button" class="ss-play" id="ss-play" aria-label="${esc(t("이 컴퓨터에서 듣기"))}" aria-pressed="false">${PLAY}</button>
           <div class="ss-wave" id="ss-wave" role="slider" tabindex="0" aria-label="${esc(t("재생 위치"))}" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
           <span class="ss-time mono" id="ss-time">0:00 / 0:30</span>
         </div>
-        <p class="ss-note">${copyHtml("듣기는 이 컴퓨터 안에서만 해요. 미리듣기 파일은 올리지 않아요.")}</p>
+        <p class="ss-note" id="ss-kind-note">${copyHtml(SONG_NOTE)}</p>
         <textarea class="ss-intro" id="ss-intro" maxlength="${INTRO_MAX}" rows="2" aria-label="${esc(t("짧은 소개(선택)"))}" placeholder="${esc(t("짧은 소개(선택)"))}"></textarea>
+        <div class="ss-genres" id="ss-genres" role="radiogroup" aria-label="${esc(t("장르"))}">
+          <span class="ss-days-label">${copyHtml("장르(선택)")}</span>
+          ${MUSIC_GENRES.map(g => `<button type="button" class="ss-chip ss-genre" role="radio" data-genre="${g}" aria-checked="false">${copyHtml(MUSIC_GENRE_LABELS[g])}</button>`).join("")}
+        </div>
         <div class="ss-days-row">
           <div class="ss-days" role="radiogroup" aria-label="${esc(t("산 뒤 다시 받기 기간"))}">
             <span class="ss-days-label">${copyHtml("산 뒤 다시 받기")}</span>
@@ -211,7 +247,7 @@ const MARKUP = `
       </div>
       <div class="ss-storage">
         <div class="ss-storage-head"><span>${copyHtml("원본 보관 · 서명")}</span><span class="ss-badge" id="ss-storage-badge">${copyHtml("도장 전")}</span></div>
-        <p class="ss-storage-sub">${copyHtml("잠근 곡은 이 컴퓨터에 보관해요 · 회사 서버가 아니에요")}</p>
+        <p class="ss-storage-sub" id="ss-keep">${copyHtml(KIND_COPY.music.keep)}</p>
         <p class="ss-storage-sub">${copyHtml("상품 문서(제목·가격·서명)는 공개 장터에 올라가요")}</p>
         <p class="ss-storage-sub">${copyHtml("이 컴퓨터가 켜져 있는 동안 받아 갈 수 있어요")}</p>
       </div>
@@ -232,7 +268,7 @@ const MARKUP = `
           <div><dt>${copyHtml("받을 금액")}</dt><dd id="ss-sum-get">—</dd></div>
           <div><dt>${copyHtml("산 뒤 다시 받기")}</dt><dd id="ss-sum-days">—</dd></div>
         </dl>
-        <label class="ss-rights"><input type="checkbox" id="ss-rights" /> <span>${copyHtml("이 노래는 내가 만들었거나 팔 권리가 있어요")}</span></label>
+        <label class="ss-rights"><input type="checkbox" id="ss-rights" /> <span id="ss-rights-text">${copyHtml(KIND_COPY.music.rights)}</span></label>
         <p class="ss-gate-hint" id="ss-gate" hidden></p>
         <button type="button" class="ss-btn ss-stamp-btn" id="ss-go" disabled>${copyHtml("잠금 풀고 도장 찍기")}</button>
         <p class="ss-say" id="ss-say" role="status" aria-live="polite"></p>
@@ -255,7 +291,7 @@ const MARKUP = `
         <ul class="ss-inbox-list" id="ss-inbox-list"></ul>
         <details class="ss-hand" id="ss-hand">
           <summary>${copyHtml("요청 글 붙여 넣어 보내기")}</summary>
-          <p class="ss-note">${copyHtml("산 사람이 보낸 요청 글을 붙여 넣으면, 결제를 확인한 뒤 전곡을 여는 글을 만들어요.")}</p>
+          <p class="ss-note">${copyHtml("산 사람이 보낸 요청 글을 붙여 넣으면, 결제를 확인한 뒤 파일을 여는 글을 만들어요.")}</p>
           <textarea id="ss-hand-in" rows="3" aria-label="${esc(t("구매 요청 글"))}"></textarea>
           <button type="button" class="ss-btn" id="ss-hand-go">${copyHtml("결제 확인하고 보내기")}</button>
           <p class="ss-say" id="ss-hand-say" role="status"></p>
@@ -274,6 +310,9 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => host.querySelector<T>(`#${id}`)!;
   const session = songSellSession(deps.ports, { enabled: deps.enabled });
   const reduced = () => deps.reducedMotion?.() ?? (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  /** 지금 고른 종류 · 곡 장르(null = 안 고름). */
+  let kind: SellKind = MUSIC_KIND, genre: MusicGenre | null = null;
+  const isSong = () => kind === MUSIC_KIND;
   let song: SongFile | null = null, days = DEFAULT_DAYS, busy = false, done = false, audio: HTMLAudioElement | null = null, url = "", seconds = 0;
   let fee: FeeContext | null = null, autoOn: boolean | null = null, toastTimer = 0, landing = false, recheckTimer = 0, rechecks = 0;
   /** 곡을 소리로 읽었나(null = 읽는 중). 1초 이상 재생되는 곡만 도장을 찍을 수 있다(아스트라 P1-5: 0초·깨진 WAV). */
@@ -283,7 +322,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   const say = (text: string, cls = "") => { const e = $("ss-say"); e.textContent = text; e.className = `ss-say ${cls}`; };
   /** 도장을 누른 때의 값(누른 뒤로는 이 값만 쓰고 · 화면 칸도 이 값으로 되돌린다 — 서명한 값 = 보이는 값). */
   let frozen: SongSellInput | null = null;
-  const fieldsInput = (): SongSellInput => frozen ?? ({ title: $<HTMLInputElement>("ss-title").value, priceText: $<HTMLInputElement>("ss-price").value, downloadDays: days, intro: $<HTMLTextAreaElement>("ss-intro").value, song, rights: $<HTMLInputElement>("ss-rights").checked });
+  const fieldsInput = (): SongSellInput => frozen ?? ({ title: $<HTMLInputElement>("ss-title").value, priceText: $<HTMLInputElement>("ss-price").value, downloadDays: days, intro: $<HTMLTextAreaElement>("ss-intro").value, song, rights: $<HTMLInputElement>("ss-rights").checked, kind, genre: isSong() ? genre : null });
   /** 서명까지 끝났지만 아직 장터 확인 전(다시 누르면 같은 문서를 다시 올린다). */
   const signed = () => !!session.current() && !session.isPublished();
   /** 장터가 이미 받았다(다시 읽기 확인만 남음). */
@@ -296,6 +335,8 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     for (const id of ["ss-title", "ss-price", "ss-intro"]) $<HTMLInputElement>(id).readOnly = l;
     for (const id of ["ss-rights", "ss-file", "ss-swap"]) $<HTMLInputElement>(id).disabled = l;
     host.querySelectorAll<HTMLButtonElement>(".ss-chip").forEach(c => { c.disabled = l; });
+    // 종류는 도장을 누른 뒤에는 못 바꾼다. 다 올린 뒤(done)에는 고르면 새로 시작한다.
+    host.querySelectorAll<HTMLButtonElement>(".ss-kind").forEach(c => { c.disabled = busy || signed(); });
     host.classList.toggle("ss-locked", l);
   }
 
@@ -305,24 +346,25 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       $<HTMLInputElement>("ss-title").value = frozen.title; $<HTMLInputElement>("ss-price").value = frozen.priceText;
       $<HTMLTextAreaElement>("ss-intro").value = frozen.intro ?? ""; $<HTMLInputElement>("ss-rights").checked = frozen.rights;
     }
+    paintKind();
     const atoms = priceAtoms(i.priceText);
     const title = i.title.trim();
-    $("ss-sum-item").textContent = title ? `${title} (${t("곡")})` : "—";
+    $("ss-sum-item").textContent = title ? `${title} (${[t(KIND_COPY[kind].noun), i.genre ? t(MUSIC_GENRE_LABELS[i.genre]) : ""].filter(Boolean).join(" · ")})` : "—";
     $("ss-sum-price").textContent = atoms ? `${atomsText(atoms)} RVN` : "—";
     // 이용료: 서명 문서에 적히는 상한(feeBps)을 「최대 N%」로 · 실제 금액은 확인된 일정 + 지금 높이일 때만(지어내지 않는다).
-    const st = settlementOf(fee, atoms);
-    const maxFee = tf("이용료 최대 {0}%", feeCeilingBps() / 100);
+    const st = settlementOf(fee, atoms, kind);
+    const maxFee = tf("이용료 최대 {0}%", feeCeilingBps(kind) / 100);
     if (!atoms) { $("ss-sum-fee").textContent = maxFee; $("ss-sum-get").textContent = "—"; }
     else if (!st.verified) { $("ss-sum-fee").textContent = `${maxFee}${feeVerified(fee) ? "" : ` · ${t("규칙 확인 전")}`}`; $("ss-sum-get").textContent = t("이용료 규칙 확인 뒤 정해져요"); }
     else { $("ss-sum-fee").textContent = st.feeAtoms === "0" && st.feeBps > 0 ? `${t("0 RVN (적은 금액이라 이용료 없음)")} · ${maxFee}` : `${atomsText(st.feeAtoms)} RVN (${st.feeBps / 100}%) · ${maxFee}`; $("ss-sum-get").textContent = `${atomsText(st.sellerAtoms)} RVN`; }
     $("ss-sum-days").textContent = dayLabel(days);
     $("ss-collapsed-meta").textContent = [title, atoms ? `${atomsText(atoms)} RVN` : "", dayLabel(days)].filter(Boolean).join(" · ");
-    const problems = song ? songProblems(song, true, days) : [];
+    const problems = song ? songProblems(song, true, days, kind) : [];
     if (song && !title) problems.push("제목을 적어 주세요.");
     const pp = song ? priceProblem(i.priceText) : null;
     if (pp) problems.push(pp);
-    if (song && audioOk === false) problems.push(AUDIO_PROBLEM);
-    if (song && audioOk === null) problems.push(AUDIO_READING);
+    if (song && isSong() && audioOk === false) problems.push(AUDIO_PROBLEM);
+    if (song && isSong() && audioOk === null) problems.push(AUDIO_READING);
     const isSigned = signed();
     const isAccepted = acceptedOnly();
     // 12-14 5차(아스트라 P2): 보냈는데 답을 못 받은 판 = 「장터 확인 다시 하기」(다시 누르면 장터부터 본다 — 단추 글·상태 글이 같은 말).
@@ -351,6 +393,50 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     const priceInput = $<HTMLInputElement>("ss-price");
     priceInput.size = Math.max(2, Math.min(14, priceInput.value.trim().length + 1));
     applyLock();
+  }
+
+  /** 종류에 따라 달라지는 말·칸(노래만: 표지 LP·재생·파형·장르). */
+  function paintKind() {
+    const c = KIND_COPY[kind], s = isSong();
+    host.querySelectorAll<HTMLButtonElement>(".ss-kind").forEach(b => { const me = b.dataset.kind === kind; b.setAttribute("aria-checked", String(me)); b.tabIndex = me ? 0 : -1; });
+    host.classList.toggle("ss-is-file", !s);
+    setCopyText($("ss-drop-big"), () => t(c.drop)); setCopyText($("ss-drop-formats"), () => t(c.formats));
+    $<HTMLInputElement>("ss-file").accept = c.accept;
+    $<HTMLInputElement>("ss-title").placeholder = t(c.title); $("ss-title").setAttribute("aria-label", t(c.title));
+    setCopyText($("ss-kind-note"), () => t(s ? SONG_NOTE : FILE_NOTE)); setCopyText($("ss-keep"), () => t(c.keep));
+    setCopyText($("ss-rights-text"), () => t(c.rights)); setCopyText($("ss-next"), () => t(c.next));
+    $("ss-cover").hidden = !s; $("ss-player").hidden = !s; $("ss-doc").hidden = s;
+    const picked = frozen ? frozen.genre ?? null : genre;
+    $("ss-genres").hidden = !s || (locked() && !picked);
+    host.querySelectorAll<HTMLButtonElement>(".ss-genre").forEach(b => b.setAttribute("aria-checked", String(b.dataset.genre === picked)));
+  }
+  /** 책·파일 카드: 사진 파일이면 그 사진, 아니면 형식 이름이 적힌 종이 한 장. */
+  function paintDoc() {
+    const box = $("ss-doc");
+    if (!song || isSong()) { box.replaceChildren(); return; }
+    if (PICTURE.test(song.mime) && url) { const img = document.createElement("img"); img.src = url; img.alt = ""; img.onerror = () => { box.replaceChildren(sheet()); }; box.replaceChildren(img); }
+    else box.replaceChildren(sheet());
+  }
+  function sheet(): HTMLElement {
+    const e = document.createElement("span"); e.className = "ss-sheet"; e.innerHTML = `<i></i><i></i><i></i><b>${esc(extName(song?.name ?? "").toUpperCase())}</b>`;
+    return e;
+  }
+  /** 노래 / 책 / 파일 바꾸기. 이미 고른 파일이 새 종류에도 맞으면 제목·가격·소개와 함께 그대로 들고 간다. 권리 확인은 새로 받는다. */
+  async function pickKind(next: SellKind) {
+    if (next === kind || busy || signed()) return;
+    const was = done ? null : song, keep = { title: $<HTMLInputElement>("ss-title").value, price: $<HTMLInputElement>("ss-price").value, intro: $<HTMLTextAreaElement>("ss-intro").value }, keepDays = days;
+    readGen++;
+    resetDraft(); kind = next; genre = null;
+    if (was) {
+      const mime = mimeFor(next, was.name);
+      if (!songProblems({ ...was, mime }, true, keepDays, next).length) {
+        days = keepDays; markDays();
+        await takeBytes(was.name, mime, was.bytes);
+        $<HTMLInputElement>("ss-title").value = keep.title; $<HTMLTextAreaElement>("ss-intro").value = keep.intro;
+      }
+      $<HTMLInputElement>("ss-price").value = keep.price;
+    }
+    paint();
   }
 
   /* 듣기 · 파형 */
@@ -394,6 +480,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     paintProgress();
   }
 
+  const markDays = () => host.querySelectorAll<HTMLButtonElement>(".ss-chip[data-days]").forEach(c => c.setAttribute("aria-checked", String(Number(c.dataset.days) === days)));
   function resetDraft(keepSay = false) {
     stopAudio(); if (url) URL.revokeObjectURL(url); url = ""; audio = null; seconds = 0;
     song = null; done = false; landing = false; days = DEFAULT_DAYS; frozen = null; audioOk = null;
@@ -404,12 +491,13 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     for (const id of ["ss-title", "ss-price", "ss-intro"]) $<HTMLInputElement>(id).value = "";
     $<HTMLInputElement>("ss-rights").checked = false;
     $<HTMLInputElement>("ss-file").value = "";
-    host.querySelectorAll<HTMLButtonElement>(".ss-chip").forEach(c => c.setAttribute("aria-checked", String(Number(c.dataset.days) === DEFAULT_DAYS)));
+    markDays();
     $("ss-drop").hidden = false; $("ss-filled").hidden = true; $("ss-file-name").textContent = ""; $("ss-wave").innerHTML = "";
     const confirm = $("ss-confirm"); confirm.classList.remove("ss-collapsed", "ss-stamping");
     const seal = $("ss-head-seal"); seal.innerHTML = SEAL_OUTLINE; seal.classList.remove("ss-sealed");
     $("ss-confirm-title").textContent = t("내 컴퓨터에서 확인하고 도장 찍기");
     $("ss-confirm-sub").textContent = t("가게 서명으로 바로 올라가요");
+    genre = null; paintDoc();
     $("ss-delivery").hidden = true;
     $("ss-toast").hidden = true; clearTimeout(toastTimer);
     host.classList.remove("ss-done");
@@ -420,49 +508,51 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   /** 곡 하나를 카드에 올린다. 다른 곡으로 바꾸면 제목·소개·권리 확인은 새로(앞 곡의 확인을 물려받지 않는다). */
   async function takeBytes(name: string, mime: string, bytes: Uint8Array) {
     if (busy) return;
-    if (signed()) { say(t("도장을 찍은 곡이 있어요. 「장터에 다시 올리기」나 「처음부터 다시」를 눌러 주세요."), "ss-bad"); return; }
+    if (signed()) { say(t(KIND_COPY[kind].stamped), "ss-bad"); return; }
     const next: SongFile = { name, mime, bytes };
-    const bad = songProblems(next, true, days);
-    if (bad.length) { say(t(bad[0]), "ss-bad"); return; }     // 곡이 아니면 앞의 곡을 그대로 둔다
+    const bad = songProblems(next, true, days, kind);
+    if (bad.length) { say(t(bad[0]), "ss-bad"); return; }     // 맞지 않는 파일이면 앞의 파일을 그대로 둔다
     if (done) resetDraft();                                   // 올린 뒤 새 곡을 놓으면 = 다음 곡
     stopAudio(); if (url) URL.revokeObjectURL(url);
     song = next; session.reset(); seconds = 0; frozen = null; audioOk = null;
     clearHand(); void paintInbox();
-    url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: next.mime }));
-    audio = new Audio(url);
-    audio.ontimeupdate = () => { if (audio) paintProgress(); };
-    audio.onended = () => { if (!audio) return; audio.currentTime = 0; stopAudio(); paintProgress(); };
-    audio.onended = () => { stopAudio(); paintProgress(); };
+    audio = null; url = isSong() || PICTURE.test(next.mime) ? URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: next.mime })) : "";
+    if (isSong()) {
+      audio = new Audio(url);
+      audio.ontimeupdate = () => { if (audio) paintProgress(); };
+      audio.onended = () => { stopAudio(); paintProgress(); };
+    } else decodeGen++;                                       // 앞 곡 해독이 늦게 끝나도 파일 카드를 건드리지 않는다
+    paintDoc();
     $("ss-drop").hidden = true; $("ss-filled").hidden = false;
-    $("ss-file-name").textContent = name;
+    $("ss-file-name").textContent = isSong() ? name : `${name} · ${sizeText(bytes.length)}`;
     $<HTMLInputElement>("ss-title").value = name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").slice(0, TITLE_MAX);
     $<HTMLTextAreaElement>("ss-intro").value = "";
     $<HTMLInputElement>("ss-rights").checked = false;
     say("");
     paint();
-    await waveOf(bytes);
+    if (isSong()) await waveOf(bytes);
   }
   /** 12-14 7차(아스트라 P2): 파일 읽기 번호 — 앞 파일 읽기가 늦게 끝나도 나중에 고른 곡을 바꾸지 않는다. */
   let readGen = 0;
   async function takeFile(f: File) {
     const g = ++readGen;
-    const ext = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1]?.toLowerCase() ?? "";
+    // 큰 파일은 읽기 전에 거른다(책·파일 80MB — 메모리에 올리지 않는다). 나머지 규칙은 core 가 바이트를 보고 정한다.
+    if (!isSong() && f.size > FILE_PRODUCT_MAX_BYTES) { say(t("파일은 80MB 까지 올릴 수 있어요."), "ss-bad"); return; }
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (g !== readGen) return;
-    await takeBytes(f.name, f.type || MIME_BY_EXT[ext] || "", bytes);
+    await takeBytes(f.name, mimeFor(kind, f.name, f.type), bytes);
   }
   /** 데스크탑 창에 놓은 파일(Tauri 는 경로만 준다) — 러스트가 「방금 놓은 것」만 읽는다(creator_dropped_read). */
   async function dropPaths(paths: string[]) {
-    const p = paths.find(x => AUDIO_PATH.test(x));
-    if (!p) { say(t("소리 파일(mp3·m4a·wav 등)만 올릴 수 있어요."), "ss-bad"); return; }
+    const p = paths.find(x => takesPath(kind, x));
+    if (!p) { say(t(KIND_COPY[kind].wrong), "ss-bad"); return; }
     if (busy) return;
     const g = ++readGen;
     try {
       const r = await deps.invoke<{ data?: string }>("creator_dropped_read", { root: p, rel: "" });
       if (g !== readGen) return;
-      const name = p.split(/[\\/]/).pop() || "song";
-      const ext = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toLowerCase() ?? "";
-      await takeBytes(name, MIME_BY_EXT[ext] || "", base64Decode(String(r?.data ?? "")));
+      const name = p.split(/[\\/]/).pop() || "file";
+      await takeBytes(name, mimeFor(kind, name), base64Decode(String(r?.data ?? "")));
     } catch (e) { say(String((e as Error)?.message ?? e).slice(0, 200) || t("파일을 읽지 못했어요."), "ss-bad"); }
   }
 
@@ -496,12 +586,28 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     audio.currentTime = Math.max(0, Math.min(duration() * 0.999, to));
     paintProgress();
   });
-  for (const chip of host.querySelectorAll<HTMLButtonElement>(".ss-chip")) chip.onclick = () => {
+  for (const chip of host.querySelectorAll<HTMLButtonElement>(".ss-chip[data-days]")) chip.onclick = () => {
     if (locked()) return;
     days = Number(chip.dataset.days) || DEFAULT_DAYS;
-    host.querySelectorAll<HTMLButtonElement>(".ss-chip").forEach(c => c.setAttribute("aria-checked", String(c === chip)));
-    paint();
+    markDays(); paint();
   };
+  // 장르는 안 골라도 된다 — 고른 칩을 다시 누르면 풀린다.
+  for (const chip of host.querySelectorAll<HTMLButtonElement>(".ss-genre")) chip.onclick = () => {
+    if (locked()) return;
+    const g = chip.dataset.genre as MusicGenre;
+    genre = genre === g ? null : g; paint();
+  };
+  const kindTabs = [...host.querySelectorAll<HTMLButtonElement>(".ss-kind")];
+  for (const tab of kindTabs) {
+    tab.onclick = () => { void pickKind(tab.dataset.kind as SellKind); };
+    tab.onkeydown = e => {
+      const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const to = kindTabs[(kindTabs.indexOf(tab) + step + kindTabs.length) % kindTabs.length];
+      if (!to.disabled) { void pickKind(to.dataset.kind as SellKind); to.focus(); }
+    };
+  }
   for (const id of ["ss-title", "ss-price", "ss-intro", "ss-rights"]) $(id).addEventListener("input", paint), $(id).addEventListener("change", paint);
 
   /* 도장 — 마지막 자리 먼저, 그 위에서 내려앉는다 */
@@ -565,7 +671,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     busy = true; paint();                                    // ← 이 순간부터 칸이 잠긴다
     say(recheck || session.isSent() ? t("장터에서 확인하는 중") : again ? t("같은 문서를 다시 올리는 중") : t("도장 찍는 중"), "ss-working");
     try {
-      if (!again && !(await deps.ensureUnlocked(t("곡에 도장을 찍으려면 지갑을 열어야 해요.")))) { say(t("도장을 찍지 않았어요. 아무것도 올라가지 않았어요."), "ss-bad"); return; }
+      if (!again && !(await deps.ensureUnlocked(t(KIND_COPY[kind].unlock)))) { say(t("도장을 찍지 않았어요. 아무것도 올라가지 않았어요."), "ss-bad"); return; }
       const posted = await session.post(input);
       placeFinal();
       paint();
@@ -600,7 +706,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     if (r === "conflict") { say(t(SAY.conflict), "ss-bad"); paint(); return; }
     if (r === "recent") { say(t("방금 장터에 보낸 판이라 몇 분 동안은 지우지 않아요. 「장터 확인 다시 하기」를 먼저 눌러 주세요."), "ss-working"); paint(); return; }
     if (r === "removed") { resetDraft(true); say(t("올리지 않은 문서를 이 컴퓨터 목록에서 뺐어요. 처음부터 다시 할 수 있어요.")); }
-    else if (r === "published") { say(t("이 곡은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요."), "ss-working"); paint(); }
+    else if (r === "published") { say(t(KIND_COPY[kind].taken), "ss-working"); paint(); }
     else { say(t("장터에 있는지 확인하지 못해서 그대로 두었어요. 인터넷을 확인하고 다시 눌러 주세요."), "ss-bad"); paint(); }
   };
   $("ss-next").onclick = () => { if (!busy) resetDraft(); };
@@ -650,9 +756,9 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       await withDeskQueue(async () => {
         const st = await deps.invoke<DeskState>("auto_deliver_state");
         const product = readDeskProducts(st?.products ?? []).get(req.productId);
-        if (!product) { show(t("이 컴퓨터에서 올린 곡의 요청이 아니에요.")); return; }
+        if (!product) { show(t("이 컴퓨터에서 올린 상품의 요청이 아니에요.")); return; }
         const kr = await deps.invoke<{ hex?: string | null }>("lock_secret_get", { name: productKeyName(req.productId) });
-        if (!kr?.hex) { show(t("이 곡의 잠금 정보가 이 컴퓨터에 없어요.")); return; }
+        if (!kr?.hex) { show(t("이 상품의 잠금 정보가 이 컴퓨터에 없어요.")); return; }
         const key = Uint8Array.from(kr.hex.match(/../g) ?? [], h => parseInt(h, 16));
         let tx: LockTx | null = null;
         try {
@@ -752,7 +858,9 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     /** 화면에 다시 들어올 때 — 설정 칸에서 자동 보내기를 바꾸고 돌아와도 실제 상태로 다시 그린다. */
     enter() { paint(); void paintInbox(); if (!$("ss-delivery").hidden) void paintAuto(); },
     dropPaths,
+    /** 「내 상품 올리기」에 놓은 파일로 들어올 때 — 종류를 먼저 맞춘다(도장을 찍은 초안이 있으면 그대로 둔다). */
+    pickKind,
     /** 시험용: 지금 상태. */
-    state: () => ({ done, busy, hasSong: !!song, signed: signed() }),
+    state: () => ({ kind, done, busy, hasSong: !!song, signed: signed() }),
   };
 }

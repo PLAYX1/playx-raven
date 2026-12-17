@@ -30,7 +30,7 @@ pub const fn lock_cipher_size(plain: u64) -> u64 {
     let n = if plain == 0 { 1 } else { (plain + LOCK_CHUNK_BYTES - 1) / LOCK_CHUNK_BYTES };
     plain + LOCK_CHUNK_OVERHEAD * n
 }
-/// 무손실(WAV·FLAC) 80MB 원본을 잠근 크기까지(core/creator/upload-limits losslessBytes).
+/// 무손실(WAV·FLAC) 80MB 원본을 잠근 크기까지(core/creator/upload-limits losslessBytes). 책·디지털 파일도 같은 80MB(core/creator/product-file FILE_PRODUCT_MAX_BYTES).
 pub const MAX_SONG_CIPHER: u64 = lock_cipher_size(80 * MIB);
 pub const MAX_COVER: u64 = MIB;
 pub const MAX_LOOP: u64 = 8 * MIB;
@@ -66,12 +66,15 @@ pub fn lock_size_ok(size: u64) -> bool {
     size > LOCK_CHUNK_OVERHEAD * n && lock_cipher_size(size - LOCK_CHUNK_OVERHEAD * n) == size
 }
 
-/// 평문 소리·영상 파일 머리(4바이트 이상 마법 글자). 잠근 파일은 맨 앞이 무작위 nonce(24바이트)라 우연히 맞을 일이 거의 없다(≈ 2⁻³²).
+/// 평문 파일 머리(소리·영상·문서·압축·사진 — 4바이트 이상 마법 글자). 잠근 파일은 맨 앞이 무작위 nonce(24바이트)라 우연히 맞을 일이 거의 없다(≈ 2⁻³²).
 pub fn looks_plain_media(head: &[u8]) -> bool {
     let at = |i: usize, m: &[u8]| head.len() >= i + m.len() && &head[i..i + m.len()] == m;
     (at(0, b"ID3") && head.len() >= 4 && (2..=4).contains(&head[3]))
         || at(0, b"fLaC") || at(0, b"RIFF") || at(0, b"OggS") || at(0, b"FORM") || at(4, b"ftyp")
         || at(0, &[0x1a, 0x45, 0xdf, 0xa3])
+        // 12-17 책·디지털 파일도 같은 자리에 맡긴다 — 팔 수 있는 형식(core/creator/product-file.ts 표)의 평문 머리도 같은 이유로 거른다.
+        || at(0, b"%PDF") || at(0, b"PK\x03\x04") || at(0, b"PK\x05\x06") || at(0, &[0x89, b'P', b'N', b'G']) || at(0, b"GIF8")
+        || (at(0, &[0xff, 0xd8, 0xff]) && head.len() >= 4 && head[3] >= 0xc0)
 }
 
 /// 공개 곁들이의 머리 모양(표지 jpeg·png·webp · 영상 mp4·webm · 가사 UTF-8 글).
@@ -167,9 +170,9 @@ fn start(base: &Path, body: &Value, free: FreeFn) -> (u16, Value) {
     let (size, sha) = (body["size"].as_u64().unwrap_or(0), body["sha256"].as_str().unwrap_or(""));
     if !is_hex64(sha) { return err("bad-file", "파일 정보가 올바르지 않아요."); }
     if size == 0 || size > kind.max() {
-        return err("too-large", match kind { Kind::SongCipher => "곡 파일이 너무 커요(무손실 80MB 까지).", Kind::Cover => "표지 사진은 1MB 까지예요.", Kind::Loop => "표지 영상은 8MB 까지예요.", Kind::Lyrics => "가사가 너무 길어요." });
+        return err("too-large", match kind { Kind::SongCipher => "파일이 너무 커요(80MB 까지).", Kind::Cover => "표지 사진은 1MB 까지예요.", Kind::Loop => "표지 영상은 8MB 까지예요.", Kind::Lyrics => "가사가 너무 길어요." });
     }
-    if kind == Kind::SongCipher && !lock_size_ok(size) { return err("not-locked", "잠근 곡만 받아요. 폰에서 잠근 뒤 다시 보내 주세요."); }
+    if kind == Kind::SongCipher && !lock_size_ok(size) { return err("not-locked", "잠근 파일만 받아요. 잠근 뒤 다시 보내 주세요."); }
     let used = used_bytes(base);
     if used.saturating_add(size) > QUOTA_BYTES { return (507, json!({ "code": "quota", "error": "나눔 자리(20GB)가 다 찼어요." })); }
     let _ = std::fs::create_dir_all(base);
@@ -196,7 +199,7 @@ fn chunk(body: &Value) -> (u16, Value) {
     if body["offset"].as_u64() != Some(s.got) { return (409, json!({ "code": "offset", "error": "조각 순서가 맞지 않아요.", "expect": s.got })); }
     if s.got + bytes.len() as u64 > s.size { return err("too-large", "선언한 크기보다 커요."); }
     // 잠근 곡은 첫 조각에서 평문 머리를 바로 거른다(다 받고 나서 버리지 않게).
-    if s.got == 0 && s.kind == Kind::SongCipher && looks_plain_media(&bytes) { return err("not-locked", "잠근 곡만 받아요. 폰에서 잠근 뒤 다시 보내 주세요."); }
+    if s.got == 0 && s.kind == Kind::SongCipher && looks_plain_media(&bytes) { return err("not-locked", "잠근 파일만 받아요. 잠근 뒤 다시 보내 주세요."); }
     let opened = if s.got == 0 { std::fs::OpenOptions::new().write(true).create_new(true).open(&s.file) } else { std::fs::OpenOptions::new().append(true).open(&s.file) };
     let Ok(mut fh) = opened else { return (500, json!({ "code": "disk", "error": "이 컴퓨터에 쓰지 못했어요." })) };
     if fh.write_all(&bytes).is_err() { return (500, json!({ "code": "disk", "error": "이 컴퓨터에 쓰지 못했어요." })); }
@@ -397,6 +400,8 @@ mod tests {
         for head in [&b"ID3\x04\0\0\0\0"[..], b"fLaC\0\0\0\x22", b"RIFF\0\0\0\0WAVE", b"OggS\0\x02", b"\0\0\0\x20ftypM4A ", b"FORM\0\0\0\0AIFF", &[0x1a, 0x45, 0xdf, 0xa3, 1]] {
             assert!(looks_plain_media(head), "{head:?}");
         }
+        // 12-17 책·디지털 파일: 팔 수 있는 형식의 평문 머리
+        for head in [&b"%PDF-1.7\n"[..], b"PK\x03\x04\x14\0", b"\x89PNG\r\n\x1a\n", b"GIF89a", b"\xff\xd8\xff\xe0\0\x10JFIF"] { assert!(looks_plain_media(head), "{head:?}"); }
         assert!(!looks_plain_media(&fake_cipher(10)[..16]));
         assert!(!looks_plain_media(b"ID3\x09"), "ID3 판 번호가 이상하면 평문으로 보지 않는다");
     }
