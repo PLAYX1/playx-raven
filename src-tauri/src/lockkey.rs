@@ -176,6 +176,45 @@ pub fn export_into(dir: &Path, asset: &str, dest_dir: &Path, key: &[u8; 32], sta
     result
 }
 
+/// 산 파일을 저장할 때 쓸 수 있는 확장자(core product-file.ts SNIFF_OF 와 같은 표) + 나머지 전부 `bin`.
+const SAVE_EXT: &[&str] = &["pdf", "epub", "zip", "png", "jpg", "jpeg", "webp", "gif", "mp4", "mp3", "m4a", "wav", "flac", "ogg", "opus", "bin"];
+const SAVE_MAX: usize = 210 * 1024 * 1024;
+
+/// 저장할 자리: 확장자는 화면이 실제 내용으로 정한 `ext` 만. 고른 이름이 다르게 끝나면 뒤에 붙인다 —
+/// 그 이름은 저장 창이 묻지 않은 이름이라, 이미 있는 파일이면 덮어쓰지 않고 그만둔다.
+pub fn received_path(path: &str, ext: &str) -> Result<PathBuf, String> {
+    if !SAVE_EXT.contains(&ext) {
+        return Err("이 형식으로는 저장하지 않아요.".into());
+    }
+    let p = PathBuf::from(path);
+    if !p.is_absolute() || p.file_name().is_none() {
+        return Err("저장할 곳을 다시 골라 주세요.".into());
+    }
+    if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+        return Ok(p);
+    }
+    let mut name = p.into_os_string();
+    name.push(format!(".{ext}"));
+    let p = PathBuf::from(name);
+    if p.exists() {
+        return Err("같은 이름의 파일이 이미 있어요. 다른 이름으로 저장해 주세요.".into());
+    }
+    Ok(p)
+}
+
+/// 산 파일(화면이 풀고 내용까지 확인한 것)을 **사람이 저장 창에서 고른 자리**에 쓴다. 실행하거나 열지 않는다.
+/// 맥 웹뷰는 `<a download>` 를 막아서(wry: 내려받기 처리기가 없으면 취소) 이 명령이 없으면 저장이 조용히 안 된다.
+#[tauri::command(async)]
+pub fn received_file_save(path: String, ext: String, data: String) -> Result<Value, String> {
+    let to = received_path(&path, &ext)?;
+    if data.len() > SAVE_MAX / 3 * 4 {
+        return Err("파일이 너무 커요.".into());
+    }
+    let bytes = crate::cert_assets::b64_decode(&data).ok_or("파일을 읽지 못했어요.")?;
+    std::fs::write(&to, &bytes).map_err(|_| "이 자리에 저장하지 못했어요. 다른 폴더를 골라 주세요.".to_string())?;
+    Ok(json!({ "path": to.to_string_lossy(), "size": bytes.len() }))
+}
+
 #[tauri::command(async)]
 pub fn lock_key_export(asset: String, dest: String) -> Result<Value, String> {
     if !name_ok(&asset) {
@@ -465,5 +504,22 @@ mod tests {
         let mem = json!({ "txid": "bb", "vin": [], "vout": [] });
         let m = tx_info_from(&mem, &std::collections::HashMap::new(), None).unwrap();
         assert_eq!((m["confirmations"].as_i64(), m["blockHeight"].is_null()), (Some(0), true));
+    }
+
+    #[test]
+    fn 산_파일은_정해진_확장자로만_저장한다() {
+        let d = Dir::new("save");
+        let at = |n: &str| d.0.join(n).to_string_lossy().to_string();
+        assert_eq!(received_path(&at("책.pdf"), "pdf").unwrap(), d.0.join("책.pdf"));
+        assert_eq!(received_path(&at("책.PDF"), "pdf").unwrap(), d.0.join("책.PDF"));
+        // 사람이 이름을 exe 로 바꿔 적어도 실제 내용의 확장자가 뒤에 붙는다.
+        assert_eq!(received_path(&at("책.exe"), "bin").unwrap(), d.0.join("책.exe.bin"));
+        for bad in ["exe", "html", "lnk", "PDF", "", "pdf/../x"] { assert!(received_path(&at("책"), bad).is_err(), "{bad}"); }
+        assert!(received_path("책.pdf", "pdf").is_err());
+        std::fs::write(d.0.join("책.pdf"), b"old").unwrap();
+        assert!(received_path(&at("책"), "pdf").is_err(), "묻지 않은 이름으로 덮어쓰지 않는다");
+        let r = received_file_save(at("새 책.pdf"), "pdf".into(), "JVBERg==".into()).unwrap();
+        assert_eq!(r["size"], 4);
+        assert_eq!(std::fs::read(d.0.join("새 책.pdf")).unwrap(), b"%PDF");
     }
 }

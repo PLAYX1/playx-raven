@@ -532,6 +532,20 @@ test('F1 다시 켠 뒤 같은 곡을 다시 올려도: 다시 잠그거나 서�
   assert.equal(d.rust.calls.length, 1);
 });
 
+test('같은 상품을 다시 올릴 때: 이 컴퓨터의 열쇠가 등록된 문서를 잠근 그 열쇠가 아니면(또는 없으면) 올리지 않는다 · 서명·목록·올리기 0', async () => {
+  for (const [swap, code, say] of [['ab'.repeat(32), 'key-exists', S.SAY.keyWrong], ['ab'.repeat(16), 'key-exists', S.SAY.keyWrong], [null, 'key', S.SAY.keyLost]]) {
+    const d = fakeDesk();
+    const p1 = await S.songSellSession({ ...d.ports, rng: seededRng() }, on).post(INPUT);
+    const name = `p.${p1.productId}`, before = d.st.registered.get(p1.productId);
+    if (swap) d.st.keys.set(name, swap); else d.st.keys.delete(name);
+    let sent = 0;
+    const s2 = S.songSellSession({ ...d.ports, rng: seededRng('again'), publish: async () => { sent++; return { status: 200, body: {} }; } }, on);
+    await assert.rejects(s2.post(INPUT), e => e.code === code && e.message === say);
+    assert.equal(sent, 0); assert.equal(d.rust.calls.length, 1); assert.equal(d.st.puts, 1);
+    assert.equal(d.st.registered.get(p1.productId), before); assert.equal(d.st.keys.get(name), swap ?? undefined, '열쇠를 덮어쓰지 않는다');
+  }
+});
+
 test('F1 등록 뒤 올리기 실패 → 다시 켬 → 다시 누름: 같은 문서로 끝난다(서명 한 번) · 실패는 「서명 뒤 실패」로 표시', async () => {
   let fail = true;
   const d = fakeDesk({ publish: async () => (fail ? { status: 503, body: null } : null) });

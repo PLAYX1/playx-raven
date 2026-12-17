@@ -12,6 +12,7 @@ async function moduleAt(path) {
   new Function('require', 'exports', 'module', built.outputFiles[0].text)(createRequire(import.meta.url), mod.exports, mod);
   return mod.exports;
 }
+globalThis.navigator ??= { language: 'ko' };
 const ui = await moduleAt('src/lock-ui.ts');
 const core = await moduleAt('scripts/fixtures/lock-entry.ts');
 // 매니페스트 조립은 시험 고정물 legacyManifestForTest(옛 RV. 이름 재현 — 체인에 아무것도 안 함)로 한다. 새 발행(publishContent)은 옛 이름을 막고, 화면의 올리기는 잠겨 있다(src/creator-pause.ts).
@@ -127,7 +128,7 @@ test('문구: 사실만 — 금지어 없음 · 한계(공유는 막을 수 없�
 
 test('러스트: 열쇠·백업·거래 읽기 명령이 등록돼 있고, 잠긴 동안(대기화면·매장용)에는 거부 목록에 있다 · 허용 목록에는 없다', () => {
   const lib = readFileSync('src-tauri/src/lib.rs', 'utf8'), lock = readFileSync('src-tauri/src/app_lock.rs', 'utf8');
-  const cmds = ['lock_secret_put', 'lock_secret_get', 'lock_key_export', 'lock_key_import', 'lock_tx_info', 'lock_cid_range'];
+  const cmds = ['received_file_save', 'lock_secret_put', 'lock_secret_get', 'lock_key_export', 'lock_key_import', 'lock_tx_info', 'lock_cid_range'];
   for (const c of cmds) {
     assert.ok(lib.includes(`lockkey::${c},`), `lib.rs 에 ${c} 가 없다`);
     assert.ok(new RegExp(`"${c}"`).test(lock.slice(lock.indexOf('MUST_DENY'))), `MUST_DENY 에 ${c} 가 없다`);
@@ -175,4 +176,19 @@ test('상품 문서 새 선택 칸: 데스크탑에는 상품 문서 파서가 �
   const productDoc = { v: 1, kind: 'music', seller: '02' + 'ab'.repeat(32), payTo: RECEIVING, title: '노래', price: '100000000', media: [{ sha256: 'ab'.repeat(32) }],
     feeBps: 300, feeSchedule: 'cd'.repeat(32), rev: 0, id: null, prev: null, lock: { downloadDays: 90 }, sig: '' };
   assert.throws(() => core.verifyManifest(productDoc), /manifest-shape: keys/);
+});
+
+test('산 파일 저장 이름: 확장자는 실제 내용으로만 · exe·html·lnk·위장은 .bin · 이름 위장 글자는 뺀다', () => {
+  const b = s => new Uint8Array(Buffer.from(s, 'latin1')), pdf = b('%PDF-1.7 책');
+  const name = (t, p, x, many) => ui.receivedFileName(t, p, x, many).name;
+  assert.equal(name('작은 책', 'file.pdf', pdf), '작은 책.pdf');
+  for (const bad of ['file.exe', 'file.html', 'file.lnk', 'file.svg', 'file', '../../a.sh']) assert.deepEqual(ui.receivedFileName('작은 책', bad, pdf), { name: '작은 책.bin', ext: 'bin' }, bad);
+  assert.equal(name('작은 책', 'file.pdf', b('MZ\x90\0')), '작은 책.bin', '이름은 pdf 인데 실행 파일');
+  assert.equal(name('작은 책', 'file.pdf', b('<html><script>')), '작은 책.bin');
+  assert.equal(name('../..\\x:<y>|?*', 'file.pdf', pdf), 'x y.pdf');
+  assert.equal(name('a\u202Efdp.exe', 'file.pdf', pdf), 'a fdp.exe.pdf', '글 방향을 뒤집는 글자는 남지 않는다');
+  assert.equal(name('CON', 'file.pdf', pdf), '_CON.pdf'); assert.equal(name(' ... ', 'file.pdf', pdf), '산 파일.pdf');
+  assert.equal(name('책', 'one.pdf', pdf, true), '책 - one.pdf');
+  assert.ok(Array.from(name('가'.repeat(500), 'file.pdf', pdf)).length <= 84);
+  assert.equal(ui.openableHere('file.pdf', 'application/pdf'), false); assert.equal(ui.openableHere('file.png', 'image/png'), true); assert.equal(ui.openableHere('file.html', 'text/html'), false);
 });

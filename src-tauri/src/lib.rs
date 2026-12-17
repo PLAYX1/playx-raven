@@ -738,6 +738,7 @@ pub fn run() {
             lockkey::lock_secret_put,
             lockkey::lock_secret_get,
             lockkey::lock_key_export,
+            lockkey::received_file_save,
             lockkey::lock_key_import,
             lockkey::lock_tx_info,
             auto_deliver::auto_deliver_state,

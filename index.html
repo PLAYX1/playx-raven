@@ -4606,9 +4606,9 @@
           <ul id="mk-purchases" class="mk-plain"></ul>
         </div>
         <div class="card" id="lk-buyer" hidden>
-          <h2>구매한 파일 열기 (암호화된 상품)</h2>
+          <h2>산 파일 열기</h2>
           <p class="creator-note" role="note" id="lk-b-note">구매하면 열람 키가 전달됩니다. 파일 공유는 기술로 막을 수 없습니다. 판매자 컴퓨터가 켜져 있을 때 열람 허가가 오기 때문에 바로 열리지 않을 수 있어요.</p>
-          <p id="lk-b-title"></p>
+          <p id="lk-b-title" translate="no"></p>
           <p class="meta" id="lk-b-state" role="status"></p>
           <div id="lk-b-request-box" hidden>
             <button type="button" id="lk-b-make">열람 요청 만들기</button>
@@ -4623,6 +4623,11 @@
             <div id="lk-b-media"></div>
           </div>
           <p id="lk-b-say" role="status"></p>
+          <details class="lk-b-more"><summary>자세히</summary>
+            <p>잠긴 파일을 이 컴퓨터에서 풀어요.</p>
+            <p><span>자산 이름</span> <code id="lk-b-asset" translate="no"></code></p>
+            <p><span>거래 번호</span> <code id="lk-b-txid" translate="no"></code></p>
+          </details>
           <button type="button" class="ghost" id="lk-b-close">닫기</button>
         </div>
       </section>

@@ -258,6 +258,8 @@ export const SAY = {
   store: "이 컴퓨터에 곡을 두지 못했어요. 다시 해 주세요.",
   storeUrls: "이 컴퓨터에 곡은 두었지만, 바깥에서 받을 주소가 아직 열리지 않았어요. 바깥 연결(테일스케일·터널)을 확인해 주세요.",
   key: "이 컴퓨터에 잠금 정보를 저장하지 못했어요. 올리지 않았어요.",
+  keyLost: "이 컴퓨터에 이 상품의 잠금 정보가 없어요. 지금 올리면 산 사람이 파일을 열 수 없어서 올리지 않았어요.",
+  keyWrong: "이 컴퓨터에 있는 잠금 정보가 전에 올린 곡과 맞지 않아요. 지금 올리면 산 사람이 곡을 열 수 없어서 올리지 않았어요.",
   keyExists: "이 곡에는 이미 다른 잠금 정보가 있어요. 덮어쓰지 않았고 올리지 않았어요.",
   sign: "도장을 찍지 않았어요. 아무것도 올라가지 않았어요.",
   verify: "상품 정보를 다시 확인해 주세요. 올리지 않았어요.",
@@ -276,6 +278,7 @@ export const SAY = {
 export const FILE_SAY: Partial<Record<keyof typeof SAY, string>> = {
   store: "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요.",
   storeUrls: "이 컴퓨터에 파일은 두었지만, 바깥에서 받을 주소가 아직 열리지 않았어요. 바깥 연결(테일스케일·터널)을 확인해 주세요.",
+  keyWrong: "이 컴퓨터에 있는 잠금 정보가 전에 올린 파일과 맞지 않아요. 지금 올리면 산 사람이 파일을 열 수 없어서 올리지 않았어요.",
   keyExists: "이 파일에는 이미 다른 잠금 정보가 있어요. 덮어쓰지 않았고 올리지 않았어요.",
   days: "이 파일은 이미 다른 다시 받기 기간으로 도장을 찍어 두었어요. 그때 고른 기간으로 두고 다시 눌러 주세요.",
 };
@@ -314,8 +317,12 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     const lock = (doc as unknown as { lock?: { downloadDays?: number; files?: Array<{ cid?: string; cipher?: { urls?: string[] } }> } }).lock;
     if (lock?.downloadDays !== input.downloadDays) { const say = sayOf("days", kindOf(input)); throw new SongSellError("problems", say, [say]); }
     const back = await ports.keys.get(productKeyName(productId)).catch(() => null);
-    const has = !!back && back.length > 0; back?.fill(0);
-    if (!has) throw new SongSellError("key", SAY.key);
+    const has = !!back && back.length > 0;
+    // 있기만 해선 안 된다 — 그 문서를 잠근 바로 그 열쇠여야 산 사람에게 열람 허가를 보낼 수 있다(잠글 때와 같은 이름으로 지문을 낸다).
+    const same = has && back!.length === 32 && lockKeyId(verified.holder.asset, back!) === verified.holder.lock.keyId;
+    back?.fill(0);
+    if (!has) throw new SongSellError("key", SAY.keyLost);
+    if (!same) throw new SongSellError("key-exists", sayOf("keyWrong", kindOf(input)));
     const f = lock.files?.[0];
     // 12-14 4차(아스트라 P2): 재시작 전에 보관해 둔 암호문 자리를 이어받는다 — 그래야 「처음부터 다시」가 그 암호문도 치운다.
     const pend = pendOf(productId);
