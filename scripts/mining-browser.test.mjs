@@ -115,6 +115,15 @@ test('채굴기 없음: 받기 하나만 빛나고, 다시 찾기로 이어진�
   await s.page.close();
 });
 
+test('전력을 못 줄이는 프로그램: 100% 로 셈하고 그렇게 말한다 · AMD 는 시험 전이라고 말한다', async () => {
+  const s = await open({ ...READY, miner: 'kawpowminer', maker_fee: 0, can_limit: false, amd: true });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(await s.page.$eval('#mn-power', (b) => [b.disabled, b.value]), [true, '100']);
+  assert.match(await s.page.$eval('#mn-powernote', (e) => e.textContent), /100%로 셈했어요/);
+  assert.match((await s.see('mn-ready')).text, /AMD 카드는 아직/);
+  assert.deepEqual(s.errors, []); await s.page.close();
+});
+
 test('못 켬 · 스스로 꺼짐: 이유를 말하고 켜진 척하지 않는다', async () => {
   let s = await open(READY, { fail: '채굴 풀에 연결하지 못했어요. 인터넷을 확인해 주세요.' });
   await s.press('mn-run'); await new Promise((r) => setTimeout(r, 400));
