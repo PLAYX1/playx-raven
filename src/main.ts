@@ -5555,7 +5555,7 @@ function myNotesLine(r: any): string {
 }
 
 /* ── 0.9.17 장터·「내 글」·피드 메뉴 (src/listing-market.ts — 처음 쓸 때 따로 내려받는다) ── */
-const listingDeps = () => ({ invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text) });
+const listingDeps = () => ({ invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text), openUrl: (url: string) => openUrl(url) });
 let listingMarket: { enter(open?: "browse" | "mine"): void } | undefined;
 let arcadeMarket: { enter(): void; refresh(): void; upload(p?: import("./arcade-upload").PhonePreset): void } | undefined;
 /** 다음에 장터를 열 때 「게임 올리기」부터(「바로 팔기」 안내에서). */
@@ -5703,7 +5703,7 @@ function showPage(id: string) {
   paintPageTiles(id);
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("on", p.id === `page-${id}`));
   document.querySelectorAll("nav a").forEach((a) =>
-    a.classList.toggle("on", (a as HTMLElement).dataset.page === id));
+    a.classList.toggle("on", (a as HTMLElement).dataset.page === (id === "song-sell" || id === "creator" ? "shop" : id))); // 올려 팔기는 「내 가게」 안의 화면
   $("rv-header-ravi")?.classList.toggle("on", id === "ravi");
   syncFeedNav(id);
   if (document.querySelector(`nav a.navmore[data-page="${id}"]`)) navMoreSetOpen?.(true);

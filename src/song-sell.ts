@@ -6,7 +6,7 @@
  *   · 곡을 놓으면 작품 카드(정사각 표지 + 18% 나온 LP · 제목·값·파일 이름 · 이 컴퓨터에서 듣기 · 촘촘한 파형(재생 진행·눌러서 옮기기) · 짧은 소개).
  *   · 「원본 보관 · 서명」: 잠근 곡은 이 컴퓨터에 · 상품 문서(제목·가격·서명)는 공개 장터에 — 둘을 나눠 적는다.
  *   · 정산 줄(판매가 · 이용료 · 받을 금액)은 문서와 같은 수수료 일정에서만 — 확인 전이면 「이용료 규칙 확인 전」.
- *   · 권리 확인 하나(안 켜면 단추 바로 위에 이유 · 서명은 불리지 않는다) → 「잠금 풀고 도장 찍기」.
+ *   · 권리 확인 하나(안 켜면 단추 바로 위에 이유 · 서명은 불리지 않는다) → 「지갑 열고 도장 찍기」.
  *     누른 순간부터 제목·가격·기간·소개·파일은 잠긴다(서명한 값 = 보이는 값).
  *   · 올리기와 다시 읽기가 **둘 다** 끝나면 먼저 마지막 자리(접힌 확인 카드 · 아래 「팔리면 어떻게 보낼까요」)를 그리고,
  *     그 자리 위에서 도장이 내려앉은 뒤(약 900ms)에만 「도장 완료 · 장터에 올라감」과 알림. 인장은 움직이지 않는다.
@@ -20,7 +20,7 @@
 import "./song-sell.css";
 import { copyHtml, setCopyText, t, tf } from "./i18n";
 import {
-  DAY_CHOICES, DEFAULT_DAYS, INTRO_MAX, SAY, TITLE_MAX, SongSellError, atomsText, feeCeilingBps, manualDeliverQueue, priceAtoms, priceProblem, productKeyName, settlementOf, songProblems, songSellSession, unsignedZeroFee, embeddedFee, feeVerified,
+  DAY_CHOICES, DEFAULT_DAYS, INTRO_MAX, SAY, TITLE_MAX, SongSellError, atomsText, feeCeilingBps, manualDeliverQueue, priceAtoms, priceProblem, productKeyName, settlementAtBps, settlementOf, songProblems, songSellSession, unsignedZeroFee, embeddedFee, feeVerified,
   FILE_PRODUCT_EXT, MUSIC_GENRES, MUSIC_GENRE_LABELS, MUSIC_KIND, SELL_KINDS, fileProductMime, isFileProductKind, FILE_PRODUCT_MAX_BYTES,
   type FeeContext, type PendingDraft, type SongFile, type SongSellInput, type SongSellPorts, type DiscardResult, type SellKind, type MusicGenre,
 } from "./song-sell-core";
@@ -31,7 +31,9 @@ import { DESK_QUEUE_EVENT, withDeskQueue } from "./desk-queue-lock";
 import { decodeProductLockRequest } from "../core/creator/product-lock";
 import { base64Decode, base64Encode, sha256Hex } from "../core/creator/bytes";
 import type { StoreKeyPort } from "./device-connect";
-import { announcer } from "./product-announce";
+import { ANNOUNCE_MAX_AGE_SEC, ANNOUNCE_REFRESH_SEC, AnnounceError, announcer, doorOfDoc, forgetShelf, productShareUrl, type Announcer } from "./product-announce";
+import type { VerifiedProductLock } from "../core/creator/product-lock";
+import { openConfirm } from "./confirm-dialog";
 import type { LockTx } from "../core/creator/lock";
 
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -47,14 +49,16 @@ const browserStorage = (): Storage | null => { try { return localStorage; } catc
  * 정산 줄 높이 = 내 노드 팁 + 1(폰 구매 견적 quoteFee 와 같은 높이). 노드가 따라잡는 중이거나 못 읽으면 undefined —
  * 그때 정산 줄은 숫자를 지어내지 않는다(올리기는 막지 않는다: 문서에는 일정 해시와 상한만 적힌다).
  */
-export async function chainNextHeight(invoke: Invoke): Promise<number | undefined> {
+export const chainNextHeight = async (invoke: Invoke): Promise<number | undefined> => (await chainHeight(invoke)).height;
+/** 다음 블록 높이, 모르면 까닭: off = 노드가 답하지 않음 · sync = 답은 오지만 장부를 아직 다 못 따라잡음. */
+export async function chainHeight(invoke: Invoke): Promise<{ height?: number; wait?: "off" | "sync" }> {
   try {
     const o = await invoke<{ blocks?: unknown; synced?: unknown }>("chain_overview");
     const b = o?.blocks;
-    return o?.synced === true && typeof b === "number" && Number.isSafeInteger(b) && b > 0 ? b + 1 : undefined;
-  } catch { return undefined; }
+    return o?.synced === true && typeof b === "number" && Number.isSafeInteger(b) && b > 0 ? { height: b + 1 } : { wait: "sync" };
+  } catch { return { wait: "off" }; }
 }
-export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null; /** 시험 빌드 전용(song-sell-flag songSellTestFee) — { unverified: true } 면 확인 전 일정, 아니면 실린 서명 일정 + 준 높이. 출하 = 실린 서명 일정 + 내 노드 높이. */ fee?: () => Promise<unknown> } = {}): SongSellPorts {
+export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null; /** 시험 빌드 전용(song-sell-flag songSellTestFee) — { unverified: true } 면 확인 전 일정, 아니면 실린 서명 일정 + 준 높이. 출하 = 실린 서명 일정 + 내 노드 높이. */ fee?: () => Promise<unknown> } = {}): SongSellPorts & { announce: Announcer } {
   const sleep = opt.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)));
   const storage = opt.storage === undefined ? browserStorage() : opt.storage;
   const store = async (body: Record<string, unknown>) => {
@@ -75,7 +79,7 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
     },
     fee: opt.fee
       ? async () => { const f = ((await opt.fee!()) ?? {}) as { unverified?: boolean; height?: number }; return f.unverified ? unsignedZeroFee() : embeddedFee(f.height); }
-      : async () => embeddedFee(await chainNextHeight(invoke)),
+      : async () => { const h = await chainHeight(invoke); return { ...embeddedFee(h.height), ...(h.wait ? { wait: h.wait } : {}) }; },
     async putCipher(cipher) {
       const started = await store({ action: "start", kind: "song-cipher", mime: "", size: cipher.length, sha256: sha256Hex(cipher) });
       if (started.status !== 200 || typeof started.body.id !== "string") throw said(started.body, "이 컴퓨터에 파일을 두지 못했어요. 다시 해 주세요.");
@@ -149,7 +153,7 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
 /* ── 화면 ─────────────────────────────────────────────────────── */
 export type SongSellScreenDeps = {
   invoke: Invoke;
-  ports: SongSellPorts;
+  ports: SongSellPorts & { announce?: Announcer };
   /** 스위치(기본 = src/song-sell-flag.ts). 시험 빌드만 켠다. */
   enabled: boolean;
   /** 노드 지갑 잠금 풀기(main.ts ensureUnlocked — 새 잠금 화면을 만들지 않는다). false = 취소. */
@@ -174,13 +178,13 @@ const PICTURE = /^image\/(png|jpeg|webp|gif)$/;
 const KIND_COPY: Record<SellKind, { tab: string; noun: string; drop: string; formats: string; accept: string; title: string; keep: string; rights: string; next: string; unlock: string; wrong: string; stamped: string; taken: string }> = {
   music: { tab: "노래", noun: "곡", drop: "곡 파일을 여기에 놓아 주세요", formats: "WAV · FLAC · MP3 · M4A", accept: "audio/*,.wav,.flac,.mp3,.m4a", title: "곡 제목",
     keep: "잠근 곡은 이 컴퓨터에 보관해요 · 회사 서버가 아니에요", rights: "이 노래는 내가 만들었거나 팔 권리가 있어요", next: "다음 곡 올리기", unlock: "곡에 도장을 찍으려면 지갑을 열어야 해요.",
-    wrong: "소리 파일(mp3·m4a·wav 등)만 올릴 수 있어요.", stamped: "도장을 찍은 곡이 있어요. 「장터에 다시 올리기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 곡은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요." },
+    wrong: "소리 파일(mp3·m4a·wav 등)만 올릴 수 있어요.", stamped: "도장을 찍은 곡이 있어요. 「링크 다시 만들기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 곡은 이미 올라갔어요. 「링크 확인 다시 하기」를 눌러 주세요." },
   book: { tab: "책", noun: "책", drop: "책 파일을 여기에 놓아 주세요", formats: "PDF · EPUB · 80MB 까지", accept: ".pdf,.epub", title: "책 제목",
     keep: "잠근 파일은 이 컴퓨터에 보관해요 · 회사 서버가 아니에요", rights: "내가 만들었거나 팔아도 된다고 허락받은 파일이에요", next: "다음 책 올리기", unlock: "파일에 도장을 찍으려면 지갑을 열어야 해요.",
-    wrong: "책은 PDF·EPUB 파일만 올릴 수 있어요.", stamped: "도장을 찍은 파일이 있어요. 「장터에 다시 올리기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 파일은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요." },
+    wrong: "책은 PDF·EPUB 파일만 올릴 수 있어요.", stamped: "도장을 찍은 파일이 있어요. 「링크 다시 만들기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 파일은 이미 올라갔어요. 「링크 확인 다시 하기」를 눌러 주세요." },
   digital: { tab: "파일", noun: "파일", drop: "팔 파일을 여기에 놓아 주세요", formats: "PDF · EPUB · ZIP · 사진 · 소리 · 영상(MP4) · 80MB 까지", accept: FILE_PRODUCT_EXT.digital.map(e => `.${e}`).join(","), title: "상품 이름",
     keep: "잠근 파일은 이 컴퓨터에 보관해요 · 회사 서버가 아니에요", rights: "내가 만들었거나 팔아도 된다고 허락받은 파일이에요", next: "다음 파일 올리기", unlock: "파일에 도장을 찍으려면 지갑을 열어야 해요.",
-    wrong: "PDF·EPUB·ZIP·사진·소리·영상(MP4) 파일만 올릴 수 있어요.", stamped: "도장을 찍은 파일이 있어요. 「장터에 다시 올리기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 파일은 장터가 이미 받았어요. 「장터 확인 다시 하기」를 눌러 주세요." },
+    wrong: "PDF·EPUB·ZIP·사진·소리·영상(MP4) 파일만 올릴 수 있어요.", stamped: "도장을 찍은 파일이 있어요. 「링크 다시 만들기」나 「처음부터 다시」를 눌러 주세요.", taken: "이 파일은 이미 올라갔어요. 「링크 확인 다시 하기」를 눌러 주세요." },
 };
 const sizeText = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const dayLabel = (n: number) => (n % 365 === 0 ? tf("{0}년", n / 365) : tf("{0}일", n));
@@ -197,7 +201,7 @@ const PLAY = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3l8 5-8 5z
 const PAUSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>`;
 
 const SONG_NOTE = "듣기는 이 컴퓨터 안에서만 해요. 미리듣기 파일은 올리지 않아요.";
-const FILE_NOTE = "파일은 잠가서 올려요. 산 사람이 받은 파일을 남에게 주는 것까지는 막을 수 없어요.";
+const FILE_NOTE = "산 사람이 받은 파일을 남에게 주는 것까지는 막을 수 없어요.";
 const line = (d: string) => `<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const KIND_ICON: Record<SellKind, string> = {
   music: line("M7.5 14.5V5l8-1.8v9.3M7.5 14.5a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0ZM15.5 12.5a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0Z"),
@@ -206,13 +210,13 @@ const KIND_ICON: Record<SellKind, string> = {
 };
 const MARKUP = `
   <h1>${copyHtml("노래·책·파일 올려 팔기")}</h1>
-  <p class="meta">${copyHtml("파일을 놓고, 권리를 확인하고, 도장을 한 번 찍으면 장터에 올라가요.")}</p>
+  <p class="meta">${copyHtml("파일을 놓고 도장을 한 번 찍으면 파는 링크가 생기고, 장터 목록에도 올라가요.")}</p>
   <div class="ss-kinds" id="ss-kinds" role="radiogroup" aria-label="${esc(t("무엇을 팔까요"))}">
     ${SELL_KINDS.map(k => `<button type="button" class="ss-kind" role="radio" data-kind="${k}" aria-checked="${k === MUSIC_KIND}" tabindex="${k === MUSIC_KIND ? 0 : -1}">${KIND_ICON[k]}<span>${copyHtml(KIND_COPY[k].tab)}</span></button>`).join("")}
   </div>
   <div class="ss-grid">
     <section class="ss-card" id="ss-work" aria-label="${esc(t("작품 카드"))}">
-      <div class="ss-head"><span class="ss-head-title">${copyHtml("작품 카드")}</span><span class="ss-pill" id="ss-state-pill">${copyHtml("파일 놓기 대기")}</span></div>
+      <div class="ss-head"><span class="ss-head-title">${copyHtml("작품 카드")}</span><span class="ss-pill" id="ss-state-pill" hidden></span></div>
       <label class="ss-drop" id="ss-drop">
         <span class="ss-drop-big" id="ss-drop-big">${copyHtml(KIND_COPY.music.drop)}</span>
         <span class="ss-drop-sub"><span id="ss-drop-formats">${copyHtml(KIND_COPY.music.formats)}</span><span>${copyHtml("놓으면 바로 알아봐요")}</span></span>
@@ -226,7 +230,7 @@ const MARKUP = `
           <div class="ss-meta">
             <input class="ss-title" id="ss-title" type="text" maxlength="${TITLE_MAX}" aria-label="${esc(t("곡 제목"))}" placeholder="${esc(t("곡 제목"))}" />
             <div class="ss-price"><input id="ss-price" type="text" inputmode="decimal" aria-label="${esc(t("판매가"))}" placeholder="5" /><span>RVN</span></div>
-            <div class="ss-file-name mono" id="ss-file-name"></div>
+            <div class="ss-file-row"><span class="ss-file-name" id="ss-file-name"></span><button type="button" class="ss-btn ss-ghost ss-swap" id="ss-swap">${copyHtml("다른 파일로")}</button></div>
           </div>
         </div>
         <div class="ss-player" id="ss-player">
@@ -245,23 +249,23 @@ const MARKUP = `
             <span class="ss-days-label">${copyHtml("산 뒤 다시 받기")}</span>
             ${DAY_CHOICES.map(n => `<button type="button" class="ss-chip" role="radio" data-days="${n}" aria-checked="${n === DEFAULT_DAYS}">${esc(dayLabel(n))}</button>`).join("")}
           </div>
-          <button type="button" class="ss-btn ss-ghost ss-swap" id="ss-swap">${copyHtml("다른 파일로")}</button>
         </div>
       </div>
       <div class="ss-storage">
-        <div class="ss-storage-head"><span>${copyHtml("원본 보관 · 서명")}</span><span class="ss-badge" id="ss-storage-badge">${copyHtml("도장 전")}</span></div>
+        <div class="ss-storage-head"><span>${copyHtml("원본 보관 · 서명")}</span><span class="ss-badge" id="ss-storage-badge" hidden></span></div>
         <p class="ss-storage-sub" id="ss-keep">${copyHtml(KIND_COPY.music.keep)}</p>
-        <p class="ss-storage-sub">${copyHtml("상품 문서(제목·가격·서명)는 공개 장터에 올라가요")}</p>
+        <p class="ss-storage-sub">${copyHtml("올리면 제목·가격과 함께 이야기 이름·가게·받는 주소가 공개돼요")}</p>
         <p class="ss-storage-sub">${copyHtml("이 컴퓨터가 켜져 있는 동안 받아 갈 수 있어요")}</p>
+        <p class="ss-storage-sub">${copyHtml("이 컴퓨터를 잃으면 이미 판 상품은 다시 보내 줄 수 없어요")}</p>
       </div>
     </section>
     <div class="ss-right" id="ss-right">
-      <section class="ss-confirm" id="ss-confirm" aria-label="${esc(t("확인하고 도장 찍기"))}">
+      <section class="ss-confirm" id="ss-confirm" aria-label="${esc(t("올리기 전 마지막 확인"))}">
         <div class="ss-stamp-layer" id="ss-stamp" aria-hidden="true"><div class="ss-ring"></div><div class="ss-wax">${sealSvg("ss-brass-big")}</div></div>
         <div class="ss-confirm-head">
           <span class="ss-head-seal" id="ss-head-seal">${SEAL_OUTLINE}</span>
-          <div class="ss-confirm-words"><div class="ss-confirm-title" id="ss-confirm-title">${copyHtml("내 컴퓨터에서 확인하고 도장 찍기")}</div>
-          <div class="ss-confirm-sub" id="ss-confirm-sub">${copyHtml("가게 서명으로 바로 올라가요")}</div></div>
+          <div class="ss-confirm-words"><div class="ss-confirm-title" id="ss-confirm-title">${copyHtml("올리기 전 마지막 확인")}</div>
+          <div class="ss-confirm-sub" id="ss-confirm-sub">${copyHtml("가게 서명으로 올라가요")}</div></div>
         </div>
         <div class="ss-collapsed-meta"><span id="ss-collapsed-meta"></span><button type="button" class="ss-btn ss-ghost ss-peek" id="ss-peek" aria-expanded="false" aria-controls="ss-sum">${copyHtml("내용 보기")}</button></div>
         <dl class="ss-sum" id="ss-sum">
@@ -273,20 +277,25 @@ const MARKUP = `
         </dl>
         <label class="ss-rights"><input type="checkbox" id="ss-rights" /> <span id="ss-rights-text">${copyHtml(KIND_COPY.music.rights)}</span></label>
         <p class="ss-gate-hint" id="ss-gate" hidden></p>
-        <button type="button" class="ss-btn ss-stamp-btn" id="ss-go" disabled>${copyHtml("잠금 풀고 도장 찍기")}</button>
+        <button type="button" class="ss-btn ss-stamp-btn" id="ss-go" disabled>${copyHtml("지갑 열고 도장 찍기")}</button>
         <p class="ss-say" id="ss-say" role="status" aria-live="polite"></p>
         <ul class="ss-problems" id="ss-problems"></ul>
+        <div class="ss-link" id="ss-link" hidden>
+          <code id="ss-link-url" translate="no"></code>
+          <button type="button" class="ss-btn ss-ghost" id="ss-link-copy">${copyHtml("링크 복사")}</button>
+          <button type="button" class="ss-btn" id="ss-announce-again" hidden>${copyHtml("다시 올리기")}</button>
+        </div>
         <div class="ss-after">
           <button type="button" class="ss-btn ss-ghost" id="ss-discard" hidden>${copyHtml("처음부터 다시")}</button>
           <button type="button" class="ss-btn ss-ghost" id="ss-next" hidden>${copyHtml("다음 곡 올리기")}</button>
         </div>
         ${intermediaryFooterHtml({}, "ss-legal")}
       </section>
-      <section class="ss-delivery" id="ss-delivery" hidden aria-label="${esc(t("팔리면 어떻게 보낼까요"))}">
-        <div class="ss-head"><span class="ss-head-title">${copyHtml("팔리면 어떻게 보낼까요")}</span><span class="ss-pill ss-mint" id="ss-delivery-pill">${copyHtml("장터에 올라감")}</span></div>
+      <section class="ss-delivery" id="ss-delivery" hidden aria-label="${esc(t("판매 창구"))}">
+        <div class="ss-head"><span class="ss-head-title">${copyHtml("판매 창구")}</span></div>
         <p class="ss-auto-now" id="ss-auto-now" role="status"></p>
-        <p class="ss-note" id="ss-auto-note">${copyHtml("팔리면 알림, 내가 눌러야 산 사람이 받아요")}</p>
-        <button type="button" class="ss-link-row" id="ss-auto-open"><span class="ss-link-text"><strong>${copyHtml("자동으로 보내기 설정 열기")}</strong><span>${copyHtml("이 컴퓨터가 켜져 있고 잠금이 풀려 있는 동안만 바로, 꺼져 있으면 산 사람이 기다려요")}</span></span><svg class="ss-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <p class="ss-note" id="ss-auto-note">${copyHtml("이 컴퓨터가 켜져 있고 잠금이 풀려 있는 동안만 바로, 꺼져 있으면 산 사람이 기다려요")}</p>
+        <button type="button" class="ss-btn" id="ss-auto-open">${copyHtml("창구 켜기")}</button>
       </section>
       <section class="ss-inbox" id="ss-inbox" aria-label="${esc(t("받은 구매 요청"))}">
         <div class="ss-head"><span class="ss-head-title">${copyHtml("받은 구매 요청")}</span><button type="button" class="ss-btn ss-ghost" id="ss-inbox-refresh">${copyHtml("새로 보기")}</button></div>
@@ -302,9 +311,14 @@ const MARKUP = `
           <button type="button" class="ss-btn ss-ghost ss-copy" id="ss-hand-copy" hidden>${copyHtml("글 복사")}</button>
         </details>
       </section>
+      <section class="ss-mine" id="ss-mine" hidden aria-label="${esc(t("내가 올린 상품"))}">
+        <div class="ss-head"><span class="ss-head-title">${copyHtml("내가 올린 상품")}</span><button type="button" class="ss-btn ss-ghost" id="ss-mine-refresh">${copyHtml("새로 보기")}</button></div>
+        <p class="ss-mine-door" id="ss-mine-door" hidden><span>${copyHtml("창구가 꺼져 있어요")}</span><button type="button" class="ss-btn" id="ss-mine-door-on">${copyHtml("켜기")}</button></p>
+        <ul class="ss-mine-list" id="ss-mine-list"></ul>
+        <p class="ss-note" id="ss-mine-note">${copyHtml("장터 목록에는 60일 동안 보여요. 그 전에 다시 알리면 이어져요.")}</p>
+      </section>
     </div>
   </div>
-  <div class="ss-toast" id="ss-toast" role="status" aria-live="polite" hidden><span class="ss-toast-dot"></span><span>${copyHtml("장터에 올렸어요 · 팔리면 알림이 오고 아래 받은 구매 요청에 떠요")}</span></div>
 `;
 
 export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
@@ -317,10 +331,18 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   let kind: SellKind = MUSIC_KIND, genre: MusicGenre | null = null;
   const isSong = () => kind === MUSIC_KIND;
   let song: SongFile | null = null, days = DEFAULT_DAYS, busy = false, done = false, audio: HTMLAudioElement | null = null, url = "", seconds = 0;
-  let fee: FeeContext | null = null, autoOn: boolean | null = null, toastTimer = 0, landing = false, recheckTimer = 0, rechecks = 0;
+  let fee: FeeContext | null = null, feeAt = 0, autoOn: boolean | null = null, landing = false, recheckTimer = 0, rechecks = 0;
   /** 곡을 소리로 읽었나(null = 읽는 중). 1초 이상 재생되는 곡만 도장을 찍을 수 있다(아스트라 P1-5: 0초·깨진 WAV). */
   let audioOk: boolean | null = null;
-  void deps.ports.fee().then(f => { fee = f; paint(); }).catch(() => undefined);
+  /** 이용료 일정과 지금 높이. 높이를 몰랐으면(노드 꺼짐·따라잡는 중) 화면에 다시 오거나 칸을 고칠 때 다시 묻는다(10초에 한 번까지 — 저절로 되풀이하지 않는다). */
+  function readFee() {
+    if (fee?.height || Date.now() - feeAt < 10_000) return;
+    feeAt = Date.now();
+    void deps.ports.fee().then(f => { fee = f; paint(); }).catch(() => undefined);
+  }
+  /** 올라간 뒤 장터 목록 알림이 어떻게 됐나. null = 아직 안 올림. */
+  type Listed = "sending" | "listed" | "no-key" | "failed";
+  let listed: Listed | null = null, live: VerifiedProductLock | null = null, listSay = "";
 
   const say = (text: string, cls = "") => { const e = $("ss-say"); e.textContent = text; e.className = `ss-say ${cls}`; };
   /** 도장을 누른 때의 값(누른 뒤로는 이 값만 쓰고 · 화면 칸도 이 값으로 되돌린다 — 서명한 값 = 보이는 값). */
@@ -356,10 +378,12 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     $("ss-sum-price").textContent = atoms ? `${atomsText(atoms)} RVN` : "—";
     // 이용료: 서명 문서에 적히는 상한(feeBps)을 「최대 N%」로 · 실제 금액은 확인된 일정 + 지금 높이일 때만(지어내지 않는다).
     const st = settlementOf(fee, atoms, kind);
-    const maxFee = tf("이용료 최대 {0}%", feeCeilingBps(kind) / 100);
-    if (!atoms) { $("ss-sum-fee").textContent = maxFee; $("ss-sum-get").textContent = "—"; }
-    else if (!st.verified) { $("ss-sum-fee").textContent = `${maxFee}${feeVerified(fee) ? "" : ` · ${t("규칙 확인 전")}`}`; $("ss-sum-get").textContent = t("이용료 규칙 확인 뒤 정해져요"); }
-    else { $("ss-sum-fee").textContent = st.feeAtoms === "0" && st.feeBps > 0 ? `${t("0 RVN (적은 금액이라 이용료 없음)")} · ${maxFee}` : `${atomsText(st.feeAtoms)} RVN (${st.feeBps / 100}%) · ${maxFee}`; $("ss-sum-get").textContent = `${atomsText(st.sellerAtoms)} RVN`; }
+    const maxFee = tf("최대 {0}%", feeCeilingBps(kind) / 100);
+    if (!atoms) { $("ss-sum-fee").textContent = maxFee; $("ss-sum-get").textContent = t("가격을 적으면 계산해요"); }
+    else if (!st.verified) { $("ss-sum-fee").textContent = `${maxFee}${feeVerified(fee) ? "" : ` · ${t("규칙 확인 전")}`}`; 
+      // 높이를 몰라 지금 단계를 모를 때: 문서에 적히는 상한으로 잰 **가장 적게 받는 금액**(같은 core 함수). 까닭도 적는다.
+      $("ss-sum-get").textContent = feeVerified(fee) ? `${tf("최소 {0} RVN", atomsText(settlementAtBps(atoms, feeCeilingBps(kind)).sellerAtoms))} · ${t(fee?.wait === "off" ? "정확한 값은 노드가 켜지면 계산해요" : "정확한 값은 노드가 장부를 다 받으면 계산해요")}` : t("이용료 규칙 확인 뒤 정해져요"); }
+    else { $("ss-sum-fee").textContent = st.feeAtoms === "0" && st.feeBps > 0 ? t("0 RVN (적은 금액이라 이용료 없음)") : `${atomsText(st.feeAtoms)} RVN (${maxFee})`; $("ss-sum-get").textContent = `${atomsText(st.sellerAtoms)} RVN`; }
     $("ss-sum-days").textContent = dayLabel(days);
     $("ss-collapsed-meta").textContent = [title, atoms ? `${atomsText(atoms)} RVN` : "", dayLabel(days)].filter(Boolean).join(" · ");
     const problems = song ? songProblems(song, true, days, kind) : [];
@@ -370,17 +394,17 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     if (song && isSong() && audioOk === null) problems.push(AUDIO_READING);
     const isSigned = signed();
     const isAccepted = acceptedOnly();
-    // 12-14 5차(아스트라 P2): 보냈는데 답을 못 받은 판 = 「장터 확인 다시 하기」(다시 누르면 장터부터 본다 — 단추 글·상태 글이 같은 말).
+    // 12-14 5차(아스트라 P2): 보냈는데 답을 못 받은 판 = 「링크 확인 다시 하기」(다시 누르면 장터부터 본다 — 단추 글·상태 글이 같은 말).
     const isSent = session.isSent();
     const feeOk = feeVerified(fee);
     $("ss-problems").innerHTML = isSigned ? "" : problems.map(p => `<li>${esc(t(p))}</li>`).join("");
     // 권리 확인이 꺼져 있으면 단추는 잠긴다(서명은 불리지 않는다) — 이유는 단추 바로 위에.
     const go = $<HTMLButtonElement>("ss-go");
     go.disabled = !deps.enabled || busy || done || !song || !feeOk || session.isConflict() || (!isSigned && (!i.rights || problems.length > 0));
-    go.textContent = isAccepted || isSent ? t("장터 확인 다시 하기") : isSigned ? t("장터에 다시 올리기") : t("잠금 풀고 도장 찍기");
+    go.textContent = isAccepted || isSent ? t("링크 확인 다시 하기") : isSigned ? t("링크 다시 만들기") : t("지갑 열고 도장 찍기");
     // 단추가 왜 잠겼는지 바로 위에: 이용료 규칙 확인 전 → 권리 확인.
     const gate = $("ss-gate");
-    const gateText = !deps.enabled || !song || busy || done || isSigned ? "" : !feeOk ? SAY.fee : !i.rights && problems.length === 0 ? "바로 위 권리 확인 칸을 한 번 눌러 주세요" : "";
+    const gateText = !deps.enabled || !song || busy || done || isSigned ? "" : !feeOk ? SAY.fee : !i.rights && problems.length === 0 ? "위 칸에 표시하면 도장을 찍을 수 있어요" : "";
     gate.textContent = gateText ? t(gateText) : ""; gate.hidden = !gateText;
     // 장터가 받은 판은 버리지 않는다 — 「처음부터 다시」를 보이지 않는다.
     $("ss-discard").hidden = !(isSigned && !isAccepted && !busy && !done);
@@ -388,11 +412,12 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     $("ss-next").hidden = !(done || landing);
     $("ss-next").classList.toggle("ss-invisible", !done || busy);
     // 도장이 내려앉는 동안(landing)은 왼쪽도 「도장 찍는 중」 — 오른쪽 「장터에 올라감」은 완료 뒤에만.
-    $("ss-state-pill").textContent = done ? t("도장 완료") : landing ? t("도장 찍는 중") : isAccepted || isSent ? t("장터 확인 중") : isSigned ? t("올리기 전") : song ? t("도장 대기") : t("파일 놓기 대기");
-    const badge = $("ss-storage-badge");
-    badge.textContent = done || landing ? t("원본 보관 완료") : isAccepted ? t("장터가 받음 · 확인 중") : isSent ? t("보냄 · 장터 답 기다림") : isSigned ? t("서명·보관 끝 · 올리기 전") : t("도장 전");
+    // 도장 전에는 아무 상태도 붙이지 않는다 — 할 일은 오른쪽 카드 한 곳에만 적는다.
+    const pill = $("ss-state-pill"), badge = $("ss-storage-badge");
+    pill.textContent = landing ? t("도장 찍는 중") : isAccepted || isSent ? t("링크 확인 중") : isSigned && !done ? t("올리기 전") : "";
+    badge.textContent = done || landing ? t("원본 보관 완료") : isAccepted ? t("올라감 · 링크 확인 중") : isSent ? t("보냄 · 답 기다림") : isSigned ? t("서명·보관 끝 · 올리기 전") : "";
+    pill.hidden = !pill.textContent; badge.hidden = !badge.textContent;
     badge.classList.toggle("ss-ok", done || landing);
-    $("ss-delivery-pill").hidden = !done;
     const priceInput = $<HTMLInputElement>("ss-price");
     priceInput.size = Math.max(2, Math.min(14, priceInput.value.trim().length + 1));
     applyLock();
@@ -428,7 +453,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   async function pickKind(next: SellKind) {
     if (next === kind || busy || signed()) return;
     const was = done ? null : song, keep = { title: $<HTMLInputElement>("ss-title").value, price: $<HTMLInputElement>("ss-price").value, intro: $<HTMLTextAreaElement>("ss-intro").value }, keepDays = days;
-    readGen++;
+    readGen++; refill = null;
     resetDraft(); kind = next; genre = null;
     if (was) {
       const mime = mimeFor(next, was.name);
@@ -487,7 +512,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   function resetDraft(keepSay = false) {
     stopAudio(); if (url) URL.revokeObjectURL(url); url = ""; audio = null; seconds = 0;
     song = null; done = false; landing = false; days = DEFAULT_DAYS; frozen = null; audioOk = null;
-    clearTimeout(recheckTimer); rechecks = 0;
+    clearTimeout(recheckTimer); rechecks = 0; listed = null; live = null; $("ss-link").hidden = true;
     clearHand(); void paintInbox();                          // 앞 곡의 요청·보낸 글을 남기지 않는다
     $("ss-confirm").classList.remove("ss-peeking"); $("ss-peek").setAttribute("aria-expanded", "false"); $("ss-peek").textContent = t("내용 보기");
     session.reset();
@@ -498,11 +523,10 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     $("ss-drop").hidden = false; $("ss-filled").hidden = true; $("ss-file-name").textContent = ""; $("ss-wave").innerHTML = "";
     const confirm = $("ss-confirm"); confirm.classList.remove("ss-collapsed", "ss-stamping");
     const seal = $("ss-head-seal"); seal.innerHTML = SEAL_OUTLINE; seal.classList.remove("ss-sealed");
-    $("ss-confirm-title").textContent = t("내 컴퓨터에서 확인하고 도장 찍기");
-    $("ss-confirm-sub").textContent = t("가게 서명으로 바로 올라가요");
+    $("ss-confirm-title").textContent = t("올리기 전 마지막 확인");
+    $("ss-confirm-sub").textContent = t("가게 서명으로 올라가요");
     genre = null; paintDoc();
     $("ss-delivery").hidden = true;
-    $("ss-toast").hidden = true; clearTimeout(toastTimer);
     host.classList.remove("ss-done");
     if (!keepSay) say("");
     paint();
@@ -531,12 +555,15 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     $<HTMLInputElement>("ss-title").value = name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").slice(0, TITLE_MAX);
     $<HTMLTextAreaElement>("ss-intro").value = "";
     $<HTMLInputElement>("ss-rights").checked = false;
+    if (refill) { $<HTMLInputElement>("ss-title").value = refill.title; $<HTMLInputElement>("ss-price").value = refill.price; $<HTMLTextAreaElement>("ss-intro").value = refill.intro; refill = null; }
     say("");
-    paint();
+    readFee(); paint();
     if (isSong()) await waveOf(bytes);
   }
   /** 12-14 7차(아스트라 P2): 파일 읽기 번호 — 앞 파일 읽기가 늦게 끝나도 나중에 고른 곡을 바꾸지 않는다. */
   let readGen = 0;
+  /** 다시 올리기로 들어왔을 때 파일을 놓으면 채울 값(한 번만 쓴다). */
+  let refill: { title: string; price: string; intro: string } | null = null;
   async function takeFile(f: File) {
     const g = ++readGen;
     // 큰 파일은 읽기 전에 거른다(책·파일 80MB — 메모리에 올리지 않는다). 나머지 규칙은 core 가 바이트를 보고 정한다.
@@ -611,6 +638,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       if (!to.disabled) { void pickKind(to.dataset.kind as SellKind); to.focus(); }
     };
   }
+  $("ss-price").addEventListener("input", readFee);
   for (const id of ["ss-title", "ss-price", "ss-intro", "ss-rights"]) $(id).addEventListener("input", paint), $(id).addEventListener("change", paint);
 
   /* 도장 — 마지막 자리 먼저, 그 위에서 내려앉는다 */
@@ -650,20 +678,43 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     $("ss-delivery").hidden = false;
     void paintAuto();
   }
-  /** 3) 도장이 내려앉은 뒤에만: 완료 문구 · 알림. */
-  function confirmDone(productId: string) {
+  /** 3) 도장이 내려앉은 뒤에만: 완료 문구. 장터 목록에 올랐는지는 알림 글의 실제 답으로만 적는다. */
+  function confirmDone() {
     done = true; landing = false;
     host.classList.add("ss-done");
-    $("ss-confirm-title").textContent = t("도장 완료 · 장터에 올라감");
-    // 짧은 ID 는 한 덩어리(좁은 폭에서 「…」에서 갈라지지 않게).
-    const [pre, post = ""] = tf("내 서명으로 올라감 · {0}", "\u0000").split("\u0000");
-    const id = document.createElement("span"); id.className = "ss-id mono"; id.textContent = `${productId.slice(0, 6)}…${productId.slice(-4)}`;
-    $("ss-confirm-sub").replaceChildren(pre, id, post);
+    $("ss-confirm-title").textContent = t("도장 완료");
     say("");
-    void paintInbox();
-    const toast = $("ss-toast"); toast.hidden = false;
-    clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { toast.hidden = true; }, 6000);
+    paintListed();
+    void paintInbox(); void paintMine();
   }
+  const LISTED_SAY: Record<Listed, string> = {
+    sending: "링크는 만들었어요. 장터 목록에 올리는 중이에요.", listed: "장터 목록에 올렸어요",
+    "no-key": "링크는 만들었어요. 이야기 이름이 아직 없어서 장터 목록에는 올리지 않았어요.", failed: "링크는 만들었어요. 장터 목록에는 아직 못 올렸어요",
+  };
+  function paintListed() {
+    if (!live || !done) return;
+    const now = listed ?? "failed";
+    $("ss-confirm-sub").textContent = t(LISTED_SAY[now]);
+    $("ss-link").hidden = false; $("ss-link-url").textContent = productShareUrl(live.productId);
+    const again = $<HTMLButtonElement>("ss-announce-again"); again.hidden = now === "listed" || now === "sending"; again.disabled = false;
+    if (listSay && now === "failed") say(t(listSay), "ss-bad");
+  }
+  const ANNOUNCE_SAY: Record<AnnounceError["code"], string> = {
+    "no-key": "이야기 이름이 아직 없어요. 「이야기」를 한 번 열어 이름을 만든 뒤 다시 눌러 주세요.", relay: "글을 받아 준 곳이 없었어요. 인터넷을 확인하고 다시 눌러 주세요.",
+    sign: "서명하지 않아서 장터 목록은 그대로예요.", shape: "장터 목록을 바꾸지 못했어요. 다시 눌러 주세요.",
+  };
+  const codeOf = (e: unknown): AnnounceError["code"] => (e instanceof AnnounceError ? e.code : "shape");
+  /** 링크가 확인된 상품만 장터 목록에 알린다. */
+  async function announceLive(p: VerifiedProductLock) {
+    live = p; listed = "sending"; listSay = ""; paintListed();
+    let now: Listed;
+    try { if (!deps.ports.announce) throw new AnnounceError("shape"); await deps.ports.announce.put(p, "active"); now = "listed"; forgetShelf(); }
+    catch (e) { const c = codeOf(e); now = c === "no-key" ? "no-key" : "failed"; listSay = ANNOUNCE_SAY[c]; }
+    if (live !== p) return;                                  // 그사이 다음 상품으로 넘어갔다
+    listed = now; if (now === "listed") say(""); paintListed(); if (done) void paintMine();
+  }
+  $("ss-announce-again").onclick = () => { const p = live; if (!p || listed === "sending") return; say(""); if (listed === "no-key") listSay = ANNOUNCE_SAY["no-key"]; void announceLive(p).then(() => { if (listed === "no-key") say(t(ANNOUNCE_SAY["no-key"]), "ss-bad"); }); };
+  $("ss-link-copy").onclick = () => { void copyText($("ss-link-url").textContent ?? "", $<HTMLButtonElement>("ss-link-copy"), "링크 복사"); };
   async function goPress() {
     if (busy || done) return;
     clearTimeout(recheckTimer);
@@ -672,15 +723,17 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     if (!again && !input.rights) { paint(); return; }       // 권리 확인 없이는 아무것도 부르지 않는다
     frozen = input;
     busy = true; paint();                                    // ← 이 순간부터 칸이 잠긴다
-    say(recheck || session.isSent() ? t("장터에서 확인하는 중") : again ? t("같은 문서를 다시 올리는 중") : t("도장 찍는 중"), "ss-working");
+    say(recheck || session.isSent() ? t("링크를 확인하는 중") : again ? t("같은 문서를 다시 올리는 중") : t("도장 찍는 중"), "ss-working");
     try {
       if (!again && !(await deps.ensureUnlocked(t(KIND_COPY[kind].unlock)))) { say(t("도장을 찍지 않았어요. 아무것도 올라가지 않았어요."), "ss-bad"); return; }
       const posted = await session.post(input);
+      // 여기까지 왔으면 링크(/r/<상품 ID>)가 열리는 것을 확인한 뒤다 — 이제 장터 목록에 알린다(도장 움직임과 나란히).
+      void announceLive(posted.verified);
       placeFinal();
       paint();
       const landed = stampMotion();
       await landed;
-      confirmDone(posted.productId);
+      confirmDone();
     } catch (e) {
       // 장터가 이미 받았다(200 ok) — 「안 올라갔어요」라고 쓰지 않는다. 잠시 뒤 스스로 다시 확인한다.
       if (e instanceof SongSellError && e.accepted) {
@@ -691,7 +744,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       const msg = e instanceof SongSellError ? e.message : /잠겨/.test(String((e as Error)?.message ?? e)) ? "앱 잠금을 풀고 다시 눌러 주세요." : "도장을 찍지 못했어요. 다시 눌러 주세요.";
       // 서명·보관·등록이 이미 끝났으면 그렇다고 적는다(「도장 전」이 아니다). 다시 누르면 같은 문서를 다시 올린다.
       if (e instanceof SongSellError && e.sent) say(t(msg), "ss-working");   // 보냈는데 답이 없다 — 「안 올라갔어요」라고 단정하지 않는다
-      else if (signed()) say(`${t("서명과 보관은 끝났어요. 장터에는 아직 안 올라갔어요.")} ${t(msg)}`, "ss-bad");
+      else if (signed()) say(`${t("서명과 보관은 끝났어요. 아직 올라가지는 않았어요.")} ${t(msg)}`, "ss-bad");
       else say(t(msg), "ss-bad");
     } finally {
       busy = false;
@@ -702,23 +755,24 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   $("ss-go").onclick = () => { void goPress(); };
   $("ss-discard").onclick = async () => {
     if (busy || !signed()) return;
-    busy = true; paint(); say(t("장터에 있는지 확인하는 중"), "ss-working");
+    busy = true; paint(); say(t("이미 올라갔는지 확인하는 중"), "ss-working");
     let r: DiscardResult = "unknown";
     try { r = await session.discard(); } catch { r = "unknown"; }
     busy = false;
     if (r === "conflict") { say(t(SAY.conflict), "ss-bad"); paint(); return; }
-    if (r === "recent") { say(t("방금 장터에 보낸 판이라 몇 분 동안은 지우지 않아요. 「장터 확인 다시 하기」를 먼저 눌러 주세요."), "ss-working"); paint(); return; }
+    if (r === "recent") { say(t("방금 보낸 것이라 몇 분 동안은 지우지 않아요. 「링크 확인 다시 하기」를 먼저 눌러 주세요."), "ss-working"); paint(); return; }
     if (r === "removed") { resetDraft(true); say(t("올리지 않은 문서를 이 컴퓨터 목록에서 뺐어요. 처음부터 다시 할 수 있어요.")); }
     else if (r === "published") { say(t(KIND_COPY[kind].taken), "ss-working"); paint(); }
-    else { say(t("장터에 있는지 확인하지 못해서 그대로 두었어요. 인터넷을 확인하고 다시 눌러 주세요."), "ss-bad"); paint(); }
+    else { say(t("이미 올라갔는지 확인하지 못해서 그대로 두었어요. 인터넷을 확인하고 다시 눌러 주세요."), "ss-bad"); paint(); }
   };
   $("ss-next").onclick = () => { if (!busy) resetDraft(); };
 
   /* 팔리면 어떻게 보낼까요 — 지금 상태(auto_deliver_state.on)를 한 줄로만 보인다. 여기서는 켜거나 끄지 않는다(바꾸는 곳은 「자고 있어도 팔기」 칸 하나). */
   async function paintAuto() {
     try { autoOn = !!(await deps.invoke<{ on?: boolean }>("auto_deliver_state"))?.on; } catch { autoOn = null; }
-    $("ss-auto-now").textContent = autoOn === null ? t("지금 보내는 방식을 읽지 못했어요.") : autoOn ? t("지금: 자동으로 보내기") : t("지금: 내가 보고 보내기");
-    $("ss-auto-note").textContent = autoOn ? t("결제가 확인되면 이 컴퓨터가 바로 보내요. 꺼져 있으면 산 사람이 기다려요.") : t("팔리면 알림, 내가 눌러야 산 사람이 받아요");
+    $("ss-auto-now").textContent = autoOn === null ? t("창구 상태를 읽지 못했어요.") : autoOn ? t("창구가 켜져 있어요. 결제가 확인되면 이 컴퓨터가 바로 보내요.") : t("창구가 꺼져 있어요. 팔리면 내가 눌러야 산 사람이 받아요.");
+    $("ss-delivery").classList.toggle("ss-off", autoOn === false);
+    const b = $("ss-auto-open"); b.textContent = autoOn ? t("창구 설정") : t("창구 켜기"); b.classList.toggle("ss-ghost", autoOn === true);
   }
   $("ss-auto-open").onclick = () => deps.openAutoSetting();
 
@@ -788,12 +842,13 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     if (goEl && !done && alive()) goEl.disabled = false;
   }
   /** 「글 복사」 — 산 사람에게 직접 전할 때. 복사되면 버튼 글로만 알린다. */
-  async function copyOut(outEl: HTMLTextAreaElement, btn: HTMLButtonElement) {
+  const copyOut = (outEl: HTMLTextAreaElement, btn: HTMLButtonElement) => copyText(outEl.value, btn, "글 복사", outEl);
+  async function copyText(text: string, btn: HTMLButtonElement, label: string, outEl?: HTMLTextAreaElement) {
     let ok = false;
-    try { await (deps.clipboard ?? ((s: string) => navigator.clipboard.writeText(s)))(outEl.value); ok = true; }
-    catch { try { outEl.select(); ok = document.execCommand("copy"); } catch { ok = false; } }
+    try { await (deps.clipboard ?? ((s: string) => navigator.clipboard.writeText(s)))(text); ok = true; }
+    catch { try { outEl?.select(); ok = !!outEl && document.execCommand("copy"); } catch { ok = false; } }
     btn.textContent = ok ? t("복사했어요") : t("복사하지 못했어요");
-    window.setTimeout(() => { if (btn.isConnected) btn.textContent = t("글 복사"); }, 1800);
+    window.setTimeout(() => { if (btn.isConnected) btn.textContent = t(label); }, 1800);
   }
   $("ss-hand-go").onclick = () => {
     const g = ++handGen, text = $<HTMLTextAreaElement>("ss-hand-in").value;
@@ -849,17 +904,81 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     if ($("ss-inbox-list").querySelector(".ss-inbox-go:disabled:not(.ss-done)")) return;
     void paintInbox();
   });
+
+  /* 내가 올린 상품 — 장터 목록에 있는지 · 내리기 · 다시 알리기(사람이 누를 때만). 글을 올리고 내리는 것뿐이라 돈·상품 문서는 그대로다. */
+  let mineGen = 0;
+  async function paintMine() {
+    const g = ++mineGen, a = deps.ports.announce, card = $("ss-mine");
+    if (!deps.enabled || !a) { card.hidden = true; return; }
+    let rows: VerifiedProductLock[], states: Awaited<ReturnType<Announcer["mine"]>>, on: boolean | null;
+    try { [rows, states, on] = await Promise.all([a.products(), a.mine(), deps.invoke<{ on?: boolean }>("auto_deliver_state").then(s => !!s?.on, () => null)]); } catch { return; }
+    if (g !== mineGen) return;
+    card.hidden = !rows.length;
+    if (!rows.length) return;
+    $("ss-mine-door").hidden = on !== false;
+    const nowSec = Math.floor((deps.now?.() ?? Date.now()) / 1000);
+    const btn = (act: string, label: string, ghost = true) => `<button type="button" class="ss-btn${ghost ? " ss-ghost" : ""}" data-act="${act}">${copyHtml(label)}</button>`;
+    $("ss-mine-list").innerHTML = rows.map((v, n) => {
+      const s = states.get(v.productId), age = s ? nowSec - s.at : 0, inList = s?.status === "active" && age < ANNOUNCE_MAX_AGE_SEC, old = !doorOfDoc(v.doc);
+      const line = old ? "다시 올려야 팔 수 있어요" : !s ? "링크만 있어요. 장터 목록에는 없어요" : s.status === "cancelled" ? "장터 목록에서 내렸어요" : inList ? (age > ANNOUNCE_REFRESH_SEC ? "장터 목록에 있어요 · 알린 지 7일이 넘었어요" : "장터 목록에 있어요") : "60일이 지나 장터 목록에서 빠졌어요";
+      const acts = old ? btn("redo", "다시 올리기", false) + (inList ? btn("down", "장터 목록에서 내리기") : "")
+        : inList ? (age > ANNOUNCE_REFRESH_SEC ? btn("up", "장터에 다시 알리기", false) : "") + btn("copy", "링크 복사") + btn("down", "장터 목록에서 내리기")
+        : btn("up", s ? "장터에 다시 알리기" : "장터 목록에 올리기", false) + btn("copy", "링크 복사");
+      return `<li class="ss-mine-item" data-n="${n}"><div class="ss-mine-what"><strong translate="no">${esc(v.doc.title)}</strong><span>${copyHtml(KIND_COPY[v.doc.kind as SellKind].tab)} · ${esc(atomsText(v.doc.price))} RVN</span><span class="ss-mine-state${inList && !old ? " ss-ok" : old ? " ss-bad" : ""}">${copyHtml(line)}</span></div><div class="ss-mine-acts">${acts}</div><p class="ss-say" role="status"></p></li>`;
+    }).join("");
+    $("ss-mine-list").querySelectorAll<HTMLLIElement>(".ss-mine-item").forEach(li => {
+      const v = rows[Number(li.dataset.n)], s = states.get(v.productId), sayEl = li.querySelector<HTMLElement>(".ss-say")!;
+      li.querySelectorAll<HTMLButtonElement>("[data-act]").forEach(b => { b.onclick = () => {
+        const act = b.dataset.act;
+        if (act === "copy") void copyText(productShareUrl(v.productId), b, "링크 복사");
+        else if (act === "redo") void redo(v);
+        else if (act === "down") askDown(v, s?.at ?? 0, b);
+        else void (async () => {
+          b.disabled = true; sayEl.className = "ss-say"; sayEl.textContent = t("장터 목록에 올리는 중");
+          let msg = "";
+          // 링크가 지금도 열리고 같은 판일 때만 알린다.
+          try { const back = await deps.ports.readback(v.docHash); if (!back || back.productId !== v.productId || back.tipHash !== v.docHash) msg = "상품 링크가 열리지 않아서 알리지 않았어요."; }
+          catch { msg = "링크를 지금은 확인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요."; }
+          if (!msg) { try { await a.put(v, "active", s?.at ?? 0); forgetShelf(); } catch (e) { msg = ANNOUNCE_SAY[codeOf(e)]; } }
+          if (!msg) { void paintMine(); return; }
+          b.disabled = false; sayEl.className = "ss-say ss-bad"; sayEl.textContent = t(msg);
+        })();
+      }; });
+    });
+  }
+  /** 장터 목록에서 내리기 — 한 번 더 묻는다. */
+  function askDown(v: VerifiedProductLock, at: number, back: HTMLElement) {
+    const d = openConfirm({ title: t("장터 목록에서 내릴까요?"), back });
+    d.box.innerHTML = `<p class="cd-kicker">${copyHtml("장터 목록에서 내릴까요?")}</p><h3 translate="no">${esc(v.doc.title)}</h3><p>${copyHtml("장터 목록에서만 빠져요. 링크는 그대로 열리고, 이미 산 사람은 계속 받을 수 있어요.")}</p>`
+      + `<div class="cd-acts"><button type="button" class="cd-go">${copyHtml("내리기")}</button><button type="button" class="ghost">${copyHtml("그만두기")}</button></div><p role="status"></p>`;
+    const go = d.box.querySelector<HTMLButtonElement>(".cd-go")!, no = d.box.querySelector<HTMLButtonElement>(".ghost")!, line = d.box.querySelector<HTMLElement>("[role=status]")!;
+    no.onclick = () => d.close(); no.focus();
+    go.onclick = async () => {
+      go.disabled = no.disabled = true; d.busy(true); line.className = ""; line.textContent = t("내리는 중");
+      try { await deps.ports.announce!.put(v, "cancelled", at); forgetShelf(); d.busy(false); d.close(); void paintMine(); if (live?.productId === v.productId && done) { listed = null; $("ss-confirm-sub").textContent = t("장터 목록에서 내렸어요"); } }
+      catch (e) { go.disabled = no.disabled = false; d.busy(false); line.className = "cd-bad"; line.textContent = t(ANNOUNCE_SAY[codeOf(e)]); }
+    };
+  }
+  /** 창구 칸 없이 올린 옛 상품 — 이 컴퓨터에는 잠근 파일만 있어 원본을 다시 놓아야 한다. 제목·가격·소개는 채워 준다(새 상품이 된다). */
+  async function redo(v: VerifiedProductLock) {
+    if (busy || signed()) { say(t(KIND_COPY[kind].stamped), "ss-bad"); return; }
+    resetDraft(); kind = v.doc.kind as SellKind; refill = { title: v.doc.title, price: atomsText(v.doc.price), intro: String((v.doc as { x?: { translations?: { ko?: { description?: unknown } } } }).x?.translations?.ko?.description ?? "") };
+    paint(); say(t("원본 파일을 다시 놓아 주세요. 제목과 가격은 채워 둘게요. 새 링크가 생겨요."));
+    $("ss-work").scrollIntoView({ block: "start" }); $("ss-file").focus({ preventScroll: true });
+  }
+  $("ss-mine-refresh").onclick = () => { void paintMine(); };
+  $("ss-mine-door-on").onclick = () => deps.openAutoSetting();
   $("ss-peek").onclick = () => {
     const c = $("ss-confirm"), open = !c.classList.contains("ss-peeking");
     c.classList.toggle("ss-peeking", open); $("ss-peek").setAttribute("aria-expanded", String(open));
     $("ss-peek").textContent = open ? t("내용 접기") : t("내용 보기");
   };
 
-  paint();
+  readFee(); paint();
   void paintInbox();
   return {
     /** 화면에 다시 들어올 때 — 설정 칸에서 자동 보내기를 바꾸고 돌아와도 실제 상태로 다시 그린다. */
-    enter() { paint(); void paintInbox(); if (!$("ss-delivery").hidden) void paintAuto(); },
+    enter() { readFee(); paint(); void paintInbox(); void paintMine(); if (!$("ss-delivery").hidden) void paintAuto(); },
     dropPaths,
     /** 「내 상품 올리기」에 놓은 파일로 들어올 때 — 종류를 먼저 맞춘다(도장을 찍은 초안이 있으면 그대로 둔다). */
     pickKind,

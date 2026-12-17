@@ -355,8 +355,6 @@ body:has(#page-wallet.on, #page-assets.on) > nav > a[data-page="home"] { backgro
 @media (min-width:720px) { #page-trade .tr-cards { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 html body #page-trade .tr-cards .ar-house { position:relative; max-width:none; width:100%; margin:0; padding-right:44px; }
 #page-trade .lm-chips button, #page-trade .lm-tabs button, #page-trade .ar-chips button, #page-trade .ar-more, #page-trade #lm-refresh { min-height:44px !important; white-space:nowrap; }
-#page-trade .lm-chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
-#page-trade .lm-chips::-webkit-scrollbar { display:none; }
 #page-trade [hidden] { display:none !important; }
 #page-trade .ar-empty-line { margin:4px 0 12px; }
 

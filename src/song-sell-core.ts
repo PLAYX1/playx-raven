@@ -60,7 +60,7 @@ export type SongSellInput = { title: string; priceText: string; downloadDays: nu
 export const kindOf = (i: Pick<SongSellInput, "kind">): SellKind => i.kind ?? MUSIC_KIND;
 
 /* ── 수수료 일정(폰과 같은 자리 · 같은 대체값) ─────────────────────────── */
-export type FeeContext = { track: FeeTrackV2; verified: boolean; launchHeight: number; /** 지금 체인 높이(알면). 정산 줄은 이 높이에 **적용 중인** 단계로 계산한다. */ height?: number };
+export type FeeContext = { track: FeeTrackV2; verified: boolean; launchHeight: number; /** 지금 체인 높이(알면). 정산 줄은 이 높이에 **적용 중인** 단계로 계산한다. */ height?: number; /** 높이를 모르는 까닭(화면 문구용). */ wait?: "off" | "sync" };
 /**
  * 폰 network/real/index.ts feeTrack: 실린 대표 서명 일정조차 운영 키로 확인되지 않을 때만 「수수료 0 의 확인 안 된 일정」 — 수수료를 지어내지 않는다.
  * 그때는 올리기를 막는다(아래 prepare). 상품 문서의 feeSchedule = 쓰는 일정의 해시, feeBps = 종류의 후보 상한(core).
@@ -259,7 +259,7 @@ export class SongSellError extends Error {
 export const SAY = {
   closed: "올려 팔기는 아직 열리지 않았어요.",
   fee: "이용료 규칙이 확인된 뒤 올릴 수 있어요.",
-  accepted: "장터가 받았어요 · 확인이 늦어지고 있어요",
+  accepted: "올라갔어요 · 링크 확인이 늦어지고 있어요",
   seller: "가게 서명을 준비하지 못했어요. 지갑과 노드가 켜져 있는지 확인해 주세요.",
   payTo: "받는 주소를 만들지 못했어요. 지갑과 노드가 켜져 있는지 확인한 뒤 다시 눌러 주세요.",
   door: "산 사람이 파일을 받아 갈 창구를 준비하지 못했어요. 지갑과 노드가 켜져 있는지 확인한 뒤 다시 눌러 주세요.",
@@ -275,12 +275,12 @@ export const SAY = {
   signed: "이미 도장을 찍은 문서가 있어요. 그 문서를 다시 올리거나, 처음부터 다시 해 주세요.",
   days: "이 곡은 이미 다른 다시 받기 기간으로 도장을 찍어 두었어요. 그때 고른 기간으로 두고 다시 눌러 주세요.",
   busy: "잠시 후 다시 해 주세요.",
-  unavailable: "지금은 장터에 올리지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.",
-  sent: "보냈지만 장터의 답을 받지 못했어요. 「장터 확인 다시 하기」를 눌러 주세요.",
-  checkFailed: "장터에 있는지 확인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.",
+  unavailable: "지금은 상품 링크를 만들지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.",
+  sent: "보냈지만 답을 받지 못했어요. 「링크 확인 다시 하기」를 눌러 주세요.",
+  checkFailed: "이미 올라갔는지 확인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.",
   invalid: "이 상품 문서를 확인할 수 없어요.",
   conflict: "같은 상품의 다른 판이 이미 올라가 있어서 올리지 못했어요.",
-  readback: "올렸지만 장터에서 아직 확인되지 않았어요. 잠시 뒤 다시 눌러 주세요.",
+  readback: "올렸지만 링크가 아직 열리지 않아요. 잠시 뒤 다시 눌러 주세요.",
 } as const;
 /** 책·디지털 파일일 때의 말(뜻은 SAY 와 같고 「곡」만 뺀다). */
 export const FILE_SAY: Partial<Record<keyof typeof SAY, string>> = {
@@ -501,7 +501,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
   /**
    * 올리기 + 다시 읽기. 같은 바이트를 몇 번 보내도 서버는 한 번만 담는다(내용 주소). 다시 읽어 확인돼야만 「published」.
    * 12-14 3차(페이블 P1): 올리기가 200 ok(상품 ID·판 해시 일치)면 그 즉시 「장터가 받음(accepted)」으로 적는다 — 그 뒤 다시 읽기가 늦으면
-   * 「장터가 받았어요 · 확인이 늦어지고 있어요」(accepted 오류)이고, 다시 누르면 올리지 않고 다시 읽기만 한다. 받은 판은 치우지 않는다.
+   * 「올라갔어요 · 링크 확인이 늦어지고 있어요」(accepted 오류)이고, 다시 누르면 올리지 않고 다시 읽기만 한다. 받은 판은 치우지 않는다.
    */
   async function publish(p: Prepared): Promise<Posted> {
     if (!enabled) throw new SongSellError("closed", SAY.closed);
@@ -578,7 +578,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
         try { back = await ports.readback(p.docHash); } catch { return "unknown"; }
         if (back && back.productId === p.productId) { markAccepted(p); return "published"; }
       }
-      // 판 해시로는 없어도 장터에 이 상품 ID 가 있으면 올라간 것 — 지우지 않고 「장터가 받음」으로 둔다(단추 = 「장터 확인 다시 하기」).
+      // 판 해시로는 없어도 장터에 이 상품 ID 가 있으면 올라간 것 — 지우지 않고 「장터가 받음」으로 둔다(단추 = 「링크 확인 다시 하기」).
       const r = await ports.unregister(p.productId).catch((): UnregisterResult => "unknown");
       const clear = () => { if (ports.pending.get()?.productId === p.productId) ports.pending.set(null); staleSet(staleGet().filter(x => x.productId !== p.productId)); };
       if (r === "removed") {
@@ -588,7 +588,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
         prepared = null; published = null;
       } else if (r === "published") {
         // 12-14 7차(아스트라 P1-1·P2): /r/<상품 ID> 에 이 상품이 있다 — 장터의 지금 판이 내 판일 때만 「장터가 받음」.
-        // 다른 판이면 어긋남(conflict): 지우지 않고 · 다시 보내지도 않는다(「장터 확인 다시 하기」가 POST 를 두 번 하지 않게).
+        // 다른 판이면 어긋남(conflict): 지우지 않고 · 다시 보내지도 않는다(「링크 확인 다시 하기」가 POST 를 두 번 하지 않게).
         let back: { productId: string; tipHash: string } | null = null;
         try { back = await ports.readback(p.productId); } catch { return "unknown"; }
         if (back && back.productId === p.productId && back.tipHash !== p.docHash) { conflicted.add(p.docHash); return "conflict"; }

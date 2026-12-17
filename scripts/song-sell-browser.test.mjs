@@ -341,7 +341,7 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   const doc = JSON.parse(rust.st.products[0].doc);
   assert.equal(doc.price, '500000000', '서명한 값 = 누를 때 보인 값');
   // 보내는 방식(아스트라 P2): 고르는 척하는 둘 대신 — 지금 상태 한 줄 + 「자동으로 보내기 설정 열기」 줄 하나.
-  assert.equal(await textOf(page, '#ss-auto-now'), '지금: 내가 보고 보내기');
+  assert.equal(await textOf(page, '#ss-auto-now'), '창구가 꺼져 있어요. 팔리면 내가 눌러야 산 사람이 받아요.');
   assert.equal(await page.$eval('#ss-auto-now', e => e.getClientRects().length === 1 && e.getBoundingClientRect().height < 30), true, '한 줄');
   assert.equal(await page.$$eval('#ss-delivery [role="radio"], #ss-delivery [role="radiogroup"]', l => l.length), 0, '고를 수 있어 보이는 칸 없음');
   assert.match(await textOf(page, '#ss-auto-open'), /^자동으로 보내기 설정 열기/);
@@ -370,20 +370,20 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   await page.close();
 });
 
-test('보내는 방식: 실제 켜짐이면 「지금: 자동으로 보내기」 · 설정 열기 줄은 설정 칸으로만 데려감 · 설정에서 끄고 돌아오면 다시 그림', async () => {
+test('보내는 방식: 실제 켜짐이면 「창구가 켜져 있어요. 결제가 확인되면 이 컴퓨터가 바로 보내요.」 · 설정 열기 줄은 설정 칸으로만 데려감 · 설정에서 끄고 돌아오면 다시 그림', async () => {
   const rust = fakeRust({ publishDelay: 30, autoOn: true });
   const { page, errors } = await openPage({ width: 1440, rust, reduced: true });
   await addSong(page);
   await page.click('#ss-rights');
   await page.click('#ss-go');
   await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
-  await page.waitForFunction(() => document.getElementById('ss-auto-now').textContent === '지금: 자동으로 보내기');
+  await page.waitForFunction(() => document.getElementById('ss-auto-now').textContent === '창구가 켜져 있어요. 결제가 확인되면 이 컴퓨터가 바로 보내요.');
   // 설정 칸으로 갔다가(거기서 끔) 다시 들어오면 실제 상태로.
   await page.click('#ss-auto-open');
   await page.waitForSelector('#page-creator.on');
   rust.st.autoOn = false;
   await enterSongSell(page);
-  await page.waitForFunction(() => document.getElementById('ss-auto-now').textContent === '지금: 내가 보고 보내기');
+  await page.waitForFunction(() => document.getElementById('ss-auto-now').textContent === '창구가 꺼져 있어요. 팔리면 내가 눌러야 산 사람이 받아요.');
   assert.equal(rust.st.autoSet, undefined);
   assert.deepEqual(errors, []);
   await page.close();
@@ -411,7 +411,7 @@ test('가격 「12,5」 → 125 가 아님(쉼표 이유 · 단추 잠김) · �
   await page.close();
 });
 
-test('올리기 실패(서명·보관 뒤) → 그렇다고 적음 · 칸 잠김 · 「장터에 다시 올리기」 = 같은 문서(서명 한 번)', async () => {
+test('올리기 실패(서명·보관 뒤) → 그렇다고 적음 · 칸 잠김 · 「링크 다시 만들기」 = 같은 문서(서명 한 번)', async () => {
   const rust = fakeRust({ failPublish: 1, publishDelay: 50 });
   const { page, errors } = await openPage({ width: 1440, rust });
   await addSong(page);
@@ -421,7 +421,7 @@ test('올리기 실패(서명·보관 뒤) → 그렇다고 적음 · 칸 잠김
   assert.match(await textOf(page, '#ss-say'), /서명과 보관은 끝났어요/);
   assert.match(await textOf(page, '#ss-say'), /인터넷을 확인/);
   assert.match(await textOf(page, '#ss-storage-badge'), /서명·보관 끝/);
-  assert.equal(await textOf(page, '#ss-go'), '장터에 다시 올리기');
+  assert.equal(await textOf(page, '#ss-go'), '링크 다시 만들기');
   assert.equal(await page.$eval('#ss-go', b => b.disabled), false);
   assert.equal(await page.$eval('#ss-discard', b => !b.hidden), true);
   assert.deepEqual(await fieldsLocked(page), ALL_LOCKED, '서명 뒤에는 칸을 못 바꾼다');
@@ -459,7 +459,7 @@ test('400 좁은 창: 넘침 없음 · 단추 한 줄 · 보내는 방식 설명
   await page.$eval('#ss-delivery', e => e.scrollIntoView({ block: 'start' }));
   await noOverflowAndOneLineButtons(page, 400);
   await shot(page, 'ss-400-04-done.png');
-  assert.equal(await textOf(page, '#ss-auto-now'), '지금: 내가 보고 보내기');
+  assert.equal(await textOf(page, '#ss-auto-now'), '창구가 꺼져 있어요. 팔리면 내가 눌러야 산 사람이 받아요.');
   await page.$eval('#ss-auto-open', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-400-05-auto-link.png');
   assert.deepEqual(errors, []);
@@ -551,7 +551,7 @@ test('장터가 받음(200) + 다시 읽기 실패: 「받았어요 · 늦어지
   const say = await textOf(page, '#ss-say');
   assert.doesNotMatch(say, /안 올라갔어요|올리지 못했어요/);
   assert.equal(await page.$eval('#ss-discard', b => b.hidden), true, '받은 판은 버리는 단추가 없다');
-  assert.equal(await textOf(page, '#ss-go'), '장터 확인 다시 하기');
+  assert.equal(await textOf(page, '#ss-go'), '링크 확인 다시 하기');
   assert.match(await textOf(page, '#ss-storage-badge'), /장터가 받음/);
   await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-11-accepted-slow.png');
@@ -706,7 +706,7 @@ test('아스트라 P1: 자동 꺼짐 + 대기열에 기다리는 주문(받은 �
   await page.click('#ss-inbox-refresh');
   await page.waitForFunction(() => document.querySelectorAll('.ss-inbox-item').length === 2);
   assert.match(await textOf(page, '.ss-inbox-item'), new RegExp(d.request.txid.slice(0, 8)));
-  assert.equal(await textOf(page, '#ss-auto-now'), '지금: 내가 보고 보내기');
+  assert.equal(await textOf(page, '#ss-auto-now'), '창구가 꺼져 있어요. 팔리면 내가 눌러야 산 사람이 받아요.');
   assert.deepEqual(await page.$$eval('.ss-inbox-state', l => l.map(e => e.textContent)), ['결제 확인 전', '결제 확인 전'], '줄마다 결제 상태(판정 전 = 결제 확인 전)');
   await page.$eval('#ss-inbox', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-14-inbox-pending-auto-off.png');
@@ -797,7 +797,7 @@ test('네온 P3 파형: 키보드로 재생 위치 옮기기(→ 5초 · Home) �
 });
 
 /* ── 12-14 5차 ── */
-test('페이블 2·아스트라 P2: 올리기 답 없음(status 0) → 「장터 확인 다시 하기」(단추·상태 같은 말) · 「처음부터 다시」는 몇 분 지우지 않음 · 읽기 못 하면 다시 보내지 않음', async () => {
+test('페이블 2·아스트라 P2: 올리기 답 없음(status 0) → 「링크 확인 다시 하기」(단추·상태 같은 말) · 「처음부터 다시」는 몇 분 지우지 않음 · 읽기 못 하면 다시 보내지 않음', async () => {
   const rust = fakeRust({ publishDelay: 30 });
   rust.st.lostPublish = 1;
   const { page, errors } = await openPage({ width: 1440, rust, reduced: true });
@@ -805,9 +805,9 @@ test('페이블 2·아스트라 P2: 올리기 답 없음(status 0) → 「장터
   await page.click('#ss-rights');
   await page.click('#ss-go');
   await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('답을 받지 못했어요'), { timeout: 20000 });
-  assert.equal(await textOf(page, '#ss-go'), '장터 확인 다시 하기');
-  assert.equal(await textOf(page, '#ss-state-pill'), '장터 확인 중');
-  assert.match(await textOf(page, '#ss-storage-badge'), /보냄 · 장터 답 기다림/);
+  assert.equal(await textOf(page, '#ss-go'), '링크 확인 다시 하기');
+  assert.equal(await textOf(page, '#ss-state-pill'), '링크 확인 중');
+  assert.match(await textOf(page, '#ss-storage-badge'), /보냄 · 답 기다림/);
   assert.doesNotMatch(await textOf(page, '#ss-say'), /안 올라갔어요/);
   await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-16-sent-unknown.png');
@@ -885,7 +885,7 @@ test('아스트라 P2: 다시 읽기 200 인데 상품 링크가 없음(본문�
   await page.click('#ss-go');
   await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('확인하지 못했어요'), { timeout: 20000 });
   assert.equal(rust.st.publishes, 1);
-  assert.equal(await textOf(page, '#ss-go'), '장터 확인 다시 하기');
+  assert.equal(await textOf(page, '#ss-go'), '링크 확인 다시 하기');
   assert.deepEqual(errors, []);
   await page.close();
 });
