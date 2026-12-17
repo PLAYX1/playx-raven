@@ -176,7 +176,9 @@ pub fn plan_push(queue: &Value, door: &Door, now: i64) -> Vec<Planned> {
             let prev = door.pushed.get(&key);
             let due = match prev {
                 None => true,
-                Some((ps, pc, pat)) => ps != s || (s == "waiting" && (*pc != conf || now - pat >= WAITING_REPUBLISH_SEC)) || (s != "waiting" && now - pat >= REPUBLISH_SEC),
+                Some((ps, pc, pat)) => ps != s || (s == "waiting" && (*pc != conf || now - pat >= WAITING_REPUBLISH_SEC)) || (s != "waiting" && now - pat >= REPUBLISH_SEC)
+                    // 거절된 주문을 다시 판정해 또 거절했다(againAt = core 가 다시 보기 시작한 때) — 사는 쪽은 지난 거절을 건너뛰고 기다리므로 새 시각으로 다시 올린다.
+                    || (s == "refused" && o["againAt"].as_i64().is_some_and(|t| t / 1000 >= *pat)),
             };
             if !due { continue; }
             // 덮어쓰기 글은 더 새 시각이어야 바뀐다 — 손님도 「새 소식」을 시각으로 안다.
@@ -363,6 +365,23 @@ mod tests {
         assert_eq!(door.replies[&format!("{t}|{l}")].len(), 4);
         // 저장 모양 왕복
         assert_eq!(Door::from_value(&door.to_value()), door);
+    }
+
+    #[test]
+    fn 다시_판정해_또_거절되면_새_시각으로_바로_올린다() {
+        // 사는 쪽은 「다시 요청하기」 뒤 지난 거절(at 이 같거나 앞)을 건너뛴다 — 같은 이유로 또 거절돼도 새 글이 나가야 기다리지 않는다.
+        let (t, l, b, now) = ("ab".repeat(32), "cd".repeat(32), "ef".repeat(32), 1_800_000_000i64);
+        let mut door = Door::default(); door.add_reply(&t, &l, &b);
+        let q = |again: Option<i64>| { let mut o = json!({ "txid": t, "lockPub": l, "state": "refused", "conf": 0, "need": 1, "code": "tx-missing", "received": now * 1000 }); if let Some(x) = again { o["againAt"] = json!(x * 1000); } json!({ "orders": [o] }) };
+        let p = plan_push(&q(None), &door, now); assert_eq!((p.len(), p[0].6), (1, now));
+        door.pushed.insert(p[0].0.clone(), ("refused".into(), 0, now));
+        assert!(plan_push(&q(None), &door, now + 900).is_empty(), "다시 보지 않았으면 그대로");
+        let r = plan_push(&q(Some(now + 900)), &door, now + 901); assert_eq!((r.len(), r[0].3.as_str()), (1, "refused"));
+        assert!(r[0].6 > now && r[0].5.contains("\"code\":\"tx-missing\""));
+        door.pushed.insert(r[0].0.clone(), ("refused".into(), 0, r[0].6));
+        assert!(plan_push(&q(Some(now + 900)), &door, now + 960).is_empty(), "한 번만");
+        // 같은 초에 다시 거절돼도 시각은 앞으로만 간다.
+        let same = plan_push(&q(Some(now + 901)), &door, now + 901); assert_eq!((same.len(), same[0].6), (1, now + 902));
     }
 
     #[test]

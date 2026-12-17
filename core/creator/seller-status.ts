@@ -6,7 +6,8 @@ import { arcadeGatewayOrigin, checkNostrEnvelope, type ArcadeListing } from './a
  *
  * 형식 정본 = 데스크탑 playx-raven `src-tauri/src/seller_status.rs`(쓰는 쪽) + 이 파일(읽는 쪽). 글자 하나까지 같아야 한다 — 시험이 같은 글로 대조한다.
  *   tags    = [["d","rv.seller-status"],["t","ravenvault-seller-status"],["expiration","<at+1800>"]]
- *   content = { kind:'rv.seller-status/1', state:'open'|'closed', at, app, name?, gw?, gwMs?, shopOpen?, games:[문서 CID…], gameCount }
+ *   content = { kind:'rv.seller-status/1', state:'open'|'closed', at, app, name?, gw?, gwMs?, shopOpen?, auto?, games:[문서 CID…], gameCount }
+ *   · auto(12-17, 파일 상품을 파는 컴퓨터만): true = 결제가 확인되면 저절로 보낸다 · false = 판매자가 직접 보낸다 · 칸 없음(0.9.84 이하) = 모른다. 안내에만 쓰고 결제 판단에는 쓰지 않는다.
  *   · 판매자 데스크탑이 켜져 있는 동안 5분마다 올린다(덮어쓰기 글 — 릴레이에는 판매자마다 마지막 하나). 끌 때 closed 를 시도한다.
  *   · 겉봉투 열쇠 = 오락실 쪽지(31405) 겉봉투 열쇠. 쪽지 안쪽 판매자 서명 문구에 그 공개키가 들어 있어, **쪽지의 nostrPubkey 와 같은
  *     공개키의 신호만** 그 게임의 판매자 신호로 본다(남이 「이 게임 판매자 열려 있음」을 대신 쓸 수 없다).
@@ -41,6 +42,8 @@ export type SellerStatus = {
   /** 판매자 컴퓨터가 자기 바깥 주소를 두드려 답을 받기까지(ms) — 대략의 빠르기. */
   gwMs: number | null;
   shopOpen: boolean | null;
+  /** 산 파일을 저절로 보내나. 칸이 없거나 모양이 틀리면 null(모른다). */
+  auto: boolean | null;
   games: string[];
   gameCount: number;
   eventId: string;
@@ -68,7 +71,7 @@ export function parseSellerStatusEvent(raw: unknown, now = Math.floor(Date.now()
   return {
     pubkey: e.pubkey, state: c.state, at: e.created_at, app: str(c.app, 20), name: open ? str(c.name, 40) : null,
     gateway: open ? arcadeGatewayOrigin(c.gw) : null, gwMs: open && arcadeGatewayOrigin(c.gw) ? gwMs : null,
-    shopOpen: open && typeof c.shopOpen === 'boolean' ? c.shopOpen : null, games: open ? [...c.games] : [], gameCount: open ? gameCount : 0, eventId: e.id,
+    shopOpen: open && typeof c.shopOpen === 'boolean' ? c.shopOpen : null, auto: open && typeof c.auto === 'boolean' ? c.auto : null, games: open ? [...c.games] : [], gameCount: open ? gameCount : 0, eventId: e.id,
   };
 }
 

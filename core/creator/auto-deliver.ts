@@ -108,6 +108,8 @@ export type AutoOrder = {
   tries: number;
   /** 이 시각(ms) 전에는 다시 보지 않는다 */
   nextAt: number;
+  /** 거절된 뒤 같은 요청이 다시 와서 처음부터 다시 본 마지막 시각(ms) */
+  againAt?: number;
   /** 만든 열쇠 글(구매자 열람 공개키로 싼 것). 한 번 만들면 바꾸지 않는다. */
   grant?: string;
   deliveredAt?: number;
@@ -128,6 +130,13 @@ export const AUTO_RETRY_MAX_MS = 30 * 60_000;
 export const AUTO_SELLER_FIX_MS = 15 * 60_000;
 /** 거래가 끝내 체인에 안 보이면 이 기간 뒤 「못 줌」. */
 export const AUTO_TX_MISSING_GIVEUP_MS = 7 * 86_400_000;
+/** 거절된 주문을 다시 보는 간격(주문마다) — 같은 요청을 되풀이해 판매자 컴퓨터를 바쁘게 만들지 못하게. */
+export const AUTO_AGAIN_MS = 10 * 60_000;
+/**
+ * 나중에 바뀔 수 있는 거절: 거래가 안 보임(대기열이 차서 밀린 것도 이 글자) · 판매자 쪽에 상품·문서·열쇠가 없음.
+ * 여기 없는 이유(서명·낸 사람·금액·이용료·기기 한도 …, 모르는 글자도)는 확정 거절이다 — 다시 와도 다시 보지 않는다.
+ */
+const CHANGEABLE: ReadonlySet<string> = new Set(['tx-missing', 'not-mine', 'no-lock', 'revision', 'key-missing', 'unknown-product']);
 
 const HEX64 = /^[a-f0-9]{64}$/;
 export const autoOrderId = (asset: string, txid: string, lockPub: string): string => sha256Hex(utf8(`rv-auto-deliver:1\n${asset}\n${txid}\n${lockPub}`));
@@ -151,14 +160,20 @@ export function readAutoQueue(raw: unknown): AutoQueue {
 export const ledgerOfQueue = (q: AutoQueue): LockLedger => ({ list: (asset, txid) => q.ledger.filter(e => e.asset === asset && e.txid === txid) });
 
 export type EnqueueResult = { queue: AutoQueue; id: string | null; added: boolean };
-/** 받은 열람 요청 글을 대기열에 넣는다(모양만 본다 — 서명·결제 판정은 처리할 때). 같은 주문은 한 번. 기다리는 것이 너무 많으면 넣지 않는다. */
+/** 받은 열람 요청 글을 대기열에 넣는다(모양만 본다 — 서명·결제 판정은 처리할 때). 같은 주문은 한 번. 기다리는 것이 너무 많으면 넣지 않는다.
+ * 12-17 거절된 주문에 같은 요청이 다시 오면: 나중에 바뀔 수 있는 거절만 AUTO_AGAIN_MS 마다 한 번 처음부터 다시 판정한다(전달됨·확정 거절은 그대로 · 장부와 기기 한도도 그대로). */
 export function enqueueAutoRequest(q: AutoQueue, text: string, now: number): EnqueueResult {
   // 12-06: 매니페스트 곡(RVLQ1) + 폰에서 올린 상품 문서 곡·물건(RVPQ1 = RVLQ1 + 주문 원문). 둘 다 (잠금 이름, txid, 열람 공개키)로 한 주문.
   const r = decodeLockRequest(text) ?? decodeProductLockRequest(text)?.request ?? null;
   if (!r) return { queue: q, id: null, added: false };
   const id = autoOrderId(r.asset, r.txid, r.lockPub);
-  if (q.orders.some(o => o.id === id)) return { queue: q, id, added: false };
+  const had = q.orders.find(o => o.id === id);
+  if (had) {
+    const gap = had.againAt === undefined ? AUTO_AGAIN_MS : Math.abs(now - had.againAt); // 시계가 뒤로 가도 영영 막히지 않게
+    if (had.state !== 'refused' || !CHANGEABLE.has(had.code ?? '') || gap < AUTO_AGAIN_MS) return { queue: q, id, added: false };
+  }
   if (q.orders.filter(o => o.state === 'waiting').length >= AUTO_MAX_WAITING) return { queue: q, id: null, added: false };
+  if (had) return { queue: put(q, { ...had, state: 'waiting', code: undefined, received: now, conf: 0, tries: 0, nextAt: now, againAt: now }), id, added: false };
   const order: AutoOrder = { id, asset: r.asset, txid: r.txid, lockPub: r.lockPub, request: String(text).trim().replace(/\s+/g, ''), received: now,
     state: 'waiting', conf: 0, need: 0, tries: 0, nextAt: now };
   return { queue: { ...q, orders: [...q.orders, order] }, id, added: true };

@@ -11,10 +11,10 @@ import { miniPlayer, playIcon, playOnly } from "./mini-player";
 import { W, row, wireAgree } from "./buy-words";
 import { productInfoOf, type ProductInfo } from "../core/market/product-info";
 import { BUYER_STAGE_TEXT, type BuyerState } from "../core/creator/auto-deliver-nostr";
-import { ORDER_NOT_SAVED_TEXT } from "../core/creator/door-buyer";
+import { DOOR_REFUSED_TEXT, DOOR_TEXT, ORDER_NOT_SAVED_TEXT, REFUND_BY_SELLER_TEXT, refusalReason } from "../core/creator/door-buyer";
 import { readSongProduct } from "../core/creator/product-receive";
 import { safeReceivedFile } from "../core/creator/product-file";
-import { productBuyer, SEND_TEXT, type Bought, type Invoke, type ProductBuyer, type Quote } from "./product-buy";
+import { productBuyer, type Bought, type Invoke, type ProductBuyer, type Quote } from "./product-buy";
 
 export type BuyUiDeps = {
   invoke: Invoke; ensureUnlocked: (why: string) => Promise<boolean>; errText: (e: unknown) => string;
@@ -81,6 +81,7 @@ export function wireHear(host: HTMLElement, invoke: Invoke) {
 /** 공용 문구 가운데 이 컴퓨터에서 어려운 말만 쉬운 말로 — 뜻은 그대로. 나머지는 원래 문구. */
 const PLAIN: Record<string, string> = {
   "이 기기에 받기 정보를 보관할 수 없어 결제를 멈췄어요. 돈은 나가지 않았어요. 지갑을 다시 연 뒤 해 주세요.": "이 컴퓨터에 구매 기록을 남기지 못해서 결제를 멈췄어요. 돈은 나가지 않았어요. 앱 잠금을 푼 뒤 다시 해 주세요.",
+  "이 브라우저에서는 두 번 결제되는 것을 막을 수 없어 결제를 멈췄어요. 돈은 나가지 않았어요. 다른 브라우저에서 해 주세요.": "이 컴퓨터의 운영체제가 오래돼 두 번 결제되는 것을 막을 수 없어서 멈췄어요. 돈은 나가지 않았어요. 운영체제를 새 판으로 올려 주세요.",
   "판매자가 아직 파일을 보내지 않았어요.": "판매자 컴퓨터가 아직 답하지 않았어요.",
   "판매자 창구가 이 결제로는 파일을 줄 수 없대요": "판매자 컴퓨터가 이 결제로는 파일을 내줄 수 없대요. 판매자에게 거래 번호를 알려 주세요.",
   "판매자 창구가 잠시 꺼져 있어요 — 켜지면 자동으로 받아요": "판매자 컴퓨터의 답을 기다려요. 답이 오면 바로 받아요.",
@@ -91,10 +92,12 @@ const stageText = (s: BuyerState) => (s.stage === "confirming" && s.need ? tf("�
 const day = (ms: number) => new Date(ms).toLocaleDateString(lang, { year: "numeric", month: "numeric", day: "numeric" });
 /** 보냈는지 모르는 결제 하나: 무엇을·얼마·어떤 거래였는지와 「결제 다시 확인」. 새 결제는 하지 않는다. */
 export function unsureRow(host: HTMLElement, b: Pick<Bought, "productId" | "title" | "txid" | "totalAtoms"> | null, productId: string, deps: BuyUiDeps, found: (b: Bought) => void, busy: (on: boolean) => void = () => {}) {
+  const lost = !!b && "lost" in b && !!(b as Bought).lost;   // 이 컴퓨터의 결제 원장이 사라졌다 — 다시 보낼 거래도 없다. 사람이 지갑에서 확인한다.
   host.innerHTML = (b?.title ? `<h3 class="pb-title" translate="no">${esc(b.title)}</h3>` : "") + say("cd-bad", copyHtml("결제가 전해졌는지 아직 확인하지 못했어요. 다시 결제하지 않았어요.")) +
     (b ? `<dl class="cd-rows">` + (b.totalAtoms && b.totalAtoms !== "0" ? row("보내려던 돈", esc(rvn(b.totalAtoms))) : "") + (b.txid ? row("거래 번호", `<code translate="no" title="${esc(b.txid)}">${esc(b.txid.slice(0, 10))}…${esc(b.txid.slice(-6))}</code>`) : "") + `</dl>` : "") +
-    `<p>${copyHtml("결제 내역을 먼저 찾아보고, 없으면 같은 결제만 다시 보내요. 두 번 결제되지 않아요.")}</p>` +
-    `<div class="cd-acts"><button type="button" class="cd-go" data-pb-retry>${copyHtml("결제 다시 확인")}</button></div><p class="pb-say" data-pb-line role="status"></p>`;
+    (lost ? `<p>${copyHtml("지갑 거래 내역에서 확인해 주세요.")}</p><div class="cd-acts"></div>` : `<p>${copyHtml("결제 내역을 먼저 찾아보고, 없으면 같은 결제만 다시 보내요. 두 번 결제되지 않아요.")}</p>` +
+    `<div class="cd-acts"><button type="button" class="cd-go" data-pb-retry>${copyHtml("결제 다시 확인")}</button></div><p class="pb-say" data-pb-line role="status"></p>`);
+  if (lost) return;
   const go = host.querySelector<HTMLButtonElement>("[data-pb-retry]")!, line = host.querySelector<HTMLElement>("[data-pb-line]")!;
   go.onclick = async () => {
     if (!(await deps.ensureUnlocked(t("같은 결제를 다시 확인하려면 지갑을 열어야 합니다.")))) return;
@@ -160,10 +163,23 @@ export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: bo
     onReady?.(left);
     if (here) tell("", () => ""); else tell("", () => t("저장한 뒤 다른 앱에서 열어 주세요."));
   };
-  const wait = async () => {
-    acts.innerHTML = ""; tell("", () => t(BUYER_STAGE_TEXT.sending));
-    try { await api.receive(b, s => { if (host.isConnected) tell("", () => stageText(s)); }); await ready(); }
+  /** 창의 「이제 파일을 받아요 · 이어서 받아요」는 거절된 동안 감춘다(아래 안내와 어긋난다). */
+  const around = (off: boolean) => host.closest(".cd-box")?.querySelectorAll<HTMLElement>("[data-pb-head], [data-pb-later]").forEach(x => { x.hidden = off; });
+  /** 판매자 쪽이 내주지 않겠다고 했다: 이유 · 환불은 누가 · 같은 결제로 다시 요청. */
+  const refused = (code: string) => {
+    around(true);
+    const why = refusalReason(code);
+    line.className = "pb-say cd-bad"; line.innerHTML = [DOOR_REFUSED_TEXT, ...(why ? [why] : []), REFUND_BY_SELLER_TEXT].map(x => copyHtml(x)).join("<br>");
+    acts.innerHTML = `<button type="button" class="ghost" data-pb-again>${copyHtml("파일 다시 요청하기")}</button>`;
+    acts.querySelector<HTMLElement>("[data-pb-again]")!.onclick = () => void wait(true);
+    host.querySelector<HTMLDetailsElement>(".lk-b-more")!.open = true;   // 판매자에게 알려 줄 거래 번호
+  };
+  const wait = async (again = false) => {
+    around(false); acts.innerHTML = ""; tell("", () => t(BUYER_STAGE_TEXT.sending));
+    try { await api.receive(b, s => { if (host.isConnected && s.stage !== "refused") tell("", () => stageText(s)); }, again); await ready(); }
     catch (e) {
+      const no = await api.refusal(b).catch(() => null);
+      if (no && String((e as Error)?.message) === DOOR_REFUSED_TEXT) { refused(no); return; }
       const m = String((e as Error)?.message ?? e);
       // 기다리다 시간이 된 것은 실패가 아니다 — 같은 주문으로 이어진다.
       if (/deliver-(timeout|aborted)/.test(m)) tell("", () => t("아직 판매자 컴퓨터의 답이 없어요. 결제는 그대로 있어요.")); else tell("cd-bad", () => problem(deps, e));
@@ -172,7 +188,7 @@ export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: bo
     }
   };
   void info.catch(() => {});
-  const go = b.hasKey ? ready().catch(e => tell("cd-bad", () => problem(deps, e))) : start ? wait() : Promise.resolve();
+  const go = b.hasKey ? ready().catch(e => tell("cd-bad", () => problem(deps, e))) : b.refused ? Promise.resolve(refused(b.refused)) : start ? wait() : Promise.resolve();
   return { drop, done: go };
 }
 
@@ -257,7 +273,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
       row(W.net, esc(rvn(q.netAtoms))) + row(W.total, esc(rvn(q.totalAtoms)), "cd-total") + (q.balanceAtoms ? row(W.balance, esc(rvn(q.balanceAtoms)), "pb-part") : "") +
       row("판매자", `<span translate="no">${esc(short(q.prepared.view.sellerAddress))}</span>`) +
       (q.days ? row("다시 받기", esc(tf("{0}일", q.days))) : "") + `</dl>` +
-      `<p class="pb-live" data-live="${q.live}">${copyHtml(SEND_TEXT[q.live])}</p>` +
+      `<p class="pb-live" data-live="${q.live}">${copyHtml(DOOR_TEXT[q.live])}</p>` +
       `<p class="cd-warn">${copyHtml(W.warn)}</p>` +
       `<label class="cd-check"><input type="checkbox" data-pb-agree /> <span>${copyHtml(W.agree)}</span></label>` +
       `<p class="cd-need" data-pb-need>${copyHtml(W.need)}</p>` +

@@ -519,6 +519,7 @@ pub fn run() {
             product_buy::product_buy_done,
             product_buy::product_orders_read,
             product_buy::product_order_put,
+            product_buy::product_order_sign,
             product_buy::product_order_drop,
             product_buy::product_order_claim,
             product_buy::product_file_held,

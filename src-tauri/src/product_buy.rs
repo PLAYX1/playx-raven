@@ -10,7 +10,7 @@
 //!    이 파일이 디스크에 없으면 ③·⑤ 가 거절한다(송금 0).
 //! 3. `product_buy_sign` 사람이 「N RVN 보내고 구매」를 누른 뒤: 화면에 보인 총액·지금 판 문서를 다시 맞춰 보고, 그 거래만 서명하고(전송 없음)
 //!    결제 주소 하나로 **열람 요청 문구만**(여기서 만든 글) 서명한다. 서명한 거래는 보내기 **전에** 원장(`product-buys.json`)에 적고 다시 읽는다.
-//! 4. 화면이 열람 개인키(`b.<거래 번호>`)와 주문 기록을 저장한다.
+//! 4. 화면이 열람 개인키(`b.<거래 번호>`)를 보관하고, 서명 기록(`product_order_sign` — 원장의 그 거래·그 동전일 때만)과 요청 글을 주문에 적는다(주문 자리는 서명 전에 잡아 둔다).
 //! 5. `product_buy_send` 디스크의 원장·열람 개인키·주문 기록(요청 글·주문 원문)을 **다시 읽어** 모두 맞고, 받아 둔 파일이 그대로이고, 거래 글이 서명 문서의 값·주소와 다시 맞고, 앱이 그사이 잠기지 않았을 때만 `sending` 을 먼저 적고 방송한다.
 //!
 //! ## 🔴 규칙
@@ -299,12 +299,12 @@ fn write_ledger(list: &[Entry]) -> Result<(), String> {
     Ok(())
 }
 /// 주문 기록은 있는데 원장에 없는 구매(원장 파일을 잃었다) — 「안 샀음」이 아니라 「확인 못 함」이다. 순수(시험).
-/// 서명까지 간 주문(요청 글이 있는 것)만 본다: 그 앞에서 멈춘 주문은 거래가 없다.
+/// 서명까지 간 주문(서명 기록이나 요청 글이 있는 것)만 본다: 그 앞에서 멈춘 주문은 거래가 없다.
 pub fn lost_orders(orders: &str, ledger: &[Entry]) -> Result<Vec<(String, String, String)>, String> {
     let Ok(Value::Array(list)) = serde_json::from_str::<Value>(orders) else { return Err(ERR_LEDGER.into()) };
     Ok(list.iter().filter_map(|o| {
         let (id, pid) = (o["id"].as_str()?, o["productId"].as_str()?);
-        let txid = o["txid"].as_str().map(str::to_string).or_else(|| o["requestText"].as_str().map(|t| crate::auto_deliver::request_inner(t).and_then(|i| i["txid"].as_str().map(str::to_string)).unwrap_or_default()))?;
+        let txid = o["txid"].as_str().or(o["signed"]["txid"].as_str()).map(str::to_string).or_else(|| o["requestText"].as_str().map(|t| crate::auto_deliver::request_inner(t).and_then(|i| i["txid"].as_str().map(str::to_string)).unwrap_or_default()))?;
         (!ledger.iter().any(|e| e.id == id)).then(|| (id.to_string(), pid.to_string(), txid))
     }).collect())
 }
@@ -463,6 +463,7 @@ pub async fn product_buy_sign(id: String, total_atoms: String, lock_pub: String,
     inspect_on_node(&decoded, &e).await?;
     let ins: Vec<(String, u32)> = decoded["vin"].as_array().into_iter().flatten().filter_map(|v| Some((v["txid"].as_str()?.to_string(), v["vout"].as_u64()? as u32))).collect();
     if ins != p.inputs { return Err(ERR_ORDER.into()); }
+    let inputs = refs(&p.inputs);
     let mut list = read_ledger()?;
     // 보낸 적 없는 옛 서명은 거래 글을 지우고 「안 나감」으로 남긴다(줄을 지우면 「기록을 잃은 주문」과 구별되지 않는다).
     for x in list.iter_mut().filter(|x| x.product_id == now.product_id && x.state == "signed") { x.state = "dead".into(); x.hex.clear(); }
@@ -470,7 +471,7 @@ pub async fn product_buy_sign(id: String, total_atoms: String, lock_pub: String,
         payer: p.payer, inputs: p.inputs, total: p.total.to_string(), doc, done: false, chain: p.chain, wallet: p.wallet, gone: false });
     write_ledger(&list)?;
     *APPROVED.lock().map_err(|_| ERR_PENDING)? = Some((p.hash.clone(), epoch));
-    Ok(json!({ "orderHash": p.hash, "txid": txid, "sig": sig }))
+    Ok(json!({ "orderHash": p.hash, "txid": txid, "sig": sig, "inputs": inputs }))
 }
 
 /* ── ③ 주문 기록 글(화면 core door-orders) ────────────────────────────── */
@@ -494,9 +495,11 @@ pub fn order_merged(old: Option<&Value>, new: &Value) -> Option<Value> {
     let Some(old) = old.and_then(Value::as_object) else { return Some(new.clone()) };
     let set = |k: &str| old.get(k).filter(|v| !v.is_null());
     for k in ["id", "productId", "door"] { if old.get(k) != n.get(k) { return None; } }
-    for k in ["txid", "requestText", "lockPub"] { if let (Some(a), Some(b)) = (set(k), n.get(k).filter(|v| !v.is_null())) { if a != b { return None; } } }
+    for k in ["txid", "requestText", "lockPub", "by", "signed"] { if let (Some(a), Some(b)) = (set(k), n.get(k).filter(|v| !v.is_null())) { if a != b { return None; } } }
     let mut out = old.clone();
     for (k, v) in n { if !v.is_null() || set(k).is_none() { out.insert(k.clone(), v.clone()); } }
+    // 파일 열쇠를 받았으면 지난 거절은 지운다(core 가 refused 칸을 비워 보낸다 — 빈 칸은 글에 실리지 않는다).
+    if out.get("grant").is_some_and(|g| !g.is_null()) { out.remove("refused"); }
     if old.get("done") == Some(&Value::Bool(true)) { out.insert("done".into(), true.into()); }
     Some(Value::Object(out))
 }
@@ -513,12 +516,15 @@ fn write_orders(list: &[Value], fresh: bool) -> Result<(), String> {
     if std::fs::read(&p).ok().as_deref() != Some(&b[..]) { return Err(ERR_SAVE.into()); }
     Ok(())
 }
-/// 주문 한 건 더하기·고치기. 원장과 같은 잠금 안에서 디스크를 다시 읽고 그 줄만 바꾼다(목록 통째 쓰기 명령은 없다).
+/// core door-orders 의 같은 말 — 고치려던 주문이 없다(다른 창이 지웠거나 바꿨다). 부르는 쪽은 보내지 않는다.
+const ORDER_GONE: &str = "door-order-gone";
+/// 주문 한 건 더하기·고치기. create = 없던 주문도 적나(고치는 쓰기는 그 줄이 있을 때만). 원장과 같은 잠금 안에서 디스크를 다시 읽고 그 줄만 바꾼다(목록 통째 쓰기 명령은 없다).
 #[tauri::command(async)]
-pub async fn product_order_put(order: Value) -> Result<(), String> {
+pub async fn product_order_put(order: Value, create: bool) -> Result<(), String> {
     let _g = hold().await?;
     let mut list = read_orders()?;
     let at = list.iter().position(|o| o["id"] == order["id"]);
+    if at.is_none() && !create { return Err(ORDER_GONE.into()); }
     let next = order_merged(at.map(|i| &list[i]), &order).ok_or(ERR_SAVE)?;
     match at { Some(i) if list[i] == next => return Ok(()), Some(i) => list[i] = next, None => list.push(next) }
     write_orders(&list, at.is_none())
@@ -536,18 +542,33 @@ pub async fn product_order_claim(order: Value) -> Result<bool, String> {
     write_orders(&list, true)?;
     Ok(true)
 }
+/// 서명한 거래를 주문에 적는다(core `sign` — **보내기 전에**). 그 주문이 아직 있고 · 이 실행(by)이 적었고 · 처음이고 · 원장에 적힌 그 거래·그 동전일 때만.
+#[tauri::command(async)]
+pub async fn product_order_sign(id: String, by: String, signed: Value) -> Result<(), String> {
+    let _g = hold().await?;
+    let mut list = read_orders()?;
+    let o = list.iter_mut().find(|o| o["id"] == id.as_str()).ok_or(ORDER_GONE)?;
+    if by.is_empty() || o["by"] != by.as_str() || !o["signed"].is_null() || !o["txid"].is_null() { return Err(ORDER_GONE.into()); }
+    let ledger = read_ledger()?;
+    let e = ledger.iter().find(|e| e.id == id && e.state == "signed").ok_or(ORDER_GONE)?;
+    if signed != json!({ "txid": e.txid, "inputs": refs(&e.inputs) }) { return Err(ERR_SAVE.into()); }
+    o["signed"] = signed;
+    write_orders(&list, false)
+}
 /// 이 주문 줄을 지워도 되나 = 돈이 나갔을 수 없나. 서명까지 갔으면 원장이 「안 나감」이라고 할 때만. 순수(시험).
 pub fn order_drop_ok(order: &Value, ledger: &[Entry]) -> bool {
     match ledger.iter().find(|e| order["id"] == e.id.as_str()) {
         Some(e) => !e.live(),
-        None => order["txid"].is_null() && order["requestText"].is_null(),
+        None => order["txid"].is_null() && order["requestText"].is_null() && order["signed"].is_null(),
     }
 }
 #[tauri::command(async)]
-pub async fn product_order_drop(id: String) -> Result<(), String> {
+pub async fn product_order_drop(id: String, txid: Option<String>, signed: Option<String>) -> Result<(), String> {
     let _g = hold().await?;
     let mut list = read_orders()?;
     let Some(i) = list.iter().position(|o| o["id"] == id.as_str()) else { return Ok(()) };
+    // 읽고 나서 그사이 다른 창이 서명했거나 보냈으면 지우지 않는다.
+    if list[i]["txid"].as_str() != txid.as_deref() || list[i]["signed"]["txid"].as_str() != signed.as_deref() { return Err(ORDER_GONE.into()); }
     if !order_drop_ok(&list[i], &read_ledger()?) { return Err(ERR_KEPT.into()); }
     list.remove(i);
     write_orders(&list, false)
@@ -576,6 +597,8 @@ pub fn records_ok(e: &Entry, orders: &str, lock_priv: Option<&str>) -> bool {
     let Ok(Value::Array(list)) = serde_json::from_str::<Value>(orders) else { return false };
     let Some(o) = list.iter().find(|o| o["id"] == e.id.as_str()) else { return false };
     if o["productId"] != e.product_id.as_str() || o["door"] != e.door.as_str() || o["lockPub"] != e.lock_pub.as_str() { return false; }
+    // 서명한 거래 번호와 동전이 주문에 적혀 있어야 보낸다 — 원장을 잃어도 주문 기록이 「서명까지 갔다」를 안다.
+    if o["signed"] != json!({ "txid": e.txid, "inputs": refs(&e.inputs) }) { return false; }
     let Some(text) = o["requestText"].as_str().filter(|t| crate::auto_deliver::request_shape_ok(t)) else { return false };
     let Some(inner) = crate::auto_deliver::request_inner(text) else { return false };
     // 요청 글의 시각이 서명할 때 원장에 적은 것과 같아야 한다(서명 자체는 request_signed 가 노드로 본다).
@@ -643,11 +666,13 @@ async fn broadcast(e: Entry, epoch: u64, first: bool) -> Result<Entry, String> {
     }
 }
 
+/// 거래가 쓰는 동전 = core `SignedRef.inputs` 모양(`거래:번호`).
+fn refs(l: &[(String, u32)]) -> Vec<String> { l.iter().map(|(t, n)| format!("{t}:{n}")).collect() }
 fn outcome(e: &Entry) -> Value {
     // 서명만 하고 보낸 적 없는 것은 「확실히 안 나감」이다(보내기 전에는 반드시 sending 을 먼저 적는다).
     // 보냈는데 노드가 잊은 거래도 「모름」이다 — 다시 결제하지 않고, 사람이 누르면 같은 거래를 다시 보낸다.
     let s = match e.state.as_str() { "sent" if e.gone => "unsure", "sent" => "sent", "sending" => "unsure", _ => "dead" };
-    json!({ "id": e.id, "productId": e.product_id, "txid": e.txid, "state": s, "at": e.at, "done": e.done, "totalAtoms": e.total, "title": e.doc["title"] })
+    json!({ "id": e.id, "productId": e.product_id, "txid": e.txid, "state": s, "at": e.at, "done": e.done, "totalAtoms": e.total, "title": e.doc["title"], "inputs": refs(&e.inputs) })
 }
 
 /// 거래를 **찾기만** 한다(새로 보내지 않는다). 못 찾으면 그대로 「모름」.
@@ -1091,13 +1116,13 @@ mod tests {
         let _home = Home::new();
         let base = fx()["orders"][0].clone();
         let nth = |i: usize| { let mut o = base.clone(); o["id"] = json!(format!("{i:064x}")); o };
-        for i in 0..230 { product_order_put(nth(i)).await.unwrap(); }
+        for i in 0..230 { product_order_put(nth(i), true).await.unwrap(); }
         let l = read_orders().unwrap();
         assert_eq!(l.len(), 230); assert_eq!(l[0], nth(0));
         // 가장 오래된 주문도 나중에 고칠 수 있다.
-        let mut first = nth(0); first["grant"] = json!("RVLG1.x"); product_order_put(first).await.unwrap();
+        let mut first = nth(0); first["grant"] = json!("RVLG1.x"); product_order_put(first, false).await.unwrap();
         assert_eq!(read_orders().unwrap()[0]["grant"], "RVLG1.x");
-        assert_eq!(product_order_drop(format!("{:064x}", 3)).await.unwrap_err(), ERR_KEPT);
+        assert_eq!(product_order_drop(format!("{:064x}", 3), base["txid"].as_str().map(str::to_string), None).await.unwrap_err(), ERR_KEPT);
         assert_eq!(read_orders().unwrap().len(), 230);
     }
     #[tokio::test]
@@ -1112,20 +1137,20 @@ mod tests {
         std::fs::write(crate::paths::app_file(ORDERS), serde_json::to_vec(&list).unwrap()).unwrap();
         let mut early = base.clone(); early["id"] = json!("ef".repeat(32)); early["productId"] = json!("ef".repeat(32)); early["txid"] = Value::Null; early.as_object_mut().unwrap().remove("requestText");
         assert_eq!(product_order_claim(early.clone()).await.unwrap_err(), ERR_FULL, "새 결제는 막는다");
-        assert_eq!(product_order_put(early).await.unwrap_err(), ERR_FULL);
+        assert_eq!(product_order_put(early, true).await.unwrap_err(), ERR_FULL);
         // 이미 있는 주문 여러 건에 열람 허가·완료를 더한다(상한을 넘는다).
-        for i in 0..12 { let mut o = nth(i); o["grant"] = json!(format!("RVLG1.{}", "g".repeat(8000))); o["done"] = json!(true); product_order_put(o).await.unwrap(); }
+        for i in 0..12 { let mut o = nth(i); o["grant"] = json!(format!("RVLG1.{}", "g".repeat(8000))); o["done"] = json!(true); product_order_put(o, false).await.unwrap(); }
         let l = read_orders().unwrap();
         assert!(std::fs::metadata(crate::paths::app_file(ORDERS)).unwrap().len() > 64 * 1024 * 1024);
         assert_eq!((l.len(), &l[3]["done"], &l[3]["txid"]), (list.len(), &json!(true), &paid["txid"]));
-        assert!(product_order_put({ let mut o = nth(4); o["grant"] = json!("x".repeat(200_000)); o }).await.is_err(), "한 건이 너무 커지는 것은 막는다");
+        assert!(product_order_put({ let mut o = nth(4); o["grant"] = json!("x".repeat(200_000)); o }, false).await.is_err(), "한 건이 너무 커지는 것은 막는다");
     }
     #[tokio::test]
     async fn 같은_상품에_돈이_나갔을_수_있는_주문이_있으면_새_주문을_적지_않는다() {
         let _home = Home::new();
         let (o, mut e) = (fx()["orders"][0].clone(), entry());
         let mut fresh = o.clone(); fresh["id"] = json!("ab".repeat(32)); fresh["txid"] = Value::Null; fresh.as_object_mut().unwrap().remove("requestText");
-        product_order_put(o.clone()).await.unwrap();
+        product_order_put(o.clone(), true).await.unwrap();
         assert!(!product_order_claim(fresh.clone()).await.unwrap(), "요청 글이 있는데 원장에 없음 = 모름");
         for (st, free) in [("sent", false), ("sending", false), ("dead", true)] {
             e.state = st.into(); write_ledger(&[e.clone()]).unwrap();
@@ -1136,11 +1161,43 @@ mod tests {
         assert!(product_order_claim(two).await.unwrap(), "서명 전에 멈춘 주문은 자리를 막지 않는다");
     }
     #[tokio::test]
+    async fn 서명_기록은_그_주문을_적은_창만_한_번_원장의_그_거래로만_적는다() {
+        let _home = Home::new();
+        let e = entry();
+        let mut o = fx()["orders"][0].clone(); o["txid"] = Value::Null; o["by"] = json!("me"); o.as_object_mut().unwrap().remove("requestText");
+        let right = json!({ "txid": e.txid, "inputs": [format!("{}:0", "ab".repeat(32))] });
+        let sign = |by: &str, v: &Value| product_order_sign(e.id.clone(), by.into(), v.clone());
+        assert_eq!(product_order_put(o.clone(), false).await.unwrap_err(), ORDER_GONE, "없는 주문은 고치지 않는다");
+        assert_eq!(sign("me", &right).await.unwrap_err(), ORDER_GONE, "없는 주문");
+        product_order_put(o.clone(), true).await.unwrap();
+        assert_eq!(sign("me", &right).await.unwrap_err(), ORDER_GONE, "원장에 서명이 없다");
+        write_ledger(&[e.clone()]).unwrap();
+        assert_eq!(sign("other", &right).await.unwrap_err(), ORDER_GONE, "다른 창이 적은 주문");
+        assert!(sign("me", &json!({ "txid": "cd".repeat(32), "inputs": right["inputs"] })).await.is_err() && sign("me", &json!({ "txid": e.txid, "inputs": [] })).await.is_err(), "다른 거래 · 다른 동전");
+        sign("me", &right).await.unwrap();
+        assert_eq!(sign("me", &right).await.unwrap_err(), ORDER_GONE, "두 번은 안 된다");
+        let now = read_orders().unwrap().remove(0);
+        assert_eq!(now["signed"], right);
+        // 서명 기록 · 적은 창은 나중 쓰기로 바꾸거나 지울 수 없다.
+        assert!(order_merged(Some(&now), &{ let mut n = now.clone(); n["signed"]["txid"] = json!("cd".repeat(32)); n }).is_none() && order_merged(Some(&now), &{ let mut n = now.clone(); n["by"] = json!("x"); n }).is_none());
+        assert_eq!(order_merged(Some(&now), &o).unwrap()["signed"], right);
+        // 낡은 모습을 본 창은 지우지 못한다 · 원장을 잃으면 「안 샀음」이 아니라 「모름」(거래 번호는 주문이 안다).
+        assert_eq!(product_order_drop(e.id.clone(), None, None).await.unwrap_err(), ORDER_GONE);
+        std::fs::remove_file(ledger_path()).unwrap();
+        assert_eq!(lost().unwrap(), vec![(e.id.clone(), e.product_id.clone(), e.txid.clone())]);
+        assert_eq!(never_paid(&e.product_id).unwrap_err(), ERR_UNSURE);
+        assert_eq!(product_order_drop(e.id.clone(), None, Some(e.txid.clone())).await.unwrap_err(), ERR_KEPT);
+        // 파일 열쇠를 받으면 지난 거절은 지워진다.
+        let mut r = now.clone(); r["refused"] = json!({ "code": "tx-missing", "at": 1 }); let r = order_merged(Some(&now), &r).unwrap();
+        assert_eq!(order_merged(Some(&r), &now).unwrap()["refused"]["code"], "tx-missing");
+        assert!(order_merged(Some(&r), &{ let mut n = now.clone(); n["grant"] = json!("RVLG1.x"); n }).unwrap().get("refused").is_none());
+    }
+    #[tokio::test]
     async fn 다른_앱이_같은_자료_폴더에서_처리_중이면_기다렸다가_그만둔다() {
         let _home = Home::new();
         let dir = ledger_path().parent().unwrap().to_path_buf();
         let other = crate::payout_guard::ProcessLock::take(&dir, "product-buys").unwrap();
-        assert_eq!(product_order_drop("x".into()).await.unwrap_err(), ERR_BUSY);
+        assert_eq!(product_order_drop("x".into(), None, None).await.unwrap_err(), ERR_BUSY);
         drop(other);
         assert!(hold().await.is_ok());
     }
@@ -1197,6 +1254,9 @@ mod tests {
     #[test]
     fn 기록이_모두_있고_서로_맞을_때만_보낼_수_있다() {
         let (f, e) = (fx(), entry());
+        let mut f = f;
+        assert!(!records_ok(&e, &f["orders"].to_string(), Some(&s(&f, "lockPriv"))), "서명 기록이 주문에 없으면 보내지 않는다");
+        f["orders"][0]["signed"] = json!({ "txid": e.txid, "inputs": refs(&e.inputs) });
         let (orders, key) = (f["orders"].to_string(), s(&f, "lockPriv"));
         assert!(records_ok(&e, &orders, Some(&key)));
         assert!(!records_ok(&e, &orders, None), "열람 개인키 없음");

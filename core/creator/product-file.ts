@@ -39,20 +39,36 @@ export const fileProductMime = (ext: string): string => (ext === 'zip' ? 'applic
 const RUNS = /(?:\.(?:exe|msi|msix|bat|cmd|com|scr|pif|cpl|ps1|vbs|vbe|wsf|hta|jar|apk|apks|xapk|aab|ipa|dmg|pkg|deb|rpm|appimage|sh|command|dll|so|dylib|lnk|url|reg|jse|iso|dex)|\.app\/.*)$/i;
 const u16 = (b: Uint8Array, o: number) => b[o] | (b[o + 1] << 8);
 const u32 = (b: Uint8Array, o: number) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
-/** zip 중앙 목록의 이름만 읽는다(풀지 않는다). 깨졌거나 zip64 면 null. */
+/**
+ * zip 중앙 목록의 이름만 읽는다(풀지 않는다). 깨졌거나 zip64 면 null.
+ * 12-17 2차: 목록을 믿지 않고 실제 항목의 머리와 맞춘다 — 이름·암호 표시가 다르거나, 항목끼리 겹치거나, 사이에 목록에 없는 항목이 숨어 있으면 null(푸는 프로그램마다 다른 것이 나오는 파일).
+ */
 export function zipListing(b: Uint8Array): { name: string; encrypted: boolean; /** 풀었을 때의 크기(중앙 목록에 적힌 값). */ size: number }[] | null {
   let end = -1;
-  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) if (u32(b, i) === 0x06054b50) { end = i; break; }
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) if (u32(b, i) === 0x06054b50 && i + 22 + u16(b, i + 20) === b.length) { end = i; break; }
   if (end < 0) return null;
   const count = u16(b, end + 10), size = u32(b, end + 12), start = u32(b, end + 16);
-  if (count === 0xffff || start === 0xffffffff || start + size > b.length) return null;
-  const out: { name: string; encrypted: boolean; size: number }[] = [], text = new TextDecoder();
+  if (count === 0xffff || start === 0xffffffff || start + size > end) return null;
+  const out: { name: string; encrypted: boolean; size: number }[] = [], text = new TextDecoder(), spans: [number, number][] = [];
   for (let i = 0, p = start; i < count; i++) {
     if (p + 46 > b.length || u32(b, p) !== 0x02014b50) return null;
     const n = u16(b, p + 28);
     if (p + 46 + n > b.length) return null;
+    const at = u32(b, p + 42), packed = u32(b, p + 20), flags = u16(b, p + 8), method = u16(b, p + 10);
+    if (at + 30 + n > start || u32(b, at) !== 0x04034b50 || u16(b, at + 26) !== n || u16(b, at + 8) !== method || ((u16(b, at + 6) ^ flags) & 1) !== 0) return null;
+    for (let j = 0; j < n; j++) if (b[p + 46 + j] !== b[at + 30 + j]) return null;
+    const body = at + 30 + n + u16(b, at + 28);
+    if (body + packed > start || (method === 0 && !(flags & 1) && packed !== u32(b, p + 24))) return null;
+    spans.push([at, body + packed]);
     out.push({ name: text.decode(b.subarray(p + 46, p + 46 + n)).replace(/\\/g, '/'), encrypted: (u16(b, p + 8) & 1) === 1, size: u32(b, p + 24) });
     p += 46 + n + u16(b, p + 30) + u16(b, p + 32);
+  }
+  spans.sort((x, y) => x[0] - y[0]);
+  let last = 0;
+  for (const [from, to] of [...spans, [start, start]]) {
+    if (from < last) return null;
+    for (let i = last; i + 4 <= from; i++) if (u32(b, i) === 0x04034b50) return null;
+    last = to;
   }
   return out;
 }

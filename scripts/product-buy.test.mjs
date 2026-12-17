@@ -27,12 +27,12 @@ test('책·노래·파일: 사고 → 열쇠 → 연 파일이 원본과 바이�
   }
 });
 
-test('순서: 원장(서명) → 열람 개인키 → 주문 기록 → 전송. 전송 전에 기록이 모두 있다', async () => {
+test('순서: 주문 자리 → 원장(서명) → 열람 개인키 → 서명 기록 → 요청 글 → 전송. 전송 전에 기록이 모두 있다', async () => {
   const item = sell(B), w = world(B, [item]);
   await buy(w, item);
   const at = (c, n = 0) => w.calls.map((x, i) => [x.cmd, i]).filter(x => x[0] === c)[n]?.[1];
   const send = at('product_buy_send');
-  assert.ok(at('product_buy_prepare') < at('product_buy_sign') && at('product_buy_sign') < at('lock_secret_put') && at('lock_secret_put') < at('product_order_claim') && at('product_order_claim') < at('product_order_put') && at('product_order_put') < send);
+  assert.ok(at('product_buy_prepare') < at('product_order_claim') && at('product_order_claim') < at('product_buy_sign') && at('product_buy_sign') < at('lock_secret_put') && at('lock_secret_put') < at('product_order_sign') && at('product_order_sign') < at('product_order_put') && at('product_order_put') < send);
   assert.ok(w.calls.slice(0, send).some(x => x.cmd === 'product_order_put' && x.a.order.requestText?.startsWith('RVPQ1.')));
   assert.ok(!w.calls.some(x => x.cmd === 'product_orders_write'), '기록을 통째로 덮어쓰지 않는다');
   // 화면이 넘기는 것에 주소·금액 목록·거래 글이 없다(준비는 주문 원문, 서명은 본 총액·열람 공개키뿐).
@@ -42,7 +42,7 @@ test('순서: 원장(서명) → 열람 개인키 → 주문 기록 → 전송. 
 });
 
 test('저장이 안 되면 보내지 않는다(열람 개인키 · 주문 기록 · 열쇠 자리)', async () => {
-  for (const fail of [{ lock_secret_put: '디스크' }, { product_order_claim: '디스크' }, { product_order_put: '디스크' }, { product_file_held: '디스크' }, { product_key_probe: '막힘' }]) {
+  for (const fail of [{ lock_secret_put: '디스크' }, { product_order_claim: '디스크' }, { product_order_sign: '디스크' }, { product_order_put: '디스크' }, { product_file_held: '디스크' }, { product_key_probe: '막힘' }]) {
     const item = sell(B), w = world(B, [item]), b = w.buyer(), q = await b.quote(item.v.productId);
     w.fail = fail;
     await assert.rejects(b.pay(q));
@@ -120,6 +120,41 @@ test('원장을 잃었어도 주문 기록이 있으면 「안 샀음」이 아�
   const lost = world(B, [item], { disk: { ...JSON.parse(JSON.stringify(w.disk)), ledger: [] } });
   assert.equal((await lost.buyer().status(item.v.productId)).state, 'unsure');
   const b = lost.buyer(); await assert.rejects(async () => b.pay(await b.quote(item.v.productId))); assert.equal(lost.count('product_buy_sign'), 0);
+  // 거래 번호까지 적힌 주문은 산 것이다. 서명 기록만 남은 주문(보냈는지 모름)은 며칠이 지나도 「모름」이고, 거래 번호를 보여 준다.
+  const o = JSON.parse(w.disk.orders)[0]; o.txid = null; o.at = 1; delete o.requestText; delete o.grant;
+  const dark = world(B, [item], { disk: { ledger: [], orders: JSON.stringify([o]), keys: {} } }), d = dark.buyer(), st = await d.status(item.v.productId);
+  assert.deepEqual([st.state, st.item.txid, st.item.lost], ['unsure', o.signed.txid, true]);
+  const [row] = await d.list(); assert.deepEqual([row.unsure, row.lost, row.txid], [true, true, o.signed.txid]);
+  await assert.rejects(async () => d.pay(await d.quote(item.v.productId)), e => [B.PAY_UNSURE_TEXT, B.PAY_UNKNOWN_TEXT].includes(e.message));
+  assert.equal(dark.count('product_buy_sign') + dark.count('product_buy_send') + dark.chain.length, 0);
+  assert.ok(!dark.calls.some(c => /http|trace|insight|blockbook/i.test(c.cmd)), '바깥 장부는 묻지 않는다');
+});
+
+test('주문만 적고 꺼졌으면(서명 전) 안 나간 것 — 다시 살 수 있다 · 그사이 다른 창이 서명했으면 이 창은 보내지 않는다', async () => {
+  const item = sell(B), w = world(B, [item]); let disk;
+  w.fail = { product_buy_sign: () => { disk ??= JSON.parse(JSON.stringify(w.disk)); return '꺼짐'; } };
+  await assert.rejects(buy(w, item)); assert.equal(JSON.parse(disk.orders).length, 1, '서명 앞에 주문 자리가 있다');
+  const w2 = world(B, [item], { disk }); assert.equal((await w2.buyer().status(item.v.productId)).state, 'none');
+  await buy(w2, item); assert.equal(w2.chain.length, 1);
+  // 서명하기 직전에 다른 창이 같은 자리를 가져갔다.
+  const w3 = world(B, [item]), b3 = w3.buyer(), q = await b3.quote(item.v.productId);
+  w3.fail = { lock_secret_put: () => { const l = JSON.parse(w3.disk.orders); l[0].by = 'other'; w3.disk.orders = JSON.stringify(l); return null; } };
+  await assert.rejects(b3.pay(q)); assert.equal(w3.count('product_buy_send') + w3.chain.length, 0);
+});
+
+test('판매자가 거절: 이유가 남고 다시 사지 않는다 · 「다시 요청하기」는 지난 거절을 건너뛰고 새 답만 받는다', async () => {
+  const item = sell(B), w = world(B, [item]); w.refuse = 'tx-missing';
+  const { b, got } = await buy(w, item);
+  await assert.rejects(b.receive(got), e => e.message === B.DOOR_REFUSED_TEXT);
+  assert.equal(await b.refusal(got), 'tx-missing'); assert.equal((await b.list())[0].refused, 'tx-missing');
+  assert.equal((await b.status(item.v.productId)).state, 'bought', '거절돼도 낸 결제다');
+  const asked = w.count('product_door_publish'); assert.equal(await b.resume(), 1); await new Promise(r => setTimeout(r, 30)); assert.equal(w.count('product_door_publish'), asked, '저절로 다시 조르지 않는다');
+  // 판매자가 아직 안 봤다: 지난 거절만 보이면 새 답으로 치지 않고 기다린다.
+  w.sellerOn = false; await assert.rejects(b.receive(got, undefined, true), e => /deliver-timeout/.test(e.message));
+  // 다시 봤는데 또 거절(새 시각) → 바로 안다. 그다음 풀리면 파일이 온다.
+  w.sellerOn = true; w.later = 5; await assert.rejects(b.receive(got, undefined, true), e => e.message === B.DOOR_REFUSED_TEXT);
+  w.refuse = null; w.later = 10; await b.receive(got, undefined, true);
+  assert.equal(await b.refusal(got), null); assert.ok(Buffer.from((await b.open(got)).bytes).equals(PLAIN.book)); assert.equal(w.chain.length, 1);
 });
 
 test('판매자 컴퓨터가 꺼져 있으면 기다리고, 켜지면 같은 요청으로 받는다', async () => {
@@ -221,8 +256,17 @@ test('내려간 판·옛 판의 주문: 주문이 가리키는 그 문서로 판
   assert.ok(Buffer.from((await b.open(got)).bytes).equals(PLAIN.book));
 });
 
-test('보내는 방식: 저절로 보낸다고 서명해 말한 판매자에게만 「바로 받아요」', async () => {
+test('보내는 방식: 저절로 보낸다고 서명해 말한 판매자에게만 「바로 열려요」', async () => {
   const item = sell(B), want = [[undefined, 'unknown'], [{ auto: true }, 'on'], [{ auto: false }, 'manual'], [{}, 'unknown'], [{ state: 'closed' }, 'off']];
   for (const [signal, live] of want) { const w = world(B, [item]); w.signal = signal; assert.equal((await w.buyer().quote(item.v.productId)).live, live, JSON.stringify(signal)); }
-  assert.match(B.SEND_TEXT.on, /바로 받아요/); for (const k of ['manual', 'off', 'unknown']) assert.doesNotMatch(B.SEND_TEXT[k], /바로/);
+  assert.match(B.DOOR_TEXT.on, /결제가 확인되면 바로 열려요/); for (const k of ['manual', 'off', 'unknown']) assert.doesNotMatch(B.DOOR_TEXT[k], /바로/);
+});
+
+test('대기열이 차서 밀려난 주문도 다시 요청하면 다시 본다(저장한 글로도 이어진다)', async () => {
+  const item = sell(B), w = world(B, [item]); await buy(w, item);
+  const text = JSON.parse(w.disk.orders)[0].requestText, id = item.v.productId, desk = new Set([id]), products = new Map([[id, item.v]]), t = 1_000_000;
+  let q = B.enqueueAutoRequest(B.readAutoQueue(null), text, t).queue; q = { ...q, orders: q.orders.map(o => ({ ...o, code: 'tx-missing' })) };
+  q = B.evictOldestUnseen(q, desk, t); assert.deepEqual([q.orders[0].state, q.orders[0].code], ['refused', 'tx-missing']);
+  q = B.readAutoQueue(JSON.stringify(q));
+  const back = B.readAutoQueue(JSON.stringify(B.enqueueKeeping(q, text, products, desk, t + 5000))); assert.deepEqual([back.orders.length, back.orders[0].state, back.orders[0].againAt], [1, 'waiting', t + 5000]);
 });

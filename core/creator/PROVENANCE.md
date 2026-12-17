@@ -56,5 +56,7 @@
   데스크탑이 실제로 부르는 것은 차트 셈(music-chart)과 공개 장부 읽기 모양(direct-history 의 blockbookReader·insightReader)뿐이다 — 게임 등록부·게임 결제는 화면에 연결하지 않았다(차트가 타입으로만 기댄다).
 - 사고 받기 2차(2026-12-17, 지갑 `1a3c98d`): 새 파일 `held-file.ts`(파일 전체를 먼저 받아 확인) · `exclusive.ts`(한 번에 한 곳), 갱신 `door-buyer.ts` · `door-orders.ts` · `product-file.ts` · `product-receive.ts` · `auto-deliver-nostr.ts` · `bulk-products.ts` — 바이트 그대로, 패치 없음. 고정 수 109 → 111.
   데스크탑은 주문 기록을 Rust 명령 한 건씩으로(`src/product-buy.ts` deskOrders), 잠긴 파일을 Rust 가 디스크에 둔다.
+- 사고 받기 3차(2026-12-17, 지갑 `4bd1343`): 새 파일 `order-trace.ts`, 갱신 `door-buyer.ts` · `door-orders.ts` · `exclusive.ts` · `held-file.ts` · `product-file.ts` · `seller-status.ts` · `auto-deliver.ts` · `auto-deliver-nostr.ts` · `core/product-ext/params.ts` — 바이트 그대로, 패치 없음. 고정 수 112 → 113.
+  🔴 `order-trace.ts` 의 바깥 장부 조회(`traceOrder`)는 데스크탑에 붙이지 않는다 — 자기 노드와 Rust 원장으로만 판정하고, 원장이 사라진 주문은 「확인 못 함」으로 둔다(모양 `SignedRef` · `TraceAsk` 만 쓴다).
 - 장터 상품 사고 받기(2026-12-17, 지갑 `claude/sell-all-kinds-1217` 91fddd7 · 5569f03): 폰·웹과 같이 쓰는 한 벌 — `product-buy.ts`(구매 확인 값·보내기 전 문) · `product-receive.ts`(열람 요청·열쇠 확인·열기) · `door-buyer.ts`·`door-orders.ts`(순서·이중 결제 막기·주문 기록) · `file-check.ts` · `seller-status.ts` · `core/product-ext/share-link.ts` · `core/media/product-media.ts` · `core/market/{music-chart,product-chart,product-info}.ts` 를 바이트 그대로 복사 — 패치 없음.
   `core/talk/relay.ts` 는 **데스크탑 전용**이다(지갑 파일의 타입 두 개만 — 실제 통신은 Rust). 그래서 고정하지 않는다.

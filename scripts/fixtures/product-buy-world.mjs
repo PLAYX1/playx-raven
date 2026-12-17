@@ -26,20 +26,21 @@ export function sell(B, { kind = 'book', title = '동네 산책 안내서', pric
 export function world(B, items, { disk = { ledger: [], orders: null, keys: {} }, height = B.EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT + 100_000, sellerOn = true } = {}) {
   const w = { calls: [], disk, chain: disk.chain ??= [], items, height, fail: {}, sellerOn, notes: [], pend: null, n: 0 };
   const by = id => w.items.find(x => x.v.productId === id);
-  const door = B.pubOf(DOOR_KEY).slice(2);
+  const door = B.pubOf(DOOR_KEY).slice(2), coins = txid => [`${sha(Buffer.from(txid))}:1`], gone = () => new Error('door-order-gone');
   w.invoke = async (cmd, a = {}) => {
     w.calls.push({ cmd, a });
     const bad = w.fail[cmd]; if (bad) { const r = typeof bad === 'function' ? bad(a) : bad; if (r) throw typeof r === 'string' ? new Error(r) : r; }
-    const L = w.disk.ledger, row = e => ({ id: e.id, productId: e.productId, txid: e.txid, title: e.doc.title, totalAtoms: e.total, state: e.state === 'sent' ? (e.gone ? 'unsure' : 'sent') : e.state === 'sending' ? (w.chain.some(t => t.txid === e.txid) ? (e.state = 'sent') : 'unsure') : 'dead', at: e.at, done: !!e.done });
+    const L = w.disk.ledger, row = e => ({ id: e.id, productId: e.productId, txid: e.txid, title: e.doc.title, totalAtoms: e.total, state: e.state === 'sent' ? (e.gone ? 'unsure' : 'sent') : e.state === 'sending' ? (w.chain.some(t => t.txid === e.txid) ? (e.state = 'sent') : 'unsure') : 'dead', at: e.at, done: !!e.done, inputs: coins(e.txid) });
     switch (cmd) {
       case 'product_announce_doc': { const x = by(a.productId); return !x ? { status: 404 } : x.down ? { status: 503 } : { status: 200, doc: structuredClone(x.live ?? x.v.doc) }; }
       case 'market_chain_tip': return { height: w.height };
-      case 'product_buy_ledger': return [...L.map(row), ...JSON.parse(w.disk.orders ?? '[]').filter(o => o.requestText && !L.some(e => e.id === o.id)).map(o => ({ id: o.id, productId: o.productId, txid: o.txid ?? '', state: 'unsure', at: 0, done: false, title: '', totalAtoms: '0' }))];
+      case 'product_buy_ledger': return [...L.map(row), ...JSON.parse(w.disk.orders ?? '[]').filter(o => (o.signed || o.requestText || o.txid) && !L.some(e => e.id === o.id)).map(o => ({ id: o.id, productId: o.productId, txid: o.txid ?? o.signed?.txid ?? '', lost: true, state: 'unsure', at: 0, done: false, title: '', totalAtoms: '0' }))];
       case 'product_orders_read': return w.disk.orders;
       // Rust 와 같이 한 건씩: 다른 줄은 건드리지 않고, 있던 칸은 지우지 못한다.
-      case 'product_order_put': { const l = JSON.parse(w.disk.orders ?? '[]'), i = l.findIndex(o => o.id === a.order.id); if (i < 0) l.push(a.order); else l[i] = { ...l[i], ...Object.fromEntries(Object.entries(a.order).filter(([, v]) => v !== null)) }; w.disk.orders = JSON.stringify(l); return null; }
-      case 'product_order_claim': { const l = JSON.parse(w.disk.orders ?? '[]'); if (l.some(o => o.productId === a.order.productId) || L.some(e => e.productId === a.order.productId && ['sending', 'sent'].includes(e.state))) return false; w.disk.orders = JSON.stringify([...l, a.order]); return true; }
-      case 'product_order_drop': w.disk.orders = JSON.stringify(JSON.parse(w.disk.orders ?? '[]').filter(o => o.id !== a.id)); return null;
+      case 'product_order_put': { const l = JSON.parse(w.disk.orders ?? '[]'), i = l.findIndex(o => o.id === a.order.id); if (i < 0 && !a.create) throw gone(); if (i < 0) l.push(a.order); else l[i] = { ...l[i], ...Object.fromEntries(Object.entries(a.order).filter(([, v]) => v !== null)) }; if (i >= 0 && l[i].grant) delete l[i].refused; w.disk.orders = JSON.stringify(l); return null; }
+      case 'product_order_claim': { const l = JSON.parse(w.disk.orders ?? '[]'); if (l.some(o => o.productId === a.order.productId && (L.some(e => e.id === o.id) || o.signed || o.requestText || o.txid)) || L.some(e => e.productId === a.order.productId && ['sending', 'sent'].includes(e.state))) return false; w.disk.orders = JSON.stringify([...l.filter(o => o.productId !== a.order.productId), a.order]); return true; }
+      case 'product_order_sign': { const l = JSON.parse(w.disk.orders ?? '[]'), o = l.find(x => x.id === a.id), e = L.find(x => x.id === a.id && x.state === 'signed'); if (!o || o.by !== a.by || o.signed || o.txid || !e) throw gone(); if (JSON.stringify(a.signed) !== JSON.stringify({ txid: e.txid, inputs: coins(e.txid) })) throw new Error('다른 거래'); o.signed = a.signed; w.disk.orders = JSON.stringify(l); return null; }
+      case 'product_order_drop': { const l = JSON.parse(w.disk.orders ?? '[]'), o = l.find(x => x.id === a.id), e = L.find(x => x.id === a.id); if (o && (o.txid !== a.txid || (o.signed?.txid ?? null) !== a.signed)) throw gone(); if (o && (e ? ['sending', 'sent'].includes(e.state) : o.signed || o.requestText || o.txid)) throw new Error('지우지 않음'); w.disk.orders = JSON.stringify(l.filter(x => x !== o)); return null; }
       case 'product_key_probe': return true;
       case 'lock_secret_put': if (w.disk.keys[a.name] && w.disk.keys[a.name] !== a.hex) throw new Error('EXISTS'); w.disk.keys[a.name] = a.hex; return { ok: true };
       case 'lock_secret_get': return { hex: w.disk.keys[a.name] ?? null };
@@ -51,11 +52,11 @@ export function world(B, items, { disk = { ledger: [], orders: null, keys: {} },
         const txid = sha(Buffer.from(w.pend.id + JSON.stringify(w.pend.order))), sig = B.signMessageWithKeyForTest(B.lockRequestMessage({ asset: B.productLockAsset(w.pend.productId), txid, lockPub: a.lockPub, at: a.at }), BUYER);
         L.forEach(e => { if (e.productId === w.pend.productId && e.state === 'signed') e.state = 'dead'; });
         w.disk.ledger = [...L, { id: B.orderHash(w.pend.order), productId: w.pend.productId, txid, state: 'signed', at: Date.now(), order: w.pend.order, doc: by(w.pend.productId).v.doc, lockPub: a.lockPub, total: w.pend.total }];
-        return { orderHash: B.orderHash(w.pend.order), txid, sig };
+        return { orderHash: B.orderHash(w.pend.order), txid, sig, inputs: coins(txid) };
       }
       case 'product_buy_send': case 'product_buy_resend': {
         const e = L.find(x => x.id === a.orderHash), o = JSON.parse(w.disk.orders ?? '[]').find(x => x.id === a.orderHash);
-        if (cmd === 'product_buy_send') { if (e.state !== 'signed' || !o?.requestText || o.lockPub !== e.lockPub || !w.disk.keys[`b.${e.txid}`]) throw new Error('기록 없음'); e.state = 'sending'; }
+        if (cmd === 'product_buy_send') { if (e.state !== 'signed' || !o?.requestText || o.signed?.txid !== e.txid || o.lockPub !== e.lockPub || !w.disk.keys[`b.${e.txid}`]) throw new Error('기록 없음'); e.state = 'sending'; }
         if (w.net !== 'lost') { if (!w.chain.some(t => t.txid === e.txid)) w.chain.push({ txid: e.txid, order: e.order, doc: e.doc }); e.gone = false; e.state = 'sent'; }
         if (w.net === 'reply-lost') throw new Error('SENT_UNKNOWN');
         return row(e);
@@ -81,9 +82,9 @@ export function world(B, items, { disk = { ledger: [], orders: null, keys: {} },
     const d = B.decodeProductLockRequest(r.text), x = by(d.productId) ?? w.desk?.find(y => y.v.productId === d.productId), t = w.chain.find(c => c.txid === d.request.txid);
     const tx = t ? { txid: t.txid, confirmations: 2, inputAddresses: [B.sellerAddressOf(B.pubOf(BUYER))], outputs: outputsOf(B, t.order) } : null;
     const y = B.checkProductLockRequest({ requestText: r.text, product: B.verifyProductLock(x.v.doc), key: x.K, tx, feeBps: 100, minFeeBps: 100, ledger: { list: () => [], add() {} }, refunded: new Set(), now: Date.now(), minConfirmations: 1 });
-    const at = Math.floor(Date.now() / 1000), base = { v: 1, txid: d.request.txid, lockPub: d.request.lockPub, at };
+    const at = Math.floor(Date.now() / 1000) + (w.later ?? 0), base = { v: 1, txid: d.request.txid, lockPub: d.request.lockPub, at };
     w.verdict = y;
-    w.notes.push(B.sealDeliverStatus(DOOR_KEY, r.from, y.state === 'ready' ? { ...base, s: 'delivered', grant: y.grant } : { ...base, s: 'refused', code: y.code }));
+    w.notes.push(B.sealDeliverStatus(DOOR_KEY, r.from, !w.refuse && y.state === 'ready' ? { ...base, s: 'delivered', grant: y.grant } : { ...base, s: 'refused', code: w.refuse ?? y.code }));
   }
   w.serve = serve; w.door = door;
   w.buyer = (o = {}) => B.productBuyer(w.invoke, { timing: { timeoutMs: 2000, pollMs: 5, offlineAfterMs: 200 }, ...o });

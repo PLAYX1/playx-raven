@@ -151,7 +151,7 @@ function fakeRust(opts = {}) {
 }
 const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
   'auction_list', 'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
-  'product_public_file', 'product_orders_read', 'product_order_put', 'product_order_claim', 'product_order_drop', 'product_file_held', 'received_file_save', 'received_file_reveal', 'wallet_balance', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_keep', 'product_file_get', 'product_file_read', 'market_chain_tip',
+  'product_public_file', 'product_orders_read', 'product_order_put', 'product_order_sign', 'product_order_claim', 'product_order_drop', 'product_file_held', 'received_file_save', 'received_file_reveal', 'wallet_balance', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_keep', 'product_file_get', 'product_file_read', 'market_chain_tip',
   ...['prepare', 'cancel', 'sign', 'send', 'resend', 'ledger', 'confirmations', 'kept_doc', 'done'].map(x => `product_buy_${x}`), 'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
 /** 시험 자리(song-sell-flag songSellTestFee): 높이를 모르는 실린 서명 일정(정산 줄은 숫자 없음). 출하 빌드에는 이 자리가 없다.
  *  fee: null = 출하 길(실린 서명 일정 + 가짜 노드 chain_overview 높이) · { unverified: true } = 확인 전 일정. */
@@ -1194,6 +1194,25 @@ async function publicScene() {
   ];
   const id = items.map(x => x.v.productId), now = Math.floor(Date.now() / 1000);
   return { items, id, w: world(B, items), notes: items.map((x, i) => makeNote(B, BUY_SHOP, x.v, { at: now - 600 * (i + 1) })), publicFiles: { [id[0]]: { 0: song, preview: hear }, [id[1]]: { 0: book, 1: page1, 2: page2 }, [id[2]]: { 0: file } } };
+}
+for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
+  test(`거절·확인 못 함 ${width}-${theme}: 이유·환불·다시 요청하기 · 원장이 사라진 주문은 거래 번호와 「지갑 거래 내역에서 확인」`, async () => {
+    const sc = await publicScene(), { w, id } = sc, rust = fakeRust({ world: w, shelf: { notes: sc.notes, docs: {} }, publicFiles: sc.publicFiles }); w.refuse = 'tx-missing';
+    const { page, errors } = await openPage({ width, theme, rust, reduced: true, enter: false });
+    await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click()); await page.waitForSelector(`#lm-list .lm-prod[data-lm-prod="${id[1]}"] [data-lm-prodbuy]`, { timeout: 20000 });
+    await page.$eval(`#lm-list .lm-prod[data-lm-prod="${id[1]}"] [data-lm-prodbuy]`, b => b.click()); await page.waitForSelector('.cd-box [data-pb-go]', { timeout: 15000 }); await page.click('[data-pb-agree]'); await page.click('[data-pb-go]');
+    await page.waitForFunction(() => /파일 다시 요청하기/.test(document.querySelector('.cd-box [data-pb-again]')?.textContent ?? ''), { timeout: 20000 });
+    const said = await page.$eval('.cd-box', e => e.innerText); assert.match(said, /다시 결제하지 마세요[\s\S]*판매자 컴퓨터가 결제를 찾지 못했어요[\s\S]*환불은 판매자가 보내야 해요[\s\S]*거래 번호/); assert.doesNotMatch(said, /이제 파일을 받아요|이어서 받아요/); for (const f of FORBIDDEN) assert.ok(!said.includes(f), f);
+    assert.equal(await page.evaluate(() => document.querySelector('.cd-box').scrollWidth <= document.querySelector('.cd-box').clientWidth + 1), true); await snap(page, `buy-6-refused-${width}-${theme}`);
+    w.refuse = null; w.later = 5; await page.click('.cd-box [data-pb-again]'); await page.waitForSelector('.cd-box [data-pb-save]', { timeout: 20000 }); assert.equal(w.chain.length, 1, '다시 결제하지 않는다');
+    await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.cd-box'));
+    // 원장 파일을 잃고 서명 기록만 남은 주문.
+    const [o] = JSON.parse(w.disk.orders); o.txid = null; delete o.requestText; delete o.grant; o.done = false; w.disk.orders = JSON.stringify([o]); w.disk.ledger = [];
+    await page.evaluate(() => [...document.querySelectorAll('#lm-tabs button')].find(b => b.textContent.trim() === '산 파일').click());
+    await page.waitForFunction(() => /지갑 거래 내역에서 확인해 주세요/.test(document.querySelector('#lm-list .pb-got')?.textContent ?? ''), { timeout: 15000 });
+    const row = await page.$eval('#lm-list .pb-got', e => e.innerText); assert.ok(row.includes(o.signed.txid.slice(0, 10)), '거래 번호'); assert.equal(await page.$('#lm-list .pb-got [data-pb-retry]'), null, '다시 보낼 거래가 없으니 단추도 없다');
+    await snap(page, `buy-7-lost-${width}-${theme}`); assert.deepEqual(errors, []); await page.close();
+  });
 }
 for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1440, 'dark']]) {
   test(`장터 첫 화면 ${width}-${theme}: 게임·노래·책·파일이 겹치지 않고 같이 보인다`, async () => {

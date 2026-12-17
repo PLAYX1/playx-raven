@@ -14,6 +14,8 @@ export type HeldStore = {
   list(): Promise<{ sha256: string; at: number }[]>;
   drop(sha256: string): Promise<void>;
   room?(): Promise<number | null>;
+  /** 지금 열린 보관함에 묶인 같은 자리 — 도중에 보관함이 바뀌면 던진다(여러 걸음짜리 정리에 쓴다). 없으면 보관함이 하나뿐인 곳. */
+  pinned?(): HeldStore;
 };
 export type CipherFile = { sha256: string; size: number };
 export type HoldProgress = (done: number, total: number) => void;
