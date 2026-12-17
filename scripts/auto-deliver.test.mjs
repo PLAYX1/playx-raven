@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
+globalThis.navigator ??= { language: 'ko' };   // 노드 20 에는 navigator 가 없다(i18n 이 읽는다)
 
 async function moduleAt(path) {
   const built = await build({ entryPoints: [path], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent' });

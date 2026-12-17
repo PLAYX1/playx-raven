@@ -127,7 +127,7 @@ html body main #lk-b-files .lk-b-acts button, html body main .mk-p-head button {
 #lk-b-media :is(img, video) { display: block; max-width: 100%; max-height: 70vh; margin-top: 12px; border-radius: 12px; }
 #lk-b-media audio { display: block; width: 100%; margin-top: 12px; }
 :is(.lk-b-more, #mk-purchases details) { margin-top: 10px; font-size: 14px; color: color-mix(in srgb, var(--text) 78%, transparent); }
-:is(.lk-b-more, #mk-purchases details) summary { display: inline-flex; align-items: center; min-height: 32px; cursor: pointer; font-size: 14px; }
+:is(.lk-b-more, #mk-purchases details) summary { min-height: 32px; line-height: 32px; cursor: pointer; font-size: 14px; }
 html body main :is(.lk-b-more, #mk-purchases details) p { margin: 4px 0; font-size: 14px !important; }
 :is(.lk-b-more, #mk-purchases details) code { overflow-wrap: anywhere; }
 #mk-purchases > li + li { padding-top: 12px; border-top: 1px solid var(--line); }

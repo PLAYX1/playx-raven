@@ -328,7 +328,7 @@ export function wireLockBuyer(deps: BuyerDeps) {
   }
   async function open(p: BuyerPurchase) {
     closeAll(); el('lk-buyer').hidden = false; el('lk-buyer').scrollIntoView?.({ block: 'nearest' });
-    el('lk-b-title').textContent = p.title; el('lk-b-asset').textContent = p.asset; el('lk-b-txid').textContent = p.txid; el('lk-b-note').hidden = false; el<HTMLTextAreaElement>('lk-b-request').value = ''; el<HTMLTextAreaElement>('lk-b-grant').value = '';
+    el('lk-b-title').textContent = p.title; el('lk-b-title').hidden = false; el('lk-b-asset').textContent = p.asset; el('lk-b-txid').textContent = p.txid; el('lk-b-note').hidden = false; el<HTMLTextAreaElement>('lk-b-request').value = ''; el<HTMLTextAreaElement>('lk-b-grant').value = '';
     el('lk-b-request-box').hidden = true; el('lk-b-open-box').hidden = true; say('상품 정보를 읽는 중…');
     if (!p.manifestCid) { say('이 결제 기록에는 상품 정보 주소가 없어요. 장터에서 이 상품을 다시 열어 주세요.', 'creator-bad'); return; }
     const bytes = await deps.fetch(p.manifestCid).catch(() => null);
@@ -411,6 +411,7 @@ export function wireLockBuyer(deps: BuyerDeps) {
     const out: HTMLElement[] = [ul];
     if (files.some(lf => !openableHere(lf.path, m.files.find(f => f.path === lf.path)?.mime ?? ''))) { const n = document.createElement('p'); n.className = 'meta'; n.textContent = '저장한 뒤 다른 앱에서 열어요.'; out.push(n); }
     el('lk-b-files-slot').replaceChildren(...out);
+    el('lk-b-title').hidden = files.length === 1;                // 파일 줄이 곧 상품 제목이다 — 같은 이름을 두 번 보이지 않는다
   }
   let busy = false;
   /** 암호문을 구간으로 읽어 조각마다 풀고, 전체 평문 해시가 맞은 뒤에만 돌려준다(메모리). 틀리면 아무것도 열거나 저장하지 않는다. */
