@@ -805,6 +805,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[cfg(unix)] // 폴더 쓰기 막기는 유닉스 권한으로만 흉내 낸다
     #[test]
     fn 적지_못하면_건네지도_받았다고도_하지_않는다() {
         use std::os::unix::fs::PermissionsExt;

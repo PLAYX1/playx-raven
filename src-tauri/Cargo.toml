@@ -129,6 +129,16 @@ regtest-harness = []
 test-profile = ["regtest-harness"]
 
 [[test]]
+name = "arcade_play_regtest"
+path = "tests/arcade_play_regtest.rs"
+required-features = ["regtest-harness"]
+
+[[test]]
+name = "game_items_regtest"
+path = "tests/game_items_regtest.rs"
+required-features = ["regtest-harness"]
+
+[[test]]
 name = "market_regtest"
 path = "tests/market_regtest.rs"
 required-features = ["regtest-harness"]
