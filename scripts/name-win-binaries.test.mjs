@@ -50,7 +50,7 @@ test('두 워크플로 모두 체크섬 대조 뒤에 이름을 붙이고, 앱 �
   }
   const html = readFileSync('index.html', 'utf8'), main = readFileSync('src/main.ts', 'utf8'), copy = readFileSync('src/desktop-copy.ts', 'utf8');
   for (const n of Object.values(NAMES)) {
-    const [en, ko] = n.split(' · ');
+    const [en, ko] = n.replace(/ \(.*?\)/, '').split(' · ');
     for (const s of [html, main]) assert.ok(s.includes(`「${ko}」`), `안내에 ${ko} 가 없다`);
     assert.ok(copy.includes(en), `번역에 ${en} 가 없다`);
   }

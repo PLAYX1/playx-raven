@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 // 화면 안내(src/main.ts WIN_ASK · index.html #v2-first-win)와 같은 이름이어야 한다.
 export const NAMES = {
   'ravend.exe': 'RavenVault Node · 레이븐볼트 노드',
-  'ipfs.exe': 'RavenVault Files · 레이븐볼트 파일 보관',
+  'ipfs.exe': 'RavenVault Files (IPFS Kubo) · 레이븐볼트 파일 보관',
 };
 
 const sha = b => createHash('sha256').update(Buffer.from(b)).digest('hex');

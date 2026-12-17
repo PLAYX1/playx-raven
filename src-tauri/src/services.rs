@@ -382,6 +382,8 @@ pub async fn start_parts(files: bool) -> Result<Value, String> {
         skipped.push(json!({ "what": "노드", "why": why }));
     } else if status["node"]["running"].as_bool().unwrap_or(false) {
         skipped.push(json!({ "what": "노드", "why": "이미 켜져 있습니다" }));
+    } else if let Some(why) = which("ravend").and_then(|p| crate::nodever::keep_wallet_before_new_node(&p).err()) {
+        skipped.push(json!({ "what": "노드", "why": why }));
     } else if let Some(path) = which("ravend") {
         let datadir = crate::paths::raven_dir().to_string_lossy().to_string();
         // 🔴 새 컴퓨터에는 이 폴더(%APPDATA%\Raven)가 없다. 코어는 없는 폴더를

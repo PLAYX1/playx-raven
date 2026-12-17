@@ -6,13 +6,13 @@
 - 이야기 목록과 라비 창 위에 날씨·계절 하늘이 보여요. 크리스마스 같은 날에는 라비도 차려입어요. 설정의 「날씨와 특별한 날」에서 바꾸거나 끌 수 있어요.
 - 왼쪽 메뉴 차례를 이야기 · 라비 · 내 지갑 · 장터 · 내 가게로 바꿨어요. 「대화」는 「이야기」가 됐어요.
 - 상품이 보이는 곳에 판매 당사자 안내와 운영자 정보를 적었고, 코인을 사고파는 상품은 올릴 수 없어요.
-- 컴퓨터에 옛 레이븐 코어(4.8.0보다 낮은 판)가 깔려 있으면 그것 대신 함께 든 새 노드를 켜요. 깔린 프로그램과 지갑 파일은 지우지 않아요.
+- 컴퓨터에 옛 레이븐 코어(4.8.0보다 낮은 판)가 깔려 있으면 그것 대신 함께 든 새 노드를 켜요. 처음 바꾸기 전에 지갑 사본을 한 번 남기고, 깔린 프로그램과 지갑 파일은 지우지 않아요.
 - 윈도우 허용 창에 「레이븐볼트 노드」, 「레이븐볼트 파일 보관」으로 보이고, 창이 뜨기 전에 앱이 먼저 알려 줘요. 「방화벽 열기」가 듣지 않던 문제도 고쳤어요.
 - The app has a new starlight look: paper tones in light mode, night-sky tones in dark mode, and gold only on "Send".
 - A weather and season sky appears above your chats and Ravi, who dresses up on days like Christmas. Change or turn it off in Settings.
 - The left menu now runs Chats, Ravi, My wallet, Market, My shop.
 - Product screens now show who the seller is and the operator's details, and listings that trade coins are not allowed.
-- If an old Raven Core (below 4.8.0) is installed, the app now runs its bundled newer node instead. Your installed program and wallet file are not deleted.
+- If an old Raven Core (below 4.8.0) is installed, the app now runs its bundled newer node instead. It keeps one copy of your wallet file before switching, and your installed program and wallet file are not deleted.
 - Windows permission prompts now show "RavenVault Node" and "RavenVault Files", and the app explains them beforehand. "Open firewall" now works as intended.
 
 ## 0.9.84

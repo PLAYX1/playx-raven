@@ -115,22 +115,80 @@ fn skipped_old(using: &str) -> Option<String> {
         .map(|(a, b, c)| format!("{a}.{b}.{c}"))
 }
 
-/// 화면에 보여 줄 것. **판을 숨기지 않는다.**
-#[tauri::command(async)]
-pub fn node_version() -> Value {
-    let Some(path) = crate::services::which("ravend") else {
-        return json!({ "known": false, "why": "노드 프로그램을 찾지 못했습니다." });
+/// 옛 노드 대신 새 노드로 **처음** 켜기 직전에 지갑 파일 사본을 한 번 남긴다(페이블 검토 12-17).
+///
+/// 평소 백업은 노드가 켜진 뒤에 돈다 — 새 판이 지갑을 처음 여는 순간 이전의 사본이 없다. 이때는 노드가
+/// 꺼져 있어 파일을 그대로 복사해도 된다. 사본을 못 남기면 켜지 않고 까닭을 말한다. 내용은 읽지도 보여 주지도 않는다.
+pub fn keep_wallet_before_new_node(path: &str) -> Result<(), String> {
+    if skipped_old(path).is_none() {
+        return Ok(());
+    }
+    copy_wallet_once(&crate::paths::raven_dir(), &crate::paths::app_dir().join("wallet-before-new-node"))
+}
+
+fn copy_wallet_once(datadir: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    let Some(from) = [datadir.to_path_buf(), datadir.join("wallets")].into_iter().find(|d| d.join("wallet.dat").is_file()) else {
+        return Ok(()); // 지갑이 없으면 남길 것도 없다.
     };
-    let line = version_cached(&path);
-    let ver = line.as_deref().and_then(parse);
-    let ok = ver.map(good_enough);
+    if to.exists() {
+        return Ok(()); // 한 번만. 먼저 남긴 것을 덮지 않는다.
+    }
+    let why = |e: std::io::Error| format!("새 노드로 바꾸기 전에 지갑 사본을 남기지 못해 켜지 않았어요. 레이븐 코어가 열려 있으면 닫고, 빈 공간을 확인한 뒤 다시 눌러 주세요. ({e})");
+    // 다 된 것만 제 이름을 갖는다 — 반쯤 된 사본을 「있다」고 치지 않는다.
+    let tmp = to.with_extension("part");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(why)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700)).map_err(why)?;
+    }
+    std::fs::copy(from.join("wallet.dat"), tmp.join("wallet.dat")).map_err(why)?;
+    // 제대로 안 꺼진 지갑은 옆의 `database` 기록이 있어야 열린다. 있으면 같이.
+    if let Ok(list) = std::fs::read_dir(from.join("database")) {
+        std::fs::create_dir_all(tmp.join("database")).map_err(why)?;
+        for f in list.flatten().filter(|f| f.path().is_file()) {
+            std::fs::copy(f.path(), tmp.join("database").join(f.file_name())).map_err(why)?;
+        }
+    }
+    std::fs::rename(&tmp, to).map_err(why)
+}
+
+/// 화면에 보여 줄 것. **판을 숨기지 않는다.**
+///
+/// 🔴 12-17 — 켜져 있는 노드가 있으면 **그 노드에게** 판을 묻는다. 앱은 켜져 있는 노드를 끄지 않고 붙으므로,
+///    업데이트 직후에는 옛 노드가 계속 돌 수 있다. 파일만 보면 「새 노드를 써요」가 거짓이 된다.
+#[tauri::command]
+pub async fn node_version() -> Value {
+    let running = crate::wallet_origin::ask_node_version().await;
+    let (path, line, old) = tauri::async_runtime::spawn_blocking(|| {
+        let path = crate::services::which("ravend");
+        let line = path.as_deref().and_then(version_cached);
+        let old = path.as_deref().and_then(skipped_old);
+        (path, line, old)
+    })
+    .await
+    .unwrap_or_default();
+    describe(running.as_deref(), path, line, old)
+}
+
+fn describe(running: Option<&str>, path: Option<String>, file_line: Option<String>, skipped: Option<String>) -> Value {
+    if path.is_none() && running.is_none() {
+        return json!({ "known": false, "why": "노드 프로그램을 찾지 못했습니다." });
+    }
+    let file_ok = file_line.as_deref().and_then(parse).map(good_enough);
+    let line = running.map(|v| format!("v{v}")).or(file_line);
+    let ok = line.as_deref().and_then(parse).map(good_enough);
+    // 도는 것은 옛 것인데 켤 것은 새것 — 껐다 켜면 풀린다.
+    let restart = running.is_some() && ok == Some(false) && file_ok == Some(true);
     json!({
         "known": true,
         "path": path,
         "line": line,
         "ok": ok,
+        "restart_to_new": restart,
         // 깔려 있던 옛 노드를 건너뛰었으면 그 판. 조용히 바꾸지 않고 화면이 말한다.
-        "skipped_old": skipped_old(&path),
+        "skipped_old": skipped,
         // 🔴 못 읽었으면 못 읽었다고 한다. 낡은 것으로 몰지 않는다.
         "say": match ok {
             Some(true) => "이 판으로 끝까지 따라잡을 수 있습니다.".to_string(),
@@ -144,7 +202,41 @@ pub fn node_version() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{good_enough, known_old, parse};
+    use super::{copy_wallet_once, describe, good_enough, known_old, parse};
+
+    /// 🔴 페이블 12-17: 옛 노드가 도는 중인데 파일만 보고 「새 노드를 써요」라고 하면 거짓이다.
+    #[test]
+    fn 켜져_있는_노드의_판을_먼저_말한다() {
+        let file = || (Some("run/ravend".to_string()), Some("v4.8.0.0-1".to_string()), Some("4.6.1".to_string()));
+        let (p, l, o) = file();
+        let v = describe(Some("4.6.1"), p, l, o);
+        assert_eq!((v["ok"].as_bool(), v["restart_to_new"].as_bool(), v["line"].as_str()), (Some(false), Some(true), Some("v4.6.1")));
+        let (p, l, o) = file();
+        let v = describe(Some("4.8.0"), p, l, o);
+        assert_eq!((v["ok"].as_bool(), v["restart_to_new"].as_bool()), (Some(true), Some(false)));
+        let (p, l, o) = file();
+        assert_eq!(describe(None, p, l, o)["ok"], true, "꺼져 있으면 켤 파일의 판");
+        assert_eq!(describe(None, None, None, None)["known"], false);
+    }
+
+    #[test]
+    fn 새_노드로_바꾸기_전에_지갑_사본을_한_번만_남긴다() {
+        let root = std::env::temp_dir().join(format!("rv-wcopy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (data, to) = (root.join("raven"), root.join("keep"));
+        std::fs::create_dir_all(data.join("database")).unwrap();
+        copy_wallet_once(&data, &to).unwrap();
+        assert!(!to.exists(), "지갑이 없으면 아무것도 안 만든다");
+        std::fs::write(data.join("wallet.dat"), b"first").unwrap();
+        std::fs::write(data.join("database/log.0000000001"), b"log").unwrap();
+        copy_wallet_once(&data, &to).unwrap();
+        std::fs::write(data.join("wallet.dat"), b"second").unwrap();
+        copy_wallet_once(&data, &to).unwrap();
+        assert_eq!(std::fs::read(to.join("wallet.dat")).unwrap(), b"first");
+        assert_eq!(std::fs::read(to.join("database/log.0000000001")).unwrap(), b"log");
+        assert_eq!(std::fs::read(data.join("wallet.dat")).unwrap(), b"second", "원본은 안 건드린다");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// 🔴 12-17 실측: 4.6.1 이 깔린 컴퓨터에서 앱이 함께 든 4.8.0 대신 그것을 켰다.
     #[cfg(unix)]

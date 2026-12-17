@@ -28,6 +28,20 @@ fn step(what: &str, ok: bool, say: &str) -> Value {
     json!({ "what": what, "ok": ok, "say": say })
 }
 
+/// 들어오는 접속을 자동으로 허용해도 되는 자리인가 — 우리 `run` 폴더나 Program Files 뿐.
+/// PATH 에서 우연히 찾은 파일을 관리자 권한으로 열어 주지 않는다(페이블 12-17).
+#[cfg(any(target_os = "windows", test))]
+fn allowed_in(p: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    !p.components().any(|c| matches!(c, std::path::Component::ParentDir))
+        && roots.iter().any(|r| !r.as_os_str().is_empty() && p.starts_with(r))
+}
+#[cfg(target_os = "windows")]
+fn allowed(p: &std::path::Path) -> bool {
+    let mut roots = vec![crate::paths::app_dir().join("run")];
+    roots.extend(["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(std::path::PathBuf::from));
+    allowed_in(p, &roots)
+}
+
 /// 관리자 권한이 필요한 일들을 **한 장의 스크립트로** 묶어 한 번만 묻는다.
 ///
 /// ⚠️ 창을 두 번 띄우면 두 번째는 대개 「아니오」를 누른다. 그래서 묶는다.
@@ -51,20 +65,30 @@ fn admin_part(raven: &str, app: &str) -> Vec<Value> {
         r#"$r = @()
 try {{ Add-MpPreference -ExclusionPath '{raven}' -ErrorAction Stop; $r += 'av-raven=ok' }} catch {{ $r += 'av-raven=' + $_.Exception.Message }}
 try {{ Add-MpPreference -ExclusionPath '{app}' -ErrorAction Stop; $r += 'av-app=ok' }} catch {{ $r += 'av-app=' + $_.Exception.Message }}
-try {{ Get-NetFirewallApplicationFilter -Program '{node}' -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule -ErrorAction Stop; $rules = @(Get-NetFirewallRule -DisplayName 'PLAY X Raven node','RavenVault Desktop node' -ErrorAction SilentlyContinue); if ($rules.Count -gt 0) {{ $rules[0] | Set-NetFirewallRule -NewDisplayName 'RavenVault Desktop node' -Direction Inbound -Program '{node}' -Action Allow -ErrorAction Stop; $rules | Select-Object -Skip 1 | Remove-NetFirewallRule -ErrorAction Stop }} else {{ New-NetFirewallRule -Name 'se.erci.playxraven.node' -DisplayName 'RavenVault Desktop node' -Direction Inbound -Program '{node}' -Action Allow -ErrorAction Stop | Out-Null }}; $r += 'fw-node=ok' }} catch {{ $r += 'fw-node=' + $_.Exception.Message }}
-try {{ Get-NetFirewallApplicationFilter -Program '{ipfs}' -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule -ErrorAction Stop; $rules = @(Get-NetFirewallRule -DisplayName 'PLAY X Raven files','RavenVault Desktop files' -ErrorAction SilentlyContinue); if ($rules.Count -gt 0) {{ $rules[0] | Set-NetFirewallRule -NewDisplayName 'RavenVault Desktop files' -Direction Inbound -Program '{ipfs}' -Action Allow -ErrorAction Stop; $rules | Select-Object -Skip 1 | Remove-NetFirewallRule -ErrorAction Stop }} else {{ New-NetFirewallRule -Name 'se.erci.playxraven.files' -DisplayName 'RavenVault Desktop files' -Direction Inbound -Program '{ipfs}' -Action Allow -ErrorAction Stop | Out-Null }}; $r += 'fw-ipfs=' + 'ok' }} catch {{ $r += 'fw-ipfs=' + $_.Exception.Message }}
+if ({node_ok}) {{
+try {{ Get-NetFirewallApplicationFilter -Program '{node}' -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule -ErrorAction Stop }} catch {{ }}
+try {{ $rules = @(Get-NetFirewallRule -DisplayName 'PLAY X Raven node','RavenVault Desktop node' -ErrorAction SilentlyContinue); if ($rules.Count -gt 0) {{ $rules[0] | Set-NetFirewallRule -NewDisplayName 'RavenVault Desktop node' -Direction Inbound -Program '{node}' -Action Allow -ErrorAction Stop; $rules | Select-Object -Skip 1 | Remove-NetFirewallRule -ErrorAction Stop }} else {{ New-NetFirewallRule -Name 'se.erci.playxraven.node' -DisplayName 'RavenVault Desktop node' -Direction Inbound -Program '{node}' -Action Allow -ErrorAction Stop | Out-Null }}; $r += 'fw-node=ok' }} catch {{ $r += 'fw-node=' + $_.Exception.Message }}
+}} else {{ $r += 'fw-node=이 컴퓨터에 따로 깔린 프로그램이라 자동으로 허용하지 않았어요. 윈도우 창이 뜨면 직접 골라 주세요.' }}
+if ({ipfs_ok}) {{
+try {{ Get-NetFirewallApplicationFilter -Program '{ipfs}' -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule -ErrorAction Stop }} catch {{ }}
+try {{ $rules = @(Get-NetFirewallRule -DisplayName 'PLAY X Raven files','RavenVault Desktop files' -ErrorAction SilentlyContinue); if ($rules.Count -gt 0) {{ $rules[0] | Set-NetFirewallRule -NewDisplayName 'RavenVault Desktop files' -Direction Inbound -Program '{ipfs}' -Action Allow -ErrorAction Stop; $rules | Select-Object -Skip 1 | Remove-NetFirewallRule -ErrorAction Stop }} else {{ New-NetFirewallRule -Name 'se.erci.playxraven.files' -DisplayName 'RavenVault Desktop files' -Direction Inbound -Program '{ipfs}' -Action Allow -ErrorAction Stop | Out-Null }}; $r += 'fw-ipfs=' + 'ok' }} catch {{ $r += 'fw-ipfs=' + $_.Exception.Message }}
+}} else {{ $r += 'fw-ipfs=이 컴퓨터에 따로 깔린 프로그램이라 자동으로 허용하지 않았어요. 윈도우 창이 뜨면 직접 골라 주세요.' }}
 $r -join "`n" | Set-Content -Path '{done}' -Encoding UTF8
 "#,
         raven = raven.replace('\'', "''"),
         app = app.replace('\'', "''"),
         node = node.to_string_lossy().replace('\'', "''"),
         ipfs = ipfs.to_string_lossy().replace('\'', "''"),
+        node_ok = if allowed(&node) { "$true" } else { "$false" },
+        ipfs_ok = if allowed(&ipfs) { "$true" } else { "$false" },
         done = done.to_string_lossy().replace('\'', "''"),
     );
 
     let script = std::env::temp_dir().join("playx-raven-prep.ps1");
     if let Ok(mut f) = std::fs::File::create(&script) {
-        let _ = f.write_all(ps.as_bytes());
+        // 🔴 PowerShell 5 는 BOM 없는 파일을 옛 한글 부호로 읽는다 — 사용자 이름이 한글이면 경로가 깨져
+        //    규칙이 없는 자리를 가리킨다. 맨 앞에 BOM 을 쓴다.
+        let _ = f.write_all(b"\xEF\xBB\xBF").and_then(|_| f.write_all(ps.as_bytes()));
     } else {
         return vec![step("백신·방화벽", false, "준비 파일을 만들지 못했습니다.")];
     }
@@ -104,7 +128,7 @@ $r -join "`n" | Set-Content -Path '{done}' -Encoding UTF8
     let (av1, av1w) = got("av-raven");
     let (av2, _) = got("av-app");
     let (fw1, fw1w) = got("fw-node");
-    let (fw2, _) = got("fw-ipfs");
+    let (fw2, fw2w) = got("fw-ipfs");
     vec![
         step(
             "백신에서 빼기",
@@ -121,7 +145,7 @@ $r -join "`n" | Set-Content -Path '{done}' -Encoding UTF8
             if fw1 && fw2 {
                 "다른 노드가 이 컴퓨터에 붙을 수 있습니다."
             } else {
-                &fw1w
+                if fw1 { &fw2w } else { &fw1w }
             },
         ),
     ]
@@ -300,6 +324,16 @@ mod tests {
     fn 관리자_창은_한_번만_띄운다() {
         let n = 코드만().matches("-Verb RunAs").count();
         assert_eq!(n, 1, "관리자 창을 여러 번 띄우고 있다 — 두 번째는 거절당한다");
+    }
+
+    #[test]
+    fn 아무_자리의_프로그램이나_열어_주지_않는다() {
+        let roots = [std::path::PathBuf::from("/app/run"), std::path::PathBuf::new()];
+        assert!(allowed_in(std::path::Path::new("/app/run/ravend.exe"), &roots));
+        assert!(!allowed_in(std::path::Path::new("/app/runner/ravend.exe"), &roots));
+        assert!(!allowed_in(std::path::Path::new("/tmp/ipfs.exe"), &roots));
+        assert!(!allowed_in(std::path::Path::new("/app/run/../x/ipfs.exe"), &roots));
+        assert!(코드만().contains(r"\xEF\xBB\xBF"), "BOM 이 없으면 한글 사용자 이름에서 경로가 깨진다");
     }
 
     /// 🔴 12-17 — 허용 규칙이 돌지도 않는 `bin` 폴더를 가리켜서 단추를 눌러도 윈도우 창이 또 떴다.

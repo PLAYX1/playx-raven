@@ -3905,7 +3905,7 @@ async function diskOkToStart(): Promise<boolean> {
 }
 
 /** 윈도우 방화벽 창에 뜨는 이름을 먼저 알려 준다. 이름은 scripts/name-win-binaries.mjs 와 같아야 한다. */
-const WIN_ASK = "윈도우가 「레이븐볼트 노드」나 「레이븐볼트 파일 보관」을 허용할지 물을 수 있어요. 둘 다 이 앱에 든 프로그램이에요. 허용하지 않아도 지갑은 쓸 수 있어요.";
+const WIN_ASK = "윈도우가 「레이븐볼트 노드」나 「레이븐볼트 파일 보관」을 허용할지 물을 수 있어요. 둘 다 이 앱이 켜는 프로그램이에요. 허용하지 않아도 지갑은 쓸 수 있어요.";
 function bindTurnOn(id: string, cmd: string) {
   const b = document.getElementById(id);
   if (!b) return;
@@ -4658,11 +4658,16 @@ async function paintPartBody(): Promise<void> {
           : "") +
         // 12-17 깔려 있던 옛 노드를 건너뛰었으면 조용히 넘어가지 않고 한 줄로 말한다.
         (nv?.skipped_old && nv?.ok !== false
-          ? `<p class="meta" style="margin-top:12px">${escapeHtml(tf("이 컴퓨터에 깔린 옛 레이븐 코어({0}) 대신 새 노드를 써요. 깔린 프로그램과 지갑 파일은 지우지 않아요.", String(nv.skipped_old)))}</p>`
+          ? `<p class="meta" style="margin-top:12px">${escapeHtml(tf("이 컴퓨터에 깔린 옛 레이븐 코어({0}) 대신 새 노드로 같은 지갑을 열어요. 깔린 프로그램과 지갑 파일은 지우지 않아요. 옛 레이븐 코어는 이제 열지 마세요.", String(nv.skipped_old)))}</p>`
           : "") +
         // 🔴 못 따라잡는 판이면 **제일 먼저** 말한다. 며칠 기다린 뒤에
         //    알게 되면 그 며칠이 통째로 버려진다.
-        (nv?.ok === false
+        (nv?.restart_to_new
+          ? `<div class="card" style="margin-top:12px;border-color:var(--danger)">
+               <h3>${escapeHtml(tf("지금 옛 노드({0})가 켜져 있어요", String(nv.line || "").replace(/^v/, "")))}</h3>
+               <p class="meta">${copyHtml("이 판은 장부를 끝까지 못 받아요. 레이븐 코어 창이 열려 있으면 닫고, 「노드 껐다 켜기」를 누르면 새 노드로 바뀌어요.")}</p>
+             </div>`
+          : nv?.ok === false
           ? `<div class="card" style="margin-top:12px;border-color:var(--danger)">
                <h3>${copyHtml("이 노드 판으로는 끝까지 못 갑니다")}</h3>
                <p class="meta">${escapeHtml(String(nv?.say || ""))}</p>

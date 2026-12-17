@@ -356,7 +356,13 @@ jobs:
       - name: 윈도우 창에 보이는 이름표
         if: startsWith(matrix.os, 'windows')
         shell: bash
-        run: node scripts/name-win-binaries.mjs src-tauri/vendor
+        # 바꾼 파일이 **정말 켜지는지** 여기서 본다. 안 켜지면 묶지 않고 멈춘다.
+        run: |
+          set -euo pipefail
+          node scripts/name-win-binaries.mjs src-tauri/vendor | tee -a "$GITHUB_STEP_SUMMARY"
+          ./src-tauri/vendor/ravend.exe -version | grep -F 'v4.8.0'
+          ./src-tauri/vendor/ipfs.exe version | grep -F '0.43.0'
+          powershell -NoProfile -Command "Get-ChildItem src-tauri/vendor/*.exe | ForEach-Object { \$d=\$_.VersionInfo.FileDescription; if (\$d -notlike 'RavenVault*') { throw \"name missing: \$(\$_.Name)\" }; \$_.Name + ' = ' + \$d }"
 
       # 🔴 파일이 **정말 있을 때만** `resources` 를 켠다. 글로브가 아무것도
       #    못 찾으면 Tauri 빌드가 통째로 멈춘다(실측:
