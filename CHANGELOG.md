@@ -1,5 +1,16 @@
 # 변경 기록
 
+## 0.9.85
+
+- 화면이 별빛 모습으로 바뀌었어요. 밝은 화면은 종이 빛, 어두운 화면은 밤하늘 빛이고, 금색은 「보내기」에만 써요.
+- 이야기 목록과 라비 창 위에 날씨·계절 하늘이 보여요. 크리스마스 같은 날에는 라비도 차려입어요. 설정의 「날씨와 특별한 날」에서 바꾸거나 끌 수 있어요.
+- 왼쪽 메뉴 차례를 이야기 · 라비 · 내 지갑 · 장터 · 내 가게로 바꿨어요. 「대화」는 「이야기」가 됐어요.
+- 상품이 보이는 곳에 판매 당사자 안내와 운영자 정보를 적었고, 코인을 사고파는 상품은 올릴 수 없어요.
+- The app has a new starlight look: paper tones in light mode, night-sky tones in dark mode, and gold only on "Send".
+- A weather and season sky appears above your chats and Ravi, who dresses up on days like Christmas. Change or turn it off in Settings.
+- The left menu now runs Chats, Ravi, My wallet, Market, My shop.
+- Product screens now show who the seller is and the operator's details, and listings that trade coins are not allowed.
+
 ## 0.9.84
 
 - 새 컴퓨터에서 처음 켤 때 노드가 켜지지 않고 기다리기만 하던 문제를 고쳤어요. 첫 화면에서 「새 지갑 만들기」를 누르면 노드와 우체국이 함께 켜지고, 무엇이 켜지는지 한 줄로 알려 줘요.
