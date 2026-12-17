@@ -242,7 +242,13 @@ html body main .ar-iap-list summary { display: flex; align-items: center; gap: 8
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ar-it-err { color: #ff8a80; } }
 .ar-up-form .ar-items-row input[aria-invalid] { border: 2px solid var(--danger); }
 .ar-items-row button { width: 44px; min-width: 0; min-height: 44px; padding: 0; margin: 0; display: inline-flex; align-items: center; justify-content: center; }
-.ar-items-dev pre { margin: 6px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); overflow-x: auto; font-size: 12.5px; line-height: 1.5; white-space: pre; user-select: text; }
+.ar-items-dev pre { margin: 6px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ar-code { display: flex; flex-direction: column; }
+html body main .ar-code pre code { word-break: normal !important; overflow-wrap: break-word !important; white-space: inherit; }
+.ar-iap-say .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ar-code button { align-self: flex-end; margin: 0; white-space: nowrap; }
+/* 확인 칸이 「켜 두어야」를 이미 말한다 — 같은 안내를 두 번 보이지 않는다. */
+[data-up-step]:has([data-up-go]) ~ [data-up-keep] { display: none; }
 @media (max-width: 620px) {
   .ar-items-head { display: none; }
   .ar-items-row { grid-template-columns: minmax(0, 1fr) 44px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }

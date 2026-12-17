@@ -263,8 +263,9 @@ async fn displaced(txid: &str, hex: &str, born: u64) -> bool {
 // 규칙(2026-12-17 검토 확정):
 //  · 거래 하나 = 판 번호(playId) 하나. 처음 적을 때 정해지고, 몇 번을 다시 건네도 같은 번호다.
 //  · 게임이 받았다는 증거는 셋뿐: 게임의 'got' · 그 판의 끝('over') · 같은 게임 창이 다음 판을 물음('next' — 'got' 을 모르는 예전 게임). 시간은 증거가 아니다.
-//  · 증거 없이 닫혔으면 다음에 같은 번호로 다시 건넨다. 'got' 을 보낸 적이 없는 게임에는 다시 건네기를 **한 번**만 한다
-//    (예전 게임은 받고도 말을 못 한다 — 산 사람이 한 판을 잃지 않는 쪽으로 한 번은 더 주고, 끝없이 주지는 않는다).
+//  · 증거 없이 닫혔으면 다음에 같은 번호로 다시 건넨다. 횟수는 화면이 게임에 **실제로 보낸 뒤에만** 센다(`sent`) — 창이 닫혀 보내지 못한 것은 세지 않는다.
+//  · 'got' 을 보낸 적이 없는 게임에 두 번 건네고도 증거가 없으면 저절로 쓴 것으로 치지 않고 **사람에게 묻는다**(`Ticket::Ask`):
+//    「받았어요」면 받은 것으로 적고('said'), 「이 판 다시 열기」면 같은 번호로 또 준다(그다음에도 다시 묻는다).
 //  · 받은 기록(got)은 지우지 않는다 — 그래서 남은 `.pending` 을 나중에 닫아도 이미 한 판이 되살아나지 않는다.
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -311,29 +312,46 @@ fn plays(d: &Path, key: &str) -> Result<Vec<Play>, ()> {
     Ok(out)
 }
 fn spent_up(d: &Path, p: &Play) -> bool { p.gives >= OLD_GAME_GIVES && !speaks_path(d, &p.key).exists() }
-/// 아직 게임이 받지 않은 낸 한 판. 말을 못 하는 예전 게임에 두 번 건넨 것은 받은 것으로 적는다.
-fn ticket_of(d: &Path, key: &str) -> Result<Option<String>, ()> {
-    for mut p in plays(d, key)? {
-        if p.got || used(&p.txid) { continue; }
-        if !spent_up(d, &p) { return Ok(Some(p.txid)); }
-        p.got = true;
-        if !write_play(d, &p) { return Err(()); }
-    }
-    Ok(None)
+/// 판 기록을 읽고 고쳐 쓰는 동안 하나씩만 — 「보냈다」와 「받았다」가 겹쳐 서로를 지우지 않게.
+static PLAY_EDIT: Mutex<()> = Mutex::new(());
+#[derive(Debug, PartialEq)]
+enum Ticket {
+    /// 묻지 않고 건넬 판.
+    Give(String),
+    /// 두 번 건넸는데 받았다는 말이 없다 — 사람에게 묻는다.
+    Ask(String),
+    None,
 }
-/// 게임에 건네기 바로 앞 — 판 번호를 준다(늘 같은 번호). 건넸다고 적지 못하면 주지 않는다.
+/// 아직 게임이 받지 않은 낸 한 판. 읽기만 한다 — 증거 없이 쓴 것으로 바꾸지 않는다.
+fn ticket_of(d: &Path, key: &str) -> Result<Ticket, ()> {
+    let mut ask = Ticket::None;
+    for p in plays(d, key)? {
+        if p.got || used(&p.txid) { continue; }
+        if !spent_up(d, &p) { return Ok(Ticket::Give(p.txid)); }
+        if ask == Ticket::None { ask = Ticket::Ask(p.txid); }
+    }
+    Ok(ask)
+}
+/// 이 거래의 판 번호(늘 같은 번호). 읽기만 한다 — 건넨 횟수는 실제로 보낸 뒤 `sent` 가 센다.
 pub(crate) fn give(d: &Path, key: &str, txid: &str) -> Result<String, String> {
     const NO: &str = "낸 한 판을 확인하지 못했어요. 낸 기록은 남아 있어요. 잠시 뒤 다시 눌러 주세요.";
     if !txid_ok(txid) { return Err(NO.into()); }
-    let mut p = read_play(&play_path(d, key, txid)).ok().flatten().filter(|p| !p.got && !used(txid) && !spent_up(d, p)).ok_or(NO)?;
-    p.gives += 1;
-    if !write_play(d, &p) { return Err(NO.into()); }
-    Ok(p.play_id)
+    read_play(&play_path(d, key, txid)).ok().flatten().filter(|p| !p.got && !used(txid)).map(|p| p.play_id).ok_or_else(|| NO.into())
 }
-/// 게임이 그 판을 받았다(`how` = got · over · next). 적지 못하면 오류 — 부르는 쪽이 다시 한다.
+/// 화면이 그 판을 게임 창에 실제로 보냈다 — 이때만 한 번으로 센다. 적지 못하면 오류(부르는 쪽이 다시 한다).
+pub(crate) fn sent(d: &Path, key: &str, txid: &str) -> Result<(), String> {
+    const NO: &str = "게임에 보낸 한 판을 적지 못했어요.";
+    if !txid_ok(txid) { return Err(NO.into()); }
+    let _one = PLAY_EDIT.lock().map_err(|_| NO)?;
+    let mut p = read_play(&play_path(d, key, txid)).ok().flatten().ok_or(NO)?;
+    p.gives = p.gives.saturating_add(1);
+    if write_play(d, &p) { Ok(()) } else { Err(NO.into()) }
+}
+/// 게임이 그 판을 받았다(`how` = got · over · next · said = 사람이 「받았어요」를 눌렀다). 적지 못하면 오류 — 부르는 쪽이 다시 한다.
 pub(crate) fn ack(d: &Path, key: &str, txid: &str, how: &str) -> Result<(), String> {
     const NO: &str = "게임이 받은 한 판을 적지 못했어요.";
-    if !txid_ok(txid) || !matches!(how, "got" | "over" | "next") { return Err(NO.into()); }
+    if !txid_ok(txid) || !matches!(how, "got" | "over" | "next" | "said") { return Err(NO.into()); }
+    let _one = PLAY_EDIT.lock().map_err(|_| NO)?;
     let Some(mut p) = read_play(&play_path(d, key, txid)).map_err(|_| NO)? else { return Ok(()) };
     if let Ok(mut g) = USED.lock() { g.get_or_insert_with(HashSet::new).insert(txid.into()); }
     if !p.got { p.got = true; if !write_play(d, &p) { return Err(NO.into()); } }
@@ -401,6 +419,8 @@ enum Left {
     Resume(Box<(String, Vec<u8>, Kept)>),
     Other(String),
     Unsure(Option<String>),
+    /// 예전 기록이 있는데 어느 게임의 것인지 모른다 — 막지 않고 확인 창에서 말한다.
+    Maybe,
     /// 거래 번호 없는 예전 기록을 빠짐없이 찾아도 없고 14일이 지났다 — 닫을지는 사람이 정한다.
     Lost,
 }
@@ -476,14 +496,16 @@ async fn old_record(d: &Path, lane: &str, id: &str, intent: &[u8], age: Duration
 }
 
 /// 예전 판이 모든 게임에 함께 쓰던 칸. **그 게임의 것일 때만** 막는다 — 문서가 같거나, 고쳐 올린 같은 게임(문서를 받아 게임 열쇠를 확인한 것).
-/// 어느 게임의 것인지 모르면 막지 않는다(다른 게임을 못 하게 하지 않는다). 기록은 그대로 남는다.
+/// 어느 게임의 것인지 알 수 없으면(기록이 깨졌거나 옛 문서를 못 받음) 막지 않되 `Left::Maybe` — 확인 창에서 「앞서 낸 한 판이 있을 수 있어요」라고 말하고 사람이 정한다. 기록은 그대로 남는다.
 const OLD_LANE: &str = "arcade";
 async fn old_lane(d: &Path, b: &Bill) -> Left {
     if !d.join(format!("{OLD_LANE}.pending")).exists() { return Left::Clear; }
-    let Some((id, intent, age)) = pending_of(d, OLD_LANE) else { return Left::Clear };
+    let Some((id, intent, age)) = pending_of(d, OLD_LANE) else { return Left::Maybe };
     let v: Value = serde_json::from_slice(&intent).unwrap_or(Value::Null);
-    let Some(cid) = v[1].as_str() else { return Left::Clear };
-    if cid != b.doc && (v[2] != b.pay_to.as_str() || crate::arcade_items::key_of_doc(cid).await.as_deref() != Some(&b.key)) { return Left::Clear; }
+    let Some(cid) = v[1].as_str() else { return Left::Maybe };
+    if cid != b.doc {
+        match crate::arcade_items::key_of_doc(cid).await { Some(k) if k == b.key => {} Some(_) => return Left::Clear, None => return Left::Maybe }
+    }
     old_record(d, OLD_LANE, &id, &intent, age, Some(&b.key)).await
 }
 /// 예전 이용권 파일(`arcade-owed-….txt` — 거래 번호만 든 글)을 새 기록으로 옮긴다. 옮긴 뒤에만 원본을 지운다.
@@ -535,24 +557,25 @@ fn store(r: Ready) -> Result<String, String> {
 fn no_funds(code: Option<i64>, message: &str) -> bool { code == Some(-6) || (code == Some(-4) && message.to_ascii_lowercase().contains("insufficient")) }
 
 /// 준비: 이미 산 것 · 아직 못 한 한 판 · 모르는 결제를 먼저 보고, 없으면 거래를 채워 정확한 수수료와 준비 번호를 돌려준다.
-/// state = owned · ticket · unsure · other(다른 지갑에서 낸 결제) · lost(예전 기록을 못 찾음 — 사람이 정한다) · ready. 🔴 여기서는 서명도 보내기도 하지 않는다.
+/// state = owned · ticket · ask(두 번 건넸는데 받았다는 말이 없다 — 사람에게 묻는다) · unsure · other(다른 지갑에서 낸 결제) · lost(예전 기록을 못 찾음 — 사람이 정한다) · ready. 🔴 여기서는 서명도 보내기도 하지 않는다.
 pub(crate) async fn quote(b: &Bill) -> Result<Value, String> {
     let epoch = crate::app_lock::unlocked_epoch().ok_or(LOCKED)?;
     let (d, lane) = (dir(), b.lane());
     let unsure = |t: Option<String>| Ok(json!({ "state": "unsure", "txid": t }));
+    let mut maybe = false;
     if b.is_play() {
         if old_owed(&d, b).is_err() { return unsure(None); }
-        match old_lane(&d, b).await { Left::Unsure(t) => return unsure(t), Left::Lost => return Ok(json!({ "state": "lost" })), _ => {} }
+        match old_lane(&d, b).await { Left::Unsure(t) => return unsure(t), Left::Lost => return Ok(json!({ "state": "lost" })), Left::Maybe => maybe = true, _ => {} }
     }
     let mut again = match settle(&d, &lane).await {
         Left::Unsure(t) => return unsure(t),
         Left::Other(t) => return Ok(json!({ "state": "other", "txid": t })),
         Left::Lost => return Ok(json!({ "state": "lost" })),
         Left::Resume(k) => Some(k),
-        Left::Clear | Left::Paid => None,
+        Left::Clear | Left::Paid | Left::Maybe => None,
     };
     if b.is_play() {
-        match ticket_of(&d, &b.key) { Ok(Some(t)) => return Ok(json!({ "state": "ticket", "txid": t })), Ok(None) => {} Err(()) => return unsure(None) }
+        match ticket_of(&d, &b.key) { Ok(Ticket::Give(t)) => return Ok(json!({ "state": "ticket", "txid": t })), Ok(Ticket::Ask(t)) => return Ok(json!({ "state": "ask", "txid": t })), Ok(Ticket::None) => {} Err(()) => return unsure(None) }
     } else {
         match held(&d, &lane).await { Held::Yes(t) => return Ok(json!({ "state": "owned", "txid": t })), Held::Unsure(t) => return unsure(t), Held::Again(k) => again = again.or(Some(k)), Held::No => {} }
     }
@@ -562,7 +585,7 @@ pub(crate) async fn quote(b: &Bill) -> Result<Value, String> {
         None => build(b, epoch).await?,
     };
     let mut out = json!({
-        "state": "ready", "again": matches!(r.body, Body::Again(_)), "title": r.bill.title, "payTo": r.bill.pay_to,
+        "state": "ready", "again": matches!(r.body, Body::Again(_)), "maybe": maybe && matches!(r.body, Body::New(_)), "title": r.bill.title, "payTo": r.bill.pay_to,
         // 그사이 게임의 이름·값·받는 곳이 바뀌었나 — 화면이 「전에 확인한 결제」로 따로 말한다.
         "changed": (&r.bill.title, &r.bill.pay_to, r.bill.price) != (&b.title, &b.pay_to, b.price),
         "price": r.bill.price.to_string(), "seller": r.seller.to_string(), "fee": r.fee.to_string(), "net": r.net.to_string(), "total": (r.bill.price + r.net).to_string(),
@@ -626,7 +649,7 @@ pub(crate) async fn pay(token: &str, passphrase: Option<String>) -> Result<Value
         Body::New(h) => h.clone(),
     };
     // 준비와 승인 사이에 다른 준비가 먼저 끝났으면 보내지 않는다.
-    if r.bill.is_play() { match ticket_of(&d, &r.bill.key) { Ok(Some(t)) => return Ok(answer(&t, true)), Ok(None) => {} Err(()) => return Err(unsure()) } }
+    if r.bill.is_play() { match ticket_of(&d, &r.bill.key) { Ok(Ticket::Give(t)) => return Ok(answer(&t, true)), Ok(Ticket::Ask(t)) => return Err(unsure_tx(&t)), Ok(Ticket::None) => {} Err(()) => return Err(unsure()) } }
     else { match held(&d, &lane).await { Held::Yes(t) => return Ok(answer(&t, true)), Held::Unsure(_) | Held::Again(_) => return Err(unsure()), Held::No => {} } }
 
     let outs = [(r.bill.pay_to.clone(), r.seller), (r.fee_to.clone(), r.fee)];
@@ -669,7 +692,7 @@ pub(crate) async fn owned(key: &str, items: &[String]) -> Value {
         // 결과를 모르는 결제가 남아 있으면(다시 전할 수 있는 것도) 「미보유」가 아니라 「확인 못 함」이다.
         let t = match settle(&d, &lane).await {
             Left::Unsure(t) => Some(t), Left::Other(t) => Some(Some(t)), Left::Resume(k) => Some(Some(k.2.txid)), Left::Lost => Some(None),
-            Left::Clear | Left::Paid => match held(&d, &lane).await { Held::Yes(_) => { own.push(i.clone()); None } Held::No => None, Held::Unsure(t) => Some(t), Held::Again(k) => Some(Some(k.2.txid)) },
+            Left::Clear | Left::Paid | Left::Maybe => match held(&d, &lane).await { Held::Yes(_) => { own.push(i.clone()); None } Held::No => None, Held::Unsure(t) => Some(t), Held::Again(k) => Some(Some(k.2.txid)) },
         };
         if let Some(t) = t { unsure.push(json!({ "id": i, "txid": t })); }
     }
@@ -718,43 +741,66 @@ mod tests {
     fn 거래_하나에_판_번호_하나_받은_뒤에는_되살아나지_않는다() {
         let d = tmp("play");
         let (k, t) = ("RSeller/one", "c1".repeat(32));
-        assert_eq!(ticket_of(&d, k), Ok(None));
+        assert_eq!(ticket_of(&d, k), Ok(Ticket::None));
         assert!(give(&d, k, &t).is_err(), "내지 않은 판은 주지 않는다");
         assert!(open_play(&d, k, &t) && open_play(&d, k, &t));
-        for _ in 0..3 { assert_eq!(ticket_of(&d, k), Ok(Some(t.clone())), "묻는다고 사라지지 않는다"); }
+        for _ in 0..3 { assert_eq!(ticket_of(&d, k), Ok(Ticket::Give(t.clone())), "묻는다고 사라지지 않는다"); }
         let id = give(&d, k, &t).unwrap();
         assert_eq!(give(&d, k, &t).unwrap(), id, "다시 건네도 같은 번호");
-        assert_eq!(ticket_of(&d, "RSeller/two"), Ok(None), "다른 게임과 섞이지 않는다");
+        assert_eq!(ticket_of(&d, "RSeller/two"), Ok(Ticket::None), "다른 게임과 섞이지 않는다");
         ack(&d, k, &"c2".repeat(32), "got").unwrap();
         assert!(ack(&d, k, &t, "time").is_err(), "시간은 증거가 아니다");
         ack(&d, k, &t, "got").unwrap();
-        assert!(ticket_of(&d, k) == Ok(None) && give(&d, k, &t).is_err());
+        assert!(ticket_of(&d, k) == Ok(Ticket::None) && give(&d, k, &t).is_err());
         // 남은 기록을 나중에 다시 닫아도(close_paid → open_play) 받은 판은 그대로 받은 것.
         assert!(open_play(&d, k, &t));
-        assert_eq!(ticket_of(&d, k), Ok(None));
+        assert_eq!(ticket_of(&d, k), Ok(Ticket::None));
         std::fs::write(play_path(&d, k, &"c3".repeat(32)), "깨짐").unwrap();
         assert_eq!(ticket_of(&d, k), Err(()), "읽지 못하면 없다고 하지 않는다");
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn 증거_없이_닫히면_예전_게임은_한_번만_더_말하는_게임은_계속_돌려준다() {
+    fn 실제로_보낸_것만_센다_두_번_보내고도_증거가_없으면_사람에게_묻는다() {
         let d = tmp("give");
         let (old, new) = ("RSeller/old", "RSeller/new");
         let (t1, t2, t3) = ("d1".repeat(32), "d2".repeat(32), "d3".repeat(32));
+        let give_me = |t: &String| Ok(Ticket::Give(t.clone()));
         assert!(open_play(&d, old, &t1));
+        // 번호만 받고 창이 닫혔다(게임에 보내지 못했다) — 몇 번이든 세지 않는다.
         let id = give(&d, old, &t1).unwrap();
-        assert_eq!(ticket_of(&d, old), Ok(Some(t1.clone())), "한 번은 더 준다");
+        for _ in 0..5 { assert_eq!(give(&d, old, &t1).unwrap(), id); assert_eq!(ticket_of(&d, old), give_me(&t1)); }
+        assert_eq!(read_play(&play_path(&d, old, &t1)).unwrap().unwrap().gives, 0);
+        sent(&d, old, &t1).unwrap();
+        assert_eq!(ticket_of(&d, old), give_me(&t1), "한 번은 묻지 않고 더 준다");
+        sent(&d, old, &t1).unwrap();
+        // 두 번 보냈는데 증거가 없다 → 묻는다. 몇 번을 물어도 저절로 쓴 것이 되지 않는다.
+        for _ in 0..3 { assert_eq!(ticket_of(&d, old), Ok(Ticket::Ask(t1.clone()))); }
+        assert!(!read_play(&play_path(&d, old, &t1)).unwrap().unwrap().got);
+        // 「이 판 다시 열기」 → 같은 번호 · 그다음에도 다시 묻는다.
         assert_eq!(give(&d, old, &t1).unwrap(), id);
+        sent(&d, old, &t1).unwrap();
+        assert_eq!(ticket_of(&d, old), Ok(Ticket::Ask(t1.clone())));
+        // 묻지 않아도 되는 판이 있으면 그것부터.
+        assert!(open_play(&d, old, &t2));
+        assert_eq!(ticket_of(&d, old), give_me(&t2));
+        ack(&d, old, &t2, "over").unwrap();
+        // 「받았어요」 → 끝. 'got' 을 말할 줄 아는 게임으로 치지는 않는다.
+        ack(&d, old, &t1, "said").unwrap();
+        assert!(ticket_of(&d, old) == Ok(Ticket::None) && !speaks_path(&d, old).exists());
         assert!(give(&d, old, &t1).is_err());
-        assert_eq!(ticket_of(&d, old), Ok(None), "끝없이 주지는 않는다");
+        // 늦게 온 「보냈다」가 받은 기록을 되돌리지 않는다.
+        sent(&d, old, &t1).unwrap();
         assert!(read_play(&play_path(&d, old, &t1)).unwrap().unwrap().got);
-        // 'got' 을 보낸 적이 있는 게임
+        // 'got' 을 보낸 적이 있는 게임에는 묻지 않고 계속 돌려준다.
         assert!(open_play(&d, new, &t2));
-        give(&d, new, &t2).unwrap();
-        ack(&d, new, &t2, "got").unwrap();
+        ack(&d, new, &"d9".repeat(32), "got").unwrap();
+        assert!(!speaks_path(&d, new).exists(), "없는 판의 got 은 세지 않는다");
+        let t4 = "d4".repeat(32);
+        assert!(open_play(&d, new, &t4));
+        ack(&d, new, &t4, "got").unwrap();
         assert!(open_play(&d, new, &t3));
-        for _ in 0..5 { give(&d, new, &t3).unwrap(); assert_eq!(ticket_of(&d, new), Ok(Some(t3.clone()))); }
+        for _ in 0..5 { sent(&d, new, &t3).unwrap(); assert_eq!(ticket_of(&d, new), give_me(&t3)); }
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -766,10 +812,10 @@ mod tests {
         assert!(open_play(&d, k, &t));
         let set = |m: u32| std::fs::set_permissions(&d, std::fs::Permissions::from_mode(m)).unwrap();
         set(0o500);
-        assert!(give(&d, k, &t).is_err(), "건넸다고 적지 못하면 주지 않는다");
+        assert!(sent(&d, k, &t).is_err(), "보냈다고 적지 못한 것을 삼키지 않는다");
         assert!(!open_play(&d, k, &"e2".repeat(32)));
         assert!(ack(&d, k, &t, "got").is_err(), "ack 실패를 삼키지 않는다");
-        assert_eq!(ticket_of(&d, k), Ok(None), "적지 못했어도 켜 둔 동안 다시 주지 않는다");
+        assert_eq!(ticket_of(&d, k), Ok(Ticket::None), "적지 못했어도 켜 둔 동안 다시 주지 않는다");
         set(0o700);
         ack(&d, k, &t, "got").unwrap();
         assert!(read_play(&play_path(&d, k, &t)).unwrap().unwrap().got);
@@ -789,7 +835,7 @@ mod tests {
         assert!(f.exists());
         std::fs::write(&f, &t).unwrap();
         assert_eq!(old_owed(&d, &b), Ok(()));
-        assert!(!f.exists() && ticket_of(&d, &b.key) == Ok(Some(t)));
+        assert!(!f.exists() && ticket_of(&d, &b.key) == Ok(Ticket::Give(t)));
         let _ = std::fs::remove_dir_all(&d);
     }
 

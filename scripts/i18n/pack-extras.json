@@ -926,7 +926,6 @@
     "노드가 이 결제를 받지 않았어요. RVN은 나가지 않았어요.": "Il nodo non ha accettato il pagamento. Nessun RVN è stato inviato.",
     "{0} (수수료 포함)": "{0} (commissioni incluse)",
     "전에 확인한 결제": "Pagamento già confermato",
-    "그 뒤에 게임의 값이나 받는 곳이 바뀌었어요. 이 창은 전에 확인한 결제 그대로예요. 두 번 나가지 않아요.": "Da allora il prezzo o il destinatario del gioco è cambiato. Questo è il pagamento come l’hai confermato. Non verrà addebitato due volte.",
     "다른 지갑에서 낸 결제예요. 그 지갑을 열면 이어져요.": "Questo pagamento è partito da un altro portafoglio. Apri quel portafoglio per continuare.",
     "앞선 결제를 못 찾았어요.": "Il pagamento precedente non è stato trovato.",
     "예전에 누른 결제를 이 지갑의 거래 내역에서 끝까지 찾아봤지만 없어요. 그때 다른 지갑을 썼다면 그 지갑을 먼저 열어 주세요. 새로 내면 RVN이 또 나가요.": "Abbiamo cercato il pagamento precedente in tutta la cronologia di questo portafoglio, ma non c’è. Se allora usavi un altro portafoglio, apri prima quello. Pagando di nuovo invierai altri RVN.",
@@ -938,7 +937,14 @@
     "이용료 {0} 포함 · 판매자 {1}": "Commissione di {0} inclusa · Venditore {1}",
     "팔리면 이용료 1%를 뺀 금액이 들어와요.": "Quando si vende, ricevi l’importo meno la commissione dell’1%.",
     "상품 코드": "Codice articolo",
-    "아직 전해지지 않았어요. 다시 내면 앞서 확인한 그 결제를 그대로 전해요. 두 번 나가지 않아요.": "Non è ancora stato consegnato. Pagando di nuovo si rinvia lo stesso pagamento confermato. Non verrà addebitato due volte."
+    "전달됐는지 확인하지 못했어요. 같은 거래만 다시 보내요.": "Non abbiamo potuto confermare la consegna. Verrà reinviata solo la stessa transazione.",
+    "값이나 주소가 바뀌었지만, 앞선 결제가 끝나지 않아 처음 확인한 금액 그대로 이어서 보내요. 두 번 나가지 않아요.": "Il prezzo o l’indirizzo è cambiato, ma il pagamento precedente non è concluso: continua con l’importo che avevi confermato. Non verrà addebitato due volte.",
+    "앞서 낸 한 판이 있을 수 있어요. 지갑 거래 내역을 먼저 확인해 주세요.": "Potresti aver già pagato una partita. Controlla prima le transazioni del portafoglio.",
+    "이 한 판을 받았나요?": "Hai ricevuto questa partita?",
+    "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Questa partita è già pagata. «Riapri questa partita» non ti addebita di nuovo.",
+    "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Non abbiamo potuto confermare la consegna. Leggi di nuovo lo stesso QR per verificare.",
+    "이 판 다시 열기": "Riapri questa partita",
+    "받았어요": "L’ho ricevuta"
   },
   "es": {
     "AI 번역입니다": "Traducción con IA",
@@ -1866,7 +1872,6 @@
     "노드가 이 결제를 받지 않았어요. RVN은 나가지 않았어요.": "El nodo no aceptó este pago. No se envió ningún RVN.",
     "{0} (수수료 포함)": "{0} (comisiones incluidas)",
     "전에 확인한 결제": "Pago que ya confirmaste",
-    "그 뒤에 게임의 값이나 받는 곳이 바뀌었어요. 이 창은 전에 확인한 결제 그대로예요. 두 번 나가지 않아요.": "El precio o el destinatario del juego ha cambiado desde entonces. Este es el pago tal como lo confirmaste. No se cobrará dos veces.",
     "다른 지갑에서 낸 결제예요. 그 지갑을 열면 이어져요.": "Este pago se hizo desde otro monedero. Abre ese monedero para continuar.",
     "앞선 결제를 못 찾았어요.": "No se encontró el pago anterior.",
     "예전에 누른 결제를 이 지갑의 거래 내역에서 끝까지 찾아봤지만 없어요. 그때 다른 지갑을 썼다면 그 지갑을 먼저 열어 주세요. 새로 내면 RVN이 또 나가요.": "Buscamos el pago anterior en todo el historial de este monedero y no está. Si entonces usaste otro monedero, ábrelo primero. Si pagas de nuevo, se enviarán RVN otra vez.",
@@ -1878,7 +1883,14 @@
     "이용료 {0} 포함 · 판매자 {1}": "Incluye comisión de {0} · Vendedor {1}",
     "팔리면 이용료 1%를 뺀 금액이 들어와요.": "Cuando se venda, recibirás el importe menos la comisión del 1 %.",
     "상품 코드": "Código del artículo",
-    "아직 전해지지 않았어요. 다시 내면 앞서 확인한 그 결제를 그대로 전해요. 두 번 나가지 않아요.": "Aún no se ha entregado. Si pagas de nuevo, se reenvía el mismo pago que confirmaste. No se cobrará dos veces."
+    "전달됐는지 확인하지 못했어요. 같은 거래만 다시 보내요.": "No pudimos confirmar la entrega. Solo se reenviará la misma transacción.",
+    "값이나 주소가 바뀌었지만, 앞선 결제가 끝나지 않아 처음 확인한 금액 그대로 이어서 보내요. 두 번 나가지 않아요.": "El precio o la dirección ha cambiado, pero el pago anterior no ha terminado, así que continúa con el importe que confirmaste. No se cobrará dos veces.",
+    "앞서 낸 한 판이 있을 수 있어요. 지갑 거래 내역을 먼저 확인해 주세요.": "Puede que ya hayas pagado una partida. Revisa primero las transacciones de tu billetera.",
+    "이 한 판을 받았나요?": "¿Recibiste esta partida?",
+    "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Esta partida ya está pagada. «Volver a abrir esta partida» no te cobra de nuevo.",
+    "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "No pudimos confirmar la entrega. Vuelve a leer el mismo QR para comprobarlo.",
+    "이 판 다시 열기": "Volver a abrir esta partida",
+    "받았어요": "La recibí"
   },
   "fr": {
     "AI 번역입니다": "Traduction par IA",
@@ -2806,7 +2818,6 @@
     "노드가 이 결제를 받지 않았어요. RVN은 나가지 않았어요.": "Le nœud a refusé ce paiement. Aucun RVN n’a été envoyé.",
     "{0} (수수료 포함)": "{0} (frais inclus)",
     "전에 확인한 결제": "Paiement déjà confirmé",
-    "그 뒤에 게임의 값이나 받는 곳이 바뀌었어요. 이 창은 전에 확인한 결제 그대로예요. 두 번 나가지 않아요.": "Le prix ou le destinataire du jeu a changé depuis. Voici le paiement tel que vous l’avez confirmé. Il ne sera pas débité deux fois.",
     "다른 지갑에서 낸 결제예요. 그 지갑을 열면 이어져요.": "Ce paiement vient d’un autre portefeuille. Ouvrez ce portefeuille pour continuer.",
     "앞선 결제를 못 찾았어요.": "Le paiement précédent est introuvable.",
     "예전에 누른 결제를 이 지갑의 거래 내역에서 끝까지 찾아봤지만 없어요. 그때 다른 지갑을 썼다면 그 지갑을 먼저 열어 주세요. 새로 내면 RVN이 또 나가요.": "Nous avons cherché l’ancien paiement dans tout l’historique de ce portefeuille, sans le trouver. Si vous utilisiez un autre portefeuille, ouvrez-le d’abord. Payer à nouveau enverra encore des RVN.",
@@ -2818,7 +2829,14 @@
     "이용료 {0} 포함 · 판매자 {1}": "Frais de {0} inclus · Vendeur {1}",
     "팔리면 이용료 1%를 뺀 금액이 들어와요.": "À la vente, vous recevez le montant moins 1 % de frais.",
     "상품 코드": "Code de l’article",
-    "아직 전해지지 않았어요. 다시 내면 앞서 확인한 그 결제를 그대로 전해요. 두 번 나가지 않아요.": "Pas encore transmis. Payer à nouveau renvoie le même paiement confirmé. Il ne sera pas débité deux fois."
+    "전달됐는지 확인하지 못했어요. 같은 거래만 다시 보내요.": "Nous n’avons pas pu confirmer la transmission. Seule la même transaction sera renvoyée.",
+    "값이나 주소가 바뀌었지만, 앞선 결제가 끝나지 않아 처음 확인한 금액 그대로 이어서 보내요. 두 번 나가지 않아요.": "Le prix ou l’adresse a changé, mais le paiement précédent n’est pas terminé : il se poursuit au montant que vous aviez confirmé. Il ne sera pas débité deux fois.",
+    "앞서 낸 한 판이 있을 수 있어요. 지갑 거래 내역을 먼저 확인해 주세요.": "Vous avez peut-être déjà payé une partie. Vérifiez d’abord les transactions de votre portefeuille.",
+    "이 한 판을 받았나요?": "Avez-vous reçu cette partie ?",
+    "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Cette partie est déjà payée. « Rouvrir cette partie » ne vous débite pas de nouveau.",
+    "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Nous n’avons pas pu confirmer la transmission. Relisez le même QR pour vérifier.",
+    "이 판 다시 열기": "Rouvrir cette partie",
+    "받았어요": "Je l’ai reçue"
   },
   "pt-BR": {
     "AI 번역입니다": "Tradução por IA",
@@ -3746,7 +3764,6 @@
     "노드가 이 결제를 받지 않았어요. RVN은 나가지 않았어요.": "O nó não aceitou este pagamento. Nenhum RVN foi enviado.",
     "{0} (수수료 포함)": "{0} (taxas incluídas)",
     "전에 확인한 결제": "Pagamento já confirmado",
-    "그 뒤에 게임의 값이나 받는 곳이 바뀌었어요. 이 창은 전에 확인한 결제 그대로예요. 두 번 나가지 않아요.": "O preço ou o destinatário do jogo mudou desde então. Este é o pagamento exatamente como você confirmou. Não será cobrado duas vezes.",
     "다른 지갑에서 낸 결제예요. 그 지갑을 열면 이어져요.": "Este pagamento foi feito por outra carteira. Abra essa carteira para continuar.",
     "앞선 결제를 못 찾았어요.": "O pagamento anterior não foi encontrado.",
     "예전에 누른 결제를 이 지갑의 거래 내역에서 끝까지 찾아봤지만 없어요. 그때 다른 지갑을 썼다면 그 지갑을 먼저 열어 주세요. 새로 내면 RVN이 또 나가요.": "Procuramos o pagamento anterior em todo o histórico desta carteira e ele não está lá. Se você usou outra carteira, abra-a primeiro. Pagar de novo envia RVN outra vez.",
@@ -3758,7 +3775,14 @@
     "이용료 {0} 포함 · 판매자 {1}": "Inclui taxa de {0} · Vendedor {1}",
     "팔리면 이용료 1%를 뺀 금액이 들어와요.": "Quando vender, você recebe o valor menos a taxa de 1%.",
     "상품 코드": "Código do item",
-    "아직 전해지지 않았어요. 다시 내면 앞서 확인한 그 결제를 그대로 전해요. 두 번 나가지 않아요.": "Ainda não foi entregue. Pagar de novo reenvia o mesmo pagamento confirmado. Não será cobrado duas vezes."
+    "전달됐는지 확인하지 못했어요. 같은 거래만 다시 보내요.": "Não foi possível confirmar a entrega. Só a mesma transação será reenviada.",
+    "값이나 주소가 바뀌었지만, 앞선 결제가 끝나지 않아 처음 확인한 금액 그대로 이어서 보내요. 두 번 나가지 않아요.": "O preço ou o endereço mudou, mas o pagamento anterior não terminou, então ele continua com o valor que você confirmou. Não será cobrado duas vezes.",
+    "앞서 낸 한 판이 있을 수 있어요. 지갑 거래 내역을 먼저 확인해 주세요.": "Talvez você já tenha pago uma partida. Confira primeiro as transações da carteira.",
+    "이 한 판을 받았나요?": "Você recebeu esta partida?",
+    "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Esta partida já está paga. “Reabrir esta partida” não cobra de novo.",
+    "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Não foi possível confirmar a entrega. Leia o mesmo QR de novo para conferir.",
+    "이 판 다시 열기": "Reabrir esta partida",
+    "받았어요": "Recebi"
   },
   "de": {
     "AI 번역입니다": "KI-Übersetzung",
@@ -4686,7 +4710,6 @@
     "노드가 이 결제를 받지 않았어요. RVN은 나가지 않았어요.": "Das Netzwerk hat die Zahlung nicht angenommen. Es wurde kein RVN gesendet.",
     "{0} (수수료 포함)": "{0} (Gebühren inkl.)",
     "전에 확인한 결제": "Früher bestätigte Zahlung",
-    "그 뒤에 게임의 값이나 받는 곳이 바뀌었어요. 이 창은 전에 확인한 결제 그대로예요. 두 번 나가지 않아요.": "Preis oder Empfänger des Spiels haben sich seitdem geändert. Dies ist die Zahlung genau so, wie du sie bestätigt hast. Sie wird nicht doppelt abgebucht.",
     "다른 지갑에서 낸 결제예요. 그 지갑을 열면 이어져요.": "Diese Zahlung stammt aus einer anderen Wallet. Öffne diese Wallet, um fortzufahren.",
     "앞선 결제를 못 찾았어요.": "Die frühere Zahlung wurde nicht gefunden.",
     "예전에 누른 결제를 이 지갑의 거래 내역에서 끝까지 찾아봤지만 없어요. 그때 다른 지갑을 썼다면 그 지갑을 먼저 열어 주세요. 새로 내면 RVN이 또 나가요.": "Wir haben den gesamten Verlauf dieser Wallet nach der früheren Zahlung durchsucht, sie ist nicht da. Falls du damals eine andere Wallet benutzt hast, öffne zuerst diese. Eine neue Zahlung sendet erneut RVN.",
@@ -4698,7 +4721,14 @@
     "이용료 {0} 포함 · 판매자 {1}": "Inkl. {0} Gebühr · Verkäufer {1}",
     "팔리면 이용료 1%를 뺀 금액이 들어와요.": "Beim Verkauf erhältst du den Betrag abzüglich 1 % Gebühr.",
     "상품 코드": "Artikelcode",
-    "아직 전해지지 않았어요. 다시 내면 앞서 확인한 그 결제를 그대로 전해요. 두 번 나가지 않아요.": "Noch nicht zugestellt. Wenn du erneut zahlst, wird genau die bestätigte Zahlung noch einmal gesendet. Sie wird nicht doppelt abgebucht."
+    "전달됐는지 확인하지 못했어요. 같은 거래만 다시 보내요.": "Die Zustellung ließ sich nicht bestätigen. Nur dieselbe Transaktion wird erneut gesendet.",
+    "값이나 주소가 바뀌었지만, 앞선 결제가 끝나지 않아 처음 확인한 금액 그대로 이어서 보내요. 두 번 나가지 않아요.": "Preis oder Adresse haben sich geändert, aber die frühere Zahlung ist noch nicht abgeschlossen. Sie läuft mit dem zuerst bestätigten Betrag weiter und wird nicht doppelt abgebucht.",
+    "앞서 낸 한 판이 있을 수 있어요. 지갑 거래 내역을 먼저 확인해 주세요.": "Vielleicht hast du schon ein Spiel bezahlt. Sieh zuerst in den Transaktionen deiner Wallet nach.",
+    "이 한 판을 받았나요?": "Hast du dieses Spiel erhalten?",
+    "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Dieses Spiel ist schon bezahlt. „Dieses Spiel erneut öffnen“ kostet nichts extra.",
+    "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Die Zustellung ließ sich nicht bestätigen. Lies denselben QR-Code erneut, um es zu prüfen.",
+    "이 판 다시 열기": "Dieses Spiel erneut öffnen",
+    "받았어요": "Habe ich erhalten"
   },
   "ru": {
     "AI 번역입니다": "Перевод выполнен ИИ",
@@ -5626,7 +5656,6 @@
     "노드가 이 결제를 받지 않았어요. RVN은 나가지 않았어요.": "Узел не принял платёж. RVN не отправлены.",
     "{0} (수수료 포함)": "{0} (с комиссией)",
     "전에 확인한 결제": "Ранее подтверждённый платёж",
-    "그 뒤에 게임의 값이나 받는 곳이 바뀌었어요. 이 창은 전에 확인한 결제 그대로예요. 두 번 나가지 않아요.": "С тех пор цена или получатель в игре изменились. Это платёж ровно в том виде, в каком вы его подтвердили. Дважды он не спишется.",
     "다른 지갑에서 낸 결제예요. 그 지갑을 열면 이어져요.": "Этот платёж сделан из другого кошелька. Откройте тот кошелёк, чтобы продолжить.",
     "앞선 결제를 못 찾았어요.": "Предыдущий платёж не найден.",
     "예전에 누른 결제를 이 지갑의 거래 내역에서 끝까지 찾아봤지만 없어요. 그때 다른 지갑을 썼다면 그 지갑을 먼저 열어 주세요. 새로 내면 RVN이 또 나가요.": "Мы просмотрели всю историю этого кошелька, но прежнего платежа в ней нет. Если тогда вы пользовались другим кошельком, сначала откройте его. Новая оплата снова отправит RVN.",
@@ -5638,6 +5667,13 @@
     "이용료 {0} 포함 · 판매자 {1}": "Включая сбор {0} · Продавец {1}",
     "팔리면 이용료 1%를 뺀 금액이 들어와요.": "После продажи вы получите сумму за вычетом сбора 1%.",
     "상품 코드": "Код товара",
-    "아직 전해지지 않았어요. 다시 내면 앞서 확인한 그 결제를 그대로 전해요. 두 번 나가지 않아요.": "Платёж ещё не доставлен. При повторной оплате будет отправлен тот же подтверждённый платёж. Дважды он не спишется."
+    "전달됐는지 확인하지 못했어요. 같은 거래만 다시 보내요.": "Не удалось подтвердить доставку. Повторно отправится только та же транзакция.",
+    "값이나 주소가 바뀌었지만, 앞선 결제가 끝나지 않아 처음 확인한 금액 그대로 이어서 보내요. 두 번 나가지 않아요.": "Цена или адрес изменились, но прежний платёж не завершён, поэтому он продолжится на сумму, которую вы подтвердили. Дважды не спишется.",
+    "앞서 낸 한 판이 있을 수 있어요. 지갑 거래 내역을 먼저 확인해 주세요.": "Возможно, вы уже оплатили игру. Сначала проверьте транзакции кошелька.",
+    "이 한 판을 받았나요?": "Вы получили эту игру?",
+    "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Эта игра уже оплачена. «Открыть эту игру снова» не спишет деньги повторно.",
+    "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Не удалось подтвердить доставку. Считайте тот же QR ещё раз, чтобы проверить.",
+    "이 판 다시 열기": "Открыть эту игру снова",
+    "받았어요": "Да, получил(а)"
   }
 }

@@ -157,6 +157,9 @@ async fn play_payment_end_to_end_on_regtest() {
     assert_eq!(state(&a).await.0, "ticket", "다른 게임·다른 거래의 수신 확인으로 지워지지 않는다");
     let id = h::arcade_give(&a, &t1).unwrap();
     assert_eq!(h::arcade_give(&a, &t1).unwrap(), id, "거래 하나에 판 번호 하나");
+    // 창이 닫혀 보내지 못한 것은 세지 않는다 · 두 번 보내고도 증거가 없으면 사람에게 묻는다(새로 내라고 하지 않는다).
+    assert_eq!(state(&a).await.0, "ticket");
+    for want in ["ticket", "ask"] { h::arcade_sent(&a, &t1).unwrap(); let (st, q) = state(&a).await; assert_eq!((st.as_str(), s(&q, "txid")), (want, t1.as_str())); }
     h::arcade_ack(&a, &t1).unwrap();
     assert!(h::arcade_give(&a, &t1).is_err(), "받은 판은 다시 주지 않는다");
     assert_eq!(n.mempool(), 1);
@@ -260,7 +263,7 @@ async fn play_payment_end_to_end_on_regtest() {
     std::fs::write(n.file("arcade.pending"), format!("old-1\n{}", old(&a.doc))).unwrap();
     n.age("arcade.pending", 600);
     assert_eq!(state(&a).await.0, "unsure");
-    for g in [&b, &c] { assert_eq!(state(g).await.0, "ready", "다른 게임은 막지 않는다"); }
+    for g in [&b, &c] { let (st, q) = state(g).await; assert_eq!((st.as_str(), &q["maybe"]), ("ready", &json!(true)), "다른 게임은 막지 않는다 · 어느 게임의 것인지 모르면 확인 창에서 말한다"); }
     assert!(h::arcade_set_aside(&a).await.is_err(), "14일이 안 됐다");
     n.age("arcade.pending", 15 * 86400);
     // 값이 같은 다른 판의 영수증을 이 기록의 것으로 잡지 않는다 → 못 찾음 → 묻는다(저절로 닫지 않는다).
@@ -321,7 +324,8 @@ async fn play_payment_end_to_end_on_regtest() {
         assert_eq!(h::pay_qr_check(&foreign, price, r2, "TESTCOIN").await.unwrap()["state"], "unknown", "{key}");
     }
     std::fs::write(tx(r2), k.to_string()).unwrap();
-    assert_eq!(h::pay_qr_check(&foreign, price, r2, "TESTCOIN").await.unwrap()["state"], "resend");
+    let was = h::pay_qr_check(&foreign, price, r2, "TESTCOIN").await.unwrap();
+    assert_eq!((was["state"].as_str(), s(&was, "net")), (Some("resend"), k["net"].to_string().as_str()), "그 거래의 실제 수수료");
     assert_eq!(n.mempool(), 1, "확인은 보내지 않는다");
     let z = h::pay_qr(&foreign, price, r2, "TESTCOIN").await.expect("같은 거래를 다시 전한다");
     assert_eq!((&z["txid"], n.mempool()), (&k["txid"], 2));
@@ -330,6 +334,21 @@ async fn play_payment_end_to_end_on_regtest() {
     std::fs::create_dir_all(tx(r3)).unwrap();
     assert!(h::pay_qr(&foreign, price, r3, "TESTCOIN").await.unwrap_err().starts_with("PAYQR_REJECTED"));
     assert!(n.mempool() == 2 && !n.file(&format!("payqr-{r3}.pending")).exists());
+
+    // 남은 기록을 읽지 못하면 서명본을 건드리지 않고 「모름」 — 덮어쓰면 나갔을 수 있는 거래의 증거가 사라진다.
+    let r4 = "4444444444444444";
+    std::fs::create_dir_all(n.file(&format!("payqr-{r4}.pending"))).unwrap();
+    std::fs::write(tx(r4), k.to_string()).unwrap();
+    assert!(h::pay_qr(&foreign, price, r4, "TESTCOIN").await.unwrap_err().starts_with("PAYQR_UNSURE"));
+    assert_eq!((std::fs::read_to_string(tx(r4)).unwrap(), n.mempool()), (k.to_string(), 2));
+    // 거의 동시에 두 번 눌러도 거래는 하나 · 남은 서명본은 나간 그 거래다.
+    let r5 = "5555555555555555";
+    let (x, y) = tokio::join!(h::pay_qr(&foreign, price, r5, "TESTCOIN"), h::pay_qr(&foreign, price, r5, "TESTCOIN"));
+    let oks: Vec<&Value> = [&x, &y].into_iter().filter_map(|r| r.as_ref().ok()).collect();
+    assert!(!oks.is_empty() && oks.iter().all(|v| v["txid"] == oks[0]["txid"]), "{x:?} {y:?}");
+    for e in [&x, &y].into_iter().filter_map(|r| r.as_ref().err()) { assert!(e.starts_with("PAYQR_UNSURE"), "{e}"); }
+    let left: Value = serde_json::from_slice(&std::fs::read(tx(r5)).unwrap()).unwrap();
+    assert_eq!((&left["txid"], n.mempool()), (&oks[0]["txid"], 3));
 
     println!("[13] 지갑이 바뀌면 준비한 것도, 앞서 서명한 것도 보내지 않는다");
     n.mine(1, &miner);

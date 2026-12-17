@@ -23,7 +23,7 @@ import {
 } from "./arcade-model";
 import { docHashOf, itemListener, sellsInside } from "./arcade-items";
 import { buyItem, fillRanges, itemsPill, loadTable, paintItemList, readOwned } from "./arcade-items-ui";
-import { otherHtml, paidLine, parseGot, payArcade, playTicket, showLost, txHtml, unsureHtml, showResult, wireTx, type PayDeps } from "./arcade-pay";
+import { askReceived, otherHtml, paidLine, parseGot, payArcade, playTicket, showLost, txHtml, unsureHtml, showResult, wireTx, type PayDeps } from "./arcade-pay";
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 export interface ArcadeDeps {
@@ -386,7 +386,8 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     stage.insertAdjacentHTML("beforeend", `<div data-ar-receipt="1"></div>`);
     const coin = stage.querySelector<HTMLElement>("[data-ar-coin]")!;
     const gate = creditGate();
-    const reply = (m: unknown) => { try { frame.contentWindow?.postMessage(m, "*"); } catch { /* 닫힌 판 */ } };
+    /** 참 = 게임 창에 실제로 보냈다. */
+    const reply = (m: unknown): boolean => { const w = frame.contentWindow; if (!w || session !== me) return false; try { w.postMessage(m, "*"); return true; } catch { return false; } };
     // 게임 안에서 사기(rv-app-item): 게임은 id 만 · 값은 확인된 값표에서만 · 한 판 넣기와 겹치지 않는다(결제 창은 한 번에 하나).
     const shop = itemListener({
       target: () => frame.contentWindow, items: () => table, otherPaying: () => gate.asking,
@@ -400,12 +401,12 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     });
     const pay: PayDeps = { invoke: deps.invoke, ensureUnlocked: deps.ensureUnlocked, errText: deps.errText, confirmPay: confirmPay ?? (async () => false), say: coin, alive: () => session === me };
     // 낸 한 판(이용권)은 게임이 받았다고 확인된 뒤에만 정리한다 — arcade-pay playTicket.
-    const ticket = playTicket((txid) => deps.invoke<string>("arcade_give", { productKey: p.id, txid }), (txid, how) => deps.invoke("arcade_ack", { productKey: p.id, txid, how }));
-    const start = (id: string) => { gate.grant(id); reply(creditMessage(id)); };
+    const ticket = playTicket((txid) => deps.invoke<string>("arcade_give", { productKey: p.id, txid }), (txid) => deps.invoke("arcade_sent", { productKey: p.id, txid }), (txid, how) => deps.invoke("arcade_ack", { productKey: p.id, txid, how }));
+    const start = (id: string): boolean => { if (session !== me) return false; gate.grant(id); return reply(creditMessage(id)); };
     /** 돈을 받지 않는 판(무료 게임 · 첫 판) — 판 번호는 여기서 만든다. */
     const grantFree = () => start(newPlayId((n) => crypto.getRandomValues(new Uint8Array(n))));
     /** 낸 한 판 — 판 번호는 거래마다 하나로 러스트가 정해 둔 것. */
-    const grantPaid = async (txid: string) => { const id = await ticket.hand(txid); if (session === me) start(id); };
+    const grantPaid = async (txid: string) => { await ticket.hand(txid, start); };
     const onMessage = (e: MessageEvent) => {
       // 🔴 이 게임 iframe 이 보낸 것만(sandbox 라 origin 은 'null'). 다른 창·다른 모양은 조용히 무시.
       if (e.source !== frame.contentWindow || e.origin !== "null") return;
@@ -451,8 +452,17 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
    */
   async function payPlay(p: ArcadeProduct, plan: ReturnType<typeof prepareArcadePay>, pay: PayDeps, g: { grant(txid: string): Promise<void>; deny(why: "declined" | "failed"): void; settle(): void; open(): boolean }) {
     const coin = pay.say, hide = () => { coin.hidden = true; coin.innerHTML = ""; };
-    const r = await payArcade({ docCid: plan.docCid, docHash: docHashOf(p), itemId: null, title: p.title, payTo: plan.payTo, priceAtoms: String(plan.priceAtoms), sellerAtoms: String(plan.sellerAtoms), feeAtoms: String(plan.feeAtoms) },
+    const ask = () => payArcade({ docCid: plan.docCid, docHash: docHashOf(p), itemId: null, title: p.title, payTo: plan.payTo, priceAtoms: String(plan.priceAtoms), sellerAtoms: String(plan.sellerAtoms), feeAtoms: String(plan.feeAtoms) },
       pay, { title: "한 판 넣기", payToName: p.sellerName, payToVerified: p.verified, image: coverUrl(p) });
+    let r = await ask();
+    // 두 번 건넸는데 게임이 받았다고 하지 않은 판 — 사람이 답한다. 「받았어요」면 적고 새 판으로, 「다시 열기」면 그 판을 다시 준다(돈은 다시 내지 않는다).
+    while (r.kind === "ask" && g.open()) {
+      const { txid } = r, received = await askReceived(coin, txid);
+      if (!g.open()) break;
+      if (!received) { r = { kind: "have", txid }; break; }
+      try { await pay.invoke("arcade_ack", { productKey: p.id, txid, how: "said" }); } catch (e) { r = { kind: "failed", say: pay.errText(e) }; break; }
+      r = await ask();
+    }
     const step = host.querySelector<HTMLElement>("[data-ar-step]"), here = current === p && !!step;
     if (r.kind === "paid" || r.kind === "have") {
       // 건네기까지 끝나야 다음 물음을 받는다(받는 중에 새 판을 주지 않는다).
@@ -470,7 +480,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       return;
     }
     g.settle();
-    if (!g.open()) return;
+    if (!g.open() || r.kind === "ask") return;
     if (r.kind === "lost") { showLost(coin, r.retire, pay.errText); g.deny("failed"); return; }
     if (r.kind === "declined") { hide(); g.deny("declined"); return; }
     showResult(coin, r.kind === "other" ? otherHtml(r.txid) : r.kind === "unsure" ? unsureHtml(r.txid, "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.") : `<p class="danger">${esc(r.say)}</p>`);

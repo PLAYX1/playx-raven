@@ -117,7 +117,7 @@ async function openMarket({ width, theme = 'light', sources, scan = UP_SCAN }) {
       if (command === 'arcade_quote') { window.__quoted = args; return { state: 'ready', token: 't1', again: false, title: 'Star Run', payTo: payToAddr, price: '100000000', seller: '99000000', fee: '1000000', net: '260000', total: '100260000' }; }
       if (command === 'arcade_pay') { pays.push(args); return { txid: 'ab'.repeat(32), total: '100260000', again: false }; }
       if (command === 'arcade_give') return 'c'.repeat(32);
-      if (command === 'arcade_ack') return null;
+      if (command === 'arcade_ack' || command === 'arcade_sent') return null;
       return inner(command, args);
     };
     window.__TAURI_INTERNALS__.invoke = extra;

@@ -95,7 +95,7 @@ export async function buyItem(p: ArcadeProduct, table: ArcadeItems, item: Arcade
   if (r.kind === "have") { showResult(d.say, `<p class="ok">${copyHtml("이미 산 것이라 다시 보내지 않았어요.")}</p>${txHtml(r.txid)}`); return { owned: true }; }
   if (r.kind === "lost") showLost(d.say, r.retire, d.errText);
   else if (r.kind === "other") showResult(d.say, otherHtml(r.txid));
-  else if (r.kind === "unsure") showResult(d.say, unsureHtml(r.txid, "보낸 것이 확인되면 다음에 게임을 열 때 바로 쓸 수 있어요."));
+  else if (r.kind === "unsure" || r.kind === "ask") showResult(d.say, unsureHtml(r.txid, "보낸 것이 확인되면 다음에 게임을 열 때 바로 쓸 수 있어요."));
   else showResult(d.say, `<p class="danger">${esc(r.say)}</p>`);
   return { owned: false, reason: r.kind === "failed" ? "failed" : "unavailable" };
 }

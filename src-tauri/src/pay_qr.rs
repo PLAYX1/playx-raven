@@ -140,6 +140,16 @@ pub fn find_sent(list: &Value, p_to: &str, seller: u64, fee: u64, price: u64, si
     hits.into_iter().next()
 }
 
+/// 서명본을 새로 만든다(덮어쓰지 않는다). 남은 기록(.pending)이 없을 때만 부른다 — 그때 남아 있는 서명본은 보내지 않았거나(기록이 보내기보다 먼저다)
+/// 노드가 거절했거나 다른 거래에 밀린 것이다. 그래도 지우지 않고 내용 이름으로 옆에 둔다.
+fn keep_signed(dir: &std::path::Path, lane: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = tx_path(dir, lane);
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        let old = std::fs::read(&path).map_err(|_| "기록 읽기 실패")?;
+        std::fs::rename(&path, dir.join(format!("{lane}.tx-{}", &crate::arcade_money::sha_hex(&old)[..16]))).map_err(|_| "기록 옮기기 실패")?;
+    }
+    crate::payout_guard::create_new(&path, bytes)
+}
 fn tx_path(dir: &std::path::Path, lane: &str) -> std::path::PathBuf { dir.join(format!("{lane}.tx")) }
 /// 이 결제의 출력(판매자 몫 · 이용료). 판매자 주소가 운영자 주소면 하나로.
 fn outs_of(p: &Pay) -> Vec<(String, u64)> {
@@ -214,6 +224,9 @@ pub async fn pay_qr_rvn(pay_to: String, price_sats: String, pay_ref: String, ass
             // 사람이 확인 창에서 다시 눌렀다 — 앞서 서명한 바로 그 거래를 다시 전한다(방금 내용·지갑을 다시 대조했다).
             Resolved::Resend(c) => {
                 let _flying = Flight::take(&p.lane).ok_or_else(unsure)?;
+                // 그사이 다른 누름이 먼저 끝냈으면 그 영수증으로 답한다.
+                if let Ok(Some(t)) = crate::payout_guard::receipt_any(&dir, &p.lane, &p.pay_ref) { return done(&t, true); }
+                if !crate::payout_guard::pending_left(&dir, &p.lane) { return Err(unsure()); }
                 if broadcast(&c.hex, &c.txid).await != Sent::Yes { return Err(unsure()); }
                 crate::refund::remember_ours(&c.txid);
                 crate::payout_guard::settle_pending(&dir, &p.lane, &p.pay_ref, &p.intent, Some(&c.txid)).map_err(|_| unsure())?;
@@ -223,16 +236,17 @@ pub async fn pay_qr_rvn(pay_to: String, price_sats: String, pay_ref: String, ass
         }
     }
     let _flying = Flight::take(&p.lane).ok_or_else(unsure)?;
+    // 🔴 이 칸을 쥔 뒤 다시 본다: 이미 낸 결제면 여기서 끝 · 남은 기록이 있거나 읽지 못하면 서명도 파일 쓰기도 없이 「모름」.
+    match crate::payout_guard::receipt_any(&dir, &p.lane, &p.pay_ref) { Ok(None) => {} Ok(Some(t)) => return done(&t, true), Err(_) => return Err(unsure()) }
+    if crate::payout_guard::pending_left(&dir, &p.lane) { return Err(unsure()); }
     let outs = outs_of(&p);
     let signed = crate::send::with_unlocked(passphrase, || async {
         let (hex, net, wallet) = fund(&outs).await?;
         sign(&hex, &outs, net, wallet).await
     }).await.map_err(|e| unsent_say(&e, had_pass))?;
-    // 이미 낸 결제면 여기서 끝난다(기록도 서명본도 새로 쓰지 않는다).
-    match crate::payout_guard::receipt_any(&dir, &p.lane, &p.pay_ref) { Ok(None) => {} Ok(Some(t)) => return done(&t, true), Err(_) => return Err(unsure()) }
     // 🔴 서명본을 남기지 못하면 보내지 않는다 — 남은 기록 없이 나간 돈이 생기지 않게.
     let kept = serde_json::to_vec(&signed).map_err(|_| format!("{REJECTED}{NOT_SENT_SAY}"))?;
-    crate::payout_guard::atomic_write(&tx_path(&dir, &p.lane), &kept).map_err(|_| format!("{REJECTED}{NOT_SENT_SAY}"))?;
+    keep_signed(&dir, &p.lane, &kept).map_err(|_| format!("{REJECTED}{NOT_SENT_SAY}"))?;
     let guard = match crate::payout_guard::begin(&dir, &p.lane, &p.pay_ref, &p.intent) {
         Ok(crate::payout_guard::Begin::Done(txid)) => return done(&txid, true),
         Ok(crate::payout_guard::Begin::New(g)) => g,
@@ -265,7 +279,7 @@ pub async fn pay_qr_rvn_fee_estimate(pay_to: String, price_sats: String, pay_ref
 }
 
 /// 손님: 「전달 확인 필요」였던 결제가 어떻게 됐나(읽기만). sent(거래 번호) · unsent(다시 내도 된다)
-/// · resend(아직 전해지지 않았다 — 다시 내면 앞서 서명한 그 거래를 그대로 전한다) · unknown(아직 모름).
+/// · resend(전해졌는지 모른다 — 다시 내면 앞서 서명한 그 거래만 다시 보낸다. `net` = 그 거래의 실제 네트워크 수수료) · unknown(아직 모름).
 #[tauri::command]
 pub async fn pay_qr_rvn_check(pay_to: String, price_sats: String, pay_ref: String, asset: Option<String>) -> Result<Value, String> {
     let p = pay_of(&pay_to, &price_sats, &pay_ref, &asset)?;
@@ -279,7 +293,7 @@ pub async fn pay_qr_rvn_check(pay_to: String, price_sats: String, pay_ref: Strin
     Ok(match resolve(&p).await? {
         Resolved::Sent(txid) => json!({ "state": "sent", "txid": txid }),
         Resolved::Unsent => json!({ "state": "unsent" }),
-        Resolved::Resend(_) => json!({ "state": "resend" }),
+        Resolved::Resend(c) => json!({ "state": "resend", "net": c.net.to_string() }),
         Resolved::Unknown => json!({ "state": "unknown" }),
     })
 }
@@ -356,7 +370,9 @@ mod tests {
         for bad in ["\"sendmany\"", "\"sendtoaddress\"", "\"sendrawtransaction\"", "missing_decision(age."] { assert!(!src.contains(bad), "{bad}"); }
         let pay = &src[src.find("pub async fn pay_qr_rvn(").unwrap()..src.find("pub async fn pay_qr_rvn_fee_estimate").unwrap()];
         let at = |x: &str| pay.rfind(x).unwrap_or_else(|| panic!("{x}"));
-        assert!(at("sign(") < at("atomic_write(&tx_path") && at("atomic_write(&tx_path") < at("payout_guard::begin") && at("payout_guard::begin") < at("broadcast("));
+        assert!(at("sign(") < at("keep_signed(") && at("keep_signed(") < at("payout_guard::begin") && at("payout_guard::begin") < at("broadcast("));
+        // 칸을 쥔 뒤 남은 기록을 다시 본 다음에만 서명한다.
+        assert!(at("Flight::take(") < at("pending_left(") && at("pending_left(") < at("sign("));
         // 예전 기록(서명본 없음)은 「안 나감」으로 가는 길이 없다.
         let r = &src[src.find("async fn resolve(").unwrap()..src.find("fn unsent_say").unwrap()];
         assert!(!r[r.find("예전 기록").unwrap()..].contains("Unsent"));
@@ -366,6 +382,21 @@ mod tests {
         assert_eq!(p(seller, "1000000000", None), vec![(seller.into(), 990_000_000), (PLATFORM_ADDRESS.into(), 10_000_000)]);
         assert_eq!(p(seller, "1000000000", Some("PLAYX")), vec![(seller.into(), 1_000_000_000)]);
         assert_eq!(p(PLATFORM_ADDRESS, "1000000000", None), vec![(PLATFORM_ADDRESS.into(), 1_000_000_000)]);
+    }
+
+    #[test]
+    fn 서명본은_덮어쓰지_않는다() {
+        let d = std::env::temp_dir().join(format!("rv-payqr-tx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        keep_signed(&d, "payqr-a", b"one").unwrap();
+        keep_signed(&d, "payqr-a", b"two").unwrap();
+        assert_eq!(std::fs::read(tx_path(&d, "payqr-a")).unwrap(), b"two");
+        assert_eq!(std::fs::read(d.join(format!("payqr-a.tx-{}", &crate::arcade_money::sha_hex(b"one")[..16]))).unwrap(), b"one", "앞 서명본은 옆에 남는다");
+        assert!(crate::payout_guard::create_new(&tx_path(&d, "payqr-a"), b"three").is_err());
+        assert!(!crate::payout_guard::pending_left(&d, "payqr-a"));
+        std::fs::create_dir_all(d.join("payqr-a.pending")).unwrap();
+        assert!(crate::payout_guard::pending_left(&d, "payqr-a"), "읽지 못해도 있는 것이다");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

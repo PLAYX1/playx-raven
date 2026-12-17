@@ -20,6 +20,8 @@ export type PayResult =
   | { kind: "paid"; txid: string; title: string; total: string; again: boolean }
   /** 이미 산 물건 · 아직 시작하지 못한 한 판 — 다시 내지 않았다. */
   | { kind: "have"; txid: string }
+  /** 두 번 건넸는데 받았다는 말이 없던 한 판 — 받았는지는 사람이 답한다(저절로 쓴 것으로 치지 않는다). */
+  | { kind: "ask"; txid: string }
   | { kind: "declined" }
   /** 나갔는지 모른다(다시 내지 않는다). 아는 거래 번호가 있으면 함께. */
   | { kind: "unsure"; txid: string | null }
@@ -47,6 +49,7 @@ export async function payArcade(plan: PayPlan, d: PayDeps, sheet: Partial<PayShe
   try {
     const q = await d.invoke<any>("arcade_quote", { docCid: plan.docCid, docHash: plan.docHash, itemId: plan.itemId });
     if (q?.state === "owned" || q?.state === "ticket") return { kind: "have", txid: String(q.txid ?? "") };
+    if (q?.state === "ask") return { kind: "ask", txid: String(q.txid ?? "") };
     if (q?.state === "unsure") return { kind: "unsure", txid: TXID.test(String(q.txid ?? "")) ? q.txid : null };
     if (q?.state === "other") return { kind: "other", txid: TXID.test(String(q.txid ?? "")) ? q.txid : null };
     if (q?.state === "lost") return { kind: "lost", retire: () => d.invoke("arcade_set_aside", { docCid: plan.docCid, docHash: plan.docHash, itemId: plan.itemId }) };
@@ -60,7 +63,9 @@ export async function payArcade(plan: PayPlan, d: PayDeps, sheet: Partial<PayShe
       hero: true, qty: null, feeIncluded: true, armMs: 700, ok: "내기", receive: q.title, ...sheet,
       priceAtoms: q.price, feeAtoms: q.fee, networkFeeAtoms: q.net, payTo: q.payTo,
       // 앞서 서명한 결제는 그때 값·그때 받는 곳 그대로다 — 「전에 확인한 결제」로 따로 보여 주고 다시 확인받는다.
-      ...(q.again ? { title: "전에 확인한 결제", note: q.changed ? "그 뒤에 게임의 값이나 받는 곳이 바뀌었어요. 이 창은 전에 확인한 결제 그대로예요. 두 번 나가지 않아요." : "앞서 확인한 결제를 다시 전해요. 두 번 나가지 않아요." } : {}),
+      ...(q.again ? { title: "전에 확인한 결제", ...(plan.itemId ? {} : { receive: `${q.title} · ${t("한 판")}` }), note: q.changed ? "값이나 주소가 바뀌었지만, 앞선 결제가 끝나지 않아 처음 확인한 금액 그대로 이어서 보내요. 두 번 나가지 않아요." : "앞서 확인한 결제를 다시 전해요. 두 번 나가지 않아요." } : {}),
+      // 어느 게임의 것인지 알 수 없는 예전 기록이 있다 — 숨기지 않고 말한다. 계속할지는 사람이 정한다.
+      ...(q.maybe === true ? { alert: "앞서 낸 한 판이 있을 수 있어요. 지갑 거래 내역을 먼저 확인해 주세요." } : {}),
       ...(q.payTo === plan.payTo ? {} : { payToName: undefined, payToVerified: false }),
     });
     if (!yes || !d.alive()) return { kind: "declined" };
@@ -111,6 +116,17 @@ export function showLost(say: HTMLElement, retire: () => Promise<unknown>, errTe
   };
 }
 
+/** 두 번 건넸는데 받았다는 말이 없던 한 판: 「이 한 판을 받았나요?」 참 = 받았어요 · 거짓 = 다시 열기. */
+export const askReceived = (say: HTMLElement, txid: string): Promise<boolean> => new Promise((done) => {
+  say.hidden = false;
+  say.innerHTML = `<div class="ar-confirm ar-iap-say" role="alertdialog" aria-labelledby="ar-ask-t"><div><p id="ar-ask-t"><b>${copyHtml("이 한 판을 받았나요?")}</b></p>` +
+    `<p class="meta">${copyHtml("이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.")}</p>${txHtml(txid)}` +
+    `<div class="row"><button type="button" data-ar-reopen="1">${copyHtml("이 판 다시 열기")}</button><button type="button" class="ghost" data-ar-received="1">${copyHtml("받았어요")}</button></div></div></div>`;
+  wireTx(say);
+  say.querySelector<HTMLElement>("[data-ar-reopen]")!.onclick = () => done(false);
+  say.querySelector<HTMLElement>("[data-ar-received]")!.onclick = () => done(true);
+});
+
 /* ── 낸 한 판 ──────────────────────────────────────────────────────── */
 
 /**
@@ -119,12 +135,13 @@ export function showLost(say: HTMLElement, retire: () => Promise<unknown>, errTe
  *   over — 그 판의 끝을 보냄
  *   next — 같은 게임 창이 다음 판을 물음('got' 을 모르는 예전 게임 — 앞 판을 했다는 뜻)
  * 증거 없이 닫히면 낸 한 판이 남고, 다음 「한 판 넣기」 때 **같은 판 번호로** 돌려준다.
- * 'got' 을 보낸 적 없는 게임에는 다시 건네기를 한 번만 한다(러스트 arcade_money.rs 가 센다 — 산 사람이 잃지 않는 쪽으로 한 번은 더).
+ * 🔴 건넨 횟수는 게임에 **실제로 보낸 뒤에만** 센다(sent). 창이 닫혀 보내지 못한 것은 세지 않는다.
+ * 'got' 을 보낸 적 없는 게임에 두 번 건네고도 증거가 없으면 사람에게 묻는다(askReceived) — 저절로 쓴 것으로 치지 않는다.
  * 적기에 실패하면 삼키지 않는다 — 다음 증거·다음 물음·닫을 때 다시 하고, 적기 전에는 새 판을 팔지 않는다.
  */
 export type Evidence = "got" | "over" | "next";
-export function playTicket(give: (txid: string) => Promise<string>, ack: (txid: string, how: Evidence) => Promise<unknown>) {
-  let open: { txid: string; playId: string; how: Evidence | null } | null = null;
+export function playTicket(give: (txid: string) => Promise<string>, sent: (txid: string) => Promise<unknown>, ack: (txid: string, how: Evidence) => Promise<unknown>) {
+  let open: { txid: string; playId: string; how: Evidence | null; counted: boolean } | null = null;
   let last: Promise<boolean> = Promise.resolve(true);
   const settle = (how: Evidence): Promise<boolean> => {
     last = last.then(async () => {
@@ -135,20 +152,27 @@ export function playTicket(give: (txid: string) => Promise<string>, ack: (txid: 
     });
     return last;
   };
+  /** 보냈다고 적는다(적지 못하면 닫을 때 한 번 더 — 그래도 못 적으면 산 사람에게 유리한 쪽: 덜 센다). */
+  const count = (o: NonNullable<typeof open>): Promise<boolean> => {
+    last = last.then(async (ok) => { if (!o.counted && !o.how) try { await sent(o.txid); o.counted = true; } catch { /* stop 에서 다시 */ } return ok; });
+    return last;
+  };
   return {
-    /** 건네기 바로 앞 — 이 거래의 판 번호(늘 같은 번호). 받지 않은 판이 아직 열려 있으면 거절. */
-    async hand(txid: string): Promise<string> {
+    /** 이 거래의 판 번호(늘 같은 번호)를 받아 게임에 보낸다. deliver 가 거짓이면(창이 닫혔다) 보낸 것이 아니다 — 세지 않는다. 받지 않은 판이 아직 열려 있으면 거절. */
+    async hand(txid: string, deliver: (playId: string) => boolean): Promise<boolean> {
       if (open) throw new Error("arcade-play-open");
       const playId = await give(txid);
-      open = { txid, playId, how: null };
-      return playId;
+      if (!deliver(playId)) return false;
+      const o = open = { txid, playId, how: null, counted: false };
+      await count(o);
+      return true;
     },
     /** 게임이 그 판을 받았다/끝냈다. 다른 판 번호면 무시. */
     got(playId: string, how: "got" | "over" = "got") { if (open?.playId === playId) void settle(how); },
     /** 같은 게임 창이 다음 판을 물었다. 거짓 = 앞 판을 정리하지 못했다(새 판을 팔지 않는다). */
     next: (): Promise<boolean> => settle("next"),
     /** 게임을 닫았다 — 증거가 없던 판은 남긴다. 증거는 있는데 적지 못한 것은 한 번 더 적어 본다. */
-    stop() { if (open?.how) void settle(open.how).then(() => { open = null; }); else open = null; },
+    stop() { if (open?.how) void settle(open.how).then(() => { open = null; }); else { if (open && !open.counted) void count(open); open = null; } },
     /** 진행 중인 정리를 기다린다. */
     settled: () => last,
   };

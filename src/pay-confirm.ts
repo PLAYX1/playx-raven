@@ -45,6 +45,8 @@ export type PaySheet = {
   note?: string;
   /** 12-17 안내 한 줄 더(기본 안내 아래). */
   extraNote?: string;
+  /** 12-17 내기 전에 꼭 볼 주의 한 줄(붉은 글). */
+  alert?: string;
   /** 12-17 어디에서 사는 것인가(게임 이름) — 「받을 것」 위 한 줄. 판매자 글이라 번역하지 않는다. */
   from?: string;
   /** 12-17 창이 뜬 뒤 이 시간(밀리초) 동안 보내기 단추를 잠근다 — 게임을 빠르게 누르던 손이 그대로 결제를 누르지 않게. */
@@ -117,6 +119,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
       `<details class="pc-addr"><summary><span>${esc(t("받는 주소"))}</span><code translate="no">${esc(`${addr.slice(0, 6)}…${addr.slice(-6)}`)}</code><em>${esc(t("펼쳐 보기"))}</em></summary>` +
       `<code translate="no">${esc(addr)}</code></details>` +
       `<p class="pc-note">${esc(t(s.note || "판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}${s.extraNote ? ` ${esc(t(s.extraNote))}` : ""}</p>` +
+      (s.alert ? `<p class="pc-warn" data-pc-alert>${esc(t(s.alert))}</p>` : "") +
       `<p class="pc-warn">${esc(t("보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
       `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +
       `<button type="button" data-pc-go>${esc(tf("{0} 내기", sum))}</button></div></div>`;
@@ -135,6 +138,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
       `<div class="pc-row pc-grand"><span>${esc(t(s.ok === "내기" ? "모두 내는 금액" : "모두 보낼 금액"))}</span><b>${esc(grand)}</b></div>` +
       `<p class="pc-note">${esc(t(s.note || "판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}</p>` +
       (s.extraNote ? `<p class="pc-note">${esc(t(s.extraNote))}</p>` : "") +
+      (s.alert ? `<p class="pc-warn" data-pc-alert>${esc(t(s.alert))}</p>` : "") +
       `<p class="pc-warn">${esc(t(btc ? "보낸 BTC는 누구도 되돌릴 수 없어요." : "보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
       `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +
       `<button type="button" data-pc-go>${esc(tf(verb, approx))}</button></div></div>`;

@@ -126,7 +126,7 @@ async function open({ quote = null, ackFails = 0,  width = 1440, theme = 'light'
         if (o.quote && !window.__retired) return structuredClone(o.quote);
         const d = o.bills[a.docCid], it = a.itemId ? d.items[a.itemId] : d, key = d.key + '|' + (a.itemId ?? ''), tickets = window.__tickets;
         if (a.itemId && owned.has(key)) return { state: 'owned', txid: 'ab'.repeat(32) };
-        if (!a.itemId && tickets[d.key]) return { state: 'ticket', txid: tickets[d.key].txid };
+        if (!a.itemId && tickets[d.key]) return { state: tickets[d.key].gives >= 2 ? 'ask' : 'ticket', txid: tickets[d.key].txid };
         if (o.unsure.includes(a.itemId)) return { state: 'unsure', txid: 'ef'.repeat(32) };
         const fee = Math.max(1000, Math.ceil(it.price / 100)), token = 't' + calls.length;
         window.__quotes[token] = { key, play: !a.itemId, total: it.price + 260000 };
@@ -138,10 +138,11 @@ async function open({ quote = null, ackFails = 0,  width = 1440, theme = 'light'
         if (o.hang) await new Promise(r => { window.__go = r; });
         if (o.fail || !q) throw o.fail ?? 'used';
         const txid = (q.play ? 'cd' : 'ab').repeat(32);
-        if (q.play) window.__tickets[q.key.slice(0, -1)] = { txid, playId: String(calls.length).padStart(32, '0') }; else owned.add(q.key);
+        if (q.play) window.__tickets[q.key.slice(0, -1)] = { txid, playId: String(calls.length).padStart(32, '0'), gives: 0 }; else owned.add(q.key);
         return { txid, total: String(q.total), again: false };
       }
-      if (c === 'arcade_give') { calls.push([c, a]); const t = window.__tickets[a.productKey]; if (t?.txid !== a.txid) throw '없음'; return t.playId; }
+      if (c === 'arcade_give') { calls.push([c, a]); const t = window.__tickets[a.productKey]; if (t?.txid !== a.txid) throw '없음'; if (window.__holdGive) await new Promise(r => { window.__giveGo = r; }); return t.playId; }
+      if (c === 'arcade_sent') { calls.push([c, a]); window.__tickets[a.productKey].gives++; return null; }
       if (c === 'arcade_ack') { calls.push([c, a]); if (o.ackFails-- > 0) throw '적지 못함'; if (window.__tickets[a.productKey]?.txid === a.txid) delete window.__tickets[a.productKey]; return null; }
       if (c === 'arcade_set_aside') { calls.push([c, a]); window.__retired = true; return null; }
       if (c === 'owner_tokens') return [];
@@ -394,6 +395,32 @@ test('한 판 이용권: 수신 확인을 모르는 예전 게임 — 시간이 
   await sleep(1600); await credit(g2); await p2.waitForSelector('.pc-wrap [data-pc-stop]'); assert.equal(await plays(p2), 1); await p2.click('.pc-wrap [data-pc-stop]'); await p2.__done();
 });
 
+test('한 판 이용권: 게임에 보내기 전에 닫힌 것은 세지 않는다 · 두 번 보내고도 받았다는 말이 없으면 사람에게 묻는다', async () => {
+  const page = await open({ firstUsed: [`${seller}/moon-dash`], width: 400 }), count = c => page.evaluate(n => window.__calls.filter(x => x[0] === n).length, c);
+  await enter(page, 'moon-dash'); let g = await play(page);
+  // 결제 직후 · 다시 연 뒤, 두 번 연속 전달 전에 닫는다
+  await page.evaluate(() => { window.__holdGive = true; });
+  for (let i = 0; i < 2; i++) {
+    if (i) g = await again(page);
+    await credit(g); if (!i) await payGo(page);
+    await page.waitForFunction(() => window.__giveGo); await click(page, '#ar-host [data-ar-close]');
+    await page.evaluate(() => { window.__giveGo(); window.__giveGo = null; }); await sleep(200);
+  }
+  assert.deepEqual([await count('arcade_give'), await count('arcade_sent'), (await acks(page)).length], [2, 0, 0], '보내지 못한 것은 세지도, 받은 것으로 치지도 않는다');
+  await page.evaluate(() => { window.__holdGive = false; });
+  let id = null;
+  for (let i = 0; i < 2; i++) { g = await again(page); const m = await coin(g); assert.ok(m.credit); id ??= m.playId; assert.equal(m.playId, id); await page.waitForFunction(n => window.__calls.filter(c => c[0] === 'arcade_sent').length === n, {}, i + 1); await click(page, '#ar-host [data-ar-close]'); }
+  // 이제 묻는다 — 돈 창은 뜨지 않는다
+  g = await again(page); let n = await credit(g); await page.waitForSelector('#ar-host [data-ar-received]');
+  assert.match(await page.$eval('#ar-host [data-ar-coin]', e => e.innerText), /이 한 판을 받았나요\?[\s\S]*다시 내지 않아요[\s\S]*cdcdcd…cdcd/); assert.equal(await page.$('.pc-wrap'), null);
+  assert.deepEqual(await twoLine(page), []); assert.ok(await wide(page) <= 1); await shot(page, '14-ask-400-light');
+  await click(page, '[data-ar-reopen]'); let m = await answer(g, n); assert.equal(m.playId, id, '「이 판 다시 열기」는 같은 판'); assert.equal((await acks(page)).length, 0);
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'arcade_sent').length === 3); await click(page, '#ar-host [data-ar-close]');
+  g = await again(page); n = await credit(g); await page.waitForSelector('#ar-host [data-ar-received]'); await click(page, '[data-ar-received]');
+  await page.waitForSelector('.pc-wrap [data-pc-stop]'); assert.deepEqual((await acks(page)).map(a => a.how), ['said'], '「받았어요」를 적은 뒤에 새 판을 묻는다');
+  await page.click('.pc-wrap [data-pc-stop]'); assert.equal((await answer(g, n)).reason, 'declined'); assert.equal(await plays(page), 1); await page.__done();
+});
+
 test('다른 지갑에서 낸 결제 · 못 찾은 예전 기록은 사람이 눌러야 치운다 · 전에 확인한 결제는 그때 값으로 따로', async () => {
   const f = { firstUsed: [`${seller}/moon-dash`] }, say = p => p.$eval('#ar-host [data-ar-coin]', e => e.textContent);
   let page = await open({ ...f, quote: { state: 'other', txid: 'ef'.repeat(32) } }); await enter(page, 'moon-dash'); let g = await play(page);
@@ -407,8 +434,12 @@ test('다른 지갑에서 낸 결제 · 못 찾은 예전 기록은 사람이 �
   await sleep(1600); await credit(g); await page.waitForSelector('.pc-wrap [data-pc-stop]'); await page.click('.pc-wrap [data-pc-stop]'); await page.__done();
   page = await open({ ...f, quote: { state: 'ready', token: 't0', again: true, changed: true, title: 'Moon Dash', payTo: seller, price: '50000000', seller: '49500000', fee: '500000', net: '260000', total: '50260000' } });
   await enter(page, 'moon-dash'); g = await play(page); await credit(g); await page.waitForSelector('.pc-wrap');
-  assert.match((await page.$eval('.pc-wrap', e => e.innerText)).replace(/\u00a0/g, ' '), /전에 확인한 결제[\s\S]*0\.5026 RVN[\s\S]*바뀌었어요/); await armed(page); await shot(page, '13-again-1440-light');
+  assert.match((await page.$eval('.pc-wrap', e => e.innerText)).replace(/\u00a0/g, ' '), /전에 확인한 결제[\s\S]*Moon Dash · 한 판[\s\S]*0\.5026 RVN[\s\S]*값이나 주소가 바뀌었지만, 앞선 결제가 끝나지 않아 처음 확인한 금액 그대로 이어서 보내요/); await armed(page); await shot(page, '13-again-1440-light');
   await page.click('.pc-wrap [data-pc-stop]'); await page.__done();
+  page = await open({ ...f, width: 400, quote: { state: 'ready', token: 't0', again: false, maybe: true, title: 'Moon Dash', payTo: seller, price: '100000000', seller: '99000000', fee: '1000000', net: '260000', total: '100260000' } });
+  await enter(page, 'moon-dash'); g = await play(page); await credit(g); await page.waitForSelector('.pc-wrap [data-pc-alert]');
+  assert.match(await page.$eval('[data-pc-alert]', e => e.textContent), /앞서 낸 한 판이 있을 수 있어요\. 지갑 거래 내역을 먼저 확인해 주세요\./); await armed(page); await shot(page, '15-maybe-400-light');
+  assert.equal(await plays(page), 0, '누르기 전에는 보내지 않는다'); await page.click('.pc-wrap [data-pc-stop]'); await page.__done();
 });
 
 test('가졌나: 물건을 한 번에 묶어 묻는다 · 확인 못 하면 「확인 못 함」이고 다시 팔지 않는다', async () => {
@@ -487,7 +518,12 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark']) {
     await click(page, '#ar-host .ar-items-dev > summary');
     assert.deepEqual(await twoLine(page), []); assert.ok(await wide(page) <= 1, `가로 넘침 ${await wide(page)}`);
     await page.$eval('#ar-host .ar-items', e => e.scrollIntoView()); await shot(page, `6-table-${width}-${theme}`);
+    const keep = () => page.$eval('#ar-host [data-up-keep]', e => !!e.offsetParent); await page.waitForSelector('#ar-host .ar-keep'); assert.equal(await keep(), true);
+    await page.$eval('#ar-host .ar-items-dev', e => { e.open = true; });
+    assert.deepEqual(await page.$eval('#ar-host .ar-code', e => { const b = e.querySelector('[data-it-copy]').getBoundingClientRect(), p = e.querySelector('pre'); return [b.bottom <= p.getBoundingClientRect().top + 1, b.height >= 40, p.scrollWidth <= p.clientWidth + 1, p.textContent.includes("event: 'got'")]; }), [true, true, true, true], '복사 단추는 코드 위 · 코드는 줄바꿈');
+    await page.$eval('#ar-host .ar-code', e => e.scrollIntoView({ block: 'start' })); await shot(page, `16-code-${width}-${theme}`); await page.$eval('#ar-host .ar-items-dev', e => { e.open = false; });
     await click(page, '#ar-host [data-up-review]'); await page.waitForSelector('#ar-host [data-up-go]');
+    assert.equal(await keep(), false, '확인 칸이 열린 동안 「내 게임 보관」은 숨긴다(같은 안내 두 번)');
     assert.match(await page.$eval('#ar-host .ar-confirm', e => e.textContent), /게임 안에서 팔 것2개 · 0\.5~1\.5.RVNGold Sword1\.5.RVN두 번째 판0\.5.RVN/);
     assert.doesNotMatch(await page.$eval('#ar-host .ar-confirm', e => e.textContent), /소각|체인 거래|쪽지/);
     assert.ok(await page.evaluate(() => { const n = document.querySelector('.ar-cf-note'), a = document.querySelector('.ar-cf-acts'); n.scrollIntoView({ block: 'end' }); return getComputedStyle(a).position === 'static' && n.getBoundingClientRect().bottom <= a.getBoundingClientRect().top + 1; }), '안내가 아래 띠에 가려지지 않는다');

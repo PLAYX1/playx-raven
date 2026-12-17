@@ -26,6 +26,18 @@ fn private_new(path: &Path) -> std::io::Result<fs::File> {
     }
     options.open(path)
 }
+/// 새로 만들기만 한다(있으면 실패 — 덮어쓰지 않는다). 디스크까지 내린 뒤에 돌아온다.
+pub fn create_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = path.parent().ok_or("저장 경로 오류")?;
+    fs::create_dir_all(dir).map_err(|_| "저장 폴더 생성 실패")?;
+    let mut f = private_new(path).map_err(|_| "기록 생성 실패")?;
+    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|_| "기록 저장 실패")?;
+    sync_parent(path)
+}
+/// 이 칸에 남은 기록이 있나 — 읽지 못해도, 있는지조차 모르면 있다고 본다.
+pub fn pending_left(dir: &Path, lane: &str) -> bool {
+    !matches!(fs::symlink_metadata(dir.join(format!("{lane}.pending"))), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("저장 경로 오류")?;
     fs::create_dir_all(dir).map_err(|_| "저장 폴더 생성 실패")?;

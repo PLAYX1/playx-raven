@@ -35,8 +35,8 @@ export function mountItemsEditor(box: HTMLElement, d: { invoke: Invoke; errText:
     `<p class="meta">${copyHtml("고쳐 올릴 때 이미 판 것의 상품 코드는 바꾸지 마세요. 바꾸면 산 사람에게 다시 잠겨요.")} ${copyHtml("폴더에 rv-items/상품코드.png 그림이 있으면 장터와 확인 창에 함께 보여요.")}</p>` +
     `<details class="ar-items-dev"><summary>${copyHtml("게임 만드는 사람에게: 붙여 넣는 코드")}</summary>` +
     `<p class="meta">${copyHtml("게임은 id 만 보내요. 값과 이름은 이 표에서만 나오고, 결제 창은 레이븐볼트가 띄워요. 게임이 열릴 때 owns 로 먼저 물어 산 것을 열어 주세요.")}</p>` +
-    `<p class="meta">${copyHtml("한 판마다 넣는 게임은 한 판을 받자마자 got 을 보내 주세요. 보내지 않는 게임은, 받기 전에 닫힌 판을 한 번만 다시 돌려줘요.")}</p>` +
-    `<pre translate="no"><code>${esc(GAME_SNIPPET)}</code></pre><div class="row"><button type="button" class="ghost" data-it-copy="1">${copyHtml("코드 복사")}</button></div></details></details>`;
+    `<p class="meta">${copyHtml("한 판마다 넣는 게임은 한 판을 받자마자 got 을 보내 주세요. 보내지 않는 게임은, 한 번 다시 돌려준 뒤부터 손님에게 받았는지 물어요.")}</p>` +
+    `<div class="ar-code"><button type="button" class="ghost" data-it-copy="1">${copyHtml("코드 복사")}</button><pre translate="no"><code>${esc(GAME_SNIPPET)}</code></pre></div></details></details>`;
   const $ = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
   const say = (text: string) => { $("[data-it-say]").textContent = text; };
   const ERR = (f: ItemField) => `<small class="ar-it-err" data-it-err="${f}" role="status" hidden></small>`;

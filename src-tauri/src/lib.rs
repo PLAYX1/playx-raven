@@ -407,6 +407,7 @@ pub fn run() {
             arcade_items::arcade_quote,
             arcade_items::arcade_pay,
             arcade_items::arcade_give,
+            arcade_items::arcade_sent,
             arcade_items::arcade_ack,
             arcade_items::arcade_set_aside,
             maju::maju_call,

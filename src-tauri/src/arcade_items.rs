@@ -220,13 +220,19 @@ pub async fn arcade_pay(window: tauri::WebviewWindow, token: String, passphrase:
     if window.label() != "main" || crate::app_lock::is_locked() { return Err(LOCKED.into()); }
     crate::arcade_money::pay(&token, passphrase).await
 }
-/// 낸 한 판을 게임에 건네기 바로 앞 — 그 거래의 판 번호(늘 같은 번호)를 준다. 돈을 움직이지 않는다.
+/// 낸 한 판의 판 번호(거래마다 늘 같은 번호)를 준다. 세지 않는다(실제로 보낸 뒤 arcade_sent). 돈을 움직이지 않는다.
 #[tauri::command(async)]
 pub fn arcade_give(product_key: String, txid: String) -> Result<String, String> {
     if !key_ok(&product_key) { return Err("게임 이름이 맞지 않습니다.".into()); }
     crate::arcade_money::give(&crate::arcade_money::dir(), &product_key, &txid)
 }
-/// 게임이 그 한 판을 받았다(`how` = got · over · next). 적지 못하면 오류다. 돈을 움직이지 않는다.
+/// 화면이 그 한 판을 게임 창에 실제로 보냈다 — 이때만 한 번으로 센다. 돈을 움직이지 않는다.
+#[tauri::command(async)]
+pub fn arcade_sent(product_key: String, txid: String) -> Result<(), String> {
+    if !key_ok(&product_key) { return Err("게임 이름이 맞지 않습니다.".into()); }
+    crate::arcade_money::sent(&crate::arcade_money::dir(), &product_key, &txid)
+}
+/// 게임이 그 한 판을 받았다(`how` = got · over · next · said = 사람이 「받았어요」). 적지 못하면 오류다. 돈을 움직이지 않는다.
 #[tauri::command(async)]
 pub fn arcade_ack(product_key: String, txid: String, how: String) -> Result<(), String> {
     if !key_ok(&product_key) { return Err("게임 이름이 맞지 않습니다.".into()); }

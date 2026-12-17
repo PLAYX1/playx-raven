@@ -204,7 +204,7 @@ function rvItem(kind, id) {
 
 // Pay-per-play games: the moment you receive a credit ({ credit: true, playId }), tell RavenVault you got it.
 // Until you do (or send 'over' for that playId), the paid play is kept and handed back with the SAME playId
-// the next time the player inserts a coin. A game that never sends 'got' gets it back only once.
+// the next time the player inserts a coin. If a game never sends 'got', RavenVault asks the player whether it arrived.
 // parent.postMessage({ type: 'rv-arcade', v: 1, event: 'got', playId: m.playId }, '*');
 
 // When the game starts: unlock what the player already has.
