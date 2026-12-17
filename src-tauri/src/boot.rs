@@ -166,6 +166,10 @@ fn prep_conf() -> Vec<String> {
 /// 사장이 껐으면 그건 결정이다. 켤 때마다 다시 켜면 그건 우리가 사장을
 /// 이기려 드는 것이고, 그런 프로그램은 지워진다. 표시를 남겨 한 번만 한다.
 fn prep_autostart() -> Option<String> {
+    // 켜져 있는데 적힌 앱이 사라졌으면(이름이 바뀐 옛 판) 지금 자리로 고친다. 끈 것은 되살리지 않는다.
+    if crate::autostart::autostart_heal() {
+        return Some("컴퓨터를 켤 때 같이 켜지는 설정이 옛 프로그램 이름을 가리키고 있어 바로잡았습니다".into());
+    }
     let stamp = crate::paths::app_file("autostart-asked");
     if stamp.exists() || crate::autostart::autostart_get() {
         return None;
