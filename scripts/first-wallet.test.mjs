@@ -132,3 +132,11 @@ test('기다리는 동안 「내 돈」 카드는 첫 카드 하나만 — 전�
   await api.paint(); assert.ok(classes.has('v2-first-on'));
   waiting = false; await api.paint(); assert.ok(!classes.has('v2-first-on'));
 });
+
+test('윈도우에서만 방화벽 창 이름을 먼저 알려 준다', () => {
+  for (const windows of [true, false]) {
+    const win = { hidden: true };
+    F.wireFirstWallet({ invoke: async () => ({}), words() {}, file() {}, windows, doc: { getElementById: id => (id === 'v2-first-win' ? win : null) } });
+    assert.equal(win.hidden, !windows);
+  }
+});

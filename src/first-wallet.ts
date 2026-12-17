@@ -21,6 +21,8 @@ export type FirstWalletDeps = {
   doc?: Document;
   every?: (run: () => void, ms: number) => number;
   stop?: (id: number) => void;
+  /** 윈도우면 방화벽 창이 뜨기 전에 이름을 먼저 알려 준다(12-17 대표 「이게 뭐지 하지 않을까」). */
+  windows?: boolean;
 };
 
 /** 러스트의 답을 읽는다. 못 읽으면 보이지 않는다 — 모를 때 「지갑이 없어요」라고 말하지 않는다. */
@@ -36,6 +38,8 @@ export function wireFirstWallet(d: FirstWalletDeps): { paint: () => Promise<bool
   const box = doc.getElementById("v2-first");
   const go = doc.getElementById("v2-first-new") as HTMLButtonElement | null;
   const say = doc.getElementById("v2-first-say");
+  const win = doc.getElementById("v2-first-win");
+  if (win) win.hidden = !d.windows;
   let timer: number | null = null;
 
   const show = (on: boolean) => {

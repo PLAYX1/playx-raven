@@ -156,7 +156,7 @@ pub fn note_node_start() {
 }
 
 /// 노드에게 판을 묻는다(짧게). 못 물으면 `None`.
-async fn ask_node_version() -> Option<String> {
+pub(crate) async fn ask_node_version() -> Option<String> {
     let v = tokio::time::timeout(std::time::Duration::from_secs(5), crate::raven::call_rpc("getnetworkinfo", json!([])))
         .await
         .ok()?
