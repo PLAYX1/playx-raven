@@ -51,11 +51,11 @@
 /* 12-17 「노래」 칸 — 최신/순위 전환 · 장르 칩 · 지난주 많이 산 곡 (src/market-music.ts) */
 .lm-list[hidden], .lm-card[hidden], #lm-music[hidden], #lm-chart[hidden], .lm-publish label[hidden] { display: none; }
 .lm-mtabs, .lm-genres { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-.lm-mtabs button { min-height: 40px; margin: 0; padding: 6px 2px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+.lm-mtabs button { min-height: 44px !important; margin: 0; padding: 6px 2px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
   background: none; color: var(--muted); font-weight: 600; white-space: nowrap; box-shadow: none; }
 .lm-mtabs { gap: 18px; }
 .lm-mtabs button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--text); }
-.lm-genres button { min-height: 40px; margin: 0; padding: 4px 12px; border-radius: 999px; background: none; color: var(--text);
+.lm-genres button { min-height: 44px !important; margin: 0; padding: 4px 14px; border-radius: 16px; background: none; color: var(--text);
   border: 1px solid var(--line); font-size: 14px; white-space: nowrap; box-shadow: none; }
 .lm-genres button[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .lm-chart { margin: 10px 0; }
@@ -67,4 +67,6 @@
 .lm-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .lm-words strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lm-buyers { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.lm-song button { flex: none; min-height: 40px; margin: 0; white-space: nowrap; }
+.lm-song button { flex: none; min-height: 44px !important; margin: 0; white-space: nowrap; }
+/* 좁은 창: 종류 칩은 옆으로 넘기는 줄(responsive.css) — 눌려서 글자가 잘리지 않게. */
+.lm-chips button { flex: none; }
