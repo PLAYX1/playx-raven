@@ -8,7 +8,8 @@
 //!
 //! 확인하는 것: 올리기 → 목록 → 결제 → 열람 요청 → 열쇠 → 파일 바이트 같음(책·노래) ·
 //! 서명만 하고 강제 종료 = 돈 안 나감 · 전송 직후 강제 종료(원장은 아직 「보내는 중」) → 다시 켜면 이어 받고 **결제는 한 번** ·
-//! 판매자·이용료·메모 출력이 문서와 같음 · 여러 주소의 동전이 섞인 결제 · 내 상품은 못 삼.
+//! 판매자·이용료·메모 출력이 문서와 같음 · 여러 주소의 동전이 섞인 결제 · 내 상품은 못 삼 ·
+//! 게임 결제와 상품 구매가 같은 동전을 고르면 한쪽만 나가고 다른 쪽은 「안 나감」.
 
 use playx_raven_lib::regtest_harness as h;
 use serde_json::{json, Value};
@@ -275,6 +276,22 @@ async fn buy_a_book_and_a_song_end_to_end_on_regtest() {
         let froms: std::collections::HashSet<&str> = e["inputs"].as_array().unwrap().iter().filter_map(|i| i[0].as_str()).collect();
         assert!(froms.len() > 1, "{kind} 여러 동전이 섞인 결제");
         println!("  ✔ {kind} {} 출력 {}개 · 동전 {}개", e["txid"], outs.len(), e["inputs"].as_array().unwrap().len());
+    }
+    // ⑦ 게임 결제와 상품 구매가 **같은 동전**을 두고 겨룬다 → 한쪽만 나가고, 진 쪽은 「안 나감」으로 바로 끝난다(「모름」으로 묶이지 않는다).
+    std::fs::write(root.join("game-pay-to"), net.a.cli(&["getnewaddress"]).as_str().unwrap()).unwrap();
+    std::env::set_var("RV_HARNESS_FEE_ADDRESS", net.a.cli(&["getnewaddress"]).as_str().unwrap());
+    let one_coin = || {
+        net.mine(1);
+        let (to, all) = (net.b.cli(&["getnewaddress"]), net.b.cli(&["getbalance"]));
+        net.b.cli(&["sendtoaddress", to.as_str().unwrap(), &all.to_string(), "", "", "true"]);
+        let t = net.b.cli(&["getrawmempool"]); net.wait_mempool(t[0].as_str().unwrap());
+        net.mine(1);
+    };
+    for role in ["race-game-first", "race-product-first"] {
+        tokio::task::block_in_place(one_coin);
+        let was = sent(&net.b);
+        assert!(run(role, "", false), "{role}");
+        assert_eq!(sent(&net.b).len(), was.len() + 1, "{role}: 나간 거래는 하나뿐");
     }
     println!("\n모두 통과");
 }

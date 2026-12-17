@@ -21,6 +21,7 @@ const bridge = actor => async (cmd, args = {}) => {
 };
 /** 팔 파일(시험 글자뿐): 책 = PDF 머리 + 70KB · 노래 = WAV 머리 + 120KB. */
 const BOOK = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(70_000, 65), Buffer.from('\n%%EOF')]);
+const RACE = Buffer.concat([BOOK, Buffer.from('\nrace')]);
 const pcm = Buffer.alloc(120_000); for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(Math.round(9000 * Math.sin(i / 37)), i);
 const head = Buffer.alloc(44); head.write('RIFF', 0); head.writeUInt32LE(36 + pcm.length, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(22050, 24); head.writeUInt32LE(44100, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(pcm.length, 40);
 const SONG = Buffer.concat([head, pcm]);
@@ -62,10 +63,10 @@ if (role === 'seller') {
     return rust(cmd, a);
   };
   const ports = T.tauriSongSellPorts(invoke, T.tauriStoreKey(invoke), { pollMs: 5 }), session = T.songSellSession(ports, { enabled: true }), out = {};
-  for (const [kind, name, title, priceText, bytes, mime] of [['book', 'walk.pdf', '동네 산책 안내서', '7', BOOK, 'application/pdf'], ['music', 'bus.wav', '늦은 버스', '4.5', SONG, 'audio/wav']]) {
+  for (const [kind, name, title, priceText, bytes, mime, slot = kind] of [['book', 'walk.pdf', '동네 산책 안내서', '7', BOOK, 'application/pdf'], ['music', 'bus.wav', '늦은 버스', '4.5', SONG, 'audio/wav'], ['book', 'race.pdf', '동전 하나', '2', RACE, 'application/pdf', 'race']]) {
     const p = await session.post({ kind, title, priceText, downloadDays: 90, rights: true, intro: '시험 소개', images: [new Uint8Array(COVER)], ...(kind === 'music' ? { genre: 'ballad', preview: { bytes: new Uint8Array(HEAR), seconds: 1 } } : {}), song: { name, mime, bytes: new Uint8Array(bytes) } });
     await ports.announce.put(p.verified, 'active');
-    out[kind] = { id: p.productId, payTo: p.doc.payTo, price: p.doc.price }; log('올림', kind, p.productId.slice(0, 12), p.doc.payTo);
+    out[slot] = { id: p.productId, payTo: p.doc.payTo, price: p.doc.price }; log('올림', slot, p.productId.slice(0, 12), p.doc.payTo);
     session.reset();
   }
   assert.notEqual(out.book.payTo, out.music.payTo, '상품마다 받는 주소가 다르다');
@@ -105,7 +106,7 @@ const buy = async kind => {
 };
 if (role === 'book') {
   const s = await T.readShelf(invoke); assert.equal(s.unread, 0);
-  assert.deepEqual(s.cards.map(c => c.title).sort(), ['늦은 버스', '동네 산책 안내서'].sort()); log('목록', s.cards.map(c => c.title).join(', '));
+  assert.deepEqual(s.cards.map(c => c.title).sort(), ['늦은 버스', '동네 산책 안내서', '동전 하나'].sort()); log('목록', s.cards.map(c => c.title).join(', '));
   assert.ok(s.cards.every(c => c.cover), '표지가 서명된 문서에 있다');
   for (const [kind, what, want] of [['book', 'image', COVER], ['music', 'preview', HEAR]]) { const f = await invoke('product_public_file', { productId: shop[kind].id, what, index: 0 }); assert.equal(sha(Buffer.from(f.data, 'base64')), sha(want)); log('공개', what, f.mime); }
   const b = await buy('book'); await api.receive(b, st => log('상태', st.stage)); await open(b, 'book');
@@ -124,6 +125,22 @@ else if (role === 'song-resume') {
   assert.equal((await api.list()).length, 2);
   // 다시 「구매」 해도 두 번 내지 않는다(견적 자체가 안 만들어지거나 같은 거래를 돌려준다).
   const again = await buy('music').catch(e => e); assert.ok(again instanceof Error || again.txid === b.txid, String(again)); assert.deepEqual(sends, []); log('다시 사기 →', again.message ?? again.txid);
+} else if (role.startsWith('race-')) {
+  // 지갑의 동전은 하나뿐이다(Rust 쪽이 모아 둔다). 두 확인 창이 같은 동전을 골라 놓고, 한쪽만 나간다.
+  const bill = { kind: 'item', key: 'RTestSe11erAddressForKeyOn1yxxxxx/race', item: role, title: '파란 옷', doc: 'cid', pay_to: readFileSync(`${DIR}/game-pay-to`, 'utf8'), price: 50_000_000 };
+  const coins = async () => (await rust('harness_rpc', { method: 'listunspent', params: [0] })).length;
+  assert.equal(await coins(), 1, '동전 하나');
+  if (role === 'race-game-first') {
+    const q = await api.quote(shop.race.id), g = await rust('harness_arcade_quote', { bill }); assert.equal(g.state, 'ready');
+    const paid = await rust('harness_arcade_pay', { token: g.token }); log('게임 결제', paid.txid);
+    await assert.rejects(api.pay(q), e => { log('상품 구매 →', e.message); return /RVN은 나가지 않았어요/.test(e.message) && !/확인하지 못/.test(e.message); });
+    assert.equal((await api.status(shop.race.id)).state, 'none', '상품은 「안 나감」'); assert.equal((await rust('product_buy_ledger')).find(x => x.productId === shop.race.id).state, 'dead');
+    assert.ok(!(await api.list()).some(b => b.productId === shop.race.id), '산 것으로 남지 않는다');
+  } else {
+    const g = await rust('harness_arcade_quote', { bill }), b = await buy('race'); assert.equal(g.state, 'ready'); log('상품 결제', b.txid);   // 앞에서 진 상품을 다시 살 수 있다
+    await assert.rejects(rust('harness_arcade_pay', { token: g.token }), e => { log('게임 결제 →', e.message); return /RVN은 나가지 않았어요/.test(e.message); });
+    assert.equal((await rust('harness_arcade_quote', { bill })).state, 'ready', '게임 쪽도 「모름」으로 막히지 않는다');
+  }
 } else if (role === 'own') {
   const mine = T.productBuyer(bridge('seller'), {}); await assert.rejects(async () => { await mine.quote(shop.book.id); }, e => /내 상품/.test(e.message)); log('내 상품은 못 산다');
 } else throw new Error(role);

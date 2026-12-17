@@ -184,8 +184,9 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     if (failed) { host.innerHTML = head(false) + failHtml(); wire(); return; }
     const list = items ?? [];
     if (!list.length) { host.innerHTML = head(false) + emptyHtml(); wire(); return; }
-    const shown = filterByGenre(list, genresPresent(list).includes(genre as ArcadeGenre) ? genre : "all");
-    host.innerHTML = head(true) + chipsHtml(list) +
+    const shown = list.length > ROW_MAX ? filterByGenre(list, genresPresent(list).includes(genre as ArcadeGenre) ? genre : "all") : list;
+    // 장르 칩은 이 줄에 다 안 들어갈 때만 — 바로 아래 「전체 · 노래 · 책…」 칩과 같은 줄이 두 번 보이지 않게. 「더 보기」에는 늘 있다.
+    host.innerHTML = head(true) + (list.length > ROW_MAX ? chipsHtml(list) : "") +
       `<ul class="ar-row">${shown.slice(0, ROW_MAX).map((p) => cardHtml(p, restingNow(p))).join("")}</ul>` +
       (shown.length > ROW_MAX ? `<p class="meta">${esc(tf("{0}개 더 있어요", shown.length - ROW_MAX))}</p>` : "");
     wire();

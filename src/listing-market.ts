@@ -393,22 +393,24 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
     // 올려 판 상품은 늦게 와도 목록을 기다리게 하지 않는다. 맞교환 글이 하나도 없을 때만 기다렸다가 빈 칸인지 정한다.
     const cardsOf = (s: ProductShelf | null) => (s?.cards ?? []).filter((c) => want === "all" || c.kind === want);
     let prods: ProductCard[] = [];
+    // 「전체」는 잠깐(0.8초) 같이 기다린다 — 표지·미리듣기가 있는 상품이 맞교환 글 뒤로 밀려 첫 화면에서 안 보이지 않게. 늦으면 기다리지 않고 아래에 붙인다.
     if (!items.length && want) { prods = cardsOf(await shelf); if (my !== seq) return; }
+    else if (want === "all" && tab === "browse") { prods = cardsOf(await Promise.race([shelf, new Promise<null>((r) => setTimeout(() => r(null), 800))])); if (my !== seq) return; }
+    let early = prods.length > 0 && want === "all";
     void shelf.then((s) => {
       if (my !== seq || !want || (s && !s.unread)) return;
       shelfSay.hidden = false;
       shelfSay.innerHTML = `${copyHtml("올려 판 노래·책·파일 일부를 지금은 못 읽었어요.")} <button type="button" class="ghost" data-lm-again="1">${copyHtml("다시 읽기")}</button>`;
       shelfSay.querySelector<HTMLElement>("[data-lm-again]")!.onclick = () => { fresh = true; void paint(); };
     });
-    // 12-02 v2: 둘러보기에 아무것도 없으면 종류 칩·설명을 접고 한 줄만.
-    const lede = page.querySelector<HTMLElement>("#lm-lede");
+    // 12-02 v2: 둘러보기에 아무것도 없으면 종류 칩을 접고 한 줄만.
     const bare = !items.length && !prods.length && tab === "browse" && !cat;
-    chips.hidden = bare; if (lede) lede.hidden = bare;
+    chips.hidden = bare;
     // 12-02 v4: 빈 상태는 카드 한 장(게임·열린 장터와 같은 모양).
     const none = !items.length && !prods.length;
     say.classList.toggle("tr-empty", none);
     if (none) {
-      setCopyText(say, () => t(tab === "mine" ? "아직 올린 판매 글이 없어요." : cat ? "이 종류에는 아직 없어요." : "아직 파는 것이 없어요."));
+      setCopyText(say, () => t(tab === "mine" ? "아직 올린 판매 글이 없어요." : cat === "game" ? "바로 해 보는 게임은 이 화면 위쪽에 있어요." : cat ? "이 종류에는 아직 없어요." : "아직 파는 것이 없어요."));
       return;
     }
     say.textContent = "";
@@ -422,7 +424,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
       prods = cards; when.hidden = false;
       // 살 수 있는 글 뒤, 살 수 없는 글 앞 — 누르려던 카드가 밀리지 않게 앞에는 끼워 넣지 않는다.
       const html = cards.map(productCardHtml).join(""), off = list.querySelector(".lm-off");
-      if (off) off.insertAdjacentHTML("beforebegin", html); else list.insertAdjacentHTML("beforeend", html);
+      if (early) { list.insertAdjacentHTML("afterbegin", html); early = false; } else if (off) off.insertAdjacentHTML("beforebegin", html); else list.insertAdjacentHTML("beforeend", html);
       wireProducts(list); redraw.music?.(cards);
     };
     if (prods.length) addProducts(prods);

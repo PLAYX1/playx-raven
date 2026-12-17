@@ -397,4 +397,6 @@ export const SELL_ALL_COPY: Record<string, [string, string, string]> = {
   "이용료 포함": ["fee included", "利用料込み", "含使用费"],
   "노드에서 결제를 확인하지 못했어요. 노드가 켜져 있는지 보고 잠시 뒤 다시 눌러 주세요.": ["Couldn't check the payment on your node. Make sure the node is running, then try again shortly.", "ノードで支払いを確認できませんでした。ノードが起動しているか確かめて、少し後にもう一度押してください。", "未能通过节点确认付款。请确认节点正在运行，稍后再试。"],
   "앱이 잠겨서 저장하지 않았어요. 잠금을 풀고 다시 저장해 주세요.": ["The app was locked, so nothing was saved. Unlock it and save again.", "アプリがロックされたため保存しませんでした。ロックを解除してもう一度保存してください。", "应用已锁定，未保存。请解锁后重新保存。"],
+  "노래·책·파일·작품": ["Songs, books, files and art", "曲・本・ファイル・作品", "歌曲、书籍、文件和作品"],
+  "바로 해 보는 게임은 이 화면 위쪽에 있어요.": ["Games you can play right away are at the top of this screen.", "すぐ遊べるゲームはこの画面の上のほうにあります。", "可以马上玩的游戏在本页上方。"],
 };

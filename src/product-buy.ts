@@ -33,6 +33,7 @@ export const SAY = {
   sync: "지갑이 아직 최근 거래까지 다 받지 못했어요. 다 받은 뒤에 살 수 있어요. 돈은 나가지 않았어요.",
   fee: "이용료 규칙을 확인하지 못해서 결제하지 않았어요. 돈은 나가지 않았어요.",
   own: "내 상품이에요.",
+  refused: "노드가 이 결제를 받지 않았어요. RVN은 나가지 않았어요.",
   moved: "값이나 네트워크 수수료가 바뀌었어요. 새 금액을 확인하고 다시 눌러 주세요. 돈은 나가지 않았어요.",
 } as const;
 
@@ -57,7 +58,7 @@ export async function sendHow(door: string, relay: Pick<DeliverRelay, "query">, 
   try { auto = JSON.parse(seen.find(e => e.id === best?.eventId)?.content ?? "{}").auto; } catch { /* 모름 */ }
   return auto === false ? "manual" : live === "on" && auto !== true ? "unknown" : live;
 }
-export class BuyError extends Error { constructor(readonly code: "sync" | "fee" | "file" | "door" | "own" | "moved" | "closed" | "gone" | "unknown", message: string) { super(message); this.name = "BuyError"; } }
+export class BuyError extends Error { constructor(readonly code: "sync" | "fee" | "file" | "door" | "own" | "moved" | "closed" | "gone" | "refused" | "unknown", message: string) { super(message); this.name = "BuyError"; } }
 /** 이미 값을 낸 상품. */
 export type Bought = { orderId: string; productId: string; txid: string; title: string; at: number; done: boolean; hasKey: boolean; /** 보냈는지(또는 노드가 아직 아는지) 확인하지 못했다. */ unsure?: boolean; totalAtoms?: string; /** 결제는 됐는데 기록을 다 남기지 못했다. */ unsaved?: boolean };
 
@@ -201,6 +202,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
         const kept = (await orders.list()).find(x => x.id === plan.orderHash);
         if (kept?.requestText !== text || kept.lockPub !== kp.pub) throw new Error(KEY_STORE_NOT_READY);
         const sent = await invoke<LedgerRow>("product_buy_send", { orderHash: plan.orderHash });
+        if (sent.state === "dead") throw new BuyError("refused", SAY.refused);   // 노드가 받지 않았다(같은 동전을 다른 결제가 먼저 씀 등)
         if (sent.state !== "sent") throw new Error("unsure");
         const t = now();
         return receiptFor(q.prepared, { orderHash: plan.orderHash, txid: sent.txid, paidAt: t, now: t, rate: null });

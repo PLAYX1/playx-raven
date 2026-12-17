@@ -84,6 +84,7 @@ function fakeRust(opts = {}) {
         st.announces.push({ status, tags: a.tags }); return { at, eventId: 'e'.repeat(64) };
       }
       case 'arcade_catalog_sources': return GAMES;
+      case 'auction_list': return JSON.stringify({ rows: [], serverTime: Date.now() });
       case 'used_browse': return USED;
       case 'plugin:opener|open_url': (st.opened ??= []).push(a.url); return null;
       case 'work_pay_address': return { address: PAY_TO, label: `song:${a.key}`, made: true };
@@ -149,7 +150,7 @@ function fakeRust(opts = {}) {
   return { st, call };
 }
 const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
-  'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
+  'auction_list', 'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
   'product_public_file', 'product_orders_read', 'product_order_put', 'product_order_claim', 'product_order_drop', 'product_file_held', 'received_file_save', 'received_file_reveal', 'wallet_balance', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_keep', 'product_file_get', 'product_file_read', 'market_chain_tip',
   ...['prepare', 'cancel', 'sign', 'send', 'resend', 'ledger', 'confirmations', 'kept_doc', 'done'].map(x => `product_buy_${x}`), 'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
 /** 시험 자리(song-sell-flag songSellTestFee): 높이를 모르는 실린 서명 일정(정산 줄은 숫자 없음). 출하 빌드에는 이 자리가 없다.
@@ -1193,6 +1194,21 @@ async function publicScene() {
   ];
   const id = items.map(x => x.v.productId), now = Math.floor(Date.now() / 1000);
   return { items, id, w: world(B, items), notes: items.map((x, i) => makeNote(B, BUY_SHOP, x.v, { at: now - 600 * (i + 1) })), publicFiles: { [id[0]]: { 0: song, preview: hear }, [id[1]]: { 0: book, 1: page1, 2: page2 }, [id[2]]: { 0: file } } };
+}
+for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1440, 'dark']]) {
+  test(`장터 첫 화면 ${width}-${theme}: 게임·노래·책·파일이 겹치지 않고 같이 보인다`, async () => {
+    const sc = await publicScene(), rust = fakeRust({ world: sc.w, scene: musicScene(M), shelf: { notes: sc.notes, docs: {} }, publicFiles: sc.publicFiles });
+    const { page, errors } = await openPage({ width, theme, rust, reduced: true, enter: false });
+    await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
+    await page.waitForFunction(() => document.querySelectorAll('#page-trade.on #lm-list .lm-prod').length === 3 && document.querySelector('#ar-host')?.checkVisibility(), { timeout: 20000 });
+    await page.evaluate(() => scrollTo(0, 0)); await snap(page, `market-0-first-${width}-${theme}`);
+    await page.setViewport({ width, height: width < 600 ? 2600 : 1900 }); await snap(page, `market-0-whole-${width}-${theme}`);
+    // 같은 안내가 두 번 나오지 않는다 · 칩 묶음은 하나(게임이 적을 때) · 옆으로 넘치지 않는다 · 순서 = 게임 → 노래·책·파일.
+    const seen = await page.evaluate(() => { const on = document.querySelector('#page-trade'), vis = l => [...on.querySelectorAll(l)].filter(e => e.checkVisibility() && e.textContent.trim()); const says = vis('h3, p, .card span').filter(e => !e.closest('li')).map(e => e.textContent.trim()).filter(x => x.length > 6); return { twice: says.filter((x, i) => says.indexOf(x) !== i), alls: vis('button').filter(b => b.textContent.trim() === '전체').length, over: document.documentElement.scrollWidth > innerWidth + 1, order: document.querySelector('#ar-host').getBoundingClientRect().bottom <= document.querySelector('#lm-list').getBoundingClientRect().top, first: [...on.querySelectorAll('#lm-list > li')].slice(0, 3).every(e => e.matches('.lm-prod')) }; });
+    assert.deepEqual(seen, { twice: [], alls: 1, over: false, order: true, first: true });
+    await page.click('#lm-chips [data-lm-cat="game"]'); await page.waitForFunction(() => /바로 해 보는 게임은 이 화면 위쪽에/.test(document.querySelector('#lm-say').textContent), { timeout: 10000 });
+    assert.deepEqual(errors, []); await page.close();
+  });
 }
 /** 「사는 사람이 보는 모습」 칸이 카드 안쪽 여백을 넘지 않는다. */
 const seenFits = async page => assert.deepEqual(await page.$eval('#ss-seen', e => { const c = getComputedStyle(e), right = e.getBoundingClientRect().right - parseFloat(c.paddingRight) + 1; return [...e.querySelectorAll('.pb-look *')].filter(x => x.getBoundingClientRect().right > right && !x.closest('.pb-cover, .pb-page, svg')).map(x => x.className || x.tagName); }), []);

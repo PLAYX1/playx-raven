@@ -63,7 +63,8 @@ pub(crate) fn fee_address() -> String {
 /// 이 주소가 지금 열린 지갑 것인가.
 /// 🔴 「그때 그 지갑인가」는 이것으로만 본다: 서명할 때 그 거래에 쓴 **내 주소**(거스름, 없으면 들어간 동전의 주소)를 함께 적어 두고, 지금 지갑이 그 주소의 주인인지 묻는다.
 ///    `getwalletinfo` 의 hdseedid 는 쓰지 않는다 — 이 노드의 12단어 지갑은 모두 같은 값(빈 열쇠의 해시)을 준다(12-17 regtest 실측).
-async fn mine(a: &str) -> Result<bool, String> { Ok(call_rpc("validateaddress", json!([a])).await?["ismine"] == true) }
+/// 🔴 게임 결제 · 결제 QR · 장터 상품 구매(product_buy)가 함께 쓴다. 보기만 하는 주소는 내 것이 아니다.
+pub(crate) async fn mine(a: &str) -> Result<bool, String> { let v = call_rpc("validateaddress", json!([a])).await?; Ok(v["ismine"] == true && v["iswatchonly"] != true) }
 /// 노드가 장부 끝까지 따라왔고 지갑을 다시 훑는 중이 아니다. (이 노드 판에는 initialblockdownload 칸이 없을 수 있다 — 있을 때만 본다.)
 pub(crate) async fn synced() -> bool {
     if crate::words_restore::rescanning() { return false; }

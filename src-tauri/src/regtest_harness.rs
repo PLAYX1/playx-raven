@@ -247,6 +247,9 @@ async fn product_cmd(cmd: &str, a: &Value) -> Result<Value, String> {
         "product_file_read" => crate::product_buy::product_file_read(s("orderHash"), a["offset"].as_u64().unwrap_or(0), a["length"].as_u64().unwrap_or(0)).map(Value::from),
         "harness_door_tick" => crate::auto_deliver_door::tick().await,
         "harness_rpc" => crate::raven::call_rpc(a["method"].as_str().unwrap_or(""), a["params"].clone()).await,
+        // 게임 결제와 상품 구매가 같은 동전을 두고 겨룰 때(시험): 앱이 쓰는 준비·보내기 함수 그대로.
+        "harness_arcade_quote" => crate::arcade_money::quote(&serde_json::from_value(a["bill"].clone()).map_err(|e| e.to_string())?).await,
+        "harness_arcade_pay" => crate::arcade_money::pay(&s("token"), None).await,
         "harness_restart" => { crate::product_buy::forget_memory(); Ok(Value::Null) }
         _ => Err(format!("다리에 없는 명령 {cmd}")),
     }

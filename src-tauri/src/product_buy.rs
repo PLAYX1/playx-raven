@@ -276,8 +276,8 @@ fn wallet_mark(info: &Value) -> Option<String> {
 async fn wallet_now() -> Result<String, String> {
     Ok(wallet_mark(&call_rpc("getwalletinfo", json!([])).await?).unwrap_or_else(|| "no-seed".into()))
 }
-/// 이 주소로 지금 지갑이 서명할 수 있나(보기만 하는 주소는 아니다). 못 물었으면 아니다.
-async fn mine(address: &str) -> bool { call_rpc("validateaddress", json!([address])).await.is_ok_and(|v| v["ismine"] == true && v["iswatchonly"] != true) }
+/// 이 주소로 지금 지갑이 서명할 수 있나. 게임 결제와 같은 함수(`arcade_money::mine`)로 본다. 못 물었으면 아니다.
+async fn mine(address: &str) -> bool { crate::arcade_money::mine(address).await.unwrap_or(false) }
 /// 이 줄의 결제를 한 체인·지갑인가. 지문만으로는 지갑을 가릴 수 없어 낸 주소도 지금 지갑의 것이어야 한다.
 async fn same_place(e: &Entry, chain: &str) -> bool {
     !e.chain.is_empty() && !e.wallet.is_empty() && e.chain == chain && wallet_now().await.ok().as_deref() == Some(e.wallet.as_str()) && mine(&e.payer).await
@@ -358,8 +358,7 @@ async fn inputs_of(decoded: &Value) -> Result<(Vec<(String, u32)>, u64, String),
         sum = sum.checked_add((out["value"].as_f64().ok_or_else(bad)? * 1e8).round() as u64).ok_or_else(bad)?;
         if payer.is_none() && out["scriptPubKey"]["type"] == "pubkeyhash" {
             if let Some(a) = out["scriptPubKey"]["addresses"][0].as_str() {
-                let me = call_rpc("validateaddress", json!([a])).await?;
-                if me["ismine"] == true && me["iswatchonly"] != true { payer = Some(a.to_string()); }
+                if crate::arcade_money::mine(a).await? { payer = Some(a.to_string()); }
             }
         }
         list.push((t, n));
@@ -623,7 +622,7 @@ pub async fn product_buy_send(order_hash: String) -> Result<Value, String> {
     if !crate::app_lock::still_unlocked(epoch) { return Err(ERR_LOCKED.into()); }
     // 여기서부터는 「나갔을 수 있다」. 먼저 적고, 다시 읽히는 것을 본 뒤에만 방송한다.
     let e = change(&order_hash, |e| e.state = "sending".into())?;
-    match broadcast(e, epoch).await {
+    match broadcast(e, epoch, true).await {
         Ok(e) => Ok(outcome(&e)),
         // 적는 사이에 잠겼다 → 방송하지 않았으니 「안 나감」으로 되돌린다.
         Err(m) if m == ERR_LOCKED => { change(&order_hash, |e| e.state = "signed".into())?; Err(m) }
@@ -631,12 +630,17 @@ pub async fn product_buy_send(order_hash: String) -> Result<Value, String> {
     }
 }
 
-/// 서명한 그 거래만 방송하고 노드에 다시 묻는다. 방송 답이 무엇이든 판단은 `look` 이 한다. 잠금 차례는 방송 **바로 앞**에서 다시 본다.
-async fn broadcast(e: Entry, epoch: u64) -> Result<Entry, String> {
+/// 서명한 그 거래만 방송한다. 잠금 차례는 방송 **바로 앞**에서 다시 본다. 전하는 함수와 답 풀이는 게임 결제와 같은 것(`arcade_money::broadcast`).
+/// first = 이 서명본을 **처음** 전한다. 이때 노드가 또렷이 거절했으면(동전을 이미 다른 결제가 썼음 등) 어디에도 전해지지 않았다 → 「안 나감」.
+/// 다시 전할 때의 거절은 앞선 전달이 살아 있을 수 있으므로 증거가 아니다 → `look` 이 사실로만 판단한다.
+async fn broadcast(e: Entry, epoch: u64, first: bool) -> Result<Entry, String> {
+    use crate::arcade_money::Sent;
     if !crate::app_lock::still_unlocked(epoch) { return Err(ERR_LOCKED.into()); }
-    let r = call_rpc("sendrawtransaction", json!([e.hex])).await;
-    if r.as_ref().ok().and_then(Value::as_str) == Some(e.txid.as_str()) { return change(&e.id, |x| { x.state = "sent".into(); }); }
-    look(e).await
+    match crate::arcade_money::broadcast(&e.hex, &e.txid).await {
+        Sent::Yes => change(&e.id, |x| { x.state = "sent".into(); }),
+        Sent::Refused if first => change(&e.id, |x| { x.state = "dead".into(); x.hex.clear(); }),
+        _ => look(e).await,
+    }
 }
 
 fn outcome(e: &Entry) -> Value {
@@ -705,7 +709,7 @@ pub async fn product_buy_resend(order_hash: String) -> Result<Value, String> {
     let e = look(e).await?;
     if !(e.state == "sending" || e.gone) { return Ok(outcome(&e)); }
     if !same_place(&e, &chain).await { return Err(ERR_PLACE.into()); }
-    Ok(outcome(&broadcast(e, epoch).await?))
+    Ok(outcome(&broadcast(e, epoch, false).await?))
 }
 #[tauri::command(async)]
 pub async fn product_buy_confirmations(txid: String) -> Result<i64, String> {
@@ -1264,7 +1268,8 @@ mod tests {
         for line in body.lines().filter(|l| l.contains("pub async fn product_") || l.contains("pub fn product_")) {
             for bad in ["address", "outputs", "hex:", "message", "fee", "split"] { assert!(!line.contains(bad), "{line}"); }
         }
-        assert_eq!(body.matches("\"sendrawtransaction\"").count(), 1, "보내는 곳은 한 곳");
+        assert_eq!(body.matches("arcade_money::broadcast(").count(), 1, "보내는 곳은 한 곳(게임 결제와 같은 함수)");
+        assert!(!body.contains("\"sendrawtransaction\"") && !body.contains("[\"ismine\"] == true &&"), "전하기와 주소 주인 확인은 따로 만들지 않는다");
         assert_eq!(body.matches("\"signrawtransaction\"").count(), 1);
         assert_eq!(body.matches("\"signmessage\"").count(), 1);
         // 전송 전에 sending 을 먼저 적는다.
@@ -1272,8 +1277,11 @@ mod tests {
         let send = &send[..send.find("\n}\n").unwrap()];
         for must in ["APPROVED", "same_place", "request_signed", "still_unlocked"] { assert!(send.find(must).unwrap() < send.find("\"sending\"").unwrap(), "{must}"); }
         let cast = &body[body.find("async fn broadcast").unwrap()..];
-        assert!(cast.find("still_unlocked").unwrap() < cast.find("sendrawtransaction").unwrap(), "잠금 차례는 방송 바로 앞에서");
+        assert!(cast.find("still_unlocked").unwrap() < cast.find("arcade_money::broadcast(").unwrap(), "잠금 차례는 방송 바로 앞에서");
+        // 노드의 거절을 「안 나감」으로 읽는 것은 처음 전할 때뿐 — 다시 전할 때의 거절은 증거가 아니다.
+        assert!(cast.contains("Sent::Refused if first =>") && send.contains("broadcast(e, epoch, true)"));
         let again = &body[body.find("pub async fn product_buy_resend").unwrap()..];
+        assert!(again.contains("broadcast(e, epoch, false)"));
         assert!(again.find("same_place").unwrap() < again.find("broadcast(").unwrap());
         assert!(!body.contains("fn product_orders_write"), "목록을 통째로 덮어쓰는 명령은 없다");
         assert!(send.find("records_ok").unwrap() < send.find("\"sending\"").unwrap() && send.find("\"sending\"").unwrap() < send.find("broadcast(").unwrap());
