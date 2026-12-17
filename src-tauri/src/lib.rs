@@ -58,6 +58,7 @@ mod pos_pay;
 mod health;
 mod ipfs;
 mod ipfsconf;
+mod miner_kit;
 mod mining;
 mod msg;
 mod pass;
@@ -836,6 +837,7 @@ pub fn run() {
             mining::mining_income,
             mining::miner_command,
             mining::mining_status,
+            mining::miner_plan,
             mining::miner_start,
             mining::miner_stop,
             mining::miner_running,

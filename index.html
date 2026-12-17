@@ -5767,6 +5767,7 @@
               <li><button type="button" class="sx-it" data-sx-go="backup" aria-current="false"><span class="sx-ic sx-ic-ok" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></span><span class="sx-lab">백업과 복구</span><span class="sx-badge" id="sx-badge-backup" hidden></span></button></li>
               <li><button type="button" class="sx-it" data-sx-go="identity" aria-current="false"><span class="sx-ic sx-ic-navy" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 16-5 16 0"/></svg></span><span class="sx-lab">내 이름과 열쇠</span></button></li>
               <li class="sx-sep" role="separator"></li>
+              <li><button type="button" class="sx-it" data-sx-go="mining" aria-current="false"><span class="sx-ic sx-ic-dark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20L14 10"/><path d="M8 5c5-1.5 9.5 3 11 11-2.5-4-6-7.500-11-11z"/></svg></span><span class="sx-lab">채굴</span></button></li>
               <li><button type="button" class="sx-it" data-sx-go="shop" aria-current="false"><span class="sx-ic sx-ic-cta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9l1.6-4.2h12.8L20 9M4.5 9h15v10.5h-15z"/></svg></span><span class="sx-lab">가게</span></button></li>
               <li><button type="button" class="sx-it" data-sx-go="ravi" aria-current="false"><span class="sx-ic sx-ic-ravi" aria-hidden="true"><img src="/ravi/face.webp" alt="" /></span><span class="sx-lab">라비와 AI</span></button></li>
               <li><button type="button" class="sx-it" data-sx-go="about" aria-current="false"><span class="sx-ic sx-ic-gray" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></span><span class="sx-lab">정보와 개발비</span></button></li>
@@ -6253,12 +6254,68 @@ THE SOFTWARE.</pre></details>
               </div>
             </section>
 
+            <!-- ── 채굴 ── 12-16 「고급」 속 접힌 칸에서 꺼냈다. 레이븐코인은 캐는 코인이다(대표). -->
+            <section class="sx-sec" data-sx-pane="mining" aria-labelledby="sx-h-mining">
+              <h2 class="sx-ptitle" id="sx-h-mining">채굴</h2>
+              <div class="card" id="mine-net-box">
+                <p class="meta">레이븐코인(RVN)은 그래픽카드로 캐는 코인이에요. 캔 RVN은 이 지갑으로 들어와요.</p>
+                <div id="mn-detect"></div>
+                <div id="mn-ready"></div>
+                <div id="mn-calc"></div>
+                <div class="row sx-acts" id="mn-acts">
+                  <button id="mn-run" class="sx-primary">채굴 켜기</button>
+                  <button class="ghost" id="mn-halt">채굴 끄기</button>
+                  <span class="meta" id="mn-runnote" aria-live="polite"></span>
+                </div>
+                <div class="meta" id="mn-runstate"></div>
+                <div class="row sx-acts">
+                  <button class="ghost" id="mn-income">들어온 RVN 보기</button>
+                  <span class="meta" id="mn-incomenote"></span>
+                </div>
+                <div id="mn-incomebox"></div>
+                <details id="mn-tune" class="sx-sub">
+                  <summary>직접 맞추기 — 안 만져도 돼요</summary>
+                  <div class="meta" id="mn-more" translate="no"></div>
+                  <div class="meta" id="mn-net"></div>
+                  <div class="row">
+                    <div class="sx-grow"><label>캘 기계의 그래픽카드<select id="mn-gpu"></select></label></div>
+                    <div class="sx-grow"><label>전기요금 (원/kWh)<input id="mn-kwh" type="number" value="150" /></label></div>
+                  </div>
+                  <div class="row" id="mn-custom" style="display:none">
+                    <div class="sx-grow"><label>해시레이트 (MH/s)<input id="mn-mh" type="number" value="30" /></label></div>
+                    <div class="sx-grow"><label>소비전력 (W)<input id="mn-watts" type="number" value="150" /></label></div>
+                  </div>
+                  <label class="sx-field">GPU를 몇 %로 쓸까요
+                    <input id="mn-power" type="range" min="50" max="100" step="5" value="70" />
+                  </label>
+                  <div id="mn-powernote" class="meta"></div>
+                  <div class="row">
+                    <div class="sx-grow"><label>풀<select id="mn-pool"></select></label></div>
+                    <div class="sx-grow"><label>장비 이름<input id="mn-worker" placeholder="rig1" /></label></div>
+                  </div>
+                  <div class="row">
+                    <div class="sx-grow"><label>채굴기 파일 자리<input id="mn-bin" placeholder="비워 두면 저절로 찾아요" autocomplete="off" spellcheck="false" /></label></div>
+                  </div>
+                </details>
+
+                <details id="mn-other" class="sx-sub">
+                  <summary>다른 기계에서 캐서 이 지갑으로 받기</summary>
+                  <div class="row sx-acts">
+                    <button class="ghost" id="mn-addr">받을 주소 보기</button>
+                    <span class="meta" id="mine-note"></span>
+                  </div>
+                  <div id="mn-setup"></div>
+                  <div id="mn-miners"></div>
+                </details>
+              </div>
+            </section>
+
             <!-- ── 고급 ── 대부분은 만질 필요가 없다. 쉬운 설정이 대신 정해 둔다. -->
             <section class="sx-sec" data-sx-pane="advanced" aria-labelledby="sx-h-advanced">
               <h2 class="sx-ptitle" id="sx-h-advanced">고급</h2>
               <p class="sx-lede">대부분은 만질 필요가 없어요. 쉬운 설정이 대신 정해 둬요.</p>
               <details class="advanced">
-                <summary>고급 — 채굴 · AI 키 · 세부 설정</summary>
+                <summary>고급 — AI 키 · 세부 설정</summary>
 
                 <div class="card">
                   <h3>AI 도우미</h3>
@@ -6307,59 +6364,6 @@ THE SOFTWARE.</pre></details>
                       <span class="meta" id="ord-note"></span>
                     </div>
                   </details>
-                </div>
-
-                <div class="card" id="mine-net-box">
-                  <h3>채굴</h3>
-                  <p class="meta">
-                    이 컴퓨터로 캐지 않습니다. <b>따로 있는 GPU 기계</b>가 캐고 수익만 이 지갑으로 옵니다.
-                  </p>
-                  <div id="mn-detect"></div>
-                  <div class="row">
-                    <div class="sx-grow"><label>캘 기계의 그래픽카드<select id="mn-gpu"></select></label></div>
-                    <div class="sx-grow"><label>전기요금 (원/kWh)<input id="mn-kwh" type="number" value="150" /></label></div>
-                  </div>
-                  <div class="row" id="mn-custom" style="display:none">
-                    <div class="sx-grow"><label>해시레이트 (MH/s)<input id="mn-mh" type="number" value="30" /></label></div>
-                    <div class="sx-grow"><label>소비전력 (W)<input id="mn-watts" type="number" value="150" /></label></div>
-                  </div>
-                  <div id="mn-calc"></div>
-                  <label class="sx-field">GPU를 몇 %로 쓸까요
-                    <input id="mn-power" type="range" min="50" max="100" step="5" value="70" />
-                  </label>
-                  <div id="mn-powernote" class="meta"></div>
-                  <div class="row">
-                    <div class="sx-grow"><label>풀<select id="mn-pool"></select></label></div>
-                    <div class="sx-grow"><label>장비 이름<input id="mn-worker" placeholder="rig1" /></label></div>
-                  </div>
-                  <div class="row sx-acts">
-                    <button class="ghost" id="mn-addr">받을 주소 만들기</button>
-                    <button class="ghost" id="mn-income">들어온 수익</button>
-                    <span class="meta" id="mine-note"></span>
-                    <span class="meta" id="mn-incomenote"></span>
-                  </div>
-                  <div id="mn-setup"></div>
-                  <div id="mn-incomebox"></div>
-
-                  <!-- 이 컴퓨터로 캐는 경우 — 무엇을 얻고 무엇을 잃는지 화면이 말한다. -->
-                  <h3 class="sx-h3gap">이 컴퓨터로도 캐기</h3>
-                  <p class="meta">
-                    계산대 컴퓨터로는 <b>전기값이 더 나갈 수 있습니다.</b> 그래도 소량이나마
-                    레이븐에 기여하고 싶을 때 켜세요. 채굴기는 우리가 넣어 두지 않았습니다 —
-                    백신이 채굴기를 악성코드로 잡는 일이 흔해서, 넣으면 앱 전체가 격리됩니다.
-                    아래에서 받아 <b>다운로드 폴더</b>에 두시면 찾아서 씁니다.
-                  </p>
-                  <div id="mn-miners"></div>
-                  <div class="row">
-                    <div class="sx-grow"><label>채굴기 실행 파일 이름<input id="mn-bin" placeholder="kawpowminer" autocomplete="off" spellcheck="false" /></label></div>
-                  </div>
-                  <div class="row sx-acts">
-                    <button id="mn-run">채굴 켜기</button>
-                    <button class="ghost" id="mn-halt">끄기</button>
-                    <span class="meta" id="mn-runnote"></span>
-                  </div>
-                  <div class="meta" id="mn-runstate"></div>
-                  <div class="meta" id="mn-net"></div>
                 </div>
 
                 <div class="card">
