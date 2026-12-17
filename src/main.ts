@@ -3759,7 +3759,7 @@ function pageTiles(page: string): PageTile[] {
       { icon: I('<path d="M9 12a3 3 0 116 0 3 3 0 01-6 0z"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>'),
         label: "AI 열쇠", sub: "라비를 깨웁니다", go: jump("key-note") },
       { icon: I('<path d="M4 18.5h16"/><path d="M7 18.5V11M12 18.5V6M17 18.5v-4.5"/>'),
-        label: "채굴", sub: "수익 계산 · 켜고 끄기", go: jump("mn-gpu") },
+        label: "채굴", sub: "수익 계산 · 켜고 끄기", go: jump("mine-net-box") },
     ];
   }
   return [];
@@ -4687,16 +4687,14 @@ async function paintPartBody(): Promise<void> {
             ],
             [t("블록"), Number(net?.blocks ?? 0).toLocaleString()],
           ],
-          // 🔴 이 프로그램은 직접 캐지 않는다. 그렇게 적어야 안 캐지는 것을
-          //    고장으로 안 읽는다.
           on
-            ? t("따로 있는 GPU 기계가 캐고 수익만 이 지갑으로 옵니다.")
+            ? t("이 컴퓨터가 캐고, 캔 RVN 은 이 지갑으로 들어와요.")
             : // 🔴 꺼져 있을 때는 **이 컴퓨터에서 되는 일인지**부터 말한다.
               //    켤 때 앱이 대신 확인해 둔 답을 그대로 쓴다. 안 되는 것을
               //    「설정에서 켜세요」로 넘기면 사장은 없는 단추를 찾는다.
               String((await bootReport())?.mining?.why || "") ||
-              t("켜려면 두 가지가 필요합니다 — 캐는 프로그램(kawpowminer)과 받을 주소.")
-        ) + goto("settings", t(on ? "채굴 설정 열기" : "채굴 켜는 곳으로"));
+              t("설정의 「채굴」에서 무엇이 필요한지 볼 수 있어요.")
+        ) + goto("settings", t(on ? "채굴 설정 열기" : "채굴 켜는 곳으로"), "mine-net-box");
     } else if (partOpen === "ipfs") {
       if (title) title.textContent = "IPFS 파일창고";
       const s = await invoke<any>("ipfs_status");
@@ -4991,8 +4989,8 @@ function card(rows: [string, string][], note: string): string {
 }
 
 /** 설정으로 가는 길. 상태만 보여 주고 끝내면 고칠 데를 못 찾는다. */
-function goto(page: string, label: string): string {
-  return `<button class="ghost" data-gopage="${page}" style="margin-top:12px">${label} →</button>`;
+function goto(page: string, label: string, to = ""): string {
+  return `<button class="ghost" data-gopage="${page}" data-goto="${to}" style="margin-top:12px">${label} →</button>`;
 }
 
 /* ══ 개발비 1% — 진짜로 끌 수 있게 ═══════════════════════════════════
@@ -16027,35 +16025,64 @@ async function checkForeign() {
 
 let mnAddress = "";
 
+/** 이 컴퓨터로 캘 수 있나 · 채굴기가 있나 — 앱이 먼저 살펴보고, 남은 일이 있으면 그것 하나만 보여 준다. */
+async function paintMinerPlan(): Promise<any> {
+  const p = await invoke<any>("miner_plan").catch(() => null);
+  minerPath = p?.path || "";
+  if (!p) return null;
+  const g = p.gpu || {};
+  const name = `<b translate="no">${escapeHtml(g.chipset || "")}</b>`;
+  const why: Record<string, () => string> = {
+    ok: () => t("이 카드로 캘 수 있어요."),
+    memory_unknown: () => tf("캘 수 있는 카드예요. 그래픽 메모리가 {0}GB 보다 큰지만 확인해 주세요.", g.need_gb),
+    memory_small: () => tf("그래픽 메모리가 모자라요. {0}GB 넘게 필요한데 이 카드는 {1}GB 예요.", g.need_gb, g.have_gb),
+    built_in: () => t("레이븐 채굴에는 따로 꽂힌 NVIDIA 나 AMD 그래픽카드가 필요해요."),
+    not_found: () => t("그래픽카드를 찾지 못했어요. 레이븐 채굴에는 NVIDIA 나 AMD 그래픽카드가 필요해요."),
+    mac: () => t("이 맥에서는 레이븐볼트로 캘 수 없어요. 다른 채굴 프로그램에 아래 주소를 넣으면 캔 RVN이 이 지갑으로 들어와요."),
+  };
+  $("mn-detect").innerHTML = `<div class="${p.can_mine ? "meta" : "warnbox"}">${g.code === "not_found" ? "" : name + "<br />"}${escapeHtml((why[g.code] || (() => ""))())}</div>`;
+  // 켤 수 있을 때만 「채굴 켜기」를 보인다. 파일 자리를 직접 적었으면 그것을 믿는다.
+  const typed = ($("mn-bin") as HTMLInputElement).value.trim();
+  $("mn-acts").style.display = minerOn || p.ready || (p.can_mine && typed) ? "" : "none";
+  // 못 캐는 컴퓨터에 남의 카드로 셈한 숫자를 들이밀지 않는다.
+  $("mn-calc").style.display = p.can_mine ? "" : "none";
+  $("mn-tune").style.display = p.can_mine ? "" : "none";
+  if (!p.can_mine) ($("mn-other") as HTMLDetailsElement).open = true;
+  if (!minerOn) $("mn-more").textContent = p.path || "";
+
+  const box = $("mn-ready");
+  if (!p.can_mine) { box.innerHTML = ""; return p; }
+  const fee = p.maker_fee
+    ? tf("채굴 프로그램을 만든 곳이 캔 것의 {0}%를 가져가요. 레이븐볼트 몫은 없어요.", p.maker_fee)
+    : t("채굴 프로그램을 만든 곳이 떼는 몫이 없어요.");
+  box.innerHTML = p.ready
+    ? `<div class="meta">${escapeHtml(tf("채굴 프로그램을 찾았어요: {0}. 나머지는 앱이 맞춰요.", `${p.miner} (${String(p.path || "").split(/[\\/]/).slice(-2, -1)[0] || ""})`))}<br />${escapeHtml(fee)}</div>`
+    : `<div class="meta"><b>${escapeHtml(tf("처음 한 번, 채굴 프로그램 {0}만 받으면 돼요.", p.miner))}</b><br />
+         <ol class="mn-steps">${["아래 「공식 페이지에서 받기」를 눌러요. 윈도우라면 이름에 win이 들어간 파일을 받아요.", "받은 파일의 압축을 다운로드 폴더에 풀어요.", "여기로 돌아와 「다시 찾기」를 눌러요."].map((x) => `<li>${escapeHtml(t(x))}</li>`).join("")}</ol>
+         ${escapeHtml(t("채굴 프로그램은 백신이 자주 막아서 앱에 넣어 두지 않았어요. 경고가 뜨면 공식 페이지에서 받은 파일이 맞는지 먼저 확인하세요."))}<br />${escapeHtml(fee)}</div>
+       <div class="row sx-acts"><button id="mn-get" class="sx-primary">${escapeHtml(t("공식 페이지에서 받기"))}</button><button class="ghost" id="mn-again">${escapeHtml(t("다시 찾기"))}</button></div>`;
+  document.getElementById("mn-get")?.addEventListener("click", () => void invoke("open_external", { url: p.url }).catch(() => {}));
+  document.getElementById("mn-again")?.addEventListener("click", () => void paintMinerPlan());
+  return p;
+}
+let minerOn = false, minerPath = "";
+
 async function loadMining() {
   try {
-    // 이 컴퓨터로 캘 수 있는지 먼저 답한다. 맥은 그래픽이 좋아도 KAWPOW
-    // 마이너가 없어서 못 캔다 — 그걸 모르면 밤새 방법을 찾게 된다.
-    const d = await invoke<any>("detect_gpu").catch(() => null);
-    if (d) {
-      let miners = "";
-      if (d.apple_silicon) {
-        const list: any[] = await invoke<any>("mac_miners").catch(() => []);
-        miners = list.length
-          ? `<div class="meta" style="margin-top:8px">맥용 마이너: ` +
-            list.map((m) => `<b>${m.name}</b> — ${m.what}`).join("<br>") +
-            `</div>`
-          : "";
-      }
-      $("mn-detect").innerHTML = d.can_mine
-        ? `<div class="meta"><b>${d.chipset}</b> — ${d.why}</div>${miners}`
-        : `<div class="warnbox" style="font-size:13px">
-             <b>${tf("이 컴퓨터로는 캘 수 없습니다 — {0}", d.chipset)}</b><br />${d.why}
-           </div>`;
-    }
+    const plan = await paintMinerPlan();
+    if (plan?.gpu?.apple_silicon) void showMiners();
     const gpus: any[] = await invoke<any>("gpu_presets");
     ($("mn-gpu") as HTMLSelectElement).innerHTML = gpus
       .map((g, i) => `<option value="${i}">${tf("{0} · 약 {1} MH/s", g.name, g.mh)}</option>`)
       .join("");
     (window as any).__gpus = gpus;
+    // 알아본 카드가 목록에 있으면 그것으로 셈한다(긴 이름부터 — 「3060 Ti」가 「3060」에 걸리지 않게).
+    const chip = String(plan?.gpu?.chipset || "").toLowerCase();
+    const at = gpus.map((g, i) => ({ i, n: String(g.name).toLowerCase() })).filter((g) => chip.includes(g.n)).sort((a, b) => b.n.length - a.n.length)[0];
+    if (at) ($("mn-gpu") as HTMLSelectElement).value = String(at.i);
 
     const pools: any[] = await invoke<any>("known_pools");
-    ($("mn-pool") as HTMLSelectElement).innerHTML = pools
+    ($("mn-pool") as HTMLSelectElement).innerHTML = `<option value="">${escapeHtml(t("저절로 — 가장 빠른 곳"))}</option>` + pools
       .map((p) => `<option value="${p.url}">${p.name} — ${p.url}</option>`)
       .join("");
 
@@ -16101,21 +16128,20 @@ async function calcMining() {
 
     $("mn-calc").innerHTML = `<div class="cost">
       <div class="burn ${net > 0 ? "ok" : "danger"}">
-        ${tf("하루 {0}{1}원", net > 0 ? "+" : "", Math.round(net).toLocaleString())}
+        ${net > 0 ? tf("하루 {0}{1}원", "+", Math.round(net).toLocaleString()) : tf("하루 예상 손해 {0}원", Math.round(-net).toLocaleString())}
       </div>
       <div class="meta" style="margin-top:6px">
         ${tf("캐는 것 {0} RVN (약 {1}원) · 전기 {2}원", r.rvn_per_day.toFixed(3), Math.round(r.income_krw).toLocaleString(), Math.round(r.power_krw).toLocaleString())}
       </div>
       <div class="meta">
-        ${tf("네트워크 전체의 {0}% · 혼자 캐면 블록 하나에 평균 {1} 걸립니다 — 그래서 풀에 들어갑니다", (r.share * 100).toExponential(1), !Number.isFinite(solo) ? "—"
+        ${tf("혼자 캐면 첫 RVN까지 평균 {0} 걸려요. 그래서 여럿이 함께 캐고 나누는 곳(풀)에 앱이 넣어 드려요.", !Number.isFinite(solo) ? "—"
           : solo > 36500 ? t("100년 넘게")
           : solo > 365 ? tf("{0}년", (solo / 365).toFixed(0))
           : tf("{0}일", solo.toFixed(0)))}
       </div>
       ${
         net <= 0
-          ? `<div class="meta warn" style="margin-top:6px">지금 시세·전기료로는 손해입니다.
-             시세가 오르거나 전기가 싸면 달라집니다.</div>`
+          ? `<div class="meta warn" style="margin-top:6px">${t("지금 RVN 값과 전기료로는 손해예요.")}</div>`
           : ""
       }
     </div>`;
@@ -16128,7 +16154,7 @@ async function makeMiningAddress() {
   try {
     mnAddress = await invoke<string>("mining_address");
     await renderMinerSetup();
-    $("mine-note").innerHTML = `<span class="ok">주소를 만들었습니다</span>`;
+    $("mine-note").textContent = "";
   } catch (e) {
     $("mine-note").innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
   }
@@ -16185,6 +16211,16 @@ async function showMiners() {
   } catch {}
 }
 
+/** 채굴기의 영어 마지막 말에서 사장이 할 일을 고른다. 모르면 모른다고 하고 지어내지 않는다. */
+function whyMinerFell(said: string[]): string {
+  const s = said.join("\n").toLowerCase();
+  if (!s) return t("아무 말도 남기지 않았어요. 백신이 막았을 수 있어요.");
+  if (/no (usable |supported |suitable )?(opencl |cuda )?(devices?|gpus?)\b|driver/.test(s)) return t("그래픽카드를 쓰지 못했어요. 그래픽카드 드라이버를 새로 깔고 컴퓨터를 다시 켠 뒤 해 보세요.");
+  if (/out of memory|not enough memory|insufficient memory/.test(s)) return t("그래픽 메모리가 모자랐어요. 게임이나 영상 프로그램을 끄고 다시 켜 보세요.");
+  if (/connect|resolve|timed? ?out|socket|network/.test(s)) return t("채굴 풀과 연결이 끊겼어요. 인터넷을 확인하고 다시 켜 보세요.");
+  return t("이유를 알아내지 못했어요. 다시 켜 보고, 또 멈추면 아래 말을 확인해 주세요.");
+}
+
 async function refreshMiner() {
   if (쉬는중()) return; // 창을 안 보는 동안은 그리지 않는다
 
@@ -16206,16 +16242,23 @@ async function refreshMiner() {
     // 제일 밝다 — 사장은 그걸 고장으로 읽는다.
     const run = $("mn-run") as HTMLButtonElement;
     const halt = $("mn-halt") as HTMLButtonElement;
-    run.classList.toggle("ghost", !!r.running);
-    halt.classList.toggle("ghost", !r.running);
+    minerOn = !!r.running;
+    run.style.display = r.running ? "none" : "";
+    halt.style.display = r.running ? "" : "none";
     run.disabled = !!r.running;
     halt.disabled = !r.running;
+    if (r.running) $("mn-acts").style.display = "";
 
     if (r.running) {
       $("mn-runstate").innerHTML =
-        `<span class="ok">${tf("캐는 중 · {0}분째", r.minutes)}</span><br />
-         <span class="meta">${escapeHtml(r.binary || "")}</span><br />
-         <span class="meta">${escapeHtml(r.last || "")}</span>`;
+        `<span class="ok">${tf("캐는 중 · {0}분째", r.minutes)}</span><br />${escapeHtml(t("함께 캔 몫이 어느 만큼 모이면 지갑으로 들어와요. 처음에 0이어도 고장이 아니에요."))}` +
+        (r.power_set ? "" : `<br />${escapeHtml(t("이 채굴기로는 전력 제한을 걸 수 없어요. 카드가 100%로 돌아요."))}`);
+      $("mn-more").textContent = [r.binary, r.pool, r.last].filter(Boolean).join(" · ");
+    } else if (r.fell) {
+      $("mn-runnote").textContent = "";
+      $("mn-runstate").innerHTML =
+        `<div class="warnbox"><b>${escapeHtml(t("채굴이 멈췄어요."))}</b><br />${escapeHtml(whyMinerFell(r.fell.said || []))}` +
+        ((r.fell.said || []).length ? `<details class="sx-sub"><summary>${escapeHtml(t("자세한 오류 내용 보기"))}</summary><pre class="conf" translate="no">${escapeHtml(r.fell.said.join("\n"))}</pre></details>` : "") + `</div>`;
     } else {
       $("mn-runstate").textContent = "";
     }
@@ -16226,33 +16269,33 @@ async function refreshMiner() {
 }
 
 async function startMiner() {
-  const note = $("mn-runnote");
-  if (!mnAddress) {
-    // 주소 없이 캐면 그 몫은 아무에게도 가지 않는다. 조용히 시작하면
-    // 사장은 며칠 뒤 "왜 한 푼도 안 들어오지"를 묻게 된다.
-    note.innerHTML = `<span class="danger">받을 주소를 먼저 만드세요.</span>`;
-    return;
-  }
-  note.textContent = "켜는 중…";
+  const note = $("mn-runnote"), run = $("mn-run") as HTMLButtonElement;
+  if (run.disabled) return;
+  run.disabled = true;
+  note.textContent = t("풀과 주소를 맞추는 중…");
   try {
-    const r: any = await invoke("miner_start", {
-      binary: ($("mn-bin") as HTMLInputElement).value.trim() || "kawpowminer",
+    await invoke("miner_start", {
+      binary: ($("mn-bin") as HTMLInputElement).value.trim() || minerPath, // 화면에 보여 준 바로 그 파일
       pool: ($("mn-pool") as HTMLSelectElement).value,
-      address: mnAddress,
       worker: ($("mn-worker") as HTMLInputElement).value,
       power: parseInt(($("mn-power") as HTMLInputElement).value) || 70,
     });
-    note.innerHTML = `<span class="ok">${tf("켰습니다 — {0}", escapeHtml(r.note || ""))}</span>`;
-    await refreshMiner();
+    note.innerHTML = `<span class="ok">${escapeHtml(t("켰어요. 앱을 끄면 채굴도 멈춰요."))}</span>`;
+    // 바로 꺼지는 일이 많다(드라이버·백신). 「켰어요」로 끝내지 않고 곧 다시 본다.
+    setTimeout(() => void refreshMiner(), 2500);
   } catch (e) {
     note.innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
+    void paintMinerPlan();
+  } finally {
+    run.disabled = false;
+    await refreshMiner();
   }
 }
 
 async function stopMiner() {
   try {
     const r: any = await invoke("miner_stop");
-    $("mn-runnote").textContent = r.was_running ? "껐습니다." : "캐고 있지 않았습니다.";
+    $("mn-runnote").textContent = r.was_running ? t("채굴을 껐어요.") : "캐고 있지 않았습니다.";
   } catch (e) {
     $("mn-runnote").innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
   }
@@ -16261,33 +16304,38 @@ async function stopMiner() {
 
 async function renderMinerSetup() {
   if (!mnAddress) return;
-  const pool = ($("mn-pool") as HTMLSelectElement).value;
+  const picked = $("mn-pool") as HTMLSelectElement;
+  const pool = picked.value || picked.options[1]?.value || ""; // 다른 기계에 줄 명령에는 풀 이름이 꼭 있어야 한다
   const worker = ($("mn-worker") as HTMLInputElement).value;
   const power = parseInt(($("mn-power") as HTMLInputElement).value);
   const c = await invoke<any>("miner_command", { pool, address: mnAddress, worker, power });
 
+  $("mn-addr").style.display = "none"; // 주소가 이미 보이는데 「보기」를 또 내밀지 않는다
+  const wasOpen = !!$("mn-setup").querySelector("details")?.open; // 풀·전력을 바꿔 다시 그려도 펼친 채로
   $("mn-setup").innerHTML =
     `<div class="card" style="margin-top:11px">
-       <div class="kv"><b>받을 주소</b><code class="addr">${mnAddress}</code></div>
-       <p class="meta">GPU 기계에서 아래 한 줄을 넣으면 끝입니다. 주소는 손으로 옮겨 적지 마세요 —
-         한 글자만 틀려도 한 달치가 아무도 없는 곳으로 갑니다.</p>
-       ${["trex", "nbminer", "gminer"]
+       <div class="kv"><b>받을 주소</b><code class="addr">${escapeHtml(mnAddress)}</code></div>
+       <button class="ghost" data-mncopy="address">주소 복사</button>
+       <details class="sx-sub"><summary>${t("명령 창에 붙여 넣을 한 줄 보기")}</summary>
+       <p class="meta">${t("캘 컴퓨터의 명령 창에 아래에서 쓰는 프로그램 한 줄을 붙여 넣으세요. 주소는 손으로 옮겨 적지 마세요 — 한 글자만 틀려도 되찾을 수 없어요.")}</p>
+       ${["trex", "gminer", "nbminer", "kawpow"]
          .map(
            (k) => `<div style="margin-top:9px">
-             <div class="meta">${{ trex: "T-Rex", nbminer: "NBMiner", gminer: "GMiner" }[k]}</div>
-             <pre class="conf">${c[k]}</pre>
+             <div class="meta">${{ trex: "T-Rex", nbminer: "NBMiner", gminer: "GMiner", kawpow: "kawpowminer" }[k]}</div>
+             <pre class="conf">${escapeHtml(c[k] || "")}</pre>
              <button class="link" data-mncopy="${k}">복사</button>
            </div>`
          )
          .join("")}
-       <p class="meta">${c.note}</p>
+       <p class="meta">${escapeHtml(c.note || "")}</p></details>
      </div>`;
 
+  const cmds = $("mn-setup").querySelector("details"); if (cmds) cmds.open = wasOpen;
   $("mn-setup")
     .querySelectorAll("[data-mncopy]")
     .forEach((b) => {
       (b as HTMLElement).onclick = async () => {
-        const ok = await copyOk(c[(b as HTMLElement).dataset.mncopy!]);
+        const ok = await copyOk((b as HTMLElement).dataset.mncopy === "address" ? mnAddress : c[(b as HTMLElement).dataset.mncopy!]);
         const was = b.textContent;
         b.textContent = t(ok ? "복사됨" : "복사하지 못했어요");
         setTimeout(() => (b.textContent = was), ok ? 1300 : 2600);
@@ -20975,9 +21023,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("mn-kwh").addEventListener("input", calcMining);
   ["mn-mh", "mn-watts"].forEach((id) => $(id).addEventListener("input", () => { calcMining(); showPowerCurve(); }));
   $("mn-power").addEventListener("input", () => { showPowerCurve(); calcMining(); renderMinerSetup(); });
+  $("mn-bin").addEventListener("change", () => void paintMinerPlan());
   $("mn-run").addEventListener("click", startMiner);
   $("mn-halt").addEventListener("click", stopMiner);
-  showMiners();
   refreshMiner();
   $("mn-addr").addEventListener("click", makeMiningAddress);
   ["mn-pool", "mn-worker"].forEach((id) => $(id).addEventListener("input", renderMinerSetup));
@@ -21145,7 +21193,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       return;
     }
     const b = (e.target as HTMLElement).closest?.("[data-gopage]") as HTMLElement | null;
-    if (b) showPage(b.dataset.gopage!);
+    if (b) { showPage(b.dataset.gopage!); if (b.dataset.goto) jumpToEl(b.dataset.goto); }
   });
   $("d-ipfs-row").addEventListener("click", () => toggleDot("ipfs"));
   $("sh-open-btn").addEventListener("click", () => setOpenState(false));
@@ -22059,10 +22107,7 @@ async function applyMode(): Promise<void> {
       if (btn) btn.style.display = Number(f?.owed ?? 0) >= 0.01 ? "" : "none";
     })
     .catch(() => null);
-  ["mine-net-box", "mine-run-box"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = help ? "" : "none";
-  });
+  // 12-16 채굴 카드는 어느 모드에서나 보인다 — 레이븐코인은 누구나 캐라고 만든 코인이다(대표). 켜는 것은 늘 사람이 누른다.
   for (const [id, pick] of [["mode-wallet", "wallet"], ["mode-help", "help"], ["mode-shop", "shop"]] as const) {
     const el = document.getElementById(id);
     if (el) el.classList.toggle("on", m.mode === pick);

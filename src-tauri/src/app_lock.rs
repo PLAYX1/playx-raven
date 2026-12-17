@@ -60,7 +60,7 @@ pub const LOCKED_ALLOWED: &[&str] = &[
     // 노드 켜기 — 노드가 꺼져 있으면 암호를 확인할 수 없다(잠금 풀기의 전제). 돈과 무관.
     "services_start",
     // 힘을 줄이는 것만(풀어 주는 것은 없음)
-    "lock_wallet", "auto_disable",
+    "lock_wallet", "auto_disable", "miner_stop",
 ];
 
 /// 잠긴 동안 이 명령을 불러도 되나.
