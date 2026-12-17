@@ -2,7 +2,7 @@
  * 0.9.17 맞교환 장터 화면 · 「장터에 올리기」 · 「내 글」.
  *
  * 러스트 명령(swap.rs · market 쪽)은 따로 만든다. 여기는 보여 주고 누르는 것만.
- *   market_publish_listing({offerHex, title, summary, category, image?}) → {eventId, d, listing}
+ *   market_publish_listing({offerHex, title, summary, category, image?, genre?}) → {eventId, d, listing}
  *   market_browse({category?, limit?})       → ListingView[]
  *   market_my_listings()                     → ListingView[]
  *   market_cancel_listing({d, passphrase?})  → {txid, eventId}
@@ -16,6 +16,7 @@
 import "./listing-market.css";
 import { t, copyHtml, setCopyText } from "./i18n";
 import { fmtRvn } from "./amount-ui";
+import { MUSIC_GENRES, MUSIC_GENRE_LABELS, isMusicGenre, type MusicGenre } from "../core/creator/music-genre";
 /** core/market/auction.ts `isUniqueLot` 과 같은 규칙(무거운 core 를 끌어오지 않으려고 한 줄로) — 이름에 #(맨 앞 아님) · 1개. */
 const isUniqueLot = (asset: string, amount = 1): boolean => asset.includes("#") && !asset.startsWith("#") && amount === 1;
 
@@ -41,6 +42,8 @@ export interface ListingView {
   d: string; pubkey: string; eventId: string; title: string; summary: string; category: string;
   asset: string; amount: number; priceRvn: number; pay: unknown; outpoint: { txid: string; vout: number };
   swap: unknown; image: string; publishedAt: number; status: string; mine: boolean; check: { ok: boolean; reason: string };
+  /** 12-17 판매자가 고른 음악 장르. 음악이 아니거나 모르는 값이면 칸이 없다. */
+  genre?: MusicGenre;
 }
 
 function esc(s: unknown): string {
@@ -72,6 +75,7 @@ export function normalizeListing(raw: any): ListingView | null {
     status: String(raw.status ?? ""), mine: raw.mine === true,
     // check 가 없으면 「살 수 있다」로 두지 않는다 — 러스트가 확인한 것만 믿는다.
     check: { ok: check.ok === true, reason: String(check.reason ?? "") },
+    ...(raw.category === "music" && isMusicGenre(raw.genre) ? { genre: raw.genre } : {}),
     // 원본은 그대로 들고 다닌다 — swap_take_listing 에는 받은 그대로 돌려준다.
     __raw: raw,
   } as ListingView & { __raw: unknown };
@@ -134,6 +138,7 @@ function cardHtml(l: ListingView, deps: ListingDeps, mode: "browse" | "mine" | "
   const cat = CATEGORY_LABEL.get(l.category) || "기타";
   const head =
     `<div class="lm-top"><span class="lm-cat">${copyHtml(cat)}</span>` +
+    (l.genre ? ` <span class="lm-cat">${copyHtml(MUSIC_GENRE_LABELS[l.genre])}</span>` : "") +
     (mode === "mine" ? ` <span class="lm-status">${copyHtml(statusLabel(l.status))}</span>` : "") +
     (mode === "browse" && l.mine ? ` <span class="lm-status">${copyHtml("내가 올린 것")}</span>` : "") +
     `</div>`;
@@ -265,9 +270,13 @@ function cancelFlow(l: ListingView, step: HTMLElement, deps: ListingDeps, onDone
 export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
   let tab: "browse" | "mine" = "browse";
   let cat = "";
+  let genre: MusicGenre | null = null;
+  let musicView: "new" | "chart" = "new";
   let seq = 0;
   const tabs = page.querySelector<HTMLElement>("#lm-tabs")!;
   const chips = page.querySelector<HTMLElement>("#lm-chips")!;
+  const music = page.querySelector<HTMLElement>("#lm-music")!;
+  const chart = page.querySelector<HTMLElement>("#lm-chart")!;
   const list = page.querySelector<HTMLUListElement>("#lm-list")!;
   const say = page.querySelector<HTMLElement>("#lm-say")!;
   const refresh = page.querySelector<HTMLButtonElement>("#lm-refresh")!;
@@ -282,7 +291,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
     chips.innerHTML = [["", "전체"] as const, ...LISTING_CATEGORIES]
       .map(([id, ko]) => `<button type="button" data-lm-cat="${id}" aria-pressed="${cat === id}">${copyHtml(ko)}</button>`).join("");
     chips.querySelectorAll<HTMLElement>("[data-lm-cat]").forEach((b) => {
-      b.onclick = () => { cat = String(b.dataset.lmCat || ""); void paint(); };
+      b.onclick = () => { cat = String(b.dataset.lmCat || ""); genre = null; musicView = "new"; void paint(); };
     });
   };
 
@@ -293,7 +302,8 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
   async function paint() {
     const my = ++seq;
     paintTabs();
-    list.innerHTML = "";
+    list.innerHTML = ""; list.hidden = false;
+    music.hidden = chart.hidden = true; music.innerHTML = chart.innerHTML = "";
     setCopyText(say, () => t("장터 가져오는 중…"));
     let items: ListingView[];
     try {
@@ -345,6 +355,40 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
         if (step) cancelFlow(items[Number(k)], step, deps, () => { cache.clear(); b.remove(); });
       };
     });
+    if (tab === "browse" && cat === "music") void paintMusic(items, my);
+  }
+
+  /** 12-17 「노래」 칸 — 최신(장르로 거르기) / 이번 주 많이 산 곡. 카드는 다시 그리지 않고 가리기만 한다(사던 중인 확인 칸이 사라지지 않게). 순위는 눌렀을 때만 센다. */
+  async function paintMusic(items: ListingView[], my: number) {
+    const m = await import("./market-music");
+    if (my !== seq) return;
+    const genres = m.itemGenres(items);
+    const cardOf = (i: number) => list.querySelector<HTMLElement>(`[data-lm-key="${i}"]`);
+    let drawn = 0;
+    const draw = async () => {
+      const mine = ++drawn, g = genre;
+      music.innerHTML = m.viewTabsHtml(musicView) + m.genreChipsHtml(genres, g);
+      music.hidden = false;
+      music.querySelectorAll<HTMLElement>("[data-lm-view]").forEach((b) => { b.onclick = () => { musicView = b.dataset.lmView === "chart" ? "chart" : "new"; void draw(); music.querySelector<HTMLElement>(`[data-lm-view="${musicView}"]`)?.focus(); }; });
+      music.querySelectorAll<HTMLElement>("[data-lm-genre]").forEach((b) => { b.onclick = () => { const v = b.dataset.lmGenre; genre = isMusicGenre(v) ? v : null; void draw(); music.querySelector<HTMLElement>(`[data-lm-genre="${genre ?? ""}"]`)?.focus(); }; });
+      items.forEach((l, i) => { const c = cardOf(i); if (c) c.hidden = !!g && m.genreOfItem(l) !== g; });
+      const ranking = musicView === "chart";
+      list.hidden = ranking; chart.hidden = !ranking;
+      if (!ranking) return;
+      chart.innerHTML = `<p class="meta">${copyHtml("세는 중…")}</p>`;
+      const view = await m.loadChart(deps.invoke).then((v) => m.viewFor(v, items, g), () => m.onlyNew(items, m.chartWeekOf(Date.now()), g));
+      if (my !== seq || mine !== drawn) return;
+      chart.innerHTML = m.chartHtml(view, items, g);
+      chart.querySelectorAll<HTMLElement>("[data-lm-see]").forEach((b) => {
+        b.onclick = () => {
+          const i = Number(b.dataset.lmSee);
+          musicView = "new"; genre = null; void draw();
+          const c = cardOf(i);
+          if (c) { c.tabIndex = -1; c.scrollIntoView({ block: "center" }); c.focus({ preventScroll: true }); }
+        };
+      });
+    };
+    void draw();
   }
 
   refresh.onclick = () => { cache.clear(); void paint(); }; // 「새로 읽기」는 늘 처음부터
@@ -364,6 +408,7 @@ export function mountPublishForm(host: HTMLElement, offer: { hex: string; asset:
     `<label>${copyHtml("제목")}<input id="lm-pub-title" maxlength="100" autocomplete="off" placeholder="${esc(t("예: 1집 한정판"))}" /></label>` +
     `<label>${copyHtml("설명")}<textarea id="lm-pub-summary" rows="3" maxlength="300" placeholder="${esc(t("어떤 것인지 짧게 적어 주세요"))}"></textarea></label>` +
     `<label>${copyHtml("종류")}<select id="lm-pub-cat">${catOptions}</select></label>` +
+    `<label id="lm-pub-genre-row">${copyHtml("장르(선택)")}<select id="lm-pub-genre"><option value="">${copyHtml("고르지 않음")}</option>${MUSIC_GENRES.map((g) => `<option value="${g}">${copyHtml(MUSIC_GENRE_LABELS[g])}</option>`).join("")}</select></label>` +
     `<label>${copyHtml("그림 주소 (없어도 돼요)")}<input id="lm-pub-image" maxlength="500" spellcheck="false" autocomplete="off" placeholder="ipfs://… · https://…" /></label>` +
     `<div class="row"><button type="button" class="ghost" id="lm-pub-preview">${copyHtml("미리 보기")}</button></div>` +
     `<p class="meta" id="lm-pub-say" role="status"></p>` +
@@ -372,7 +417,10 @@ export function mountPublishForm(host: HTMLElement, offer: { hex: string; asset:
     `</div>`;
   const $ = <T extends HTMLElement>(id: string) => host.querySelector<T>("#" + id)!;
   const form = $("lm-pub-form"), check = $("lm-pub-check"), say = $("lm-pub-say");
+  const catSel = $<HTMLSelectElement>("lm-pub-cat"), genreSel = $<HTMLSelectElement>("lm-pub-genre");
+  catSel.onchange = () => { $("lm-pub-genre-row").hidden = catSel.value !== "music"; };
   const field = () => ({
+    genre: catSel.value === "music" && isMusicGenre(genreSel.value) ? genreSel.value : null,
     title: $<HTMLInputElement>("lm-pub-title").value.trim(),
     summary: $<HTMLTextAreaElement>("lm-pub-summary").value.trim(),
     category: $<HTMLSelectElement>("lm-pub-cat").value || "other",
@@ -388,6 +436,7 @@ export function mountPublishForm(host: HTMLElement, offer: { hex: string; asset:
       d: "", pubkey: "", eventId: "", title: f.title, summary: f.summary, category: f.category, asset: offer.asset,
       amount: offer.amount, priceRvn: offer.price, pay: null, outpoint: { txid: "", vout: 0 }, swap: null,
       image: f.image, publishedAt: 0, status: "", mine: true, check: { ok: true, reason: "" },
+      ...(f.genre ? { genre: f.genre } : {}),
     };
     form.hidden = true;
     check.hidden = false;
@@ -406,7 +455,7 @@ export function mountPublishForm(host: HTMLElement, offer: { hex: string; asset:
       setCopyText(gosay, () => t("장터에 올리는 중…"));
       try {
         await deps.invoke<any>("market_publish_listing", {
-          offerHex: offer.hex, title: f.title, summary: f.summary, category: f.category, image: f.image || null,
+          offerHex: offer.hex, title: f.title, summary: f.summary, category: f.category, image: f.image || null, genre: f.genre,
         });
         check.innerHTML = `<p class="ok">${copyHtml("장터에 올렸어요.")}</p>` +
           `<div class="row"><button type="button" class="ghost" id="lm-pub-see">${copyHtml("장터에서 보기")}</button></div>`;

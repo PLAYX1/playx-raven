@@ -380,8 +380,8 @@ export function chartSongsFromListings(listings: readonly { pubkey: string; asse
     const payTo = cur.payTo.includes(l.pay) ? cur.payTo : [...cur.payTo, l.pay].sort();
     const newer = l.createdAt > cur.newest;
     out.set(root, { ...cur, payTo, publishedAt: Math.min(cur.publishedAt, l.publishedAt), title: newer ? l.title : cur.title, image: newer ? (l.image ?? null) : cur.image, newest: Math.max(cur.newest, l.createdAt),
-      // 장르는 장르를 적은 글 가운데 가장 새 것(장르를 모르는 옛 데스크탑이 고쳐 올린 글이 지우지 않게).
-      ...(l.genre && l.createdAt > cur.genreAt ? { genre: l.genre, genreAt: l.createdAt } : {}) });
+      // 장르는 처음 적은 것이 이긴다 — 주가 끝난 뒤 장르를 바꿔 다시 올려도 지난주 확정 순위가 다른 장르로 옮겨가지 않게(12-17 페이블).
+      ...(l.genre && (cur.genreAt < 0 || l.createdAt < cur.genreAt) ? { genre: l.genre, genreAt: l.createdAt } : {}) });
   }
   return [...out.values()].map(({ newest: _n, genreAt: _g, ...s }) => s).sort((a, b) => (a.song < b.song ? -1 : 1));
 }

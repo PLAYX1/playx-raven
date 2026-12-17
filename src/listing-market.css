@@ -48,3 +48,23 @@
 .lm-party { margin: 6px 0 0; font-size: 13px; }
 .lm-agree { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 4px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(127,127,127,.08)); font-size: 15px; line-height: 1.5; cursor: pointer; }
 .lm-agree input { width: 22px; height: 22px; flex: 0 0 auto; margin-top: 2px; }
+/* 12-17 「노래」 칸 — 최신/순위 전환 · 장르 칩 · 지난주 많이 산 곡 (src/market-music.ts) */
+.lm-list[hidden], .lm-card[hidden], #lm-music[hidden], #lm-chart[hidden], .lm-publish label[hidden] { display: none; }
+.lm-mtabs, .lm-genres { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.lm-mtabs button { min-height: 40px; margin: 0; padding: 6px 2px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  background: none; color: var(--muted); font-weight: 600; white-space: nowrap; box-shadow: none; }
+.lm-mtabs { gap: 18px; }
+.lm-mtabs button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--text); }
+.lm-genres button { min-height: 40px; margin: 0; padding: 4px 12px; border-radius: 999px; background: none; color: var(--text);
+  border: 1px solid var(--line); font-size: 14px; white-space: nowrap; box-shadow: none; }
+.lm-genres button[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.lm-chart { margin: 10px 0; }
+.lm-week { margin: 0 0 4px; font-weight: 700; }
+.lm-songs { list-style: none; margin: 8px 0; padding: 0; }
+.lm-song { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.lm-rank { flex: 0 0 28px; text-align: center; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lm-art { flex: 0 0 44px; height: 44px; display: grid; place-items: center; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
+.lm-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.lm-words strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lm-buyers { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lm-song button { flex: none; min-height: 40px; margin: 0; white-space: nowrap; }

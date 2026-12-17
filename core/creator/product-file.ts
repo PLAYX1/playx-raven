@@ -36,7 +36,7 @@ export const fileProductViewable = (ext: string): boolean => VIEWABLE.has(ext);
 export const fileProductMime = (ext: string): string => (ext === 'zip' ? 'application/zip' : ext === 'mp4' ? 'video/mp4' : SNIFF_OF[ext] ? MIME_BY_EXT[ext] : 'application/octet-stream');
 
 /** 압축 안에 있으면 팔지 않는 실행 파일·설치 파일 이름. */
-const RUNS = /(?:\.(?:exe|msi|msix|bat|cmd|com|scr|pif|cpl|ps1|vbs|vbe|wsf|hta|jar|apk|apks|xapk|aab|ipa|dmg|pkg|deb|rpm|appimage|sh|command|dll|so|dylib|lnk|reg|dex)|\.app\/.*)$/i;
+const RUNS = /(?:\.(?:exe|msi|msix|bat|cmd|com|scr|pif|cpl|ps1|vbs|vbe|wsf|hta|jar|apk|apks|xapk|aab|ipa|dmg|pkg|deb|rpm|appimage|sh|command|dll|so|dylib|lnk|url|reg|jse|iso|dex)|\.app\/.*)$/i;
 const u16 = (b: Uint8Array, o: number) => b[o] | (b[o + 1] << 8);
 const u32 = (b: Uint8Array, o: number) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 /** zip 중앙 목록의 이름만 읽는다(풀지 않는다). 깨졌거나 zip64 면 null. */

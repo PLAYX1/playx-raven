@@ -22,6 +22,8 @@ type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<
 export type MusicItem = { asset: string; pubkey: string; title: string; pay: unknown; publishedAt: number; image: string; genre?: string };
 
 export const MUSIC_CHART_NOTE = "산 사람 수 기준 · 지갑 주소로 셉니다 · 조작을 완전히 막지는 못합니다";
+/** 장르를 골랐을 때만 붙는 한 줄(폰 MusicChart.tsx 와 같다). */
+export const GENRE_NOTE = "장르는 판매자가 고른 값이에요";
 /** 한 번에 읽는 받는 주소·구매자 주소 상한(폰 musicChartSession 과 같은 값 = 같은 답). */
 const MAX_PAY_ADDRESSES = 40, MAX_BUYER_ADDRESSES = 80, PARALLEL = 4;
 
@@ -126,7 +128,7 @@ export const viewFor = (view: MusicChartView, items: readonly MusicItem[], genre
 
 const NOTE_ART = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM19 15.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 /** 순위(또는 새 곡) 목록. 지금 파는 글이 있는 줄만 「보기」 단추가 있다. */
-export function chartHtml(view: MusicChartView, items: readonly MusicItem[]): string {
+export function chartHtml(view: MusicChartView, items: readonly MusicItem[], genre: MusicGenre | null = null): string {
   const row = (r: NewSongRow | (MusicChartView & { mode: "chart" })["rows"][number]) => {
     const rank = "rank" in r ? r.rank : null, buyers = "buyers" in r ? r.buyers : null;
     const at = items.findIndex(i => i.asset.split("#")[0] === r.song && i.pubkey === r.issuer);
@@ -139,6 +141,7 @@ export function chartHtml(view: MusicChartView, items: readonly MusicItem[]): st
   const head = view.mode === "chart" ? esc(tf("지난주 {0} · 확정", weekText(view.week))) : copyHtml("새로 올라온 곡");
   return `<section class="lm-chart"><p class="lm-week">${head}</p>` +
     (view.mode === "new" ? `<p class="meta">${copyHtml("산 사람이 아직 적어 순위 대신 새 곡을 보여 줘요")}</p>` : "") +
-    `<ol class="lm-songs">${view.rows.map(row).join("")}</ol><p class="meta">${copyHtml(MUSIC_CHART_NOTE)}</p></section>`;
+    `<ol class="lm-songs">${view.rows.map(row).join("")}</ol><p class="meta">${copyHtml(MUSIC_CHART_NOTE)}</p>` +
+    (genre ? `<p class="meta">${copyHtml(GENRE_NOTE)}</p>` : "") + `</section>`;
 }
 export { chartWeekOf };
