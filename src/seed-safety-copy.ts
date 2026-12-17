@@ -57,4 +57,5 @@ export const SEED_SAFETY_COPY: Record<string, [string, string, string]> = {
     "作成元：記録なし · この機能より前からあるウォレット",
     "创建于：无记录 · 此功能之前就有的钱包",
   ],
+  "만든 곳: 지갑 이사로 이 앱이 만든 새 12단어 · 앱 {0} · {1}": ["Made: new 12 words made by this app for a wallet move · app {0} · {1}", "作成元: ウォレット引っ越しでこのアプリが作った新しい12単語 · アプリ {0} · {1}", "来源：钱包搬家时本应用生成的新12个词 · 应用 {0} · {1}"],
 };

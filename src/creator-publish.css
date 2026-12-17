@@ -134,3 +134,6 @@ html body main :is(.lk-b-more, #mk-purchases details) p { margin: 4px 0; font-si
 @media (max-width: 520px) {
   ul.lk-files > li { flex-wrap: wrap; } .lk-b-acts { flex: 1 1 100%; } html body main ul.lk-files .lk-b-acts button { flex: 1 1 0; }
 }
+/* 12-18 화면 정리 — 잠긴 옛 입구를 걷는다(creator-pause.ts oldSellToolsHidden). */
+body.rv-trim #page-creator > :is(.dp, .dp-to-drop, .cw-steps, .cw-resume, .cw-panel, .cw-error, .cw-nav, .cw-paused, #cw-test-note),
+body.rv-trim #page-games > :is(#market-open, #bulk-open) { display: none !important; }

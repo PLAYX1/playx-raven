@@ -288,6 +288,7 @@ pub(crate) trait Node {
 pub(crate) struct AppNode;
 impl Node for AppNode {
     async fn call(&self, method: &str, params: Value) -> Result<Value, RpcFailure> {
+        if method == "getblockchaininfo" { return crate::raven::chain_info_real().await; }
         crate::raven::call_rpc_detailed(method, params).await
     }
     async fn secret(&self, method: &str, params: Value) -> Result<Value, String> {

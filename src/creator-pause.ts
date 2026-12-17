@@ -22,3 +22,20 @@ export function pauseNotice(doc: Document, id: string, paused: boolean = CREATOR
   p.textContent = moved ? CREATOR_MOVED_SAY : `${CREATOR_PAUSE_SAY} ${CREATOR_PAUSE_NEXT}`;
   return p;
 }
+
+/**
+ * 12-18 화면 정리(대표 「필요없는 파일이나 경로 버튼은 지우고」): 새 「올려 팔기」가 열려 있고 옛 발행이 잠긴 동안에는
+ * 눌러도 되지 않는 옛 입구(올리기 마법사·끌어놓기 발행·열린 장터(시험)·상품 대량 등록)를 화면에서 걷는다. 코드와 자료는 그대로다.
+ * 옛 방식으로 올린 상품이 있는 컴퓨터(목록 키에 한 건이라도)는 그 상품을 관리해야 하니 예전 화면 그대로 둔다.
+ * 시험은 옛 화면을 계속 돌려 보려고 OLD_TOOLS_KEY 를 '1' 로 둔다.
+ */
+export const OLD_TOOLS_KEY = 'rv-old-sell-tools';
+export function oldSellToolsHidden(mineKey: string, store: Pick<Storage, 'getItem'> | null = globalThis.localStorage ?? null): boolean {
+  if (!CREATOR_PUBLISH_PAUSED || !songSellOpen()) return false;
+  try {
+    if (store?.getItem(OLD_TOOLS_KEY) === '1') return false;
+    const mine = JSON.parse(store?.getItem(mineKey) ?? '[]');
+    const bought = JSON.parse(store?.getItem('rv-market-purchases-v1') ?? '[]'); // 옛 열린 장터에서 산 기록(open-market.ts)
+    return ![mine, bought].some((x) => x && typeof x === 'object' && Object.keys(x).length);
+  } catch { return false; } // 모르면 걷지 않는다
+}

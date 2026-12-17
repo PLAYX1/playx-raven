@@ -24,6 +24,7 @@ import { wireWalletLink, type WalletLinkState } from "./wallet-link-ui";
 import "./creator-publish.css";
 import { createLazyKeep } from "./asset-keep-lazy";
 import { wireCreatorPublish, MINE_KEY } from "./creator-publish";
+import { oldSellToolsHidden } from "./creator-pause";
 import { wireLockBuyer, wireLockSeller } from "./lock-ui";
 import { wireSeed } from "./seed-share";
 import { wireAutoDeliver } from "./auto-deliver";
@@ -6240,6 +6241,7 @@ function dropJob(): DropJob {
       return { title: t("곡을 작품 카드에 올려요"), why: t("WAV·FLAC·MP3·M4A 파일 하나를 놓아 주세요. 놓기만 해서는 아무 데도 올라가지 않아요."), ok: true };
     case "creator":
       // 끌어놓기 발행: 놓기만 하면 상품 미리보기가 만들어진다(아직 아무 데도 안 올린다 — 「발행」을 눌러야 올라간다).
+      if (document.body.classList.contains("rv-trim")) return { title: t("「올려 팔기」에 넣어요"), why: t("노래·책·파일 하나를 놓아 주세요. 놓기만 해서는 아무 데도 올라가지 않아요."), ok: true };
       if (dropPublish && $("page-creator").dataset.mode !== "wizard") return dropPublish.overlayCopy();
       return { title: t("여기서는 받지 않습니다"), why: t("「끌어놓기 화면으로」를 누른 뒤 놓아 주세요."), ok: false };
     case "talk":
@@ -6325,8 +6327,10 @@ async function onDropped(paths: string[]) {
   // 12-14 3차(아스트라 P1-6): 입구 카드가 「곡 파일을 여기에 놓아 주세요」라고 하니, 스위치가 켜져 있으면 「내 상품 올리기」에 놓은 곡 파일은
   // 옛 편집기(발행 잠금)가 아니라 곡 팔기 화면으로 보낸다. 곡이 아닌 파일·폴더는 예전 길 그대로.
   // 12-17 책(PDF·EPUB) 하나도 같은 길로(옛 편집기는 발행이 잠겨 있다). 압축·사진·영상은 게임·폴더 상품과 겹쳐 예전 길 그대로 — 「파일」 칸에서 놓는다.
+  // 12-18 옛 편집기를 걷은 화면에서는 나머지 파일도 모두 「파일」 칸으로(맞지 않는 파일이면 그 화면이 까닭을 말한다).
+  const trimmed = document.body.classList.contains("rv-trim");
   const sellKind = currentPage === "creator" && songSellOpen() && paths.length
-    ? paths.every((p) => /\.(wav|flac|mp3|m4a|ogg|opus|aiff?)$/i.test(p)) ? "music" as const : paths.length === 1 && /\.(pdf|epub)$/i.test(paths[0]) ? "book" as const : null
+    ? paths.every((p) => /\.(wav|flac|mp3|m4a|ogg|opus|aiff?)$/i.test(p)) ? "music" as const : paths.length === 1 && /\.(pdf|epub)$/i.test(paths[0]) ? "book" as const : trimmed ? "digital" as const : null
     : null;
   if (sellKind) {
     showPage("song-sell");
@@ -6387,6 +6391,15 @@ async function onDropped(paths: string[]) {
       return;
     }
     // 판매자 기능이 켜져 있으면 「상품으로 올리기」를 한 번 여쭌다(자동으로 올리지 않는다 — 미리보기만 만든다).
+    if (sellerModeOn() && trimmed) {
+      if (await sure(t("이 파일로 상품을 만들까요?"), t("「올려 팔기」에 넣어 둬요. 마지막 단추를 누르기 전에는 아무 데도 올라가지 않아요."), t("상품 만들기"))) {
+        showPage("song-sell");
+        const screen = await songSellMount();
+        await screen.pickKind(paths.every((p) => /\.(wav|flac|mp3|m4a|ogg|opus|aiff?)$/i.test(p)) ? "music" : /\.(pdf|epub)$/i.test(paths[0]) ? "book" : "digital");
+        await screen.dropPaths(paths);
+      }
+      return;
+    }
     if (sellerModeOn() && dropPublish) {
       if (await sure(t("이 파일로 상품을 만들까요?"), t("「내 상품 올리기」에서 미리보기를 만들어요. 「발행」을 누르기 전에는 아무 데도 올리지 않아요."), t("상품 만들기"))) {
         showPage("creator");
@@ -21477,6 +21490,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("game-sales-open").onclick = () => showPage("sales");
   $("creator-open").onclick = () => showPage("creator");
   $("ss-entry").hidden = !songSellOpen();
+  document.body.classList.toggle("rv-trim", oldSellToolsHidden(MINE_KEY)); // 12-18 잠긴 옛 입구 걷기
   $("ss-open").onclick = () => showPage("song-sell");
   $("bulk-open").onclick = () => showPage("bulk");
   $("devices-open").onclick = () => showPage("devices");

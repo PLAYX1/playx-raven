@@ -1,9 +1,14 @@
 {
- "note": "기존 큰 창 화면의 알려진 레이아웃 실패. 줄이기만 한다(docs/design/layout-tokens.md §관문). 12-02 desk-0967 합친 판: 레일은 bundle1 레일 기준으로 정리 — 레일 항목(nav·span·#v2-nav-node·#navmore·v2-brand)은 줄 높이·말줄임으로 고쳐 모두 뺐다. 남은 새 항목 #pin-all·#scan·#ravi-menu-promo·#w-refresh 는 창 최소 폭(720) 미만(320px)의 부풀린 한국어·의사 독일어에서만 난다.",
+ "note": "기존 큰 창 화면의 알려진 레이아웃 실패. 줄이기만 한다(docs/design/layout-tokens.md §관문). 12-02 desk-0967 합친 판: 레일은 bundle1 레일 기준으로 정리 — 레일 항목(nav·span·#v2-nav-node·#navmore·v2-brand)은 줄 높이·말줄임으로 고쳐 모두 뺐다. 남은 새 항목 #pin-all·#scan·#ravi-menu-promo·#w-refresh 는 창 최소 폭(720) 미만(320px)의 부풀린 한국어·의사 독일어에서만 난다. 12-18: 창 최소 폭(400) 미만인 320px 의 부풀린 글자에서만 나는 여섯 개를 더했다(#refresh · #w-move · #om-*-pick).",
  "keys": [
   "assets|clip-y|#pin-all",
+  "assets|clip-y|#refresh",
   "assets|clip-y|#scan",
   "assets|clip|#page-assets button.v2-kind",
+  "assets|word-split|#refresh",
+  "creator|clip|#om-docs-pick",
+  "creator|clip|#om-library-pick",
+  "creator|clip|#om-source-pick",
   "creator|word-split|#dp-detail",
   "creator|word-split|#dp-zone",
   "door|clip|#mg-panel div.glist",
@@ -18,6 +23,7 @@
   "talk|clip|#page-talk div.chat",
   "wallet|clip|#w-receive",
   "wallet|clip|#w-send-rvn",
+  "wallet|word-split|#w-move",
   "wallet|word-split|#w-refresh"
  ]
 }

@@ -53,6 +53,11 @@ pub async fn ravi_prepare_quit() -> Result<Value,String> {
         g.closing=true;
     }
     let mut lock=lock_state_bounded().await;
+    // 모름이면 잠그기를 한 번 해 본다(암호 없는 지갑의 오류·늦은 답은 넘긴다 — 종료를 막지 않는다).
+    if lock=="unknown" {
+        let _=tokio::time::timeout(std::time::Duration::from_secs(5), crate::wallet::lock_wallet()).await;
+        lock=lock_state_quick().await;
+    }
     if lock=="open" {
         if crate::wallet::lock_wallet().await.is_err() {
             GATE.lock().unwrap_or_else(|e|e.into_inner()).closing=false;
