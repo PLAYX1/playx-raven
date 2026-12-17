@@ -260,7 +260,7 @@ jobs:
           fi
           mkdir -p nodetmp
           case "$F" in
-            *.zip)    unzip -q node.pkg -d nodetmp ;;
+            *.zip)    if command -v unzip >/dev/null; then unzip -q node.pkg -d nodetmp; else 7z x -y -bso0 -onodetmp node.pkg; fi ;;  # 12-17 윈도우 러너에서 unzip 이 사라짐(127)
             *.tar.gz) tar -xzf node.pkg -C nodetmp ;;
             # 우리가 올린 맥 것은 실행 파일 그대로다. 풀 것이 없다.
             *)        cp node.pkg nodetmp/ravend ;;
@@ -341,7 +341,7 @@ jobs:
           fi
           mkdir -p ipfstmp
           case "$F" in
-            *.zip)    unzip -q ipfs.pkg -d ipfstmp ;;
+            *.zip)    if command -v unzip >/dev/null; then unzip -q ipfs.pkg -d ipfstmp; else 7z x -y -bso0 -oipfstmp ipfs.pkg; fi ;;  # 12-17 윈도우 러너에서 unzip 이 사라짐(127)
             *.tar.gz) tar -xzf ipfs.pkg -C ipfstmp ;;
           esac
           BIN=$(find ipfstmp -type f \( -name ipfs -o -name ipfs.exe \) | head -1)

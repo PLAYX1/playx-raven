@@ -136,6 +136,8 @@ jobs:
           set -euo pipefail
           sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d" " -f1 | tr -d '\\\r'; else shasum -a 256 "$1" | cut -d" " -f1 | tr -d '\\\r'; fi; }
           sha512() { if command -v sha512sum >/dev/null; then sha512sum "$1" | cut -d" " -f1 | tr -d '\\\r'; else shasum -a 512 "$1" | cut -d" " -f1 | tr -d '\\\r'; fi; }
+          # 12-17 윈도우 러너에서 unzip 이 사라졌다(실행 49966152035, 127). 없으면 기본으로 있는 7z 로 푼다.
+          unzipto() { if command -v unzip >/dev/null; then unzip -q "$1" -d "$2"; else 7z x -y -bso0 "-o$2" "$1"; fi; }
           fetch() {
             for try in 1 2 3; do
               curl -fsSL --retry 2 --retry-delay 3 --max-time 300 "$1" -o "$2" && return 0
@@ -156,8 +158,8 @@ jobs:
           GOT=$(sha256 "$W/$RF"); [ "$GOT" = "$RW" ] || { echo "🔴 ravend 해시 불일치: 받은 $GOT / 적힌 $RW"; exit 1; }
           GOT=$(sha512 "$W/$KF"); [ "$GOT" = "$KW" ] || { echo "🔴 kubo 해시 불일치: 받은 $GOT / 적힌 $KW"; exit 1; }
           echo "해시 일치: $RF (sha256) · $KF (sha512)"
-          case "$RF" in *.zip) unzip -q "$W/$RF" -d "$W/node" ;; *) tar -xzf "$W/$RF" -C "$W/node" ;; esac
-          case "$KF" in *.zip) unzip -q "$W/$KF" -d "$W/ipfs" ;; *) tar -xzf "$W/$KF" -C "$W/ipfs" ;; esac
+          case "$RF" in *.zip) unzipto "$W/$RF" "$W/node" ;; *) tar -xzf "$W/$RF" -C "$W/node" ;; esac
+          case "$KF" in *.zip) unzipto "$W/$KF" "$W/ipfs" ;; *) tar -xzf "$W/$KF" -C "$W/ipfs" ;; esac
           BIN=$(find "$W/node" -type f -name "ravend$EXT" | head -1); [ -n "$BIN" ] || { echo "🔴 꾸러미 안에 ravend$EXT 없음"; exit 1; }
           cp "$BIN" "src-tauri/vendor/ravend$EXT"
           BIN=$(find "$W/ipfs" -type f -name "ipfs$EXT" | head -1); [ -n "$BIN" ] || { echo "🔴 꾸러미 안에 ipfs$EXT 없음"; exit 1; }
