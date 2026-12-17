@@ -197,4 +197,10 @@ pub async fn arcade_item_buy(key: &str, item: &str, pay_to: &str, price: u64, re
 pub async fn arcade_item_owned(key: &str, items: &[&str]) -> Result<Vec<String>, String> {
     crate::arcade_items::arcade_item_owned(key.into(), items.iter().map(|s| s.to_string()).collect()).await
 }
+/// 12-17 한 판 결제(arcade_pay 와 같은 길).
+pub async fn arcade_play(request_id: &str, doc_cid: &str, pay_to: &str, price: u64, passphrase: Option<String>) -> Result<Value, String> {
+    let (seller, fee) = crate::arcade::split_price(price)?;
+    crate::arcade::arcade_pay(request_id.into(), doc_cid.into(), pay_to.into(), price, seller, fee, passphrase).await
+}
+pub fn arcade_play_ack(request_id: &str) -> Result<(), String> { crate::arcade::arcade_ack(request_id.into()) }
 pub fn arcade_item_lane(key: &str, item: &str) -> String { crate::arcade_items::lane_of(key, item) }

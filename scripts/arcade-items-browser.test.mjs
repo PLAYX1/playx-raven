@@ -78,7 +78,7 @@ after(async () => { await browser?.close(); server?.close(); if (work) rmSync(wo
 
 const HTML_OK = '<!doctype html><canvas></canvas><script src="js/game.js"></script>';
 const FILES = [{ path: 'index.html', sha256: A.sha256Hex(A.utf8('i')), size: 812 }, { path: 'js/game.js', sha256: A.sha256Hex(A.utf8('g')), size: 20480 }];
-async function open({ width = 1440, theme = 'light', sources = SOURCES, swapTable = null, fail = null, lang = 'ko', itemsText = null } = {}) {
+async function open({ width = 1440, theme = 'light', sources = SOURCES, swapTable = null, fail = null, lang = 'ko', itemsText = null, firstUsed = [] } = {}) {
   const ctx = await browser.createBrowserContext(), page = await ctx.newPage();
   page.on('pageerror', e => { page.__errors = [...(page.__errors ?? []), e.message]; });
   await page.setViewport({ width, height: 900 });
@@ -95,6 +95,7 @@ async function open({ width = 1440, theme = 'light', sources = SOURCES, swapTabl
   await page.evaluateOnNewDocument(o => {
     const inner = window.__TAURI_INTERNALS__?.invoke; if (!inner) return;
     if (o.lang !== 'ko') localStorage.setItem('playx-raven-lang', o.lang);
+    if (o.firstUsed.length) localStorage.setItem('rv-arcade-first-play-v1', JSON.stringify(o.firstUsed));
     const calls = window.__calls = [], owned = window.__owned = new Set();
     let files = o.files, items = o.itemsText;
     const scan = () => ({ folder: 'star-run', files, skipped: [], badNames: [], htmlTexts: { 'index.html': o.html }, itemsText: items });
@@ -109,7 +110,8 @@ async function open({ width = 1440, theme = 'light', sources = SOURCES, swapTabl
       if (c === 'arcade_items_table') { calls.push([c, a]); return o.table; }
       if (c === 'arcade_item_owned') return a.itemIds.filter(i => owned.has(a.productKey + '|' + i));
       if (c === 'arcade_item_pay') { calls.push([c, a]); if (o.fail) throw o.fail; owned.add(window.__key + '|' + a.itemId); return { txid: 'ab'.repeat(32), replayed: false }; }
-      if (c === 'arcade_pay') { calls.push([c, a]); return { txid: 'cd'.repeat(32) }; }
+      if (c === 'arcade_play_check') { calls.push([c]); return null; }
+      if (c === 'arcade_pay') { calls.push([c, a]); if (o.fail) throw o.fail; return { txid: 'cd'.repeat(32), ...(window.__replay ? { replayed: true } : {}) }; }
       if (c === 'arcade_ack') return null;
       if (c === 'owner_tokens') return [];
       if (c === 'arcade_pick_folder') { if (items && files.length === 2) await setItems(items); return scan(); }
@@ -123,7 +125,7 @@ async function open({ width = 1440, theme = 'light', sources = SOURCES, swapTabl
       return inner(c, a);
     };
     window.__TAURI_INTERNALS__.invoke = extra; window.__TAURI__.core.invoke = extra;
-  }, { sources, table: b64(swapTable ?? table), fail, lang, itemsText, files: FILES, html: HTML_OK, seller });
+  }, { sources, table: b64(swapTable ?? table), fail, lang, itemsText, firstUsed, files: FILES, html: HTML_OK, seller });
   await page.goto(origin + '/', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.querySelector('#page-home.on') && !document.documentElement.hasAttribute('data-ravi-arriving'), { timeout: 20000 });
   await page.evaluate(() => { document.querySelector('nav')?.classList.add('more-open'); document.querySelector('nav a[data-page="trade"]').click(); });
@@ -204,8 +206,8 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark']) {
 }
 
 test('위조: 값을 실은 메시지 · 모르는 id · 다른 창의 메시지 · 연속 요청 · 유료 한 판 창과 겹치기', async () => {
-  const page = await open(); await enter(page, 'moon-dash');
-  assert.match(await page.$eval('#ar-host .ar-big', e => e.textContent), /1.RVN.*한 판.*첫 판 무료/);
+  const page = await open({ firstUsed: [`${seller}/moon-dash`] }); await enter(page, 'moon-dash');
+  assert.match(await page.$eval('#ar-host .ar-big', e => e.textContent), /^1.RVN 한 판$/);
   const g = await play(page);
   const post = m => g.evaluate(x => parent.postMessage(x, '*'), m);
   await post({ type: 'rv-app-item', v: 1, buy: 'gold-sword', priceSats: '1' });
@@ -239,6 +241,61 @@ test('위조: 값을 실은 메시지 · 모르는 id · 다른 창의 메시지
   await page.click('.pc-wrap [data-pc-go]');
   await g.waitForFunction(() => log.some(m => m.type === 'rv-arcade' && m.credit));
   assert.equal((await pays(page)).length, 1); assert.equal(await plays(page), 1);
+  await page.__done();
+});
+
+const credit = g => g.evaluate(() => { const n = log.filter(m => m.type === 'rv-arcade').length; parent.postMessage({ type: 'rv-arcade', v: 1, ask: 'credit' }, '*'); return n; });
+const answer = async (g, n) => { await g.waitForFunction(k => log.filter(m => m.type === 'rv-arcade').length > k, { timeout: 8000 }, n); return g.evaluate(k => log.filter(m => m.type === 'rv-arcade')[k], n); };
+for (const [width, theme] of [[1440, 'light'], [400, 'dark']]) test(`첫 판 무료 ${width} ${theme}: 첫 판은 돈을 묻지 않는다 → 표시가 값으로 → 둘째 판은 묻는다 → 다시 켜도 한 번만`, async () => {
+  const page = await open({ width, theme });
+  assert.equal(await page.$$eval('#ar-host .ar-card .ar-ff', l => l.length), 1);
+  await enter(page, 'moon-dash');
+  assert.match(await page.$eval('#ar-host .ar-page', e => e.textContent), /첫 판은 무료예요.*첫 판 무료로 해 보기/);
+  assert.deepEqual(await twoLine(page), []); await shot(page, `9-first-${width}-${theme}`);
+  const g = await play(page);
+  assert.ok((await answer(g, await credit(g))).credit, '첫 판을 바로 준다');
+  assert.equal(await page.$('.pc-wrap'), null); assert.equal(await plays(page), 0);
+  assert.match(await page.$eval('#ar-host .ar-big', e => e.textContent), /^1.RVN 한 판$/);
+  assert.equal(await page.$eval('#ar-host [data-ar-play]', e => e.textContent), '게임 열기');
+  assert.doesNotMatch(await page.$eval('#ar-host .ar-page', e => e.textContent), /첫 판/);
+  await sleep(1600);
+  const n = await credit(g); await page.waitForSelector('.pc-wrap [data-pc-stop]'); assert.equal(await plays(page), 0);
+  await page.click('.pc-wrap [data-pc-stop]'); assert.equal((await answer(g, n)).reason, 'declined');
+  await page.$eval('#ar-host .ar-page', e => e.scrollIntoView()); await shot(page, `10-first-used-${width}-${theme}`);
+  // 앱을 다시 켠 것과 같다 — 시험 틀이 켤 때마다 저장소를 비우므로, 앱이 스스로 적은 값만 글자 그대로 되돌려 놓는다.
+  const kept = await page.evaluate(() => localStorage.getItem('rv-arcade-first-play-v1'));
+  assert.deepEqual(JSON.parse(kept), [`${seller}/moon-dash`], '게임 열쇠만 적는다');
+  await page.evaluateOnNewDocument(v => localStorage.setItem('rv-arcade-first-play-v1', v), kept);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForFunction(() => document.querySelector('#page-home.on') && !document.documentElement.hasAttribute('data-ravi-arriving'), { timeout: 20000 });
+  await page.evaluate(() => { document.querySelector('nav')?.classList.add('more-open'); document.querySelector('nav a[data-page="trade"]').click(); });
+  await page.waitForSelector('#ar-host .ar-card');
+  assert.equal(await page.$$eval('#ar-host .ar-card .ar-ff', l => l.length), 0, '카드에서도 사라진다');
+  await enter(page, 'moon-dash'); const g2 = await play(page); await credit(g2);
+  await page.waitForSelector('.pc-wrap [data-pc-go]'); assert.equal(await plays(page), 0, '다시 켜도 공짜 판은 없다');
+  await page.click('.pc-wrap [data-pc-stop]');
+  await page.__done();
+});
+
+test('한 판 결제: 결과를 모르면 안내하고 한 판을 주지 않는다 · 앞서 낸 것이 확인되면 다시 내지 않았다고 말한다 · 문서가 말하지 않은 게임은 첫 판도 묻는다', async () => {
+  let page = await open({ fail: 'SENT_UNKNOWN: 전달됐는지 확인하지 못했어요.', firstUsed: [`${seller}/moon-dash`] });
+  await enter(page, 'moon-dash'); let g = await play(page);
+  assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'arcade_play_check').length), 1, '열 때 앞선 결제를 먼저 찾아 본다');
+  let n = await credit(g); await page.waitForSelector('.pc-wrap [data-pc-go]'); await page.click('.pc-wrap [data-pc-go]');
+  assert.equal((await answer(g, n)).reason, 'failed');
+  assert.match(await page.$eval('#ar-host [data-ar-coin]', e => e.textContent), /다시 내지 말고.*다음 「한 판 넣기」 때 다시 내지 않고/);
+  await page.__done();
+  page = await open({ firstUsed: [`${seller}/moon-dash`] }); await page.evaluate(() => { window.__replay = true; });
+  await enter(page, 'moon-dash'); g = await play(page); n = await credit(g);
+  await page.waitForSelector('.pc-wrap [data-pc-go]'); await page.click('.pc-wrap [data-pc-go]');
+  assert.ok((await answer(g, n)).credit); assert.match(await page.$eval('#ar-host [data-ar-step]', e => e.textContent), /앞서 낸 한 판으로 시작해요/);
+  await page.__done();
+  const doc = docOf('pay-only', 'Pay Only', '100000000', { assetName: 'RVLT/TESTARCADE#PAY', x: { arcade: { mode: 'solo', network: 'none', minutes: 3 } } }, false);
+  page = await open({ sources: { assets: [{ name: 'RVLT/TESTARCADE#PAY', ipfsHash: cidOf(4) }], docs: { [cidOf(4)]: b64(A.encodeArcadeProduct(doc)) } } });
+  assert.equal(await page.$$eval('#ar-host .ar-ff', l => l.length), 0);
+  await enter(page, 'pay-only'); g = await play(page).catch(() => null);
+  g ??= await (await page.$('#ar-host iframe.ar-frame')).contentFrame();
+  await credit(g); await page.waitForSelector('.pc-wrap [data-pc-go]'); assert.equal(await plays(page), 0);
   await page.__done();
 });
 

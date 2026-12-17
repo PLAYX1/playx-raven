@@ -796,7 +796,11 @@
     "값이나 이름이 바뀌어 보내지 않았어요. 게임을 다시 열어 주세요.": "Il prezzo o il nome è cambiato, quindi non è stato inviato nulla. Riapri il gioco.",
     "RVN 잔액이 모자라요. 공개 장부 수수료까지 함께 있어야 해요. RVN은 나가지 않았어요.": "RVN insufficienti. Serve anche la commissione del registro pubblico. Nessun RVN è stato inviato.",
     "게임의 값표를 지금 받을 수 없어요. 판매자 컴퓨터가 꺼져 있을 수 있어요.": "Il listino del gioco non si può caricare ora. Il computer del venditore potrebbe essere spento.",
-    "게임 안에서 팔 것의 표가 맞지 않아요.": "La tabella degli oggetti venduti nel gioco non è valida."
+    "게임 안에서 팔 것의 표가 맞지 않아요.": "La tabella degli oggetti venduti nel gioco non è valida.",
+    "첫 판 무료로 해 보기": "Prova la prima partita gratis",
+    "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": "La prima partita è gratuita. Dalla successiva confermi tu ogni volta che il gioco chiede un credito. Non si carica nulla in anticipo.",
+    "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요.": "Si parte con la partita già pagata. Questa volta non è stato inviato nulla.",
+    "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.": "Se è partito, la prossima partita userà quel pagamento senza pagare di nuovo."
   },
   "es": {
     "AI 번역입니다": "Traducción con IA",
@@ -1594,7 +1598,11 @@
     "값이나 이름이 바뀌어 보내지 않았어요. 게임을 다시 열어 주세요.": "El precio o el nombre cambió, así que no se envió nada. Vuelve a abrir el juego.",
     "RVN 잔액이 모자라요. 공개 장부 수수료까지 함께 있어야 해요. RVN은 나가지 않았어요.": "No hay suficientes RVN. También hace falta la comisión del registro público. No se envió ningún RVN.",
     "게임의 값표를 지금 받을 수 없어요. 판매자 컴퓨터가 꺼져 있을 수 있어요.": "Ahora no se puede cargar la lista de precios. Puede que el ordenador del vendedor esté apagado.",
-    "게임 안에서 팔 것의 표가 맞지 않아요.": "La tabla de artículos del juego no es válida."
+    "게임 안에서 팔 것의 표가 맞지 않아요.": "La tabla de artículos del juego no es válida.",
+    "첫 판 무료로 해 보기": "Probar la primera partida gratis",
+    "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": "La primera partida es gratis. A partir de la siguiente, confirmas cada vez que el juego pida un crédito. No se carga dinero por adelantado.",
+    "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요.": "Empieza con la partida que ya pagaste. Esta vez no se envió nada.",
+    "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.": "Si llegó a salir, la próxima partida usará ese pago sin volver a pagar."
   },
   "fr": {
     "AI 번역입니다": "Traduction par IA",
@@ -2392,7 +2400,11 @@
     "값이나 이름이 바뀌어 보내지 않았어요. 게임을 다시 열어 주세요.": "Le prix ou le nom a changé ; rien n’a été envoyé. Rouvrez le jeu.",
     "RVN 잔액이 모자라요. 공개 장부 수수료까지 함께 있어야 해요. RVN은 나가지 않았어요.": "Solde RVN insuffisant. Il faut aussi couvrir les frais du registre public. Aucun RVN n’a été envoyé.",
     "게임의 값표를 지금 받을 수 없어요. 판매자 컴퓨터가 꺼져 있을 수 있어요.": "La liste de prix ne peut pas être chargée pour l’instant. L’ordinateur du vendeur est peut-être éteint.",
-    "게임 안에서 팔 것의 표가 맞지 않아요.": "Le tableau des objets vendus dans le jeu n’est pas valide."
+    "게임 안에서 팔 것의 표가 맞지 않아요.": "Le tableau des objets vendus dans le jeu n’est pas valide.",
+    "첫 판 무료로 해 보기": "Essayer la première partie gratuite",
+    "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": "La première partie est gratuite. Ensuite, vous confirmez chaque fois que le jeu demande un crédit. Rien n’est versé à l’avance.",
+    "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요.": "On commence avec la partie déjà payée. Rien n’a été envoyé cette fois.",
+    "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.": "S’il est bien parti, la prochaine partie utilisera ce paiement sans payer de nouveau."
   },
   "pt-BR": {
     "AI 번역입니다": "Tradução por IA",
@@ -3190,7 +3202,11 @@
     "값이나 이름이 바뀌어 보내지 않았어요. 게임을 다시 열어 주세요.": "O preço ou o nome mudou, então nada foi enviado. Abra o jogo de novo.",
     "RVN 잔액이 모자라요. 공개 장부 수수료까지 함께 있어야 해요. RVN은 나가지 않았어요.": "Saldo de RVN insuficiente. Também é preciso cobrir a taxa do registro público. Nenhum RVN foi enviado.",
     "게임의 값표를 지금 받을 수 없어요. 판매자 컴퓨터가 꺼져 있을 수 있어요.": "Não é possível carregar agora a lista de preços. O computador do vendedor pode estar desligado.",
-    "게임 안에서 팔 것의 표가 맞지 않아요.": "A tabela de itens vendidos no jogo não é válida."
+    "게임 안에서 팔 것의 표가 맞지 않아요.": "A tabela de itens vendidos no jogo não é válida.",
+    "첫 판 무료로 해 보기": "Jogar a primeira partida grátis",
+    "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": "A primeira partida é grátis. A partir da próxima, você confirma cada vez que o jogo pedir um crédito. Nada é carregado antes.",
+    "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요.": "Começando com a partida que você já pagou. Desta vez nada foi enviado.",
+    "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.": "Se já saiu, a próxima partida usa esse pagamento, sem pagar de novo."
   },
   "de": {
     "AI 번역입니다": "KI-Übersetzung",
@@ -3988,7 +4004,11 @@
     "값이나 이름이 바뀌어 보내지 않았어요. 게임을 다시 열어 주세요.": "Preis oder Name hat sich geändert, daher wurde nichts gesendet. Bitte öffne das Spiel erneut.",
     "RVN 잔액이 모자라요. 공개 장부 수수료까지 함께 있어야 해요. RVN은 나가지 않았어요.": "Nicht genug RVN. Auch die Gebühr des öffentlichen Registers muss gedeckt sein. Es wurden keine RVN gesendet.",
     "게임의 값표를 지금 받을 수 없어요. 판매자 컴퓨터가 꺼져 있을 수 있어요.": "Die Preisliste kann gerade nicht geladen werden. Vielleicht ist der Computer des Verkäufers aus.",
-    "게임 안에서 팔 것의 표가 맞지 않아요.": "Die Tabelle der im Spiel verkauften Artikel ist ungültig."
+    "게임 안에서 팔 것의 표가 맞지 않아요.": "Die Tabelle der im Spiel verkauften Artikel ist ungültig.",
+    "첫 판 무료로 해 보기": "Erste Runde gratis spielen",
+    "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": "Die erste Runde ist gratis. Ab der nächsten bestätigst du jedes Mal, wenn das Spiel einen Einsatz verlangt. Es wird nichts im Voraus eingezahlt.",
+    "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요.": "Es startet mit der bereits bezahlten Runde. Diesmal wurde nichts gesendet.",
+    "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.": "Falls es gesendet wurde, startet die nächste Runde mit dieser Zahlung, ohne erneut zu zahlen."
   },
   "ru": {
     "AI 번역입니다": "Перевод выполнен ИИ",
@@ -4786,6 +4806,10 @@
     "값이나 이름이 바뀌어 보내지 않았어요. 게임을 다시 열어 주세요.": "Цена или название изменились, ничего не отправлено. Откройте игру заново.",
     "RVN 잔액이 모자라요. 공개 장부 수수료까지 함께 있어야 해요. RVN은 나가지 않았어요.": "Недостаточно RVN. Нужна ещё комиссия публичного реестра. RVN не отправлены.",
     "게임의 값표를 지금 받을 수 없어요. 판매자 컴퓨터가 꺼져 있을 수 있어요.": "Сейчас не удаётся загрузить прайс-лист. Возможно, компьютер продавца выключен.",
-    "게임 안에서 팔 것의 표가 맞지 않아요.": "Таблица товаров в игре заполнена неверно."
+    "게임 안에서 팔 것의 표가 맞지 않아요.": "Таблица товаров в игре заполнена неверно.",
+    "첫 판 무료로 해 보기": "Сыграть первую партию бесплатно",
+    "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": "Первая партия бесплатна. Дальше вы подтверждаете каждый раз, когда игра просит оплатить партию. Заранее ничего вносить не нужно.",
+    "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요.": "Начинаем с уже оплаченной партии. В этот раз ничего не отправлено.",
+    "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.": "Если платёж ушёл, следующая партия начнётся за его счёт, без повторной оплаты."
   }
 }

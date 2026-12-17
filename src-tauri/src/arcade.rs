@@ -13,7 +13,7 @@
 //!    🔴 우리가 돈을 들고 있지 않는다: 손님 지갑이 판매자에게 직접 보낸다(noncustody.rs 의 선).
 use serde_json::{json, Value};
 
-use crate::raven::call_rpc;
+use crate::raven::{call_rpc, call_rpc_detailed, SENT_UNKNOWN};
 
 /// 레이븐볼트 장터 수수료 주소 — `core/creator/trade-primitives.ts` MARKET_FEE_ADDRESS 와 같은 값(시험이 맞춘다).
 pub const ARCADE_FEE_ADDRESS: &str = "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB";
@@ -248,31 +248,96 @@ pub async fn arcade_pay(
         return Err("나눈 값이 맞지 않아 보내지 않았습니다.".into());
     }
     let pay_to = pay_to.trim().to_string();
-    if pay_to == ARCADE_FEE_ADDRESS {
+    let fee_to = crate::arcade_items::fee_address();
+    if pay_to == fee_to {
         // sendmany 는 주소로 묶는다 — 같은 주소 둘은 한 출력으로 합쳐져 나누기가 사라진다.
         return Err("판매자 주소와 수수료 주소가 같습니다.".into());
     }
+    let d = crate::paths::app_file("payouts");
+    let unsure = || format!("{SENT_UNKNOWN}{}", crate::arcade_items::UNSURE_SAY);
+    let intent = json!(["arcade-play", doc_cid, pay_to, seller, fee_to, fee]);
+    // 🔴 앞선 결제의 결과를 모르면 새로 보내지 않는다. 찾아보니 나갔고 아직 그 한 판을 못 했으면, 그 돈으로 시작한다.
+    if !settle_play(&d).await { return Err(unsure()); }
+    if let Some(txid) = take_owed(&d, &intent) { return Ok(json!({ "txid": txid, "replayed": true })); }
     let addr = crate::send::check_address(pay_to.clone()).await?;
     if !addr["valid"].as_bool().unwrap_or(false) {
         return Err("판매자 받는 주소가 올바르지 않습니다.".into());
     }
-    let intent = serde_json::to_vec(&json!(["arcade", doc_cid, pay_to, seller, ARCADE_FEE_ADDRESS, fee]))
-        .map_err(|_| "지급 내용 오류")?;
+    let intent = serde_json::to_vec(&intent).map_err(|_| "지급 내용 오류")?;
     crate::send::with_unlocked(passphrase, || async {
-        let guard = match crate::payout_guard::begin(&crate::paths::app_file("payouts"), "arcade", &request_id, &intent)? {
-            crate::payout_guard::Begin::Done(txid) => return Ok(json!({ "txid": txid, "replayed": true })),
-            crate::payout_guard::Begin::New(guard) => guard,
+        let guard = match crate::payout_guard::begin(&d, PLAY_LANE, &request_id, &intent) {
+            Ok(crate::payout_guard::Begin::Done(txid)) => return Ok(json!({ "txid": txid, "replayed": true })),
+            Ok(crate::payout_guard::Begin::New(guard)) => guard,
+            Err(_) => return Err(unsure()),
         };
+        let _flying = crate::arcade_items::Flight::take(PLAY_LANE);
+        let _ = std::fs::remove_file(d.join(format!("{PLAY_LANE}.notfound")));
         let mut outs = serde_json::Map::new();
         outs.insert(pay_to.clone(), atoms_json(seller));
-        outs.insert(ARCADE_FEE_ADDRESS.to_string(), atoms_json(fee));
-        let result = call_rpc("sendmany", json!(["", Value::Object(outs)])).await?;
-        let txid = result.as_str().map(str::to_string).ok_or_else(|| "sendmany did not return a txid".to_string())?;
-        guard.complete_waiting_ack(&txid)?;
-        crate::refund::remember_ours(&txid);
-        Ok(json!({ "txid": txid, "sellerAtoms": seller, "feeAtoms": fee }))
+        outs.insert(fee_to.clone(), atoms_json(fee));
+        // 메모(comment)는 이 지갑 안에만 남는다 — 답을 못 받았을 때 이 결제를 노드 기록에서 찾는 열쇠.
+        match call_rpc_detailed("sendmany", json!(["", Value::Object(outs), 1, play_note(&request_id)])).await {
+            Ok(v) => {
+                let txid = v.as_str().filter(|t| t.len() == 64 && t.bytes().all(|c| c.is_ascii_hexdigit())).ok_or_else(unsure)?.to_string();
+                crate::refund::remember_ours(&txid);
+                // 화면이 답을 받았다고 할 때까지(arcade_ack) 기록을 남긴다. 영수증을 못 남겨도 돈은 나갔다 — 다음 확인이 메모로 찾는다.
+                let _ = guard.complete_waiting_ack(&txid);
+                Ok(json!({ "txid": txid, "sellerAtoms": seller, "feeAtoms": fee }))
+            }
+            Err(f) if crate::arcade_items::surely_unsent(f.code) => { let _ = guard.abandon_unsent(); Err(crate::arcade_items::unsent_say(f.code)) }
+            Err(_) => Err(unsure()),
+        }
     })
     .await
+}
+
+// ── 결과를 모르던 한 판 결제 (12-17) ─────────────────────────────────────
+// 예전에는 보내기가 한 번 실패하면(잔액 부족이어도) `arcade.pending` 이 남아 모든 게임의 한 판 넣기가 영영 막혔다.
+const PLAY_LANE: &str = "arcade";
+fn play_note(request_id: &str) -> String { format!("rv-arcade-play:{request_id}") }
+
+/// 노드 기록에서 이 결제를 찾는다. 새 기록 = 메모로만. 메모가 없던 예전 기록(["arcade", …]) = 한 거래 안의 두 출력(판매자 몫·이용료)이
+/// 모두 같고, 그때 뒤에 보냈고, 아직 다른 결제의 영수증이 아닌 것.
+fn find_play(list: &Value, id: &str, intent: &[u8], born: u64, used: &[String]) -> Option<(String, bool)> {
+    if let Some(hit) = crate::arcade_items::find_note(list, &play_note(id)) { return Some(hit); }
+    let v: Value = serde_json::from_slice(intent).ok()?;
+    if v[0] != "arcade" { return None; }
+    let (to, seller, fee_to, fee) = (v[2].as_str()?, v[3].as_i64()?, v[4].as_str()?, v[5].as_i64()?);
+    let rows: Vec<&Value> = list.as_array()?.iter().filter(|r| r["category"] == "send" && r.get("asset_name").is_none()).collect();
+    let is = |r: &Value, addr: &str, atoms: i64| r["address"] == addr && r["amount"].as_f64().is_some_and(|a| (-a * 1e8).round() as i64 == atoms);
+    let mut hits: Vec<(String, bool)> = rows.iter()
+        .filter(|r| is(r, to, seller) && r["time"].as_u64().unwrap_or(0) + 60 >= born)
+        .filter_map(|r| Some((r["txid"].as_str().filter(|t| t.len() == 64)?.to_string(), r["confirmations"].as_i64().unwrap_or(0) >= 0 && r["abandoned"] != true)))
+        .filter(|(t, _)| !used.contains(t) && rows.iter().any(|x| x["txid"] == t.as_str() && is(x, fee_to, fee)))
+        .collect();
+    hits.sort_by_key(|h| !h.1);
+    hits.into_iter().next()
+}
+
+/// 냈는데 아직 못 한 한 판(게임 문서·받는 곳·값이 같은 것끼리). 공개 값만 · 돈을 움직이지 않는다.
+fn owed_path(d: &std::path::Path, intent: &Value) -> Option<std::path::PathBuf> {
+    let key = serde_json::to_vec(intent.as_array()?.get(1..)?).ok()?;
+    Some(d.join(format!("arcade-owed-{}.txt", &crate::arcade_items::sha_hex(&key)[..32])))
+}
+fn note_owed(d: &std::path::Path, intent: &[u8], txid: &str) -> bool {
+    serde_json::from_slice::<Value>(intent).ok().and_then(|v| owed_path(d, &v)).is_some_and(|p| crate::payout_guard::atomic_write(&p, txid.as_bytes()).is_ok())
+}
+/// 꺼내면 사라진다(지우기에 성공한 쪽만 갖는다) — 낸 돈 하나에 한 판 하나.
+fn take_owed(d: &std::path::Path, intent: &Value) -> Option<String> {
+    let p = owed_path(d, intent)?;
+    let txid = std::fs::read_to_string(&p).ok().filter(|t| t.len() == 64 && t.bytes().all(|c| c.is_ascii_hexdigit()))?;
+    std::fs::remove_file(&p).ok().map(|_| txid)
+}
+async fn settle_play(d: &std::path::Path) -> bool {
+    let used = crate::payout_guard::receipt_txids(d, "arcade-");
+    crate::arcade_items::settle_with(d, PLAY_LANE, |l, id, intent, born| find_play(l, id, intent, born, &used), |intent, txid| note_owed(d, intent, txid)).await
+}
+
+/// 게임을 열 때: 결과를 모르던 앞선 한 판 결제를 찾아 닫아 본다. 노드 기록을 읽기만 한다 — 보내지 않는다.
+#[tauri::command]
+pub async fn arcade_play_check() -> Result<(), String> {
+    settle_play(&crate::paths::app_file("payouts")).await;
+    Ok(())
 }
 
 /// 결과를 화면이 받았다 — 결제 칸의 「미확인」 표시를 푼다(send_ack 와 같은 일).
@@ -342,7 +407,50 @@ mod tests {
         let src = include_str!("arcade.rs");
         let end = src.find("#[cfg(test)]").unwrap();
         let body = &src[..end];
-        assert_eq!(body.matches("call_rpc(\"sendmany\"").count(), 1, "결제 부름은 arcade_pay 한 곳뿐");
+        assert_eq!(body.matches("(\"sendmany\"").count(), 1, "결제 부름은 arcade_pay 한 곳뿐");
         assert!(!body.contains("sendtoaddress"), "판매자·수수료를 두 거래로 나누지 않는다");
+    }
+
+    #[test]
+    fn 예전_기록은_두_출력과_때로만_찾고_영수증_있는_거래는_쓰지_않는다() {
+        let (t1, t2) = ("a1".repeat(32), "b2".repeat(32));
+        let row = |t: &str, to: &str, rvn: f64, time: u64| json!({ "category": "send", "txid": t, "address": to, "amount": -rvn, "time": time, "confirmations": 0 });
+        let intent = |tag: &str| serde_json::to_vec(&json!([tag, "Qm1", "RSeller", 99_000_000u64, "RFee", 1_000_000u64])).unwrap();
+        let list = json!([row(&t1, "RSeller", 0.99, 1000), row(&t1, "RFee", 0.01, 1000), row(&t2, "RSeller", 0.99, 2000), row(&t2, "RFee", 0.01, 2000)]);
+        assert_eq!(find_play(&list, "x", &intent("arcade"), 2000, &[]), Some((t2.clone(), true)));
+        assert_eq!(find_play(&list, "x", &intent("arcade"), 2000, &[t2.clone()]), None, "다른 결제의 영수증");
+        assert_eq!(find_play(&list, "x", &intent("arcade"), 5000, &[]), None, "그 전에 보낸 것");
+        assert_eq!(find_play(&list, "x", &intent("arcade-play"), 2000, &[]), None, "새 기록은 메모로만");
+        assert_eq!(find_play(&json!([row(&t1, "RSeller", 0.99, 2000)]), "x", &intent("arcade"), 2000, &[]), None, "이용료 출력이 없으면 우리 결제가 아니다");
+        let mut gone = row(&t1, "RSeller", 0.99, 2000); gone["abandoned"] = json!(true);
+        assert_eq!(find_play(&json!([gone, row(&t1, "RFee", 0.01, 2000)]), "x", &intent("arcade"), 2000, &[]), Some((t1.clone(), false)), "버려진 거래는 단정하지 않는다");
+        let mut note = row(&t1, "RSeller", 0.99, 1); note["comment"] = json!("rv-arcade-play:x");
+        assert_eq!(find_play(&json!([note]), "x", &intent("arcade-play"), 2000, &[]), Some((t1, true)));
+    }
+
+    #[test]
+    fn 낸_한_판은_같은_게임에_한_번만_쓴다() {
+        let d = std::env::temp_dir().join(format!("rv-owed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let v = |tag: &str, cid: &str, n: u64| json!([tag, cid, "RSeller", n, "RFee", 1_000_000u64]);
+        let t = "c3".repeat(32);
+        assert!(note_owed(&d, &serde_json::to_vec(&v("arcade", "Qm1", 5)).unwrap(), &t));
+        assert_eq!(take_owed(&d, &v("arcade-play", "Qm2", 5)), None, "다른 게임");
+        assert_eq!(take_owed(&d, &v("arcade-play", "Qm1", 6)), None, "다른 값");
+        assert_eq!(take_owed(&d, &v("arcade-play", "Qm1", 5)), Some(t), "예전 기록에서 찾은 것도 같은 한 판");
+        assert_eq!(take_owed(&d, &v("arcade-play", "Qm1", 5)), None, "한 번만");
+        assert!(!note_owed(&d, b"[broken", "x"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn 한_판_결제는_앞선_결과를_먼저_확인하고_확실할_때만_푼다() {
+        let src = include_str!("arcade.rs");
+        let body = &src[src.find("pub async fn arcade_pay(").unwrap()..src.find("const PLAY_LANE").unwrap()];
+        let at = |x: &str| body.find(x).unwrap_or_else(|| panic!("{x}"));
+        assert!(at("settle_play(") < at("take_owed(") && at("take_owed(") < at("with_unlocked") && at("with_unlocked") < at("payout_guard::begin") && at("payout_guard::begin") < at("\"sendmany\""));
+        assert_eq!(body.matches("abandon_unsent").count(), 1);
+        assert!(at("surely_unsent") < at("abandon_unsent"));
     }
 }

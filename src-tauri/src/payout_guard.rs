@@ -60,8 +60,9 @@ impl MutationGuard {
         let path = dir.join(format!("{lane}.guard"));
         // 결제 QR 칸만: 이 표지는 파일 몇 개를 고치는 동안(밀리초)만 쥔다 — 네트워크를 기다리지 않는다.
         // 10분 넘게 남아 있으면 앞 프로세스가 그 사이 죽은 것이다(확인: 파일 시각). 지우고 한 번만 다시 잡는다.
+        // 12-17 오락실(한 판 `arcade` · 게임 안 물건 `arcitem-`)도 같은 까닭으로. 두 번 보내기는 이 표지가 아니라 `.pending` 이 막는다.
         // 다른 칸은 예전대로 닫힌 채 둔다(사람이 본다).
-        if (lane.starts_with("payqr-") || lane.starts_with("btcpay-")) && stale_guard(&path) { let _ = fs::remove_file(&path); }
+        if (lane == "arcade" || ["payqr-", "btcpay-", "arcitem-"].iter().any(|p| lane.starts_with(p))) && stale_guard(&path) { let _ = fs::remove_file(&path); }
         let f = private_new(&path).map_err(|_| BLOCKED)?;
         f.sync_all().map_err(|_| BLOCKED)?;
         sync_parent(&path)?;
@@ -365,10 +366,16 @@ mod pending_tests {
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(STALE_GUARD_SECS + 5);
         fs::File::options().write(true).open(&g).unwrap().set_modified(old).unwrap();
         assert!(matches!(begin(&d, "payqr-eeeeeeeeeeeeeeee", "eeeeeeeeeeeeeeee", b"[5]").unwrap(), Begin::New(_)), "10분 넘은 표지는 풀린다");
-        let g2 = d.join("arcade.guard");
+        let g3 = d.join("arcade.guard");
+        fs::write(&g3, b"").unwrap();
+        assert!(begin(&d, "arcade", "x1", b"[6]").is_err());
+        fs::File::options().write(true).open(&g3).unwrap().set_modified(old).unwrap();
+        assert!(matches!(begin(&d, "arcade", "x1", b"[6]").unwrap(), Begin::New(_)), "오락실 칸도 10분 넘은 표지는 풀린다");
+        assert!(begin(&d, "arcade", "x2", b"[6]").is_err(), "그래도 결과를 모르는 기록(.pending)은 그대로 막는다");
+        let g2 = d.join("send.guard");
         fs::write(&g2, b"").unwrap();
         fs::File::options().write(true).open(&g2).unwrap().set_modified(old).unwrap();
-        assert!(begin(&d, "arcade", "x1", b"[6]").is_err(), "다른 칸은 사람이 본다");
+        assert!(begin(&d, "send", "x1", b"[6]").is_err(), "다른 칸은 사람이 본다");
         let _ = fs::remove_dir_all(&d);
     }
 }

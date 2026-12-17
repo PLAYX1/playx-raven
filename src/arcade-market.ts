@@ -48,6 +48,8 @@ const FRESH_MS = 120_000;
 function esc(s: unknown): string {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 }
+const UNSURE_HTML = () => `<p class="danger">${copyHtml("보냈는지 확인하지 못했어요. 다시 내지 말고, 지갑의 거래 내역에서 먼저 확인해 주세요.")}</p>` +
+  `<p class="meta">${copyHtml("이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.")}</p>`;
 const isSentUnknown = (e: unknown) => /SENT_UNKNOWN/.test(String(e));
 const ICON_PAD = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="7" width="19" height="11" rx="5"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="15.5" cy="11.5" r="1"/><circle cx="18" cy="14" r="1"/></svg>`;
 const ICON_CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
@@ -85,7 +87,16 @@ const coverImg = (p: ArcadeProduct): string => {
 export function firstFreeOf(p: Pick<ArcadeProduct, "doc">): boolean {
   try { return arcadeFirstFree(p.doc); } catch { return false; }
 }
-const firstFreePill = (p: ArcadeProduct) => firstFreeOf(p) ? `<span class="ar-ff">${copyHtml("첫 판 무료")}</span>` : "";
+/* 12-17 첫 판을 이 컴퓨터에서 이미 썼나 — 웹 지갑 first-play.ts 와 같은 규칙: 게임 열쇠(판매자 주소/id)만 이 컴퓨터에(비밀 아님). 다시 켜도 남는다. */
+const FIRST_KEY = "rv-arcade-first-play-v1";
+const firstUsedNow = new Set<string>();
+/** 무료 첫 판이 아직 남았나: 서명된 문서가 그렇게 말한 유료 게임 + 이 컴퓨터에서 아직 안 씀. */
+export const firstPlayLeft = (p: Pick<ArcadeProduct, "doc" | "id">): boolean => firstFreeOf(p) && !firstUsedNow.has(p.id) && !readKeys(FIRST_KEY).includes(p.id);
+/** 첫 판을 썼다고 적는다 — 한 판을 주기 **전에** 부른다(저장을 못 해도 이번에 켜 둔 동안은 한 번만). */
+export function markFirstPlay(id: string): void { firstUsedNow.add(id); addKey(FIRST_KEY, id); }
+const PAID_SAY = "오락실처럼 한 판마다 넣는 게임이에요. 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.";
+const FIRST_SAY = "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.";
+const firstFreePill = (p: ArcadeProduct) => firstPlayLeft(p) ? `<span class="ar-ff">${copyHtml("첫 판 무료")}</span>` : "";
 
 /** 게임 페이지 큰 그림 — 미리보기 영상이 있으면 표지 위에 영상(소리 없음·반복). 영상을 못 받으면 영상만 숨기고 표지는 그대로. 카드에서는 틀지 않는다. */
 export function heroHtml(p: ArcadeProduct): string {
@@ -232,13 +243,13 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     const p = current;
     if (!p) { view = "row"; paint(); return; }
     focus(true);
-    const free = playsWithoutPay(p);
+    const free = playsWithoutPay(p), first = firstPlayLeft(p);
     const url = gameUrl(p);
     const action = productBlocked(p)
       ? `<p class="ar-note">${copyHtml("레이븐볼트가 막은 게임이에요. 열 수 없어요.")}</p>`
       : !url
       ? `<p class="ar-note">${copyHtml("이 게임은 아직 열 수 없어요(잠긴 게임이거나 게임 주소를 확인하지 못했어요). 돈을 내는 단추도 두지 않아요.")}</p>`
-      : `<div class="row ar-acts"><button type="button" data-ar-play="1">${copyHtml(free ? "바로 하기" : "게임 열기")}</button></div>`;
+      : `<div class="row ar-acts"><button type="button" data-ar-play="1">${copyHtml(free ? "바로 하기" : first ? "첫 판 무료로 해 보기" : "게임 열기")}</button></div>`;
     host.innerHTML =
       `<div class="ar-head"><button type="button" class="ghost ar-back" data-ar-back="1">${copyHtml(cameFromAll ? "목록으로" : "장터로")}</button></div>` +
       `<article class="ar-page">` +
@@ -254,7 +265,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       // 「확인 판매자」가 심사·보증처럼 읽히지 않게 — 가게 이름 등록일 뿐, 게임 내용은 보지 않는다(11-26 검토).
       (p.verified ? `<p class="meta">${copyHtml("레이븐볼트에 가게 이름을 등록한 판매자예요 · 게임 내용은 심사하지 않아요")}</p>`
         : `<p class="ar-note">${copyHtml("누구나 0 RVN 으로 올릴 수 있는 일반 판매자 게임이에요. 서명은 맞지만 레이븐볼트가 판매자를 확인하지 않았어요(RVLT 가게 자산 없음).")}</p>`) +
-      `<p class="meta">${copyHtml(free ? "무료 게임이에요. 한 판마다 바로 시작해요." : "오락실처럼 한 판마다 넣는 게임이에요. 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.")}</p>` +
+      `<p class="meta" data-ar-how="1">${copyHtml(free ? "무료 게임이에요. 한 판마다 바로 시작해요." : first ? FIRST_SAY : PAID_SAY)}</p>` +
       (sellsInside(p) ? `<div class="ar-iaprow">${itemsPill(p)}</div><div data-ar-items="1"></div>` : "") +
       action +
       `<div data-ar-step="1"></div>` +
@@ -334,6 +345,14 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     return ok;
   }
 
+  /** 첫 판을 쓴 뒤: 열린 게임은 그대로 두고 표시만 값으로 바꾼다. */
+  function showPaidFromNow() {
+    host.querySelector(".ar-big .ar-ff")?.remove();
+    const how = host.querySelector<HTMLElement>("[data-ar-how]"), play = host.querySelector<HTMLElement>("[data-ar-play]");
+    if (how) how.innerHTML = copyHtml(PAID_SAY);
+    if (play) play.innerHTML = copyHtml("게임 열기");
+  }
+
   /** 지금 열린 게임 판(한 화면에 하나). 닫으면 듣기도 끝난다. */
   let session: { close(): void } | null = null;
 
@@ -365,6 +384,8 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       return;
     }
     // 12-17 게임 안에서 파는 값표를 먼저 받아 둔다(게임이 열리자마자 「가졌나」를 물어도 바로 답하게). 못 받으면 파는 것 없이 연다.
+    // 앞서 결과를 모르던 한 판 결제가 있으면 지금 찾아 둔다(노드 기록 읽기만 — 보내지 않는다).
+    if (!free) void deps.invoke("arcade_play_check").catch(() => {});
     const table = await loadTable(deps.invoke, p);
     if (current !== p || !stage.isConnected) return;
     step.innerHTML = "";
@@ -406,6 +427,8 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       const ok = gate.ask(Date.now());
       if (ok !== "ok") { reply(denyMessage(ok)); return; }
       if (free) { gate.settle(); grant(); return; }
+      // 12-17 「첫 판 무료」: 먼저 썼다고 적고 한 판을 준다. 돈을 묻는 길(askCoin)에는 들어가지 않는다. plan 이 있다 = 서명된 문서를 방금 다시 확인했다.
+      if (plan && firstPlayLeft(p)) { markFirstPlay(p.id); gate.settle(); grant(); showPaidFromNow(); return; }
       // 🔴 확인 칸을 띄우기 전에 한 번 더 — 게임을 연 사이 판매자 컴퓨터가 꺼졌으면 돈을 받지 않는다.
       coin.hidden = false;
       setCopyText(coin, () => t("게임 파일을 받을 수 있는지 확인하는 중…"));
@@ -465,18 +488,18 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
         });
         const txid = String(r?.txid ?? "");
         if (!/^[0-9a-f]{64}$/i.test(txid)) {
-          coin.innerHTML = `<p class="danger">${copyHtml("보냈는지 확인하지 못했어요. 다시 내지 말고, 지갑의 거래 내역에서 먼저 확인해 주세요.")}</p>`;
+          coin.innerHTML = UNSURE_HTML();
           failed();
           return;
         }
         void deps.invoke("arcade_ack", { requestId }).catch(() => {});
         const step = host.querySelector<HTMLElement>("[data-ar-step]");
-        if (step) step.innerHTML = `<p class="ok">${copyHtml("넣었어요. 한 판 시작해요.")}</p><p class="meta ar-txid">${copyHtml("거래 번호")} <code translate="no">${esc(txid)}</code></p>`;
+        if (step) step.innerHTML = `<p class="ok">${copyHtml(r?.replayed ? "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요." : "넣었어요. 한 판 시작해요.")}</p><p class="meta ar-txid">${copyHtml("거래 번호")} <code translate="no">${esc(txid)}</code></p>`;
         finish();
         done(true);
       } catch (e) {
         if (isSentUnknown(e)) {
-          coin.innerHTML = `<p class="danger">${copyHtml("보냈는지 확인하지 못했어요. 다시 내지 말고, 지갑의 거래 내역에서 먼저 확인해 주세요.")}</p>`;
+          coin.innerHTML = UNSURE_HTML();
           failed();
           return;
         }

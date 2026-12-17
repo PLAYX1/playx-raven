@@ -31,7 +31,7 @@ const SIGN_DOMAIN: &str = "RAVENVAULT-ARCADE-PRODUCT-V1";
 
 const BAD_TABLE: &str = "게임의 값표가 서명과 맞지 않아 보내지 않았어요.";
 const CHANGED: &str = "값이나 이름이 바뀌어 보내지 않았어요. 게임을 다시 열어 주세요.";
-const UNSURE_SAY: &str = "전달됐는지 확인하지 못했어요. 다시 내지 말고 지갑의 거래 내역을 먼저 확인해 주세요.";
+pub(crate) const UNSURE_SAY: &str = "전달됐는지 확인하지 못했어요. 다시 내지 말고 지갑의 거래 내역을 먼저 확인해 주세요.";
 const NO_FUNDS: &str = "RVN 잔액이 모자라요. 공개 장부 수수료까지 함께 있어야 해요. RVN은 나가지 않았어요.";
 const NOT_SENT: &str = "노드가 이 결제를 받지 않았어요. RVN은 나가지 않았어요.";
 const LOCKED: &str = "앱이 잠겨 있습니다.";
@@ -43,7 +43,7 @@ pub struct Item { pub id: String, pub price: u64, pub title: String }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Doc { pub key: String, pub pay_to: String, cid: Option<String>, table_size: usize, table_sha: String }
 
-fn sha_hex(b: &[u8]) -> String { hex::encode(Sha256::digest(b)) }
+pub(crate) fn sha_hex(b: &[u8]) -> String { hex::encode(Sha256::digest(b)) }
 
 /// 아이템 id: 소문자·숫자·하이픈 1~32자, 양 끝은 글자·숫자(ARCADE_ITEM_ID).
 pub fn id_ok(s: &str) -> bool {
@@ -194,13 +194,13 @@ async fn held(d: &Path, lane: &str) -> Option<String> {
 }
 
 static FLYING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-struct Flight(String);
-impl Flight { fn take(lane: &str) -> Self { if let Ok(mut g) = FLYING.lock() { g.get_or_insert_with(HashSet::new).insert(lane.into()); } Flight(lane.into()) } }
+pub(crate) struct Flight(String);
+impl Flight { pub(crate) fn take(lane: &str) -> Self { if let Ok(mut g) = FLYING.lock() { g.get_or_insert_with(HashSet::new).insert(lane.into()); } Flight(lane.into()) } }
 impl Drop for Flight { fn drop(&mut self) { if let Ok(mut g) = FLYING.lock() { if let Some(s) = g.as_mut() { s.remove(&self.0); } } } }
 fn flying(lane: &str) -> bool { FLYING.lock().ok().is_some_and(|g| g.as_ref().is_some_and(|s| s.contains(lane))) }
 
 /// 노드 거래 목록에서 이 메모가 붙은 보내기를 찾는다. Some((txid, 살아 있나)).
-fn find_note(list: &Value, note: &str) -> Option<(String, bool)> {
+pub(crate) fn find_note(list: &Value, note: &str) -> Option<(String, bool)> {
     list.as_array()?.iter().find(|r| r["category"] == "send" && r["comment"] == note).and_then(|r| {
         let txid = r["txid"].as_str().filter(|t| t.len() == 64)?.to_string();
         Some((txid, r["confirmations"].as_i64().unwrap_or(0) >= 0 && r["abandoned"] != true))
@@ -209,8 +209,15 @@ fn find_note(list: &Value, note: &str) -> Option<(String, bool)> {
 const LIST_MAX: usize = 500;
 fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
-/// 결과를 모르는 채 남은 결제를 노드 기록으로만 닫는다(pay_qr.rs 와 같은 원칙). 참 = 이 칸이 비었다(샀거나 안 나갔다).
-async fn settle(d: &Path, lane: &str) -> bool {
+/// 노드가 준 목록이 그때(born) 뒤의 거래를 모두 담고 있나. 목록이 꽉 찼으면 가장 오래된 줄이 그때보다 10분 넘게 앞서야 한다.
+fn covers(list: &Value, born: u64) -> bool {
+    list.as_array().is_some_and(|l| l.len() < LIST_MAX || l.first().and_then(|r| r["timereceived"].as_u64()).is_some_and(|t| t + 600 < born))
+}
+
+/// 결과를 모르는 채 남은 결제를 사실로만 닫는다(pay_qr.rs 와 같은 원칙). 참 = 이 칸이 비었다(나갔다고 적었거나 안 나간 것이 확실하다).
+/// · 영수증이 이미 있으면 나간 것 · 노드 기록에서 `find(목록, id, 내용, 남긴 때)` 가 찾으면 나간 것 → `sent` 가 참일 때만 영수증으로 닫는다
+/// · 4분이 지났고 30초 넘게 띄워 두 번 읽어도 없고 지금 보내는 중이 아니면 안 나간 것 · 그 밖은 모두 「모름」(거짓)
+pub(crate) async fn settle_with(d: &Path, lane: &str, find: impl Fn(&Value, &str, &[u8], u64) -> Option<(String, bool)>, sent: impl Fn(&[u8], &str) -> bool) -> bool {
     use crate::pay_qr::{missing_decision, Missing};
     let marker = d.join(format!("{lane}.pending"));
     if !marker.exists() { return true; }
@@ -219,16 +226,27 @@ async fn settle(d: &Path, lane: &str) -> bool {
     let Ok(id) = std::str::from_utf8(&bytes[..cut]) else { return false };
     let intent = &bytes[cut + 1..];
     if flying(lane) { return false; }
-    let Ok(list) = call_rpc("listtransactions", json!(["*", LIST_MAX, 0, true])).await else { return false };
     let mark = d.join(format!("{lane}.notfound"));
-    let close = |tx: Option<&str>| { let ok = crate::payout_guard::settle_pending(d, lane, id, intent, tx).is_ok(); if ok { let _ = std::fs::remove_file(&mark); } ok };
-    match find_note(&list, &note_of(id)) {
+    let close = |tx: Option<&str>| {
+        if tx.is_some_and(|t| !sent(intent, t)) { return false; }
+        let ok = crate::payout_guard::settle_pending(d, lane, id, intent, tx).is_ok();
+        if ok { let _ = std::fs::remove_file(&mark); }
+        ok
+    };
+    match crate::payout_guard::receipt_any(d, lane, id) {
+        Ok(Some(txid)) => return close(Some(&txid)),
+        Ok(None) => {}
+        Err(_) => return false,
+    }
+    let Ok(list) = call_rpc("listtransactions", json!(["*", LIST_MAX, 0, true])).await else { return false };
+    let born = now_secs().saturating_sub(age.as_secs());
+    match find(&list, id, intent, born) {
         Some((txid, true)) => close(Some(&txid)),
+        // 버려졌거나 충돌한 거래 — 단정하지 않는다.
         Some((_, false)) => false,
-        // 목록이 꽉 차 옛 거래가 밀려났을 수 있다 — 단정하지 않는다.
-        None if list.as_array().is_none_or(|l| l.len() >= LIST_MAX) => false,
+        // 목록이 꽉 차 그때 거래가 밀려났을 수 있다 — 단정하지 않는다.
+        None if !covers(&list, born) => false,
         None => {
-            let born = now_secs().saturating_sub(age.as_secs());
             let first = std::fs::read_to_string(&mark).ok().and_then(|t| t.trim().parse::<u64>().ok()).filter(|t| *t >= born);
             match missing_decision(age.as_secs(), first, now_secs(), flying(lane)) {
                 Missing::Unsent => close(None),
@@ -237,6 +255,15 @@ async fn settle(d: &Path, lane: &str) -> bool {
             }
         }
     }
+}
+async fn settle(d: &Path, lane: &str) -> bool { settle_with(d, lane, |l, id, _, _| find_note(l, &note_of(id)), |_, _| true).await }
+
+/// 보내기 오류 가운데 **돈이 안 나간 것이 확실한** 것만: 거래를 만들기 전의 거절(pay_qr.rs) · 노드에 닿지도 못함(연결 거부).
+pub(crate) fn surely_unsent(code: Option<i64>) -> bool {
+    code.is_some_and(|c| c == crate::raven::CODE_DOWN || crate::pay_qr::definitely_unsent(c))
+}
+pub(crate) fn unsent_say(code: Option<i64>) -> String {
+    match code { Some(-6) => NO_FUNDS, Some(-13) => "지갑이 잠겨 있습니다. 암호가 필요합니다.", _ => NOT_SENT }.into()
 }
 
 /// 이 게임의 아이템 중 이 컴퓨터·이 지갑이 실제로 산 것의 id. 읽기만(결과 모름이던 결제는 노드 기록으로 닫아 본다).
@@ -267,7 +294,7 @@ pub fn bill_of(doc: &Doc, items: &[Item], doc_cid: &str, item_id: &str, seen: (&
 }
 
 /// 우리 몫 주소 — 한 판 결제와 같은 코드 고정 주소. (regtest 시험 빌드만 가짜 사슬 주소로 바꾼다 — 기본 빌드에는 그 길이 없다.)
-fn fee_address() -> String {
+pub(crate) fn fee_address() -> String {
     #[cfg(feature = "regtest-harness")]
     { return crate::shop::fee_config().1; }
     #[cfg(not(feature = "regtest-harness"))]
@@ -310,11 +337,8 @@ pub(crate) async fn pay_bill(b: &Bill, request_id: &str, passphrase: Option<Stri
                 }
                 None => Err(format!("{SENT_UNKNOWN}{UNSURE_SAY}")),
             },
-            // 거래를 만들기 전의 거절만 「안 나갔다」고 말한다(pay_qr.rs definitely_unsent).
-            Err(f) if f.code.is_some_and(crate::pay_qr::definitely_unsent) => {
-                let _ = guard.abandon_unsent();
-                Err(match f.code { Some(-6) => NO_FUNDS, Some(-13) => "지갑이 잠겨 있습니다. 암호가 필요합니다.", _ => NOT_SENT }.into())
-            }
+            // 돈이 안 나간 것이 확실할 때만 「안 나갔다」고 말한다.
+            Err(f) if surely_unsent(f.code) => { let _ = guard.abandon_unsent(); Err(unsent_say(f.code)) }
             Err(_) => Err(format!("{SENT_UNKNOWN}{UNSURE_SAY}")),
         }
     })
@@ -456,5 +480,22 @@ mod tests {
         for (name, s) in [("ravi_agent.rs", include_str!("ravi_agent.rs")), ("mcp_local.rs", include_str!("mcp_local.rs")), ("server.rs", include_str!("server.rs")), ("wallet_link.rs", include_str!("wallet_link.rs")), ("ai.rs", include_str!("ai.rs"))] {
             assert!(!s.contains("arcade_item") && !s.contains("arcade_pay"), "{name}");
         }
+    }
+
+    #[test]
+    fn 꽉_찬_목록은_그때를_덮을_때만_믿는다() {
+        let rows = |n: usize, t: u64| Value::Array((0..n).map(|i| json!({ "timereceived": t + i as u64 })).collect());
+        assert!(covers(&rows(3, 9_000), 5_000), "꽉 차지 않았으면 전부다");
+        assert!(covers(&rows(LIST_MAX, 4_000), 5_000));
+        assert!(!covers(&rows(LIST_MAX, 4_500), 5_000), "10분 여유가 없으면 믿지 않는다");
+        assert!(!covers(&json!({}), 5_000));
+    }
+
+    #[test]
+    fn 안_나간_것이_확실한_오류만() {
+        for c in [-6, -5, -8, -13, -14, crate::raven::CODE_DOWN] { assert!(surely_unsent(Some(c)), "{c}"); }
+        // 지갑에 이미 적혔을 수 있는 것 · 장부 거절 · 내부 오류 · 시간 초과(번호 없음) · 바쁨
+        for c in [-4, -25, -26, -27, -32603, crate::raven::CODE_BUSY] { assert!(!surely_unsent(Some(c)), "{c}"); }
+        assert!(!surely_unsent(None));
     }
 }

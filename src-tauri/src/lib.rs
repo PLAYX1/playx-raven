@@ -403,6 +403,7 @@ pub fn run() {
             arcade::arcade_entry_reachable,
             arcade::arcade_pay,
             arcade::arcade_ack,
+            arcade::arcade_play_check,
             arcade_items::arcade_items_table,
             arcade_items::arcade_item_owned,
             arcade_items::arcade_item_pay,

@@ -270,6 +270,11 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "확인하러 가기": ["Review it", "確認する", "去确认"],
   "폰에서 보낸 게임이에요.": ["This game was sent from your phone.", "スマホから送られたゲームです。", "这是从手机发送的游戏。"],
   "폰에서 보낸 게임을 올리려면 지갑을 열어야 합니다.": ["Unlock the wallet to publish the game sent from your phone.", "スマホから送ったゲームを出品するにはウォレットを開く必要があります。", "要上架从手机发送的游戏，需要打开钱包。"],
+  // 12-17 첫 판 무료 · 결과를 모르던 한 판 결제
+  "첫 판 무료로 해 보기": ["Try the first play free", "最初の1回を無料で遊ぶ", "免费试玩首局"],
+  "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": ["The first play is free. From the next play on, you confirm each time the game asks for a credit. Nothing is loaded in advance.", "最初の1回は無料です。次からは、ゲームが「1回分を入れる」を求めるたびに自分で確認します。前もって入れておくお金はありません。", "首局免费。从下一局起，游戏每次请求投币时都由你确认。不会预先存入任何钱。"],
+  "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요.": ["Starting with the play you already paid for. Nothing was sent this time.", "前に払った1回分で始めます。今回は送っていません。", "用你之前付过的一局开始。这次没有再付款。"],
+  "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.": ["If it did go out, your next play will start with that payment instead of paying again.", "もし送られていれば、次の1回はもう一度払わず、そのお金で始めます。", "如果已经付出，下一局会直接使用那笔付款，不会再次付款。"],
   // 11-27 「라비가 다 해 줄게요」(src/arcade-maker.ts) · 「첫 판 무료」(올리기·장터 카드)
   "첫 판 무료": ["First play free", "最初の1回無料", "首局免费"],
   "첫 판 무료 (사는 사람이 먼저 한 판 해 봐요)": ["First play free (buyers can try one round first)", "最初の1回無料（買う人がまず1回遊べます）", "首局免费（买家可以先玩一局）"],
