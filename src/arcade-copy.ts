@@ -130,6 +130,7 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
     "无法确认是否已发送。请不要再次付款，先在钱包的交易记录中确认。"],
   "보냈어요. 게임을 열어요.": ["Sent. Opening the game.", "送りました。ゲームを開きます。", "已发送。正在打开游戏。"],
   "거래 번호": ["Transaction ID", "取引番号", "交易编号"],
+  "팔리면 이용료 1%를 뺀 금액이 들어와요.": ["When it sells, you receive the amount minus the 1% fee.", "売れると、利用料1%を引いた金額が入ります。", "售出后，您会收到扣除 1% 服务费后的金额。"],
   // 장르(core/creator/arcade-product.ts ARCADE_GENRE_LABELS — 이름은 화면에서 번역)
   "액션": ["Action", "アクション", "动作"],
   "퍼즐": ["Puzzle", "パズル", "益智"],
@@ -145,7 +146,6 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "기타": ["Other", "その他", "其他"],
   // 11-13 한 판 넣기(동전) · 게임 올리기
   "게임 열기": ["Open game", "ゲームを開く", "打开游戏"],
-  "무료 게임이에요. 한 판마다 바로 시작해요.": ["This game is free. Each play starts right away.", "無料のゲームです。1プレイごとにすぐ始まります。", "这是免费游戏。每局直接开始。"],
   "오락실처럼 한 판마다 넣는 게임이에요. 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": [
     "Like an arcade, you pay for each play. Whenever the game asks to “insert a play”, you confirm it yourself. Nothing is prepaid.",
     "ゲームセンターのように1プレイごとに入れるゲームです。ゲームが「1プレイ入れる」を求めるたびに自分で確認します。前払いのお金はありません。",
@@ -272,7 +272,6 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "폰에서 보낸 게임을 올리려면 지갑을 열어야 합니다.": ["Unlock the wallet to publish the game sent from your phone.", "スマホから送ったゲームを出品するにはウォレットを開く必要があります。", "要上架从手机发送的游戏，需要打开钱包。"],
   // 12-17 첫 판 무료 · 결과를 모르던 한 판 결제
   "첫 판 무료로 해 보기": ["Try the first play free", "最初の1回を無料で遊ぶ", "免费试玩首局"],
-  "첫 판은 무료예요. 다음 판부터는 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": ["The first play is free. From the next play on, you confirm each time the game asks for a credit. Nothing is loaded in advance.", "最初の1回は無料です。次からは、ゲームが「1回分を入れる」を求めるたびに自分で確認します。前もって入れておくお金はありません。", "首局免费。从下一局起，游戏每次请求投币时都由你确认。不会预先存入任何钱。"],
   "앞서 낸 한 판으로 시작해요. 이번에는 다시 내지 않았어요.": ["Starting with the play you already paid for. Nothing was sent this time.", "前に払った1回分で始めます。今回は送っていません。", "用你之前付过的一局开始。这次没有再付款。"],
   "이미 나갔다면 다음 「한 판 넣기」 때 다시 내지 않고 그 돈으로 시작해요.": ["If it did go out, your next play will start with that payment instead of paying again.", "もし送られていれば、次の1回はもう一度払わず、そのお金で始めます。", "如果已经付出，下一局会直接使用那笔付款，不会再次付款。"],
   // 11-27 「라비가 다 해 줄게요」(src/arcade-maker.ts) · 「첫 판 무료」(올리기·장터 카드)
@@ -377,4 +376,6 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "등록한 이름은 바꿀 수 없어요. 값을 바꾸려면 새 꼬리표로 다시 올려요.": ["A registered name can’t be changed. To change the price, post again with a new tag.", "登録した名前は変えられません。値段を変えるには新しいタグで出し直します。", "登记的名称无法更改。要改价格，请用新标签重新上架。"],
   "고치면 붙은 게임 설명만 새것으로 바뀌어요.": ["An update only replaces the attached game description.", "更新すると、付いているゲームの説明だけが新しくなります。", "更新只会替换所附的游戏说明。"],
   "공개한 파일의 주소를 받지 못했어요.": ["Didn’t get an address for the published file.", "公開したファイルのアドレスを受け取れませんでした。", "没有收到已公开文件的地址。"],
+  "앞 판을 적어 두지 못해 새 판을 넣지 않았어요. 돈은 받지 않았어요. 잠시 뒤 다시 눌러 주세요.": ["The last play couldn’t be recorded, so no new play was added. No money was taken. Please try again shortly.", "前のプレイを記録できなかったため、新しいプレイは入れていません。お金は受け取っていません。少ししてからもう一度押してください。", "上一局未能记录，因此没有投入新的一局，也没有收款。请稍后再试。"],
+  "두 번째 판부터 게임이 「한 판 넣기」를 물으면 그때마다 내가 확인해요. 미리 넣어 두는 돈은 없어요.": ["From the second play, the game asks you to insert a coin and you confirm each time. No money is stored in advance.", "2回目からは、ゲームが「1プレイ入れる」と聞くたびに自分で確認します。前もって入れておくお金はありません。", "从第二局开始，游戏每次请求投入一局时都由您确认。没有预存的钱。"],
 };

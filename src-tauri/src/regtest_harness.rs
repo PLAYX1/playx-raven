@@ -193,7 +193,9 @@ pub fn keeper_served() -> Vec<String> { crate::arcade_gw::served_files() }
 pub use crate::arcade_money::Bill as ArcadeBill;
 pub async fn arcade_quote(b: &ArcadeBill) -> Result<Value, String> { crate::arcade_money::quote(b).await }
 pub async fn arcade_pay(token: &str, passphrase: Option<String>) -> Result<Value, String> { crate::arcade_money::pay(token, passphrase).await }
-pub fn arcade_ack(b: &ArcadeBill, txid: &str) -> Result<(), String> { crate::arcade_money::ack(&crate::arcade_money::dir(), &b.key, &b.doc, txid) }
+pub fn arcade_give(b: &ArcadeBill, txid: &str) -> Result<String, String> { crate::arcade_money::give(&crate::arcade_money::dir(), &b.key, txid) }
+pub fn arcade_ack(b: &ArcadeBill, txid: &str) -> Result<(), String> { crate::arcade_money::ack(&crate::arcade_money::dir(), &b.key, txid, "got") }
+pub async fn arcade_set_aside(b: &ArcadeBill) -> Result<(), String> { crate::arcade_money::set_aside(b).await }
 pub async fn arcade_owned(key: &str, items: &[&str]) -> Value { crate::arcade_money::owned(key, &items.iter().map(|s| s.to_string()).collect::<Vec<_>>()).await }
 pub fn arcade_lane(b: &ArcadeBill) -> String { b.lane() }
 pub fn app_lock_cycle() { crate::app_lock::lock_cycle_for_harness() }

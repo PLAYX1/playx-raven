@@ -288,6 +288,16 @@ pub fn settle_pending(dir: &Path, lane: &str, id: &str, intent: &[u8], txid: Opt
     sync_parent(&marker)
 }
 
+/// 거래 번호도 없는 예전 기록을 **사람이 확인하고** 옆으로 치운다(지우지 않는다 — `….set-aside-<초>`). 저절로 부르지 않는다.
+pub fn set_aside(dir: &Path, lane: &str) -> Result<(), String> {
+    if !name_ok(lane) { return Err("지급 식별자 오류".into()); }
+    let _mutation = MutationGuard::take(dir, lane)?;
+    let marker = dir.join(format!("{lane}.pending"));
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "시계 오류")?.as_secs();
+    fs::rename(&marker, dir.join(format!("{lane}.set-aside-{secs}"))).map_err(|_| BLOCKED)?;
+    sync_parent(&marker)
+}
+
 /// 이 칸·이 결제의 영수증이 있나 — 내용(intent)을 모를 때(BTC 는 거래 번호가 내용에 들어 있다).
 /// Ok(None) = 영수증 없음(파일이 없다) · Ok(Some(txid)) · Err = 읽지 못함·망가짐(부르는 쪽은 「모름」으로 닫는다).
 pub fn receipt_any(dir: &Path, lane: &str, id: &str) -> Result<Option<String>, String> {

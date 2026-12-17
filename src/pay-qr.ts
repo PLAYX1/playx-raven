@@ -709,6 +709,10 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
         // BTC: 그 결제에 쓴 조각은 「다시 쓸 조각」으로 바꾼다 — 다시 낼 때 그 조각을 같이 써야 앞 서명과 충돌해 둘 중 하나만 산다.
         if (s0.via === "btc") save((s) => ({ ...s, spent: s.spent.map((x) => (x.ref === r.ref ? { ...x, reuse: true } : x)) }));
         sent = null; page = "choose"; say(t("보내지 않은 것을 확인했어요. 다시 내도 돼요."), "ok");
+      } else if (got.state === "resend") {
+        // 서명까지 하고 전해지지 않은 결제 — 다시 내면 러스트가 **그 서명본만** 다시 전한다. 사람이 확인 창을 다시 지난다.
+        unlock(r.ref);
+        sent = null; page = "choose"; say(t("아직 전해지지 않았어요. 다시 내면 앞서 확인한 그 결제를 그대로 전해요. 두 번 나가지 않아요."), "warn");
       } else say(t("아직 확인되지 않았어요. 잠시 뒤 다시 확인해 주세요."), "warn");
     } catch (e) { say(shown(e), "bad"); }
     finally { busy = false; paint(); }

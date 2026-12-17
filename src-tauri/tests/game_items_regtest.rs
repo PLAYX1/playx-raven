@@ -3,7 +3,7 @@
 //! cargo test --features regtest-harness --test game_items_regtest -- --ignored --nocapture
 //!
 //! ① 한 거래에 판매자 99% + 이용료 1% ② 이미 산 것·동시에 두 번 → 거래는 하나 ③ 앱을 다시 켠 것처럼 파일에서만 되살리기
-//! ④ 영수증은 있는데 확인이 안 되면 「미보유」가 아니라 「확인 못 함」 — 다시 팔지 않는다 ⑤ 밀려난 거래는 60번, 버려진 거래는 14일 뒤 닫는다
+//! ④ 영수증은 있는데 확인이 안 되면 「미보유」가 아니라 「확인 못 함」 — 다시 팔지 않는다 ⑤ 밀려난 거래는 60번 확인되면 닫고, 버려진 거래는 날짜로 닫지 않는다 ⑥ 다른 지갑을 열어도 산 것은 쓴다
 use playx_raven_lib::regtest_harness as h;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -87,10 +87,11 @@ impl Node {
         std::fs::remove_file(self.file(&done)).unwrap();
         let mut p = id.clone().into_bytes(); p.push(b'\n'); p.extend(&bytes[65..]);
         std::fs::write(self.file(&format!("{lane}.pending")), p).unwrap();
-        for e in std::fs::read_dir(self.file("")).unwrap().flatten() { if e.path().extension().is_some_and(|x| x == "ticket") { std::fs::remove_file(e.path()).unwrap(); } }
+        self.forget_play(txid);
         (id, serde_json::from_slice(&bytes[65..]).unwrap())
     }
-    #[allow(dead_code)]
+    /// 「낸 한 판」 기록을 지운다(적기 전에 꺼진 상태).
+    fn forget_play(&self, txid: &str) { for e in std::fs::read_dir(self.file("")).unwrap().flatten() { if e.file_name().to_string_lossy().ends_with(&format!("{txid}.json")) { std::fs::remove_file(e.path()).unwrap(); } } }
     /// 서명까지 마치고 기록한 뒤, 보내기 직전에 앱이 꺼진 상태.
     fn die_before_send(&self, lane: &str, from: &Value) -> String {
         let outs = json!({ from["bill"]["pay_to"].as_str().unwrap(): format!("{:.8}", from["seller"].as_f64().unwrap() / 1e8), from["fee_to"].as_str().unwrap(): format!("{:.8}", from["fee"].as_f64().unwrap() / 1e8) });
@@ -99,7 +100,7 @@ impl Node {
         let s = self.cli(&["signrawtransaction", f["hex"].as_str().unwrap()]);
         let txid = self.cli(&["decoderawtransaction", s["hex"].as_str().unwrap()])["txid"].as_str().unwrap().to_string();
         let mut k = from.clone();
-        k["hex"] = s["hex"].clone(); k["txid"] = json!(txid);
+        k["hex"] = s["hex"].clone(); k["txid"] = json!(txid); k["net"] = json!((f["fee"].as_f64().unwrap() * 1e8).round() as u64);
         std::fs::write(self.file(&format!("{lane}.pending")), format!("{}\n{k}", &txid[..32])).unwrap();
         txid
     }
@@ -171,13 +172,25 @@ async fn game_item_payment_end_to_end_on_regtest() {
     for b in [&fake, &torn] { assert_eq!(state(b).await.0, "unsure"); }
     assert_eq!(n.mempool(), 3);
 
-    println!("[7] 다른 지갑으로 바꾸면 산 물건은 「확인 못 함」 — 그 지갑으로 또 내게 하지 않는다");
+    println!("[7] 다른 지갑으로 바꿔도 산 물건은 그대로 쓴다(영수증은 나간 것이 확인된 뒤에만 생긴다) · 서명만 한 것은 산 것이 아니다");
     n.mine(1, &miner);
+    let half = item("half", 50_000_000);
+    let kept: Value = { let f = n.done_of(&h::arcade_lane(&sword), &txid).unwrap(); serde_json::from_slice(&std::fs::read(n.file(&f)).unwrap()[65..]).unwrap() };
+    let t = n.die_before_send(&h::arcade_lane(&half), &{ let mut k = kept.clone(); k["bill"]["item"] = json!("half"); k["bill"]["title"] = json!("half"); k["bill"]["price"] = json!(150_000_000u64); k });
+    assert_eq!(ids(&h::arcade_owned(KEY, &["half"]).await), vec!["half".to_string()], "미보유가 아니라 확인 못 함");
     n.down(); n.up(&["-wallet=other.dat"]);
-    assert_eq!(ids(&h::arcade_owned(KEY, &["gold-sword", "level-2"]).await).len(), 2);
-    assert_eq!(state(&sword).await.0, "unsure");
+    let o = h::arcade_owned(KEY, &["gold-sword", "level-2", "half"]).await;
+    assert_eq!((&o["owned"], ids(&o)), (&json!(["gold-sword", "level-2"]), vec!["half".to_string()]));
+    assert_eq!((state(&sword).await.0.as_str(), state(&half).await.0.as_str()), ("owned", "other"));
     n.down(); n.up(&[]);
     assert_eq!(state(&sword).await.0, "owned");
+    assert_eq!(s(&buy(&half).await, "txid"), t);
+    // 예전 판의 배열 기록 — 메모로 찾아 영수증으로 옮긴다
+    let cap = item("cap", 50_000_000);
+    h::rpc("sendmany", json!(["", json!({ &seller: "0.49500000", &fee: "0.00500000" }), 1, "rv-app-item:old-7"])).await.unwrap();
+    std::fs::write(n.file(&format!("{}.pending", h::arcade_lane(&cap))), format!("old-7\n{}", json!(["arcade-item", KEY, "cap", "cap", "QmDoc", seller, 49_500_000u64, fee, 500_000u64]))).unwrap();
+    assert_eq!(h::arcade_owned(KEY, &["cap"]).await["owned"], json!(["cap"]));
+    n.mine(1, &miner);
 
     println!("[8] 다른 거래에 밀려났다 → 확인 못 함(번호와 함께) → 60번 확인되면 닫고 다시 살 수 있다");
     let cape = item("cape", 50_000_000);
@@ -192,16 +205,19 @@ async fn game_item_payment_end_to_end_on_regtest() {
     n.mine(59, &miner);
     assert_eq!(state(&cape).await.0, "ready");
 
-    println!("[9] 버려진 거래 → 확인 못 함 → 14일 뒤에는 닫는다");
+    println!("[9] 버려진 거래 → 날짜로 닫지 않는다 · 같은 거래를 다시 전할 수 있다");
     let hat = item("hat", 50_000_000);
     n.down(); n.up(&[]);
     let t = s(&buy(&hat).await, "txid").to_string();
     n.forget_mempool();
     n.cli(&["abandontransaction", &t]);
-    assert_eq!(state(&hat).await.0, "unsure");
     let done = n.done_of(&h::arcade_lane(&hat), &t).unwrap();
-    n.age(&done, 15 * 86400);
-    assert_eq!(state(&hat).await.0, "ready");
+    n.age(&done, 400 * 86400);
+    assert_eq!(ids(&h::arcade_owned(KEY, &["hat"]).await), vec!["hat".to_string()]);
+    let q = ready(&hat).await;
+    assert_eq!(q["again"], true);
+    assert_eq!(s(&h::arcade_pay(s(&q, "token"), None).await.unwrap(), "txid"), t);
+    assert_eq!(state(&hat).await.0, "owned");
     n.down(); n.up(&[]);
 
     println!("[10] 노드가 꺼져 있으면 영수증을 믿는다(산 것을 못 쓰게 하지 않는다)");

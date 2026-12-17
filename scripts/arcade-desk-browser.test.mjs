@@ -116,6 +116,7 @@ async function openMarket({ width, theme = 'light', sources, scan = UP_SCAN }) {
       // 가짜 러스트: 준비 → 준비 번호로 보내기
       if (command === 'arcade_quote') { window.__quoted = args; return { state: 'ready', token: 't1', again: false, title: 'Star Run', payTo: payToAddr, price: '100000000', seller: '99000000', fee: '1000000', net: '260000', total: '100260000' }; }
       if (command === 'arcade_pay') { pays.push(args); return { txid: 'ab'.repeat(32), total: '100260000', again: false }; }
+      if (command === 'arcade_give') return 'c'.repeat(32);
       if (command === 'arcade_ack') return null;
       return inner(command, args);
     };
@@ -361,7 +362,7 @@ for (const width of [1120, 1440]) {
       await page.click('#ar-host [data-up-review]');
       await page.waitForSelector('#ar-host [data-up-go]');
       const box = await page.$eval('#ar-host .ar-confirm', e => e.textContent);
-      assert.match(box, /일반 판매자/); assert.match(box, /없음 \(0 RVN\)/); assert.match(box, /켜 두어야/);
+      assert.match(box, /일반 판매자/); assert.match(box, /등록 비용0 RVN/); assert.match(box, /켜 두어야/);
       assert.equal(await page.$eval('#ar-host [data-up-go]', b => b.disabled), true, '「읽었어요」 전에는 잠김');
       assert.deepEqual(await noWrapButtons(page), []);
       assert.ok(await overflowX(page) <= 1);

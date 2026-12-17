@@ -211,7 +211,7 @@ pub fn split_price(price: u64) -> Result<(u64, u64), String> {
     if price < 1 || price > MAX_ATOMS {
         return Err("게임값이 맞지 않습니다.".into());
     }
-    let mut fee = (price * ARCADE_FEE_BPS + 9_999) / 10_000;
+    let mut fee = ((price as u128 * ARCADE_FEE_BPS as u128 + 9_999) / 10_000) as u64;
     if fee < DUST_ATOMS {
         fee = DUST_ATOMS;
     }

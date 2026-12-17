@@ -97,7 +97,9 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     //   경매·맞교환(값에 1% 더함) → 이용료 줄을 따로 두고 「낙찰자가 1%를 더 내요」.
     const name = String(s.payToName || "").trim();
     const qty = s.qty === null || /×/.test(s.receive) ? "" : tf("{0}개", String(s.qty ?? 1));
-    const priceNote = fee > 0n && s.feeIncluded ? tf("이용료 1%({0}) 포함 · 판매자 {1}", rvnText(fee), rvnText(sellerShare(s))) : "";
+    // 아주 작은 값은 이용료가 최소 금액이라 1% 보다 크다 — 그때는 1% 라고 쓰지 않는다.
+    const one = fee <= (price + 99n) / 100n;
+    const priceNote = fee > 0n && s.feeIncluded ? tf(one ? "이용료 1%({0}) 포함 · 판매자 {1}" : "이용료 {0} 포함 · 판매자 {1}", rvnText(fee), rvnText(sellerShare(s))) : "";
     const approx = net === null ? rvnText(total) : btc ? rvnText(total + net) : tf("약 {0}", fmtSats(total + net, { maxFraction: 3 }));
     const grand = net === null ? tf("{0} + 네트워크 수수료", rvnText(total)) : approx;
     const verb = s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : s.ok === "내기" ? "{0} 내기" : "{0} 보내기";
@@ -108,8 +110,7 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
       `<div class="askbox pc-box pc-herobox" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
       `<p class="pc-kind" id="pc-title">${esc(t(s.title || "결제 확인"))}</p>` +
       `<div class="pc-hero">${s.image ? `<img src="${esc(s.image)}" alt="">` : ""}<div><b class="pc-name" translate="no">${esc(s.receive)}</b>` +
-      `<span class="pc-price">${esc(rvnText(price))}</span></div></div>` +
-      `<p class="pc-from">${s.from ? `<span translate="no">${esc(s.from)}</span> · ` : ""}${shop("pc-who")}</p>` +
+      `<p class="pc-from">${s.from ? `<span translate="no">${esc(s.from)}</span> · ` : ""}${shop("pc-who")}</p></div></div>` +
       row("값", esc(rvnText(price)), priceNote) +
       row("네트워크 수수료", net === null ? esc(t("노드가 정해요(아주 조금)")) : esc(rvnText(net))) +
       `<div class="pc-row pc-grand"><span>${esc(t("모두 내는 금액"))}</span><b>${esc(sum)}</b></div>` +

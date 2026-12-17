@@ -6,7 +6,7 @@
  * 🔴 결과를 모르면 「안 나갔다」고 하지 않는다 — 거래 번호를 아는 만큼 보여 주고, 다시 낼지는 러스트가 사실을 확인한 뒤에만 정한다.
  * 🔴 낸 한 판은 이용권으로 남고, 게임이 받았다고 확인된 뒤에만 정리한다(playTicket).
  */
-import { t, copyHtml, setCopyText } from "./i18n";
+import { t, tf, copyHtml, setCopyText } from "./i18n";
 import { fmtSats } from "./amount-ui";
 import type { PaySheet } from "./pay-confirm";
 
@@ -23,6 +23,10 @@ export type PayResult =
   | { kind: "declined" }
   /** 나갔는지 모른다(다시 내지 않는다). 아는 거래 번호가 있으면 함께. */
   | { kind: "unsure"; txid: string | null }
+  /** 다른 지갑에서 낸 결제가 남아 있다 — 그 지갑에서만 이어진다. */
+  | { kind: "other"; txid: string | null }
+  /** 거래 번호 없는 예전 기록을 못 찾았다 — 새로 낼지는 사람이 정한다(retire 를 눌러야 치운다). */
+  | { kind: "lost"; retire: () => Promise<unknown> }
   | { kind: "failed"; say: string };
 export type PayDeps = {
   invoke: Invoke; ensureUnlocked: (why: string) => Promise<boolean>; errText: (e: unknown) => string; confirmPay: (s: PaySheet) => Promise<boolean>;
@@ -44,6 +48,8 @@ export async function payArcade(plan: PayPlan, d: PayDeps, sheet: Partial<PayShe
     const q = await d.invoke<any>("arcade_quote", { docCid: plan.docCid, docHash: plan.docHash, itemId: plan.itemId });
     if (q?.state === "owned" || q?.state === "ticket") return { kind: "have", txid: String(q.txid ?? "") };
     if (q?.state === "unsure") return { kind: "unsure", txid: TXID.test(String(q.txid ?? "")) ? q.txid : null };
+    if (q?.state === "other") return { kind: "other", txid: TXID.test(String(q.txid ?? "")) ? q.txid : null };
+    if (q?.state === "lost") return { kind: "lost", retire: () => d.invoke("arcade_set_aside", { docCid: plan.docCid, docHash: plan.docHash, itemId: plan.itemId }) };
     if (q?.state !== "ready" || typeof q.token !== "string" || !/^\d{1,18}$/.test(String(q.net))) return { kind: "failed", say: t("결제를 준비하지 못했어요. RVN은 나가지 않았어요.") };
     // 앞서 승인해 서명까지 한 거래를 다시 전하는 것(again)은 그때 값 그대로다. 새 결제는 화면의 계획과 한 글자도 다르면 멈춘다.
     const same = q.price === plan.priceAtoms && q.payTo === plan.payTo && q.seller === plan.sellerAtoms && q.fee === plan.feeAtoms && q.title === plan.title;
@@ -53,7 +59,9 @@ export async function payArcade(plan: PayPlan, d: PayDeps, sheet: Partial<PayShe
     const yes = await d.confirmPay({
       hero: true, qty: null, feeIncluded: true, armMs: 700, ok: "내기", receive: q.title, ...sheet,
       priceAtoms: q.price, feeAtoms: q.fee, networkFeeAtoms: q.net, payTo: q.payTo,
-      ...(q.again ? { note: "앞서 확인한 결제를 다시 전해요. 두 번 나가지 않아요." } : {}),
+      // 앞서 서명한 결제는 그때 값·그때 받는 곳 그대로다 — 「전에 확인한 결제」로 따로 보여 주고 다시 확인받는다.
+      ...(q.again ? { title: "전에 확인한 결제", note: q.changed ? "그 뒤에 게임의 값이나 받는 곳이 바뀌었어요. 이 창은 전에 확인한 결제 그대로예요. 두 번 나가지 않아요." : "앞서 확인한 결제를 다시 전해요. 두 번 나가지 않아요." } : {}),
+      ...(q.payTo === plan.payTo ? {} : { payToName: undefined, payToVerified: false }),
     });
     if (!yes || !d.alive()) return { kind: "declined" };
     if (!(await d.ensureUnlocked(t("RVN을 보내려면 지갑을 열어야 합니다."))) || !d.alive()) return { kind: "declined" };
@@ -72,7 +80,7 @@ const ICON_COPY = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" s
 /** 줄인 거래 번호 + 복사. 전체 번호는 복사와 title 에만. */
 export const txHtml = (txid: string): string => !TXID.test(txid) ? "" :
   `<p class="meta ar-txid">${copyHtml("거래 번호")} <code translate="no" title="${esc(txid)}">${esc(`${txid.slice(0, 6)}…${txid.slice(-4)}`)}</code>` +
-  `<button type="button" class="ghost ar-txcopy" data-ar-txcopy="${esc(txid)}" aria-label="${esc(t("거래 번호 복사"))}" title="${esc(t("거래 번호 복사"))}">${ICON_COPY}</button></p>`;
+  `<button type="button" class="ghost ar-txcopy" data-ar-txcopy="${esc(txid)}" aria-label="${esc(t("거래 번호 복사"))}" title="${esc(t("거래 번호 복사"))}">${ICON_COPY}<span>${copyHtml("복사")}</span></button></p>`;
 export function wireTx(root: HTMLElement): void {
   root.querySelectorAll<HTMLButtonElement>("[data-ar-txcopy]").forEach((b) => {
     b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.arTxcopy || ""); b.classList.add("done"); b.title = t("복사했어요"); b.setAttribute("aria-label", t("복사했어요")); } catch { /* 못 하면 그대로 */ } };
@@ -81,36 +89,67 @@ export function wireTx(root: HTMLElement): void {
 /** 게임 위 칸에 결과 한 덩이 + 닫기. */
 export function showResult(say: HTMLElement, html: string): void {
   say.hidden = false;
-  say.innerHTML = `<div class="ar-confirm ar-iap-say" role="status"><div>${html}</div><button type="button" class="ghost" data-ar-iap-close="1">${copyHtml("닫기")}</button></div>`;
+  say.innerHTML = `<div class="ar-confirm ar-iap-say" role="status"><div>${html}</div><button type="button" class="ghost" data-ar-iap-close="1">${copyHtml("확인")}</button></div>`;
   say.querySelector<HTMLElement>("[data-ar-iap-close]")!.onclick = () => { say.hidden = true; say.innerHTML = ""; };
   wireTx(say);
 }
-/** 「{이름} · {실제로 나간 돈}」 */
-export const paidLine = (r: { title: string; total: string }): string => `<p class="ar-paid"><b translate="no">${esc(r.title)}</b><span>${esc(fmtSats(BigInt(r.total)))}</span></p>`;
+/** 「{이름} · {실제로 나간 돈}(수수료 포함)」 */
+export const paidLine = (r: { title: string; total: string }): string => `<p class="ar-paid"><b translate="no">${esc(r.title)}</b><span>${esc(tf("{0} (수수료 포함)", fmtSats(BigInt(r.total))))}</span></p>`;
 export const unsureHtml = (txid: string | null, then: string): string =>
   `<p class="danger">${copyHtml("보냈는지 확인하지 못했어요. 다시 내지 말고, 지갑의 거래 내역에서 먼저 확인해 주세요.")}</p><p class="meta">${copyHtml(then)}</p>${txid ? txHtml(txid) : ""}`;
 
-/* ── 한 판 이용권 ───────────────────────────────────────────────────── */
+export const otherHtml = (txid: string | null): string => `<p class="danger">${copyHtml("다른 지갑에서 낸 결제예요. 그 지갑을 열면 이어져요.")}</p>${txid ? txHtml(txid) : ""}`;
+/** 거래 번호 없는 예전 기록: 사람이 「새로 내기」를 눌러야 기록을 옆으로 치운다(보내지 않는다 — 새 결제는 다시 확인 창을 지난다). */
+export function showLost(say: HTMLElement, retire: () => Promise<unknown>, errText: (e: unknown) => string): void {
+  showResult(say, `<p class="danger">${copyHtml("앞선 결제를 못 찾았어요.")}</p><p class="meta">${copyHtml("예전에 누른 결제를 이 지갑의 거래 내역에서 끝까지 찾아봤지만 없어요. 그때 다른 지갑을 썼다면 그 지갑을 먼저 열어 주세요. 새로 내면 RVN이 또 나가요.")}</p>` +
+    `<div class="row"><button type="button" class="ghost" data-ar-lost="1">${copyHtml("새로 내기")}</button></div>`);
+  const b = say.querySelector<HTMLButtonElement>("[data-ar-lost]")!;
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await retire(); showResult(say, `<p>${copyHtml("앞 기록을 치웠어요. 게임에서 다시 누르면 새 결제를 확인해요.")}</p>`); }
+    catch (e) { showResult(say, `<p class="danger">${esc(errText(e))}</p>`); }
+  };
+}
+
+/* ── 낸 한 판 ──────────────────────────────────────────────────────── */
 
 /**
- * 게임이 그 판을 받았다고 볼 때만 이용권을 정리한다(ack). 셋 중 하나:
- *   ① 게임이 { type:'rv-arcade', v:1, event:'got', playId } 를 보냄 ② 그 판의 끝(over)을 보냄
- *   ③ 그 말을 모르는 예전 게임: 이용권을 건넨 뒤 게임이 열린 채 OLD_GAME_MS 가 지남.
- * 그 전에 게임을 닫거나 앱이 꺼지면 이용권이 남아 다음 「한 판 넣기」 때 돈을 묻지 않고 돌려준다.
+ * 낸 한 판을 게임에 건네고, 게임이 받았다는 **증거가 있을 때만** 받았다고 적는다(ack). 증거는 셋뿐이고 시간은 증거가 아니다:
+ *   got  — 게임이 { type:'rv-arcade', v:1, event:'got', playId } 를 보냄
+ *   over — 그 판의 끝을 보냄
+ *   next — 같은 게임 창이 다음 판을 물음('got' 을 모르는 예전 게임 — 앞 판을 했다는 뜻)
+ * 증거 없이 닫히면 낸 한 판이 남고, 다음 「한 판 넣기」 때 **같은 판 번호로** 돌려준다.
+ * 'got' 을 보낸 적 없는 게임에는 다시 건네기를 한 번만 한다(러스트 arcade_money.rs 가 센다 — 산 사람이 잃지 않는 쪽으로 한 번은 더).
+ * 적기에 실패하면 삼키지 않는다 — 다음 증거·다음 물음·닫을 때 다시 하고, 적기 전에는 새 판을 팔지 않는다.
  */
-export const OLD_GAME_MS = 10_000;
-export function playTicket(ack: (txid: string) => Promise<unknown>, later: (f: () => void, ms: number) => unknown = setTimeout, drop: (h: any) => void = clearTimeout) {
-  let open: { txid: string; playId: string; timer: unknown } | null = null;
-  let last: Promise<unknown> = Promise.resolve();
-  const take = () => { if (!open) return; const o = open; open = null; drop(o.timer); last = ack(o.txid).catch(() => {}); };
+export type Evidence = "got" | "over" | "next";
+export function playTicket(give: (txid: string) => Promise<string>, ack: (txid: string, how: Evidence) => Promise<unknown>) {
+  let open: { txid: string; playId: string; how: Evidence | null } | null = null;
+  let last: Promise<boolean> = Promise.resolve(true);
+  const settle = (how: Evidence): Promise<boolean> => {
+    last = last.then(async () => {
+      const o = open;
+      if (!o) return true;
+      o.how ??= how;
+      try { await ack(o.txid, o.how); if (open === o) open = null; return true; } catch { return false; }
+    });
+    return last;
+  };
   return {
-    /** 이용권을 게임에 건넸다. */
-    handed(txid: string, playId: string) { if (open) drop(open.timer); open = { txid, playId, timer: later(take, OLD_GAME_MS) }; },
+    /** 건네기 바로 앞 — 이 거래의 판 번호(늘 같은 번호). 받지 않은 판이 아직 열려 있으면 거절. */
+    async hand(txid: string): Promise<string> {
+      if (open) throw new Error("arcade-play-open");
+      const playId = await give(txid);
+      open = { txid, playId, how: null };
+      return playId;
+    },
     /** 게임이 그 판을 받았다/끝냈다. 다른 판 번호면 무시. */
-    got(playId: string) { if (open?.playId === playId) take(); },
-    /** 게임을 닫았다 — 아직 확인되지 않은 이용권은 남긴다. */
-    stop() { if (open) { drop(open.timer); open = null; } },
-    /** 다음 결제를 준비하기 전에 진행 중인 정리를 기다린다. */
+    got(playId: string, how: "got" | "over" = "got") { if (open?.playId === playId) void settle(how); },
+    /** 같은 게임 창이 다음 판을 물었다. 거짓 = 앞 판을 정리하지 못했다(새 판을 팔지 않는다). */
+    next: (): Promise<boolean> => settle("next"),
+    /** 게임을 닫았다 — 증거가 없던 판은 남긴다. 증거는 있는데 적지 못한 것은 한 번 더 적어 본다. */
+    stop() { if (open?.how) void settle(open.how).then(() => { open = null; }); else open = null; },
+    /** 진행 중인 정리를 기다린다. */
     settled: () => last,
   };
 }

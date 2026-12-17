@@ -72,14 +72,14 @@
 .pc-box .msg, .pc-box p, .seedleak-box .msg { text-wrap: pretty; }
 /* 12-03 수량형 자산 되팔기: 이용료 없음은 보유 줄 옆 한 번만(선택지마다 되풀이하지 않는다). */
 .rs-free { color: var(--ok); font-weight: 600; white-space: nowrap; }
-/* 12-17 오락실 모양(hero): 물건 이름·값이 가장 크고, 주소는 줄여 보이고 눌러 펼친다. */
+/* 12-17 오락실 모양(hero): 물건 이름이 크고, 숫자는 「모두 내는 금액」 하나만 가장 크게. 주소는 줄여 보이고 눌러 펼친다. */
 .pc-herobox .pc-kind { margin: 0 0 10px; padding: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
 .pc-hero { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .pc-hero img { width: 72px; height: 72px; flex: none; border-radius: 14px; object-fit: cover; background: var(--side); }
 .pc-hero > div { display: grid; gap: 4px; min-width: 0; }
 .pc-name { font-size: 24px; line-height: 1.25; font-weight: 750; overflow-wrap: anywhere; }
-.pc-price { font-size: 24px; line-height: 1.25; font-weight: 750; color: var(--brand); white-space: nowrap; }
-.pc-herobox .pc-from { margin: 8px 0 6px; padding: 0; font-size: 14px; color: var(--muted); }
+.pc-herobox .pc-row.pc-grand { padding: 12px 0; } .pc-herobox .pc-row.pc-grand > b { font-size: 28px; line-height: 1.2; color: var(--brand); }
+.pc-herobox .pc-from { margin: 0; padding: 0; font-size: 14px; color: var(--muted); }
 .pc-who .pc-badge { white-space: nowrap; }
 .pc-addr { font-size: 14px; border-top: 1px solid var(--line); }
 .pc-addr summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; list-style: none; color: var(--muted); }

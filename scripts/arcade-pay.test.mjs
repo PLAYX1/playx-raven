@@ -38,11 +38,29 @@ test('결제 한 길: 이미 산 것·남은 한 판은 묻지 않는다 · 모�
   assert.equal((await pay1({ sent: new Error('잔액') })).r.kind, 'failed');
   const x = await pay1({ quote: { ...READY, again: true, price: '50' } }); assert.equal(x.r.kind, 'paid'); assert.match(x.sheets[0].note, /두 번 나가지 않아요/);
 });
-test('한 판 이용권: 게임이 받았다고 할 때만 정리한다 · 닫으면 남는다 · 예전 게임은 10초', async () => {
-  const acks = [], timers = [], T = () => A.playTicket(async x => { acks.push(x); }, (f, ms) => { const t = { f, ms }; timers.push(t); return t; }, t => { t.f = () => {}; });
-  let t = T(); t.handed('t1', 'p1'); t.got('p2'); assert.deepEqual(acks, [], '다른 판 번호'); t.got('p1'); t.got('p1'); assert.deepEqual(acks, ['t1']);
-  t = T(); t.handed('t2', 'p3'); t.stop(); timers.at(-1).f(); t.got('p3'); assert.deepEqual(acks, ['t1'], '닫은 뒤에는 남긴다');
-  t = T(); t.handed('t3', 'p4'); assert.equal(timers.at(-1).ms, 10_000); timers.at(-1).f(); await t.settled(); assert.deepEqual(acks, ['t1', 't3']);
+test('결제 한 길: 다른 지갑 · 못 찾은 예전 기록 · 전에 확인한 결제', async () => {
+  assert.deepEqual((await pay1({ quote: { state: 'other', txid: TX } })).r, { kind: 'other', txid: TX });
+  let x = await pay1({ quote: { state: 'lost' } });
+  assert.equal(x.r.kind, 'lost'); assert.equal(x.sheets.length + x.sent.length, 0, '저절로 새로 내지 않는다');
+  x = await pay1({ quote: { ...READY, again: true, changed: true, price: '50', payTo: 'Rold' } });
+  assert.deepEqual([x.sheets[0].title, x.sheets[0].priceAtoms, x.sheets[0].payTo, x.sheets[0].payToVerified], ['전에 확인한 결제', '50', 'Rold', false]);
+  assert.match(x.sheets[0].note, /바뀌었어요/);
+});
+test('낸 한 판: 증거(got·over·next)가 있을 때만 받은 것 · 시간은 증거가 아니다 · 판 번호는 거래마다 하나', async () => {
+  const gives = [], acks = [], T = (fail = () => false) => A.playTicket(async x => { gives.push(x); return `id-${x}`; }, async (x, how) => { if (fail()) throw new Error('disk'); acks.push([x, how]); });
+  let t = T();
+  assert.equal(await t.hand('t1'), 'id-t1');
+  await assert.rejects(t.hand('t1'), '받는 중에는 또 주지 않는다');
+  t.got('other'); await new Promise(r => setTimeout(r, 30)); await t.settled(); assert.deepEqual(acks, [], '다른 판 번호 · 시간');
+  t.got('id-t1'); t.got('id-t1'); await t.settled(); assert.deepEqual(acks, [['t1', 'got']]);
+  t = T(); assert.equal(await t.hand('t2'), 'id-t2'); t.stop(); t.got('id-t2'); await t.settled(); assert.equal(acks.length, 1, '증거 없이 닫으면 남긴다');
+  t = T(); assert.equal(await t.hand('t2'), 'id-t2', '다시 건네도 같은 번호'); t.got('id-t2', 'over'); await t.settled(); assert.deepEqual(acks.at(-1), ['t2', 'over']);
+  t = T(); await t.hand('t3'); assert.equal(await t.next(), true); assert.deepEqual(acks.at(-1), ['t3', 'next']); assert.equal(await t.next(), true); assert.equal(acks.length, 3);
+  // 적기 실패: 삼키지 않는다 — 앞 판을 적기 전에는 다음 판으로 넘어가지 않고, 닫을 때 한 번 더 적는다.
+  let bad = true; t = T(() => bad); await t.hand('t4'); t.got('id-t4'); await t.settled(); assert.equal(await t.next(), false); assert.equal(acks.length, 3);
+  bad = false; assert.equal(await t.next(), true); assert.deepEqual(acks.at(-1), ['t4', 'got']);
+  bad = true; t = T(() => bad); await t.hand('t5'); t.got('id-t5'); await t.settled(); bad = false; t.stop(); await t.settled(); assert.deepEqual(acks.at(-1), ['t5', 'got']);
+  t = A.playTicket(async () => { throw new Error('x'); }, async () => {}); await assert.rejects(t.hand('t6')); assert.equal(await t.next(), true, '못 건넨 판은 열려 있지 않다');
   const id = 'a'.repeat(32), m = { type: 'rv-arcade', v: 1, event: 'got', playId: id };
   assert.equal(A.parseGot(m), id); for (const bad of [{ ...m, x: 1 }, { ...m, v: 2 }, { ...m, playId: 'z' }, { ...m, event: 'over' }, null, []]) assert.equal(A.parseGot(bad), null);
   assert.equal(A.parseGameMessage(m), null, '지갑(웹)의 약속은 이 말을 조용히 무시한다');

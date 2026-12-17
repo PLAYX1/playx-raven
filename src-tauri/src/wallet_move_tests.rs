@@ -34,6 +34,9 @@ struct World {
     syncing: bool,
     /// 다음 자산 보내기를 노드가 분명히 거절한다.
     refuse_transfer: bool,
+    /// 다른 지갑을 열었다 · 거래 목록 둘째 쪽부터 못 읽음(첫 쪽은 꽉 참).
+    other_wallet: bool,
+    list_breaks: bool,
 }
 struct MockNode(Mutex<World>);
 fn txid_n(n: u64) -> String {
@@ -69,7 +72,7 @@ impl Node for MockNode {
                 Ok(v)
             }
             "listmyassets" => Ok(Value::Object(w.assets.iter().map(|(k, q)| (k.clone(), json!(coins(*q)))).collect())),
-            "validateaddress" => Ok(json!({ "isvalid": true, "ismine": false })),
+            "validateaddress" => Ok(json!({ "isvalid": true, "ismine": p[0].as_str().is_some_and(|a| a.starts_with("ROLD")) && !w.other_wallet })),
             "estimatesmartfee" => Ok(json!({ "feerate": 0.01 })),
             // 거스름 동전 — 보낸 거래마다 하나(자산 보내기 찾기가 이 txid 로 gettransaction 을 본다).
             "listunspent" => Ok(if w.txs.is_empty() { json!([{}, {}]) } else { Value::Array(w.txs.iter().map(|t| json!({ "txid": t["txid"] })).collect()) }),
@@ -80,6 +83,7 @@ impl Node for MockNode {
             "getblockcount" => Ok(json!(500)),
             "listreceivedbyaddress" => Ok(json!([{ "address": "ROLDxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }])),
             // 코어처럼: 자산 보내기는 거래 목록에 안 나오고 gettransaction 의 asset_details 에만 있다.
+            "listtransactions" if w.list_breaks => if p[2] == 0 { Ok(json!(vec![json!({}); 500])) } else { fail(None, "끊김") },
             "listtransactions" => Ok(Value::Array(w.txs.iter().filter(|t| t.get("asset_name").is_none()).cloned().collect())),
             "gettransaction" => {
                 let t = w.txs.iter().find(|t| t["txid"] == p[0]).cloned().unwrap_or(Value::Null);
@@ -387,6 +391,37 @@ async fn cut_and_not_sent_stays_unsure_until_proven() {
     assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err(), UNSURE_SAY);
     assert_eq!(node.count("sendtoaddress"), 1);
     assert!(node.count("secret:walletpassphrase") <= 1, "결과 모름이면 지갑을 다시 열지도 않는다");
+    forget_words();
+}
+
+/// 12-17: 목록이 빠짐없지 않거나 · 지갑이 다르거나 모르거나 · 노드가 덜 따라왔으면 「안 나감」(todo)으로 되돌리지 않는다.
+#[tokio::test]
+async fn unsent_needs_the_whole_list_the_same_wallet_and_a_synced_node() {
+    let _s = SERIAL.lock().await;
+    let dir = tmp("unsent-facts");
+    let node = MockNode::new(10 * 100_000_000, &[]);
+    node.0.lock().unwrap().mnemonic = None;
+    let l = MockLedger(Mutex::new(Book::default()));
+    started(&dir, &node).await;
+    node.0.lock().unwrap().cut_next = Some(false);
+    assert_eq!(run_with(&dir, &node, &l, crate::sales_account::Text("pw".into()), None, true).await.unwrap_err(), UNSURE_SAY);
+    let st = read_state(&dir).unwrap();
+    let it = st.items[0].clone();
+    let pay = dir.join("payouts");
+    let lane = lane(&st, &it);
+    // 보낸 지 20분 · 10분 전에 처음 못 찾음 — 시간 조건은 이미 찼다.
+    std::fs::File::options().write(true).open(pay.join(format!("{lane}.pending"))).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(1200)).unwrap();
+    async fn look(pay: &Path, st: &MoveState, it: &Item, node: &MockNode) -> String { let mut it = it.clone(); std::fs::write(pay.join(format!("{}.notfound", super::lane(st, &it))), (now() - 600).to_string()).unwrap(); resolve_node_item(pay, st, &mut it, node).await.unwrap(); it.state }
+    node.0.lock().unwrap().syncing = true;
+    assert_eq!(look(&pay, &st, &it, &node).await, "unsure", "노드가 덜 따라왔다");
+    node.0.lock().unwrap().syncing = false;
+    node.0.lock().unwrap().list_breaks = true;
+    assert_eq!(look(&pay, &st, &it, &node).await, "unsure", "목록을 끝까지 못 읽었다");
+    node.0.lock().unwrap().list_breaks = false;
+    node.0.lock().unwrap().other_wallet = true;
+    assert_eq!(look(&pay, &st, &it, &node).await, "unsure", "다른 지갑이다");
+    node.0.lock().unwrap().other_wallet = false;
+    assert_eq!(look(&pay, &st, &it, &node).await, "todo", "모두 맞으면 예전처럼");
     forget_words();
 }
 
@@ -712,7 +747,7 @@ fn real_move_on_regtest() {
         // 노드 기록에서 이 칸의 보내기를 찾을 수 있어야 「결과 모름」을 닫는다.
         let st = read_state(&app).unwrap();
         for it in &st.items {
-            let found = if it.kind == "asset" { find_asset_send(&node, &st.new_rvn, &it.name, &[]).await } else { find_send(&lt, &st.new_rvn, it, st.started, &[]) };
+            let found = if it.kind == "asset" { find_asset_send(&node, &st.new_rvn, &it.name, &[]).await.0 } else { find_send(&lt, &st.new_rvn, it, st.started, &[]) };
             eprintln!("{} 찾음: {:?}", it.name, found);
             if it.kind == "rvn" || found.is_some() {
                 assert_eq!(found.as_deref(), it.txid.as_deref(), "{} 을 노드 기록에서 찾기", it.name);

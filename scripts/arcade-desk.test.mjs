@@ -96,7 +96,7 @@ test('한 판 넣기: 게임이 물을 때마다 사람이 「한 판 X 넣기�
   const at = x => { const i = pay.indexOf(x); assert.ok(i > 0, x); return i; };
   assert.ok(at('"arcade_quote"') < at('await d.confirmPay(') && at('await d.confirmPay(') < at('d.ensureUnlocked(t(') && at('d.ensureUnlocked(t(') < at('"arcade_pay"'), '준비 → 사람이 누름 → 지갑 열기 → 보내기');
   assert.match(pay, /"arcade_pay", \{ token: q\.token, passphrase: null \}/, '보낼 때는 준비 번호뿐 — 값·주소를 싣지 않는다');
-  assert.match(ui, /if \(free\) \{ gate\.settle\(\); grant\(\); return; \}/, '무료는 묻지 않고 크레딧');
+  assert.match(ui, /if \(free\) \{ gate\.settle\(\); grantFree\(\); return; \}/, '무료는 묻지 않고 크레딧');
   assert.doesNotMatch(ui, /localStorage[^\n]*(credit|balance|prepaid)/i, '크레딧·잔액을 저장하지 않는다');
   assert.match(pay, /SENT_UNKNOWN/);
 });

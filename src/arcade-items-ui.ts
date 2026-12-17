@@ -8,7 +8,7 @@ import { tf, copyHtml } from "./i18n";
 import { fmtSats } from "./amount-ui";
 import { bytesOfBase64, coverUrl, itemImageUrl, type ArcadeProduct } from "./arcade-model";
 import { docHashOf, prepareItemPay, rangeOf, sellsInside, tableOf, type ArcadeItem, type ArcadeItems, type ItemAnswer, type ItemRange } from "./arcade-items";
-import { paidLine, payArcade, showResult, txHtml, unsureHtml, type PayDeps } from "./arcade-pay";
+import { otherHtml, paidLine, payArcade, showLost, showResult, txHtml, unsureHtml, type PayDeps } from "./arcade-pay";
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -74,7 +74,7 @@ export async function paintItemList(box: HTMLElement, invoke: Invoke, p: ArcadeP
   const state = (i: ArcadeItem) => own?.has(i.id) === true ? `<b class="ar-own">${copyHtml("샀어요")}</b>` : own?.has(i.id) === null ? `<b class="ar-unsure">${copyHtml("확인 못 함")}</b>` : `<b>${esc(fmtSats(BigInt(i.priceSats)))}</b>`;
   const wasOpen = box.querySelector("details")?.open ?? false;
   box.innerHTML = `<details class="ar-iap-list"${wasOpen ? " open" : ""}><summary>${ICON_BAG}<span>${esc(tf("게임 안에서 살 것 {0}개", list.length))}</span>${range ? `<b>${esc(rangeText(range))}</b>` : ""}</summary><ul>` +
-    list.map((i) => { const u = itemImageUrl(p, i.id); return `<li>${u ? `<img src="${esc(u)}" alt="" loading="lazy">` : ""}<span translate="no">${esc(i.title)}</span>${state(i)}</li>`; }).join("") +
+    list.map((i) => { const u = itemImageUrl(p, i.id); return `<li><i class="ar-iap-pic">${ICON_BAG}${u ? `<img src="${esc(u)}" alt="" loading="lazy">` : ""}</i><span translate="no">${esc(i.title)}</span>${state(i)}</li>`; }).join("") +
     `</ul><p class="meta">${copyHtml("이 컴퓨터에서 계속 쓸 수 있어요. 사는 단추는 게임 안에 있고, 살 때마다 내가 확인해요.")}</p>` +
     (own && list.some((i) => own.has(i.id) === null) ? `<p class="meta">${copyHtml("「확인 못 함」은 산 기록이 있는데 지금 지갑에서 그 거래를 찾지 못한 것이에요. 다시 사지 말고, 살 때 쓰던 지갑인지 먼저 봐 주세요.")}</p>` : "") + `</details>`;
   box.querySelectorAll("img").forEach((i) => { i.onerror = () => i.remove(); });
@@ -93,7 +93,9 @@ export async function buyItem(p: ArcadeProduct, table: ArcadeItems, item: Arcade
   await readOwned(d.invoke, p, table, true).catch(() => null);
   if (r.kind === "paid") { showResult(d.say, `<p class="ok">${copyHtml("샀어요. 게임에서 바로 쓸 수 있어요.")}</p>${paidLine(r)}${txHtml(r.txid)}`); return { owned: true }; }
   if (r.kind === "have") { showResult(d.say, `<p class="ok">${copyHtml("이미 산 것이라 다시 보내지 않았어요.")}</p>${txHtml(r.txid)}`); return { owned: true }; }
-  if (r.kind === "unsure") showResult(d.say, unsureHtml(r.txid, "보낸 것이 확인되면 다음에 게임을 열 때 바로 쓸 수 있어요."));
+  if (r.kind === "lost") showLost(d.say, r.retire, d.errText);
+  else if (r.kind === "other") showResult(d.say, otherHtml(r.txid));
+  else if (r.kind === "unsure") showResult(d.say, unsureHtml(r.txid, "보낸 것이 확인되면 다음에 게임을 열 때 바로 쓸 수 있어요."));
   else showResult(d.say, `<p class="danger">${esc(r.say)}</p>`);
-  return { owned: false, reason: r.kind === "unsure" ? "unavailable" : "failed" };
+  return { owned: false, reason: r.kind === "failed" ? "failed" : "unavailable" };
 }

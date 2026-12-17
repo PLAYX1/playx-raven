@@ -100,7 +100,7 @@ pub fn verify_doc(bytes: &[u8], doc_hash: &str) -> Result<Doc, String> {
     let hash = sha_hex(crate::lan_proof::canonical_string(&body).map_err(|_| bad())?.as_bytes());
     if hash != doc_hash || signer_of(&format!("{SIGN_DOMAIN}\nsha256:{hash}"), &sig).as_deref() != Some(seller.as_str()) { return Err(bad()); }
     if pay_to == ARCADE_FEE_ADDRESS { return Err("판매자 주소와 수수료 주소가 같습니다.".into()); }
-    let price = match s("priceSats")?.as_str() { "0" => 0, p => p.parse::<u64>().ok().filter(|n| n.to_string() == p && split_price(*n).is_ok()).ok_or_else(bad)? };
+    let price = match s("priceSats")?.as_str() { "0" => 0, p => p.parse::<u64>().ok().filter(|n| n.to_string() == p && *n <= PRICE_MAX && split_price(*n).is_ok()).ok_or_else(bad)? };
     // 값표(있고 잠기지 않았을 때만).
     let locked = doc["lock"]["paths"].as_array().is_some_and(|l| l.iter().any(|p| p == ITEMS_FILE));
     let table = match doc["files"].as_array().and_then(|l| l.iter().find(|f| f["path"] == ITEMS_FILE)).filter(|_| !locked) {
@@ -136,6 +136,15 @@ async fn load_doc(doc_cid: &str, doc_hash: &str) -> Result<Doc, String> {
         m.insert(key, doc.clone());
     }
     Ok(doc)
+}
+/// 문서 CID → 게임 열쇠(판매자 주소/게임 id). 서명까지 확인한 문서에서만. 5초 안에 못 받으면 None(모름).
+pub(crate) async fn key_of_doc(doc_cid: &str) -> Option<String> {
+    if !cid_ok(doc_cid) { return None; }
+    let raw = tokio::time::timeout(std::time::Duration::from_secs(5), crate::arcade::fetch_doc(doc_cid)).await.ok()??;
+    let mut body: Value = serde_json::from_slice(&raw).ok()?;
+    body.as_object_mut()?.shift_remove("sig");
+    let hash = sha_hex(crate::lan_proof::canonical_string(&body).ok()?.as_bytes());
+    verify_doc(&raw, &hash).ok().map(|d| d.key)
 }
 async fn load(doc_cid: &str, doc_hash: &str) -> Result<Checked, String> {
     let key = format!("{doc_cid}:{doc_hash}");
@@ -211,11 +220,23 @@ pub async fn arcade_pay(window: tauri::WebviewWindow, token: String, passphrase:
     if window.label() != "main" || crate::app_lock::is_locked() { return Err(LOCKED.into()); }
     crate::arcade_money::pay(&token, passphrase).await
 }
-/// 게임이 그 한 판을 받았다 — 이용권을 정리한다(`product_key` = 판매자 주소/게임 id). 돈을 움직이지 않는다.
+/// 낸 한 판을 게임에 건네기 바로 앞 — 그 거래의 판 번호(늘 같은 번호)를 준다. 돈을 움직이지 않는다.
 #[tauri::command(async)]
-pub fn arcade_ack(product_key: String, doc_cid: String, txid: String) -> Result<(), String> {
-    if !key_ok(&product_key) || !cid_ok(&doc_cid) { return Err("게임 이름이 맞지 않습니다.".into()); }
-    crate::arcade_money::ack(&crate::arcade_money::dir(), &product_key, &doc_cid, &txid)
+pub fn arcade_give(product_key: String, txid: String) -> Result<String, String> {
+    if !key_ok(&product_key) { return Err("게임 이름이 맞지 않습니다.".into()); }
+    crate::arcade_money::give(&crate::arcade_money::dir(), &product_key, &txid)
+}
+/// 게임이 그 한 판을 받았다(`how` = got · over · next). 적지 못하면 오류다. 돈을 움직이지 않는다.
+#[tauri::command(async)]
+pub fn arcade_ack(product_key: String, txid: String, how: String) -> Result<(), String> {
+    if !key_ok(&product_key) { return Err("게임 이름이 맞지 않습니다.".into()); }
+    crate::arcade_money::ack(&crate::arcade_money::dir(), &product_key, &txid, &how)
+}
+/// 「앞선 결제를 못 찾았어요」에서 사람이 「새로 내기」를 눌렀다 — 거래 번호도 없는 예전 기록을 옆으로 치운다. 보내지 않는다(다음 결제도 확인 창을 지난다).
+#[tauri::command]
+pub async fn arcade_set_aside(window: tauri::WebviewWindow, doc_cid: String, doc_hash: String, item_id: Option<String>) -> Result<(), String> {
+    if window.label() != "main" || crate::app_lock::is_locked() { return Err(LOCKED.into()); }
+    crate::arcade_money::set_aside(&bill(&doc_cid, &doc_hash, item_id.as_deref()).await?).await
 }
 
 #[cfg(test)]

@@ -136,7 +136,7 @@ export function readItemsText(text: string): { items: ArcadeItem[] } | { problem
   try { return { items: [...arcadeItemsFromFile(v, bytes).items.values()] }; } catch (e) {
     const code = e instanceof ArcadeItemsError ? e.code : "";
     return { problem: code === "items-price" ? "rv-items.json 의 값이 맞지 않아요(0보다 크고 10만 RVN 까지)."
-      : code === "items-id" ? "rv-items.json 의 id 가 맞지 않거나 겹쳐요(영문 소문자·숫자·빼기, 32자까지)."
+      : code === "items-id" ? "rv-items.json 의 상품 코드(id)가 맞지 않거나 겹쳐요(영문 소문자·숫자·빼기, 32자까지)."
       : code === "items-title" ? "rv-items.json 의 이름이 맞지 않아요(1~60자, 앞뒤 빈칸 없이)."
       : "rv-items.json 을 읽지 못했어요. 아래 표에 다시 적으면 새로 만들어 드려요." };
   }
@@ -175,8 +175,8 @@ export function itemsTextOf(rows: readonly ItemRow[]): { text: string } | { row:
     if (!title && !price) continue;
     const bad = (field: ItemField, problem: string) => ({ row: i + 1, field, problem });
     if (!title || title.length > ARCADE_ITEMS_LIMITS.title) return bad("title", "이름을 1~60자로 적어 주세요.");
-    if (!ARCADE_ITEM_ID.test(id)) return bad("id", "id 는 영문 소문자·숫자·빼기로 32자까지 적어 주세요.");
-    if (out.some((x) => x.id === id)) return bad("id", "같은 id 가 두 번 있어요.");
+    if (!ARCADE_ITEM_ID.test(id)) return bad("id", "상품 코드는 영문 소문자·숫자·빼기로 32자까지 적어 주세요.");
+    if (out.some((x) => x.id === id)) return bad("id", "같은 상품 코드가 두 번 있어요.");
     const wrong = priceProblem(price);
     if (wrong) return bad("price", wrong);
     out.push({ id, priceSats: String(atomsOf(price)), title });
@@ -202,8 +202,9 @@ function rvItem(kind, id) {
   });
 }
 
-// Pay-per-play games: when you receive a credit ({ credit: true, playId }), tell RavenVault you got it.
-// Until then the paid play is kept, and returned the next time the player inserts a coin.
+// Pay-per-play games: the moment you receive a credit ({ credit: true, playId }), tell RavenVault you got it.
+// Until you do (or send 'over' for that playId), the paid play is kept and handed back with the SAME playId
+// the next time the player inserts a coin. A game that never sends 'got' gets it back only once.
 // parent.postMessage({ type: 'rv-arcade', v: 1, event: 'got', playId: m.playId }, '*');
 
 // When the game starts: unlock what the player already has.

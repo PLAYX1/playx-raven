@@ -94,7 +94,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     };
   }
   /** 12-09 확인 칸 한 틀 — 위: 게임 이름·한 판 값·소각(큰 요약) → 작은 줄(올리는 곳·받는 곳·앱이 잰 값) → 알림 한 덩이
-   *  → (AI 초안) 미리보기 → 아래에 붙는 띠(체크 · 「올리기」·「그만두기」 · 왜 잠겼는지). 띠는 화면 아래에 늘 보인다(sticky). */
+   *  → (AI 초안) 미리보기 → 맨 아래 띠(체크 · 「올리기」·「그만두기」 · 왜 잠겼는지). 붙박지 않는다 — 안내와 받는 곳을 가리지 않게(12-17). */
   function confirmBox(c: { title: string; priceText: string; burn: string; burnNote?: string; rows: string; notes: string[] }): string {
     return `<div class="ar-confirm ar-cf" role="group">` +
       `<div class="ar-cf-head"><h4>${copyHtml("올리기 전에 확인해 주세요")}</h4>` +
@@ -106,7 +106,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
       `<div class="ar-cf-note">${c.notes.map((n) => `<div>${n}</div>`).join("")}</div>` +
       aiPreviewHtml() +
       `<div class="ar-cf-acts">` +
-      `<label class="ar-agree"><input type="checkbox" data-up-agree="1" /> <span>${copyHtml(agreeText())}${fromAi ? "" : ` <b>${copyHtml("읽었어요")}</b>`}</span></label>` +
+      `<label class="ar-agree"><input type="checkbox" data-up-agree="1" /> <span>${copyHtml(agreeText)}</span></label>` +
       `<div class="row"><button type="button" data-up-go="1" disabled>${copyHtml("올리기")}</button><button type="button" class="ghost" data-up-stop="1">${copyHtml("그만두기")}</button>` +
       `<span class="meta ar-cf-hint" data-up-hint="1"></span></div>` +
       `<p class="meta" data-up-say="1" role="status"></p></div></div>`;
@@ -124,7 +124,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     return `<div class="ar-ai-pv"><div class="ar-ai-pvbar"><button type="button" data-up-pv="1">${copyHtml("미리보기 열기")}</button>` +
       `<p class="meta" data-up-pv-say="1" role="status">${copyHtml("미리보기를 열어 게임이 실제로 도는 것을 본 뒤에 올릴 수 있어요.")}</p></div><div data-up-pv-stage="1"></div></div>`;
   }
-  const agreeText = () => fromAi ? "위 내용을 읽었고, 내가 만들었거나 팔 권리가 있어요." : "게임과 그 안의 그림·소리는 내가 팔 권리가 있는 것입니다.";
+  const agreeText = "위 내용을 읽었고, 내가 만들었거나 팔 권리가 있어요.";
   /** 확인 칸 「올리기」 문 — 체크(+ AI 초안이면 미리보기를 실제로 연 뒤). 잠긴 동안은 왜 잠겼는지 한 줄. */
   function wireGate(go: HTMLButtonElement) {
     let previewed = false;
@@ -258,6 +258,8 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
   function payRow(payTo: string): string {
     return `<div class="kv"><b>${copyHtml("판매 대금 받는 곳")}</b><span>${payTo ? `<code translate="no">${esc(shortAddr(payTo))}</code>` : copyHtml("이 지갑의 새 주소")}</span></div>` + payDiffHtml(payTo);
   }
+  /** 값을 받는 게임이면(한 판 값 또는 게임 안에서 팔 것) 들어오는 돈이 얼마인지 한 줄. */
+  const feeRow = (priceSats: string) => priceSats === "0" && !scan?.itemsText ? "" : `<p class="ar-cf-fee">${copyHtml("팔리면 이용료 1%를 뺀 금액이 들어와요.")}</p>`;
   function paintForm() {
     if (!scan) return;
     const s = scan;
@@ -370,9 +372,9 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     catch (e) { if (!/arcade-address/.test(String(e))) { step.innerHTML = `<p class="danger">${esc(t("적은 내용을 다시 확인해 주세요. 이름·값·주소 중 맞지 않는 것이 있어요."))}</p>`; console.warn("arcade-doc", e); return; } }
     const priceText = priceSats === "0" ? t("무료") : `${(Number(priceSats) / 1e8).toString()} RVN`;
     step.innerHTML = confirmBox({
-      title, priceText, burn: copyHtml("없음 (0 RVN)"),
+      title, priceText, burn: esc(tf("{0} RVN", 0)),
       rows: `<div class="kv"><b>${copyHtml("올리는 곳")}</b><span>${copyHtml("일반 판매자")} · <code translate="no">${esc(id)}</code>${prior ? ` · ${esc(tf("{0}판", version))}` : ""}</span></div>` +
-        firstFreeRow(priceSats, firstFree) + itemsConfirmRow(scan) + payRow(payTo),
+        firstFreeRow(priceSats, firstFree) + itemsConfirmRow(scan) + payRow(payTo) + feeRow(priceSats),
       notes: [`${copyHtml("「올리기」를 누르면 게임 파일과 설명이 누구나 볼 수 있게 공개돼요(공개 파일 저장 IPFS · 알림 전달 릴레이). 게임 파일은 이 컴퓨터에 있어서, 켜 두어야 사람들이 게임을 할 수 있어요.")} ${copyHtml("한 번 공개된 파일은 되돌릴 수 없어요. 내리면 장터 목록에서만 사라져요.")}`,
         copyHtml("사는 사람은 첫 결제 전에 「일반 판매자 게임이에요」 안내를 봐요. 신고가 쌓이면 레이븐볼트가 숨길 수 있어요.")],
     });
@@ -436,7 +438,7 @@ export function paintUpload(host: HTMLElement, deps: UploadDeps, o: { existing: 
     const priceText = priceSats === "0" ? t("무료") : `${(Number(priceSats) / 1e8).toString()} RVN`;
     step.innerHTML = confirmBox({
       title, priceText, burn: esc(tf("{0} RVN", tn.burnRvn)), burnNote: `+ ${copyHtml("네트워크 수수료(조금)")}`,
-      rows: `<div class="kv"><b>${copyHtml("등록할 이름")}</b><span><code translate="no">${esc(tn.name)}</code></span></div>` + firstFreeRow(priceSats, firstFree) + itemsConfirmRow(scan) + payRow(payTo),
+      rows: `<div class="kv"><b>${copyHtml("등록할 이름")}</b><span><code translate="no">${esc(tn.name)}</code></span></div>` + firstFreeRow(priceSats, firstFree) + itemsConfirmRow(scan) + payRow(payTo) + feeRow(priceSats),
       notes: [copyHtml("「올리기」를 누르면 게임 파일과 설명이 누구나 볼 수 있게 공개되고(공개 파일 저장 IPFS), 위 등록 비용이 나가요. 되돌릴 수 없어요."),
         copyHtml(target.mode === "new" ? "등록한 이름은 바꿀 수 없어요. 값을 바꾸려면 새 꼬리표로 다시 올려요." : "고치면 붙은 게임 설명만 새것으로 바뀌어요.")],
     });

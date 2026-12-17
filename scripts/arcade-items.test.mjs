@@ -90,7 +90,7 @@ test('올리기 표 ⇄ rv-items.json: 지갑 core 와 같은 파일 · 틀린 �
   assert.deepEqual(A.readItemsText(made.text).items.map(i => [i.title, i.id, A.rvnField(i.priceSats)]), [['황금 칼', 'gold-sword', '1.5'], ['Level 2', 'level-2', '0.5']]);
   assert.deepEqual(A.itemsTextOf([]), { text: '' });
   const row = (title, id, price) => A.itemsTextOf([{ title: 'ok', id: 'ok', price: '1' }, { title, id, price }]);
-  for (const [r, re] of [[['', 'a', '1'], /이름/], [['x'.repeat(61), 'a', '1'], /이름/], [['a', 'A B', '1'], /id/], [['a', 'ok', '1'], /같은 id/], [['a', 'a', 'x'], /숫자/], [['a', 'a', '0'], /0보다/], [['a', 'a', '100001'], /10만/], [['a', 'a', '0.00001'], /너무 작/]]) {
+  for (const [r, re] of [[['', 'a', '1'], /이름/], [['x'.repeat(61), 'a', '1'], /이름/], [['a', 'A B', '1'], /상품 코드/], [['a', 'ok', '1'], /같은 상품 코드/], [['a', 'a', 'x'], /숫자/], [['a', 'a', '0'], /0보다/], [['a', 'a', '100001'], /10만/], [['a', 'a', '0.00001'], /너무 작/]]) {
     const x = row(...r); assert.equal(x.row, 2); assert.match(x.problem, re);
   }
   assert.equal(A.itemsTextOf(Array.from({ length: 51 }, (_, i) => ({ title: 'a', id: `i${i}`, price: '1' }))).row, 51);
