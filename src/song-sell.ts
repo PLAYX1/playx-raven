@@ -692,10 +692,12 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     "no-key": "링크는 만들었어요. 이야기 이름이 아직 없어서 장터 목록에는 올리지 않았어요.", failed: "링크는 만들었어요. 장터 목록에는 아직 못 올렸어요",
   };
   function paintListed() {
-    if (!live || !done) return;
+    if (!live) return;
+    // 링크 줄은 도장이 내려앉기 전에 자리를 잡는다(완료 순간 아래 카드가 밀리지 않게). 상태 글은 완료 뒤에만.
+    $("ss-link").hidden = false; $("ss-link-url").textContent = productShareUrl(live.productId);
+    if (!done) return;
     const now = listed ?? "failed";
     $("ss-confirm-sub").textContent = t(LISTED_SAY[now]);
-    $("ss-link").hidden = false; $("ss-link-url").textContent = productShareUrl(live.productId);
     const again = $<HTMLButtonElement>("ss-announce-again"); again.hidden = now === "listed" || now === "sending"; again.disabled = false;
     if (listSay && now === "failed") say(t(listSay), "ss-bad");
   }

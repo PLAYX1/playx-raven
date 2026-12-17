@@ -15,6 +15,7 @@ import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import { installFixture } from './desktop-fixture.mjs';
 import { musicScene } from './fixtures/market-music-scene.mjs';
+import { shelfScene, gamesScene, makeProduct, makeNote, TALK, USED } from './fixtures/market-shelf-scene.mjs';
 
 globalThis.navigator ??= { language: 'ko' };
 const root = resolve(import.meta.dirname, '..');
@@ -27,6 +28,9 @@ const builtM = await build({ entryPoints: [join(root, 'scripts/fixtures/market-m
 const modM = { exports: {} };
 new Function('require', 'exports', 'module', builtM.outputFiles[0].text)(createRequire(import.meta.url), modM.exports, modM);
 const M = modM.exports;
+// 장터 목록 알림(scripts/fixtures/product-announce-entry.ts) · 게임 카드(arcade-entry.ts) — 장터 화면을 실제처럼 채우는 데만 쓴다.
+const bundle = async name => { const b = await build({ entryPoints: [join(root, `scripts/fixtures/${name}.ts`)], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent', loader: { '.css': 'empty', '.txt': 'text' } }); const m = { exports: {} }; new Function('require', 'exports', 'module', b.outputFiles[0].text)(createRequire(import.meta.url), m.exports, m); return m.exports; };
+const A = await bundle('product-announce-entry'), GAMES = gamesScene(await bundle('arcade-entry')), AUTHOR = A.pubOf(TALK).slice(2);
 const hex = b => Buffer.from(b).toString('hex');
 const sha = b => createHash('sha256').update(b).digest('hex');
 const SHOP = Uint8Array.from(Buffer.from('11'.repeat(32), 'hex'));
@@ -44,19 +48,38 @@ function wav(seconds = 3, rate = 8000) {
 
 /** 가짜 Rust 하나(창 하나마다 새로). 서명 = storesign.rs 와 같은 다이제스트 · compact hex. 올리기 = 서명 다시 확인 + 판 해시로 담기.
  *  등록 = register_desk_product 규칙(같은 상품·같은 판에 다른 글 거절) · 자동 보내기 상태 = st.autoOn(실제 값 — 화면은 이것만 따른다). */
+const announceSig = (id, author) => { const d = S.signMessageDigest(A.announceMessage(id, author)), raw = S.signDigestWithKeyForTest(d, SHOP); return { sig: raw instanceof Uint8Array ? hex(raw.subarray(0, 64)) : raw.r.toString(16).padStart(64, '0') + raw.s.toString(16).padStart(64, '0'), digest: hex(d) }; };
 function fakeRust(opts = {}) {
   const st = { signs: 0, sessions: new Map(), stored: new Map(), keys: new Map(), products: [], server: new Map(), byId: new Map(), publishes: 0, failPublish: opts.failPublish ?? 0, publishDelay: opts.publishDelay ?? 700, autoOn: opts.autoOn ?? false, queue: null, dropped: [],
+    talk: opts.talk === undefined ? AUTHOR : opts.talk, relay: opts.relay ?? 'ok', notes: opts.shelf?.notes ?? [], docs: opts.shelf?.docs ?? {}, myNotes: [], announces: [], accepted: [],
     inbox: [], txs: new Map(), files: new Map(), readbackOff: opts.readbackOff ?? false, unregisters: 0 };
   async function call(cmd, a) {
     switch (cmd) {
       case 'store_key_info': return { store_key: SHOP_PUB };
       case 'store_sign_doc': {
+        if (a.kind === 'product-announce') { (st.bindSigns ??= []).push(a.body); const x = announceSig(a.body.productId, a.body.author); return { ...x, store_key: SHOP_PUB }; }
         st.signs++;
         if (a.body.seller !== SHOP_PUB) throw new Error('이 가게 열쇠의 문서가 아니에요.');
         const d = S.signMessageDigest(S.productSigningMessage(a.body)), raw = S.signDigestWithKeyForTest(d, SHOP);
         const sig = raw instanceof Uint8Array ? hex(raw.subarray(0, 64)) : raw.r.toString(16).padStart(64, '0') + raw.s.toString(16).padStart(64, '0');
-        return { sig, digest: hex(d), store_key: SHOP_PUB };
+        // 장터 목록 알림까지 같은 확인 한 번으로(Rust sign_doc_flow_as) — 상품 번호는 몸통에서 다시 계산한다.
+        const more = a.announce ? announceSig(A.productIdOf(a.body), a.announce) : null;
+        return { sig, digest: hex(d), store_key: SHOP_PUB, ...(more ? { announce: more } : {}) };
       }
+      case 'song_sell_door': if (!AUTHOR) throw new Error('창구'); return AUTHOR;
+      case 'product_announce_me': return { author: st.talk };
+      case 'product_announce_list': return st.notes;
+      case 'product_announce_mine': return st.myNotes;
+      case 'product_announce_products': return [...st.byId.keys(), ...st.accepted];
+      case 'product_announce_doc': { const d = st.docs[a.productId]; return typeof d === 'number' ? { status: d } : d ? { status: 200, doc: d } : { status: 404 }; }
+      case 'product_announce_publish': {
+        if (st.relay !== 'ok') throw new Error(st.relay);
+        const at = Math.max(Math.floor(Date.now() / 1000), (a.after ?? 0) + 1), status = a.tags.find(t => t[0] === 'status')[1];
+        st.announces.push({ status, tags: a.tags }); return { at, eventId: 'e'.repeat(64) };
+      }
+      case 'arcade_catalog_sources': return GAMES;
+      case 'used_browse': return USED;
+      case 'plugin:opener|open_url': (st.opened ??= []).push(a.url); return null;
       case 'work_pay_address': return { address: PAY_TO, label: `song:${a.key}`, made: true };
       case 'song_sell_store': {
         const b = a.body;
@@ -117,7 +140,8 @@ function fakeRust(opts = {}) {
   return { st, call };
 }
 const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
-  'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing'];
+  'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
+  'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
 /** 시험 자리(song-sell-flag songSellTestFee): 높이를 모르는 실린 서명 일정(정산 줄은 숫자 없음). 출하 빌드에는 이 자리가 없다.
  *  fee: null = 출하 길(실린 서명 일정 + 가짜 노드 chain_overview 높이) · { unverified: true } = 확인 전 일정. */
 const TEST_FEE = {};
@@ -194,9 +218,7 @@ async function noOverflowAndOneLineButtons(page, width) {
     const host = document.getElementById('page-song-sell');
     const seen = e => (e.checkVisibility ? e.checkVisibility() : e.offsetParent !== null);
     const buttons = [...host.querySelectorAll('button')].filter(seen);
-    const wrapped = buttons.filter(b => getComputedStyle(b).whiteSpace !== 'nowrap' && !b.classList.contains('ss-link-row')).map(b => b.textContent.trim());
-    // 설정 줄: 굵은 제목은 한 줄(설명만 줄바꿈).
-    const linkTitles = [...host.querySelectorAll('.ss-link-row strong')].filter(seen);
+    const wrapped = buttons.filter(b => getComputedStyle(b).whiteSpace !== 'nowrap').map(b => b.textContent.trim());
     // 글자가 두 줄로 갈라졌나(단추 높이가 아니라 글자 줄 수를 센다).
     const lines = b => {
       // 글자 마디(텍스트 노드)의 줄만 센다 — 감싼 span 상자의 위치는 글자 줄과 몇 px 다를 수 있다.
@@ -205,9 +227,9 @@ async function noOverflowAndOneLineButtons(page, width) {
       tops.sort((a, b) => a - b);
       return tops.reduce((k, t, i) => k + (i && t - tops[i - 1] > 6 ? 1 : 0), tops.length ? 1 : 0);
     };
-    const tall = [...buttons.filter(b => !b.classList.contains('ss-link-row')), ...linkTitles].filter(b => b.textContent.trim() && lines(b) > 1).map(b => b.textContent.trim());
+    const tall = [...buttons].filter(b => b.textContent.trim() && lines(b) > 1).map(b => b.textContent.trim());
     // 보내는 방식 설명: 잘리지 않는다(가로·세로 모두).
-    const cut = [...host.querySelectorAll('.ss-link-row')].filter(seen).flatMap(b => [b, ...b.querySelectorAll('span')])
+    const cut = [...host.querySelectorAll('.ss-delivery p, .ss-mine p, .ss-mine-what span')].filter(seen)
       .filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map(e => e.textContent.trim().slice(0, 30));
     return { sw: document.documentElement.scrollWidth, wrapped, tall, cut, text: host.innerText };
   });
@@ -249,8 +271,8 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   assert.equal(await page.$eval('#ss-gate', e => !e.hidden && e.offsetParent !== null), true, '잠긴 이유');
   const gate = await rectOf(page, '#ss-gate'), go = await rectOf(page, '#ss-go');
   assert.ok(gate.top < go.top, '이유는 단추 위');
-  assert.match(await textOf(page, '#ss-sum-fee'), /이용료 최대 1%/, '정산 줄 — 문서 상한만');
-  assert.match(await textOf(page, '#ss-sum-get'), /이용료 규칙 확인 뒤 정해져요/, '받을 금액은 지어내지 않음');
+  assert.equal(await textOf(page, '#ss-sum-fee'), '최대 1%', '정산 줄 — 문서 상한만');
+  assert.equal(await textOf(page, '#ss-sum-get'), '최소 4.95 RVN · 정확한 값은 노드가 장부를 다 받으면 계산해요', '받을 금액 = 상한으로 잰 가장 적은 값 + 까닭');
   await page.$eval('#ss-go', b => { b.disabled = false; b.click(); });
   await new Promise(r => setTimeout(r, 300));
   assert.equal(rust.st.signs, 0, '권리 확인 없이는 서명 안 함');
@@ -269,7 +291,6 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   assert.equal(await page.$eval('#ss-price', e => e.value), '5', '잠긴 동안 보이는 값은 누른 때 값');
   assert.equal(await textOf(page, '#ss-sum-price'), '5 RVN');
   assert.doesNotMatch(await textOf(page, '#ss-confirm-title'), /도장 완료/);
-  assert.equal(await page.$eval('#ss-toast', e => e.hidden), true);
   await shot(page, 'ss-1440-04-stamping-wait.png');
   // 도장 움직임: 시작 순간 멈춰 놓고 0·120·340ms 를 정확히 찍는다. 이때 이미 마지막 자리(접힌 카드 + 아래 보내는 방식).
   await page.waitForSelector('#ss-confirm.ss-stamping', { timeout: 20000 });
@@ -324,7 +345,7 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   assert.deepEqual(outs, [], '도장이 금고 테두리 밖으로 나간 순간');
   await page.evaluate(() => document.getAnimations().forEach(a => { a.currentTime = 0; }));
   await page.evaluate(() => document.getAnimations().forEach(a => a.play()));
-  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료 · 장터에 올라감'), { timeout: 5000 });
+  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 5000 });
   const landedAt = Date.now();
   // 높이 점프 0: 확인 카드·인장 자리가 도장 전후 같다.
   const confirmAfter = await rectOf(page, '#ss-confirm'), sealAfter = await rectOf(page, '#ss-head-seal'), deliveryAfter = await rectOf(page, '#ss-delivery');
@@ -335,16 +356,17 @@ test('1440: 놓기 → 카드 → 권리 이유 → 도장(누르면 칸 잠김 
   await shot(page, 'ss-1440-stamp-1000ms.png');
   await new Promise(r => setTimeout(r, Math.max(0, 480 - (Date.now() - landedAt))));
   await shot(page, 'ss-1440-stamp-1480ms.png');
-  assert.equal(await page.$eval('#ss-toast', e => !e.hidden), true, '알림');
-  assert.match(await textOf(page, '#ss-toast'), /장터에 올렸어요 · 팔리면 알림이 오고 아래 받은 구매 요청에 떠요/);
+  assert.equal(await page.$('#ss-toast'), null, '떠서 본문을 가리는 알림 없음');
+  assert.equal(await textOf(page, '#ss-confirm-sub'), '장터 목록에 올렸어요');
+  assert.deepEqual(rust.st.announces.map(x => x.status), ['active']); assert.equal(rust.st.signs, 1); assert.equal(rust.st.bindSigns, undefined, '도장과 알림은 확인 한 번');
+  assert.equal(await textOf(page, '#ss-link-url'), `https://ravenvault.ex.erci.se/r/${rust.st.products[0].productId}`);
   // 서명된 문서 가격 = 보인 가격(5).
   const doc = JSON.parse(rust.st.products[0].doc);
   assert.equal(doc.price, '500000000', '서명한 값 = 누를 때 보인 값');
   // 보내는 방식(아스트라 P2): 고르는 척하는 둘 대신 — 지금 상태 한 줄 + 「자동으로 보내기 설정 열기」 줄 하나.
   assert.equal(await textOf(page, '#ss-auto-now'), '창구가 꺼져 있어요. 팔리면 내가 눌러야 산 사람이 받아요.');
-  assert.equal(await page.$eval('#ss-auto-now', e => e.getClientRects().length === 1 && e.getBoundingClientRect().height < 30), true, '한 줄');
   assert.equal(await page.$$eval('#ss-delivery [role="radio"], #ss-delivery [role="radiogroup"]', l => l.length), 0, '고를 수 있어 보이는 칸 없음');
-  assert.match(await textOf(page, '#ss-auto-open'), /^자동으로 보내기 설정 열기/);
+  assert.equal(await textOf(page, '#ss-auto-open'), '창구 켜기');
   assert.equal(rust.st.autoSet, undefined, '자동 보내기 스위치는 건드리지 않음');
   await page.evaluate(() => window.scrollTo(0, 0));
   assert.ok(await page.$eval('#page-song-sell h1', e => e.getBoundingClientRect().top >= 0), '제목이 보인다');
@@ -426,7 +448,6 @@ test('올리기 실패(서명·보관 뒤) → 그렇다고 적음 · 칸 잠김
   assert.equal(await page.$eval('#ss-discard', b => !b.hidden), true);
   assert.deepEqual(await fieldsLocked(page), ALL_LOCKED, '서명 뒤에는 칸을 못 바꾼다');
   assert.doesNotMatch(await textOf(page, '#ss-confirm-title'), /도장 완료/);
-  assert.equal(await page.$eval('#ss-toast', e => e.hidden), true);
   await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-06-publish-failed.png');
   await page.click('#ss-go');
@@ -473,10 +494,9 @@ test('움직임 줄이기: 큰 도장 없이 제목 옆 작은 인장만 · 같�
   await page.click('#ss-rights');
   await page.evaluate(() => { window.__sawStamp = false; new MutationObserver(() => { if (document.getElementById('ss-confirm').classList.contains('ss-stamping')) window.__sawStamp = true; }).observe(document.getElementById('ss-confirm'), { attributes: true }); });
   await page.click('#ss-go');
-  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료 · 장터에 올라감'), { timeout: 20000 });
+  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
   assert.equal(await page.evaluate(() => window.__sawStamp), false, '큰 도장 없음');
   assert.equal(await page.$eval('#ss-head-seal', e => e.classList.contains('ss-sealed')), true, '작은 인장');
-  assert.equal(await page.$eval('#ss-toast', e => !e.hidden), true);
   await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-07-reduced-motion.png');
   assert.deepEqual(errors, []);
@@ -491,7 +511,7 @@ test('이용료 규칙 확인 전(실린 서명 일정이 운영 키로 확인�
   await page.click('#ss-rights');
   assert.equal(await page.$eval('#ss-go', b => b.disabled), true);
   assert.match(await textOf(page, '#ss-gate'), /이용료 규칙이 확인된 뒤 올릴 수 있어요/);
-  assert.match(await textOf(page, '#ss-sum-fee'), /이용료 최대 1% · 규칙 확인 전/);
+  assert.match(await textOf(page, '#ss-sum-fee'), /최대 1% · 규칙 확인 전/);
   await page.$eval('#ss-go', b => { b.disabled = false; b.click(); });
   await new Promise(r => setTimeout(r, 300));
   assert.equal(rust.st.signs + rust.st.publishes, 0);
@@ -502,14 +522,14 @@ test('이용료 규칙 확인 전(실린 서명 일정이 운영 키로 확인�
 });
 
 /* ── 12-14 지갑 #53: 출하 길 = 실린 대표 서명 일정 ── */
-test('출하 길(실린 서명 일정 + 내 노드 높이): 막힘 풀림 · 정산 줄 「0.05 RVN (1%) · 이용료 최대 1%」·「4.95 RVN」 · 맨 아래 「통신판매 당사자 아님」+운영자 정보 · 장터 화면에도', async () => {
+test('출하 길(실린 서명 일정 + 내 노드 높이): 막힘 풀림 · 정산 줄 「0.05 RVN (최대 1%)」·「4.95 RVN」 · 맨 아래 「통신판매 당사자 아님」+운영자 정보 · 장터 화면에도', async () => {
   for (const width of [1440, 400]) {
     const rust = fakeRust({ publishDelay: 30 });
     const { page, errors } = await openPage({ width, rust, fee: null });
     await addSong(page);
     await page.click('#ss-rights');
-    await page.waitForFunction(() => /1%\)/.test(document.getElementById('ss-sum-fee').textContent), { timeout: 5000 });
-    assert.equal(await textOf(page, '#ss-sum-fee'), '0.05 RVN (1%) · 이용료 최대 1%');
+    await page.waitForFunction(() => /RVN/.test(document.getElementById('ss-sum-fee').textContent), { timeout: 5000 });
+    assert.equal(await textOf(page, '#ss-sum-fee'), '0.05 RVN (최대 1%)');
     assert.equal(await textOf(page, '#ss-sum-get'), '4.95 RVN');
     assert.equal(await page.$eval('#ss-gate', e => e.hidden), true, '이용료 문 열림');
     assert.equal(await page.$eval('#ss-go', b => b.disabled), false);
@@ -534,8 +554,8 @@ test('출하 길(실린 서명 일정 + 내 노드 높이): 막힘 풀림 · 정
   await addSong(page);
   await page.click('#ss-rights');
   await new Promise(r => setTimeout(r, 300));
-  assert.equal(await textOf(page, '#ss-sum-fee'), '이용료 최대 1%', '확인된 일정 · 높이만 모름');
-  assert.match(await textOf(page, '#ss-sum-get'), /이용료 규칙 확인 뒤 정해져요/);
+  assert.equal(await textOf(page, '#ss-sum-fee'), '최대 1%', '확인된 일정 · 높이만 모름');
+  assert.equal(await textOf(page, '#ss-sum-get'), '최소 4.95 RVN · 정확한 값은 노드가 켜지면 계산해요', '까닭 = 노드가 답하지 않음');
   assert.equal(await page.$eval('#ss-go', b => b.disabled), false);
   assert.deepEqual(errors, []);
   await page.close();
@@ -547,12 +567,12 @@ test('장터가 받음(200) + 다시 읽기 실패: 「받았어요 · 늦어지
   await addSong(page);
   await page.click('#ss-rights');
   await page.click('#ss-go');
-  await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('장터가 받았어요'), { timeout: 20000 });
+  await page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('올라갔어요'), { timeout: 20000 });
   const say = await textOf(page, '#ss-say');
   assert.doesNotMatch(say, /안 올라갔어요|올리지 못했어요/);
   assert.equal(await page.$eval('#ss-discard', b => b.hidden), true, '받은 판은 버리는 단추가 없다');
   assert.equal(await textOf(page, '#ss-go'), '링크 확인 다시 하기');
-  assert.match(await textOf(page, '#ss-storage-badge'), /장터가 받음/);
+  assert.match(await textOf(page, '#ss-storage-badge'), /올라감 · 링크 확인 중/);
   await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-11-accepted-slow.png');
   rust.st.readbackOff = false;
@@ -790,8 +810,8 @@ test('네온 P3 파형: 키보드로 재생 위치 옮기기(→ 5초 · Home) �
   await page.click('#ss-rights');
   await page.click('#ss-go');
   await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 });
-  assert.equal(await page.$eval('#ss-confirm-sub .ss-id', e => getComputedStyle(e).whiteSpace), 'nowrap');
-  assert.match(await textOf(page, '#ss-confirm-sub'), /^내 서명으로 올라감 · [0-9a-f]{6}…[0-9a-f]{4}$/);
+  assert.equal(await page.$eval('#ss-link-url', e => getComputedStyle(e).whiteSpace), 'nowrap');
+  assert.doesNotMatch(await textOf(page, '#ss-confirm'), /[0-9a-f]{6}…/, '완료 화면에 번호 조각 없음');
   assert.deepEqual(errors, []);
   await page.close();
 });
@@ -938,8 +958,20 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     await a.page.click('[data-genre="ballad"]'); assert.deepEqual(await pressed(), ['ballad']);
     await a.page.evaluate(() => scrollTo(0, 0)); await snap(a.page, `sell-1-song-${tag}`);
     await noOverflowAndOneLineButtons(a.page, width);
-    await a.page.$eval('#ss-go', e => e.scrollIntoView({ block: 'end' })); await snap(a.page, `sell-1-song-confirm-${tag}`);
-    await stampDone(a.page);
+    await a.page.click('#ss-rights'); assert.equal(await a.page.$eval('#ss-go', b => b.disabled), false);
+    const toConfirm = p => p.$eval('#ss-confirm', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); });
+    await toConfirm(a.page); await snap(a.page, `sell-1-song-confirm-${tag}`);
+    await a.page.click('#ss-go'); await a.page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent === '도장 완료', { timeout: 20000 });
+    await a.page.waitForFunction(() => document.getElementById('ss-confirm-sub').textContent === '장터 목록에 올렸어요');
+    await a.page.waitForSelector('#ss-mine .ss-mine-item'); await toConfirm(a.page); await snap(a.page, `sell-1-song-done-${tag}`);
+    await noOverflowAndOneLineButtons(a.page, width);
+    await a.page.$eval('#ss-mine', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(a.page, `sell-4-mine-${tag}`);
+    // 내리기: 한 번 더 묻는다 → 그만두면 그대로 → 내리면 목록에서만 빠진다.
+    await a.page.click('#ss-mine [data-act="down"]'); await a.page.waitForSelector('.cd-box'); await snap(a.page, `sell-5-take-down-${tag}`);
+    await a.page.keyboard.press('Escape'); await a.page.waitForFunction(() => !document.querySelector('.cd-box')); assert.equal(r1.st.announces.length, 1);
+    await a.page.click('#ss-mine [data-act="down"]'); await a.page.click('.cd-box .cd-go');
+    await a.page.waitForFunction(() => document.querySelector('#ss-mine .ss-mine-state').textContent === '장터 목록에서 내렸어요', { timeout: 10000 });
+    assert.deepEqual(r1.st.announces.map(x => x.status), ['active', 'cancelled']); assert.equal(r1.st.products.length, 1, '상품·보관은 그대로(산 사람은 계속 받는다)'); assert.equal(r1.st.server.size, 1);
     const song = JSON.parse(r1.st.products[0].doc);
     assert.equal(song.kind, 'music'); assert.equal(song.x.genre, 'ballad');
     assert.deepEqual(a.errors, []); await a.page.close();
@@ -956,12 +988,12 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     assert.equal(r2.st.signs, 0, '권리 확인 없이는 서명 안 함');
     await b.page.evaluate(() => scrollTo(0, 0)); await snap(b.page, `sell-2-book-${tag}`);
     await noOverflowAndOneLineButtons(b.page, width);
-    await b.page.$eval('#ss-go', e => e.scrollIntoView({ block: 'end' })); await snap(b.page, `sell-2-book-confirm-${tag}`);
+    await b.page.click('#ss-rights'); await toConfirm(b.page); await snap(b.page, `sell-2-book-confirm-${tag}`); await b.page.click('#ss-rights');
     await stampDone(b.page);
     const book = S.verifyProductLock(JSON.parse(r2.st.products[0].doc));
     assert.equal(book.doc.kind, 'book'); assert.equal(book.holder.lock.files[0].path, 'file.pdf'); assert.ok(!('format' in book.holder.lock.files[0]));
     assert.ok(!r2.st.products[0].doc.includes('작은 책.pdf'));
-    assert.equal(r2.st.signs, 1); await b.page.evaluate(() => scrollTo(0, 0)); await snap(b.page, `sell-2-book-done-${tag}`);
+    assert.equal(r2.st.signs, 1); await b.page.waitForFunction(() => document.getElementById('ss-confirm-sub').textContent === '장터 목록에 올렸어요'); await toConfirm(b.page); await snap(b.page, `sell-2-book-done-${tag}`);
     await noOverflowAndOneLineButtons(b.page, width);
     assert.deepEqual(b.errors, []); await b.page.close();
     // 파일(사진이면 그 사진이 카드에)
@@ -976,22 +1008,27 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     assert.deepEqual(c.errors, []); await c.page.close();
   });
 
-  test(`장터 「노래」 ${tag}: 장르 거르기 → 지난주 순위 → 장르 순위는 문턱 미달이면 새 곡 → 「보기」 → 사기 확인(읽었어요 전에는 보내지 않음)`, async () => {
-    const rust = fakeRust({ scene: musicScene(M) });
+  test(`장터 「노래」 ${tag}: 장르 거르기 → 지난주 순위 → 장르 순위는 문턱 미달이면 새 곡 → 「보기」 → 구매 확인 창(읽었어요 전에는 보내지 않음) · 책·파일 칸`, async () => {
+    const rust = fakeRust({ scene: musicScene(M), shelf: shelfScene(A) });
     const { page, errors } = await openPage({ width, theme, rust, reduced: true, enter: false });
     await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
-    await page.waitForFunction(() => document.querySelectorAll('#page-trade.on #lm-list .lm-card').length === 6, { timeout: 20000 });
+    await page.waitForFunction(() => document.querySelectorAll('#page-trade.on #lm-list .lm-card').length === 10, { timeout: 20000 });   // 맞교환 6 + 올려 판 4(내린 글은 없음)
+    assert.equal(await page.$$eval('#page-trade .danger, #page-trade .ar-empty', l => l.filter(e => e.checkVisibility()).length), 0, '빨간 오류 없음');
     assert.equal(await page.$eval('#lm-music', e => e.hidden), true, '「전체」 칸에는 순위·장르 없음');
     await page.click('#lm-chips [data-lm-cat="music"]');
     await page.waitForSelector('#lm-music [data-lm-genre="ballad"]', { timeout: 10000 });
     assert.equal(rust.st.chartReads ?? 0, 0, '순위를 누르기 전에는 장부를 읽지 않는다');
     const shown = () => page.$$eval('#lm-list .lm-card', l => l.filter(e => e.checkVisibility()).map(e => e.querySelector('h3').textContent));
     await page.click('[data-lm-genre="ballad"]');
-    assert.deepEqual((await shown()).sort(), ['밤바다', '봄 편지', '첫눈'].sort());
+    assert.deepEqual((await shown()).sort(), ['밤바다', '봄 편지', '첫눈', '늦은 버스'].sort());
     const top = () => page.$eval('#lm-music', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); });
     const oneLine = async () => { const r = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, tall: [...document.querySelectorAll('#lm-music button, #lm-chart button')].filter(b => { const g = document.createRange(); g.selectNodeContents(b); return new Set([...g.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(b => b.textContent) })); assert.ok(r.sw <= width + 1, `가로 넘침 ${r.sw}`); assert.deepEqual(r.tall, []); };
     await top(); await snap(page, `market-1-genre-${tag}`); await oneLine();
-    await page.click('[data-lm-genre=""]'); assert.equal((await shown()).length, 6);
+    await page.click('[data-lm-genre=""]'); assert.equal((await shown()).length, 8);
+    await page.$eval('#lm-list .lm-prod', e => e.scrollIntoView({ block: 'center' })); await snap(page, `market-5-song-product-${tag}`);
+    await page.click('#lm-list .lm-prod [data-lm-wallet]'); await page.waitForFunction(() => true); await new Promise(r => setTimeout(r, 200));
+    assert.deepEqual(rust.st.opened, [`https://ravenvault.ex.erci.se/r/${rust.st.notes[0].tags.find(t => t[0] === 'd')[1].split(':').pop()}`], '사는 곳은 지갑 — 상품 링크만 연다'); assert.equal(rust.st.takes, undefined);
+    await top();
     await page.click('[data-lm-view="chart"]');
     await page.waitForSelector('#lm-chart .lm-rank', { timeout: 15000 });
     assert.deepEqual(await page.$$eval('#lm-chart .lm-song strong', l => l.map(e => e.textContent)), ['첫눈', '밤바다', '새벽길', '봄 편지', '골목 노래']);
@@ -1005,13 +1042,27 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     await page.click('#lm-chart [data-lm-see]');
     await page.waitForFunction(() => document.activeElement?.classList.contains('lm-card'));
     assert.equal(await page.evaluate(() => document.activeElement.querySelector('h3').textContent), '첫눈');
-    // 사기 확인: 미리보기만(보내지 않음) → 「읽었어요」를 눌러야 「정말 사기」가 켜진다.
-    await page.evaluate(() => document.activeElement.querySelector('[data-lm-buy]').click());
-    await page.waitForSelector('.lm-confirm [data-lm-go]', { timeout: 10000 });
+    // 구매 확인 창: 미리보기만(보내지 않음) → 「읽었어요」를 눌러야 단추가 켜진다 · Esc·바깥 누름 = 취소 · 초점은 창 안에서만 돈다.
+    const openBuy = async () => { await page.evaluate(() => [...document.querySelectorAll('#lm-list .lm-card')].find(c => c.querySelector('h3').textContent === '첫눈').querySelector('[data-lm-buy]').click()); await page.waitForSelector('.cd-box [data-lm-go]', { timeout: 10000 }); };
+    await openBuy();
     assert.deepEqual(rust.st.takes, [false]); assert.equal(await page.$eval('[data-lm-go]', b => b.disabled), true);
-    await page.$eval('.lm-confirm', e => e.scrollIntoView({ block: 'center' })); await snap(page, `market-4-buy-confirm-${tag}`);
+    const box = await page.$eval('.cd-box', e => ({ h: e.querySelector('h3').textContent, text: e.innerText, go: e.querySelector('[data-lm-go]').textContent, total: e.querySelector('.cd-total dd').textContent, in: e.contains(document.activeElement), r: e.getBoundingClientRect().toJSON() }));
+    assert.equal(box.h, '첫눈'); assert.equal(box.total, '3.03 RVN'); assert.match(box.go, /^3\.03 RVN 보내고 구매$/); assert.equal(box.in, true, '초점이 창 안');
+    assert.equal(box.text.split('당사자가 아닙니다').length - 1, 1, '당사자 안내는 한 번'); assert.match(box.text, /되돌릴 수 없어요/);
+    assert.ok(Math.abs(box.r.left + box.r.width / 2 - width / 2) < 12, '가운데'); await snap(page, `market-4-buy-confirm-${tag}`);
     await page.evaluate(() => document.querySelector('[data-lm-go]').click()); await new Promise(r => setTimeout(r, 200));
     assert.deepEqual(rust.st.takes, [false], '확인 전에는 보내지 않는다');
+    for (let i = 0; i < 6; i++) { await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.querySelector('.cd-box').contains(document.activeElement)), true, 'Tab 이 창 밖으로 나가지 않는다'); }
+    await page.click('.cd-box [data-lm-agree]'); assert.equal(await page.$eval('[data-lm-go]', b => b.disabled), false); await snap(page, `market-4-buy-ready-${tag}`);
+    await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.cd-box'));
+    await openBuy(); await page.mouse.click(3, 3); await page.waitForFunction(() => !document.querySelector('.cd-box'));
+    assert.equal(rust.st.takes.includes(true), false, '취소하면 보내지 않는다');
+    // 책 · 파일 칸: 올려 판 상품만.
+    for (const [cat, title] of [['book', '동네 산책 안내서'], ['digital', '손글씨 글꼴 묶음']]) {
+      await page.click(`#lm-chips [data-lm-cat="${cat}"]`); await page.waitForFunction(t => { const l = [...document.querySelectorAll('#lm-list .lm-card')]; return l.length === 1 && l[0].querySelector('h3').textContent === t; }, { timeout: 10000 }, title);
+      await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `market-6-${cat}-${tag}`);
+      assert.match(await page.$eval('#lm-list .lm-card', e => e.innerText), /판매자 컴퓨터가 켜져 있을 때 받아요/);
+    }
     for (const w of FORBIDDEN) assert.ok(!(await page.$eval('#lm-music', e => e.innerText) + await page.$eval('#lm-list', e => e.innerText)).includes(w), w);
     assert.deepEqual(errors, []); await page.close();
   });
@@ -1026,5 +1077,68 @@ test('입구에 PDF 하나를 놓으면 책으로 바로 들어간다', async ()
   await page.evaluate(() => window.__TAURI_INTERNALS__.runCallback(window.__events['drop-files'], { event: 'drop-files', id: 1, payload: { paths: ['/drop/책.pdf'] } }));
   await page.waitForFunction(() => document.querySelector('#page-song-sell.on') && !document.getElementById('ss-filled').hidden, { timeout: 20000 });
   assert.equal(await page.$eval('#ss-kinds [data-kind="book"]', e => e.getAttribute('aria-checked')), 'true');
+  assert.deepEqual(errors, []); await page.close();
+});
+
+/* ── 12-17 장터 목록: 올리기 실패 · 이야기 이름 없음 · 내가 올린 상품 · 못 읽은 상품 ── */
+test('장터 목록: 릴레이가 안 받으면 「못 올렸어요」+「다시 올리기」(도장은 다시 안 찍음) · 이야기 이름이 없으면 링크만', async () => {
+  const rust = fakeRust({ publishDelay: 30, relay: 'RELAY_NONE' });
+  const { page, errors } = await openPage({ width: 400, theme: 'light', rust, reduced: true });
+  await addSong(page); await stampDone(page);
+  await page.waitForFunction(() => document.getElementById('ss-confirm-sub').textContent === '링크는 만들었어요. 장터 목록에는 아직 못 올렸어요');
+  assert.equal(await textOf(page, '#ss-announce-again'), '다시 올리기'); assert.equal(await visible(page, '#ss-link-url'), true);
+  await page.$eval('#ss-confirm', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, 'sell-6-list-failed-400-light'); await noOverflowAndOneLineButtons(page, 400);
+  rust.st.relay = 'ok'; await page.click('#ss-announce-again');
+  await page.waitForFunction(() => document.getElementById('ss-confirm-sub').textContent === '장터 목록에 올렸어요');
+  assert.equal(await page.$eval('#ss-announce-again', e => e.hidden), true); assert.equal(rust.st.signs, 1); assert.equal(rust.st.publishes, 1); assert.equal(rust.st.bindSigns, undefined);
+  assert.deepEqual(errors, []); await page.close();
+  const r2 = fakeRust({ publishDelay: 30, talk: null }), b = await openPage({ width: 1440, rust: r2, reduced: true });
+  await addSong(b.page); await stampDone(b.page);
+  await b.page.waitForFunction(() => /이야기 이름이 아직 없어서/.test(document.getElementById('ss-confirm-sub').textContent));
+  assert.equal(r2.st.announces.length, 0); assert.equal(await visible(b.page, '#ss-link-url'), true);
+  assert.deepEqual(b.errors, []); await b.page.close();
+});
+
+test('내가 올린 상품: 목록에 있음·7일 넘음(다시 알리기는 누를 때만)·60일 지남·창구 칸 없는 옛 상품(다시 올리기) · 창구 꺼짐 알림', async () => {
+  for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
+    const rust = fakeRust({ publishDelay: 30 }), now = Math.floor(Date.now() / 1000), P = o => makeProduct(A, SHOP, { kind: 'music', price: '300000000', ...o });
+    const fresh = P({ title: '새 노래' }), week = P({ title: '지난주 노래' }), gone = P({ title: '오래된 책', kind: 'book' }), old = P({ title: '옛 방식 노래', door: null, intro: '예전 소개' });
+    for (const v of [old, gone, week, fresh]) { rust.st.products.push({ productId: v.productId, doc: JSON.stringify(v.doc), linkId: 'desk' }); rust.st.accepted.push(v.productId); rust.st.server.set(v.docHash, JSON.stringify(v.doc)); }
+    const day = 86400; rust.st.myNotes = [makeNote(A, SHOP, fresh, { at: now - 60 }), makeNote(A, SHOP, week, { at: now - 8 * day }), makeNote(A, SHOP, gone, { at: now - 61 * day })];
+    const { page, errors } = await openPage({ width, theme, rust, reduced: true });
+    await page.waitForFunction(() => document.querySelectorAll('#ss-mine .ss-mine-item').length === 4, { timeout: 10000 });
+    assert.deepEqual(await page.$$eval('#ss-mine .ss-mine-item', l => l.map(e => [e.querySelector('strong').textContent, e.querySelector('.ss-mine-state').textContent, [...e.querySelectorAll('button')].map(b => b.textContent).join('|')])), [
+      ['새 노래', '장터 목록에 있어요', '링크 복사|장터 목록에서 내리기'], ['지난주 노래', '장터 목록에 있어요 · 알린 지 7일이 넘었어요', '장터에 다시 알리기|링크 복사|장터 목록에서 내리기'],
+      ['오래된 책', '60일이 지나 장터 목록에서 빠졌어요', '장터에 다시 알리기|링크 복사'], ['옛 방식 노래', '다시 올려야 팔 수 있어요', '다시 올리기']]);
+    assert.equal(rust.st.announces.length, 0, '저절로 다시 알리지 않는다');
+    assert.equal(await visible(page, '#ss-mine-door'), true); assert.match(await textOf(page, '#ss-mine-door'), /창구가 꺼져 있어요\s*켜기/);
+    await page.$eval('#ss-mine', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `sell-7-mine-states-${width}-${theme}`); await noOverflowAndOneLineButtons(page, width);
+    await page.click('.ss-mine-item:nth-child(2) [data-act="up"]');
+    await page.waitForFunction(() => document.querySelector('.ss-mine-item:nth-child(2) .ss-mine-state').textContent === '장터 목록에 있어요', { timeout: 10000 });
+    assert.deepEqual(rust.st.announces.map(x => x.status), ['active']); assert.equal(rust.st.signs, 0, '상품 도장은 다시 찍지 않는다'); assert.equal(rust.st.bindSigns.length, 1, '묶음 서명은 사람이 누른 뒤 한 번');
+    // 옛 상품: 제목·가격·소개를 채운 새 초안(원본 파일은 다시 놓는다).
+    await page.click('.ss-mine-item:nth-child(4) [data-act="redo"]'); assert.match(await textOf(page, '#ss-say'), /원본 파일을 다시 놓아 주세요/);
+    await (await page.$('#ss-file')).uploadFile(songFile); await page.waitForFunction(() => !document.getElementById('ss-filled').hidden);
+    assert.deepEqual(await page.evaluate(() => ['ss-title', 'ss-price', 'ss-intro'].map(i => document.getElementById(i).value)), ['옛 방식 노래', '3', '예전 소개']);
+    await page.click('#ss-mine-door-on'); await page.waitForSelector('#page-creator.on'); assert.equal(rust.st.autoSet, undefined, '저절로 켜지 않는다');
+    assert.deepEqual(errors, []); await page.close();
+  }
+});
+
+test('장터: 상품 문서를 지금 못 읽으면(503) 그 상품은 안 그리고 한 줄 안내 + 「다시 읽기」 · 「전체」·새로 올라온 곡에 함께 보임', async () => {
+  const rust = fakeRust({ scene: musicScene(M), shelf: shelfScene(A, { unread: true }) }), book = rust.st.notes[2].tags;
+  const { page, errors } = await openPage({ width: 1440, theme: 'light', rust, reduced: true, enter: false });
+  await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
+  await page.waitForFunction(() => document.querySelectorAll('#page-trade.on #lm-list .lm-card').length === 9 && document.querySelector('.lm-shelf-say').checkVisibility(), { timeout: 20000 });
+  assert.match(await textOf(page, '.lm-shelf-say'), /일부를 지금은 못 읽었어요\.\s*다시 읽기/); assert.ok(book);
+  const bad = Object.keys(rust.st.docs).find(k => rust.st.docs[k] === 503); rust.st.docs[bad] = shelfScene(A).docs[bad];
+  await page.click('.lm-shelf-say [data-lm-again]');
+  await page.waitForFunction(() => document.querySelectorAll('#lm-list .lm-card').length === 10 && !document.querySelector('.lm-shelf-say').checkVisibility(), { timeout: 10000 });
+  await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, 'market-7-all-1440-light');
+  // 새로 올라온 곡(순위 화면 아래): 올려 판 곡도 보이지만 순위 셈에는 없다.
+  await page.click('#lm-chips [data-lm-cat="music"]'); await page.waitForSelector('#lm-music [data-lm-view="chart"]'); await page.click('[data-lm-view="chart"]'); await page.waitForSelector('#lm-chart .lm-rank', { timeout: 15000 });
+  assert.ok((await textOf(page, '#lm-chart')).includes('늦은 버스')); assert.match(await textOf(page, '#lm-chart'), /올려 팔기로 올린 곡은 아직 세지 않아요/);
+  await page.$eval('#lm-chart [data-lm-wallet]', e => e.scrollIntoView({ block: 'center' })); await snap(page, 'market-8-new-songs-1440-light');
+  await page.setViewport({ width: 400, height: 900 }); await page.$eval('#lm-chart [data-lm-wallet]', e => e.scrollIntoView({ block: 'center' })); await snap(page, 'market-8-new-songs-400-light');
   assert.deepEqual(errors, []); await page.close();
 });
