@@ -121,11 +121,11 @@ function fakeDesk(over = {}) {
 const on = { enabled: true };
 
 /* ── ① 스위치 ── */
-test('① 스위치 꺼짐(출하 기본) → 아무것도 부르지 않음 · 옛 발행 잠금 그대로 · 러스트·화면도 꺼짐', async () => {
-  assert.equal(S.SONG_SELL_ENABLED, false, '출하 기본값은 꺼짐');
+test('① 스위치: 출하 기본은 켜짐(12-17, 화면·러스트 같은 값) · 끄면 아무것도 부르지 않음 · 옛 발행 잠금 그대로', async () => {
+  assert.equal(S.SONG_SELL_ENABLED, true, '출하 기본값은 켜짐');
   assert.equal(S.CREATOR_PUBLISH_PAUSED, true, '옛 「내 상품 올리기」 잠금(대표 10-14)은 그대로');
   const d = fakeDesk();
-  const sess = S.songSellSession(d.ports);            // 기본 = SONG_SELL_ENABLED
+  const sess = S.songSellSession(d.ports, { enabled: false });
   await assert.rejects(sess.post({ ...INPUT, rng: seededRng() }), e => e.code === 'closed');
   assert.equal(d.rust.calls.length + d.st.puts + d.st.publishes + d.st.keys.size + d.st.payToKeys.length, 0, '꺼져 있으면 서명·보관·열쇠·올리기 0');
   // 옛 길(대량 등록 올리기)은 여전히 막힘.
@@ -135,8 +135,8 @@ test('① 스위치 꺼짐(출하 기본) → 아무것도 부르지 않음 · �
   assert.equal(d.rust.calls.length, 0);
   // 러스트 명령: 같은 값 · 첫 줄 스위치 확인(cargo 시험이 첫 줄을 본다).
   const rs = readFileSync('src-tauri/src/song_sell.rs', 'utf8');
-  assert.match(rs, /^pub const SONG_SELL_ENABLED: bool = false;$/m);
-  assert.match(readFileSync('src/song-sell-flag.ts', 'utf8'), /^export const SONG_SELL_ENABLED: boolean = false;$/m);
+  assert.match(rs, /^pub const SONG_SELL_ENABLED: bool = true;$/m);
+  assert.match(readFileSync('src/song-sell-flag.ts', 'utf8'), /^export const SONG_SELL_ENABLED: boolean = true;$/m);
   // 화면: 입구는 기본 숨김, songSellOpen() 일 때만 보인다 · 곡 팔기 화면도 판매자 기능 + 스위치.
   const html = readFileSync('index.html', 'utf8');
   assert.match(html, /<div class="card ss-entry" id="ss-entry" hidden>/);
@@ -218,6 +218,24 @@ test('③ 데스크탑이 서명한 문서 = 지갑 폰 postSong 순서로 만�
   assert.equal(posted.doc.feeSchedule, P.feeTrackV2Hash(fee.track));
   const q = P.quoteFee({ doc: posted.doc, track: fee.track, height: NOW_H, activation: P.feeActivation({ height: NOW_H, launchHeight: fee.launchHeight }) });
   assert.equal(q.appliedBps, 100, '폰 견적 1% — 데스크탑 판정 바닥(1%)과 같다');
+});
+
+test('③ 책·장르 곡도 폰(postFile · postSong)과 같은 문서 바이트', { skip: W && existsSync(`${W}/phone/ui/store/file-adapter.ts`) ? false : '지갑의 책·파일 판매(file-adapter.ts)가 없어 건너뜀' }, async () => {
+  for (const f of ['core/creator/product-file.ts', 'core/creator/music-genre.ts', 'core/market/music-chart.ts']) assert.equal(sha(readFileSync(f)), sha(readFileSync(`${W}/${f}`)), `지갑과 다른 core: ${f}`);
+  const P = await moduleOf({ stdin: { contents: `export * from '${W}/phone/ui/store/music-adapter.ts'; export { draftProduct, signProduct, readFeeTrack } from '${W}/phone/ui/store/adapter.ts'; export { signMessageWithKeyForTest } from '${W}/core/signer/test-key.ts'; export { cidV1RawOf } from '${W}/core/creator/media-ref.ts'; export { sha256Hex } from '${W}/core/creator/bytes.ts'; export { EMBEDDED_FEE_TRACK_ENVELOPE, EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT } from '${W}/core/creator/fee-track-embedded.ts';`, resolveDir: process.cwd(), loader: 'ts' }, nodePaths: [new URL('../node_modules', import.meta.url).pathname] });
+  const fee = P.readFeeTrack({ track: P.EMBEDDED_FEE_TRACK_ENVELOPE.track, signature: P.EMBEDDED_FEE_TRACK_ENVELOPE.signature, launchHeight: P.EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT });
+  for (const input of [{ ...BOOK, intro: '' }, { ...FILES, intro: '' }, { ...INPUT, intro: '', genre: 'ballad' }]) {
+    const file = input.kind === 'book' || input.kind === 'digital';
+    const c = P.draftProduct({ title: input.title, priceText: input.priceText, kind: input.kind ?? 'music', sharePct: 0, media: [] }, { seller: SHOP_PUB, payTo: PAY_TO, fee, locale: 'ko' });
+    assert.ok(c.ok, JSON.stringify(c));
+    const draft = P.withProductExt(file ? c.value : P.withMusicGenre(c.value, input.genre), 'songSource', P.songSourceOf(input.song.bytes));
+    const productId = P.draftProductId(draft), locked = P.lockSong({ productId, song: input.song, rng: seededRng(), path: file ? P.fileProductPath(input.song.name) : undefined });
+    const urls = [`https://desk-7.tail1a2b.ts.net/ipfs/bafkrei${sha(locked.sealed.cipher).slice(0, 52)}`];
+    const lock = P.songLockSection(locked, P.cidV1RawOf(P.sha256Hex(locked.sealed.cipher)), urls, { downloadDays: input.downloadDays, format: file ? undefined : P.songFormatOf(input.song.name, input.song.mime) });
+    const phone = await P.signProduct(P.withSongLock(draft, lock), async m => P.signMessageWithKeyForTest(m, SHOP));
+    const posted = await S.songSellSession({ ...fakeDesk().ports, rng: seededRng() }, on).post(input);
+    assert.equal(posted.productId, productId); assert.equal(hex(posted.bytes), hex(phone.bytes), `${input.title}: 폰과 같은 바이트`);
+  }
 });
 
 test('③ 데스크탑 문서 자체: core verifyProductDoc·verifyProductDocExt·verifyProductLock 통과 · 판매자 = 가게 열쇠 · 잠금은 사람 손 전달 · 미리듣기 칸 없음', async () => {
@@ -360,6 +378,97 @@ test('⑧ 끝까지: 올리기 → /r/<상품 ID> 읽힘 → (가짜) 결제 →
   // 자동 보내기: 이 흐름은 켜는 명령이 없다(화면 코드도 auto_deliver_set 을 부르지 않는다).
   for (const f of ['src/song-sell-core.ts', 'src/song-sell.ts']) assert.doesNotMatch(readFileSync(f, 'utf8'), /auto_deliver_set/, f);
 });
+/* ── 12-17 책·디지털 파일 · 장르 ── */
+const enc = new TextEncoder();
+/** 압축 안 한 zip(저장 방식) — 시험용. */
+function zip(files) {
+  const locals = [], centrals = []; let off = 0;
+  for (const [name, body] of files) {
+    const n = Buffer.from(name), b = Buffer.from(body), head = Buffer.alloc(24);
+    head.writeUInt32LE(b.length, 12); head.writeUInt32LE(b.length, 16); head.writeUInt16LE(n.length, 20);
+    const local = Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4, 20, 0]), head, n, b]), mid = Buffer.alloc(14); mid.writeUInt32LE(off, 10);
+    centrals.push(Buffer.concat([Buffer.from([0x50, 0x4b, 1, 2, 20, 0, 20, 0]), head, mid, n])); locals.push(local); off += local.length;
+  }
+  const c = Buffer.concat(centrals), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(c.length, 12); end.writeUInt32LE(off, 16);
+  return new Uint8Array(Buffer.concat([...locals, c, end]));
+}
+const PDF = { name: '비밀 원고 최종.PDF', mime: 'application/pdf', bytes: enc.encode('%PDF-1.7\n작은 책 한 권') };
+const ZIP = { name: 'brushes.zip', mime: 'application/zip', bytes: zip([['그림/1.png', 'x'], ['읽어보기.txt', 'y']]) };
+const BOOK = { ...INPUT, kind: 'book', title: '작은 책', intro: '', song: PDF }, FILES = { ...INPUT, kind: 'digital', title: '붓 모음', song: ZIP };
+
+test('⑨ 책·디지털: 같은 길로 올라감 — 문서 kind · 경로 file.<확장자>(파일 이름은 공개되지 않음) · 소리 형식 칸 없음 · 파일 지문 · 열쇠 보관 → 서명 → 올리기 순서 · 이용료 1%', async () => {
+  for (const [input, path] of [[BOOK, 'file.pdf'], [FILES, 'file.zip']]) {
+    const d = fakeDesk(), order = [];
+    const put = d.ports.keys.put, sign = d.ports.signerFor, pub = d.ports.publish;
+    d.ports.keys.put = async (n, k) => { order.push('key'); return put(n, k); };
+    d.ports.signerFor = (kind, body) => { order.push('sign'); return sign(kind, body); };
+    d.ports.publish = async doc => { order.push('publish'); return pub(doc); };
+    const p = await S.songSellSession({ ...d.ports, rng: seededRng(input.kind) }, on).post({ ...input, genre: 'rock' });
+    assert.deepEqual(order, ['key', 'sign', 'publish']);
+    const v = S.verifyProductLock(p.doc, { expectedId: p.productId, expectedSeller: SHOP_PUB });
+    assert.equal(v.doc.kind, input.kind); assert.equal(v.doc.feeBps, 100);
+    assert.equal(v.holder.lock.files.length, 1);
+    const f = v.holder.lock.files[0];
+    assert.equal(f.path, path); assert.equal(f.plainSize, input.song.bytes.length); assert.ok(!('format' in f), '소리 형식 칸은 옛 앱이 거절한다');
+    assert.deepEqual(v.holder.lock.deliver, ['manual']);
+    assert.deepEqual(v.doc.x.songSource, { sha256: sha(input.song.bytes), size: input.song.bytes.length });
+    assert.ok(!('genre' in v.doc.x), '장르는 음악에만');
+    assert.ok(!JSON.stringify(p.doc).includes(input.song.name), '파일 이름은 문서에 없다');
+    assert.ok(!Buffer.from(d.st.stored.get(p.storeCid)).includes(Buffer.from(input.song.bytes)), '보관된 것은 잠긴 바이트');
+  }
+});
+
+test('⑨ 책·디지털 거절: 형식·위장·압축 안 프로그램·80MB·권리·종류 밖 → 서명·보관·올리기 0', async () => {
+  const big = new Uint8Array(80 * 1024 * 1024 + 1); big.set(enc.encode('%PDF-1.7'));
+  const bad = [
+    [{ ...BOOK, song: ZIP }, /책은 PDF·EPUB/], [{ ...BOOK, song: SONG }, /책은 PDF·EPUB/], [{ ...BOOK, song: { ...PDF, bytes: enc.encode('<!doctype html>') } }, /실제 내용이 달라요/],
+    [{ ...BOOK, song: { ...PDF, bytes: enc.encode('MZ' + ' '.repeat(80)) } }, /실행 파일/], [{ ...BOOK, song: { ...PDF, bytes: big } }, /80MB/],
+    [{ ...FILES, song: { ...ZIP, bytes: zip([['a/설치.EXE', 'x']]) } }, /실행 파일/], [{ ...FILES, song: { ...ZIP, bytes: zip([['go.url', 'x']]) } }, /실행 파일/],
+    [{ ...FILES, song: { name: 'a.html', mime: 'text/html', bytes: enc.encode('<p>') } }, /파일만 올릴 수 있어요/],
+    [{ ...BOOK, rights: false }, /./], [{ ...BOOK, kind: 'game' }, /./], [{ ...BOOK, downloadDays: 7 }, /./],
+  ];
+  for (const [input, word] of bad) {
+    const d = fakeDesk();
+    await assert.rejects(S.songSellSession({ ...d.ports, rng: seededRng() }, on).post(input), e => e.code === 'problems' && word.test(e.problems.join(' ')), String(word));
+    assert.equal(d.rust.calls.length + d.st.puts + d.st.keys.size + d.st.publishes + d.st.payToKeys.length, 0);
+  }
+  const no = fakeDesk();
+  await assert.rejects(S.songSellSession({ ...no.ports, rng: seededRng() }, on).post({ ...BOOK, rights: false }), e => e.problems.includes(S.FILE_RIGHTS_PROBLEM));
+});
+
+test('⑨ 장르: 고르면 서명 본문 x.genre · 안 고르면 칸 없음(옛 곡과 같은 바이트) · 모르는 값 거절', async () => {
+  const run = async genre => S.songSellSession({ ...fakeDesk().ports, rng: seededRng() }, on).post({ ...INPUT, ...genre });
+  const none = await run({}), nul = await run({ genre: null }), bal = await run({ genre: 'ballad' });
+  assert.equal(hex(none.bytes), hex(nul.bytes)); assert.ok(!('genre' in none.doc.x));
+  assert.equal(bal.doc.x.genre, 'ballad'); assert.notEqual(bal.productId, none.productId);
+  S.verifyProductLock(bal.doc, { expectedId: bal.productId, expectedSeller: SHOP_PUB });
+  await assert.rejects(run({ genre: 'polka' }), e => e.code === 'problems');
+});
+
+test('⑨ 책·디지털 전달: 결제 1% → 손으로 보내기 · 판매 창구 자동 보내기 둘 다 열람 글 → 산 사람이 연 바이트 = 원본', async () => {
+  for (const input of [BOOK, FILES]) {
+    const d = fakeDesk();
+    const p = await S.songSellSession({ ...d.ports, rng: seededRng(input.title) }, on).post(input);
+    const doc = d.st.registered.get(p.productId), pv = S.verifyProductLock(JSON.parse(doc), { expectedId: p.productId }), key = unhex(d.st.keys.get(`p.${p.productId}`));
+    const b = await buy5(pv, input.title);
+    const open = async grantText => {
+      const k = S.openProductLockGrant({ grantText, product: pv, txid: b.txid, lockPriv: LOCK5.priv }), cipher = d.st.stored.get(p.storeCid);
+      const plain = await S.decryptToMemory({ key: k, asset: pv.holder.asset, file: pv.holder.lock.files[0], read: async (o, n) => cipher.slice(o, o + n) });
+      assert.equal(hex(plain), hex(input.song.bytes), '원본과 같은 바이트');
+    };
+    const hand = S.handDeliver({ requestText: b.text, product: pv, key, tx: b.tx(6), ledger: realLedger(), now: 1_796_000_100 });
+    assert.ok(hand.ok, JSON.stringify(hand)); await open(hand.grant);
+    const eng = deskEngine({ products: [{ productId: p.productId, doc, linkId: 'desk' }], on: true, key });
+    eng.chain.set(b.txid, () => b.tx(6)); eng.post(b.text);
+    await eng.e.tick();
+    const o = eng.q().orders.find(x => x.txid === b.txid);
+    assert.equal(o?.state, 'delivered', JSON.stringify(o)); await open(o.grant);
+    // 결제가 없으면 어느 쪽도 보내지 않는다.
+    const wait = deskEngine({ products: [{ productId: p.productId, doc, linkId: 'desk' }], on: true, key }); wait.post(b.text); await wait.e.tick();
+    assert.equal(wait.q().orders[0].grant, undefined);
+  }
+});
+
 function realLedger() {
   const list = [];
   return { list: (asset, txid) => list.filter(e => e.asset === asset && e.txid === txid), add: e => list.push(e) };
