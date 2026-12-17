@@ -22,3 +22,6 @@ export * from "../../core/signed-lists/arcade-block";
 export { publicListKey, signBundle, applyBundle, emptyState } from "../../core/signed-lists/envelope";
 export * from "../../core/creator/arcade-file-check";
 export { marketLists } from "../../src/market-lists";
+// 12-17 게임 안에서 파는 것(rv-app-item v1)
+export * from "../../src/arcade-items";
+export { encodeArcadeItems, arcadeItemsFromFile } from "../../core/creator/arcade-items";

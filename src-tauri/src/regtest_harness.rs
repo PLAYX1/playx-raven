@@ -313,3 +313,17 @@ pub async fn start_public_relay() -> String {
     tokio::spawn(async move { let _ = axum::serve(l, app).await; });
     format!("ws://{addr}/")
 }
+
+// ── 12-17 오락실 돈: 문서 서명 확인은 단위 시험이 하고, 여기서는 앱이 쓰는 준비·보내기 함수를 그대로 부른다 ──
+pub use crate::arcade_money::Bill as ArcadeBill;
+pub async fn arcade_quote(b: &ArcadeBill) -> Result<Value, String> { crate::arcade_money::quote(b).await }
+pub async fn arcade_pay(token: &str, passphrase: Option<String>) -> Result<Value, String> { crate::arcade_money::pay(token, passphrase).await }
+pub fn arcade_give(b: &ArcadeBill, txid: &str) -> Result<String, String> { crate::arcade_money::give(&crate::arcade_money::dir(), &b.key, txid) }
+pub fn arcade_sent(b: &ArcadeBill, txid: &str) -> Result<(), String> { crate::arcade_money::sent(&crate::arcade_money::dir(), &b.key, txid) }
+pub fn arcade_ack(b: &ArcadeBill, txid: &str) -> Result<(), String> { crate::arcade_money::ack(&crate::arcade_money::dir(), &b.key, txid, "got") }
+pub async fn arcade_set_aside(b: &ArcadeBill) -> Result<(), String> { crate::arcade_money::set_aside(b).await }
+pub async fn arcade_owned(key: &str, items: &[&str]) -> Value { crate::arcade_money::owned(key, &items.iter().map(|s| s.to_string()).collect::<Vec<_>>()).await }
+pub fn arcade_lane(b: &ArcadeBill) -> String { b.lane() }
+pub fn app_lock_cycle() { crate::app_lock::lock_cycle_for_harness() }
+pub async fn pay_qr_check(pay_to: &str, price: u64, pay_ref: &str, asset: &str) -> Result<Value, String> { crate::pay_qr::pay_qr_rvn_check(pay_to.into(), price.to_string(), pay_ref.into(), Some(asset.into())).await }
+pub async fn pay_qr(pay_to: &str, price: u64, pay_ref: &str, asset: &str) -> Result<Value, String> { crate::pay_qr::pay_qr_rvn(pay_to.into(), price.to_string(), pay_ref.into(), Some(asset.into()), None).await }

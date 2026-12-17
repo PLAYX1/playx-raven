@@ -286,7 +286,9 @@ async fn call_rpc_inner(method: &str, params: Value, quick: Option<std::time::Du
             }
             // 닿지도 못했으면(연결 거부) 안 보낸 것이 확실하다. 그 밖에 보내는 부름이
             // 도중에 끊기면 노드가 받았는지 모른다.
-            RpcFailure::from(if send && !e.is_connect() {
+            // 그때만 번호(CODE_DOWN)를 붙인다 — 지급 기록을 지워도 되는 근거(arcade_items::surely_unsent).
+            let code = (send && e.is_connect()).then_some(CODE_DOWN);
+            let message = if send && !e.is_connect() {
                 sent_unknown_message(method, secs)
             } else if e.is_timeout() {
                 // 타임아웃이 없던 시절, 노드가 한 번 늦으면 화면이 "확인 중…"에서
@@ -294,7 +296,8 @@ async fn call_rpc_inner(method: &str, params: Value, quick: Option<std::time::Du
                 format!("노드가 {RPC_TIMEOUT_SECS}초 안에 답하지 않았습니다 ({method}). 따라잡는 중이거나 바쁠 수 있습니다.")
             } else {
                 format!("노드에 닿지 못했습니다 ({}): {e}", rpc_url())
-            })
+            };
+            RpcFailure { code, message }
         })?;
 
     // 인증에서 막힌 답(401·403)은 노드가 부름을 읽지도 않은 것이다 — 모름이 아니다.

@@ -97,7 +97,7 @@ test('확인 화면: AI 초안은 미리보기 문 · 권리 체크 · 받는 �
   assert.match(up, /frame\.onload = \(\) => \{\s*previewed = true;/);
   assert.match(up, /미리보기 다시 열기[\s\S]{0,80}pv\.disabled = false/, '연 뒤에는 보조 단추로 다시 켠다');
   const css = readFileSync('src/arcade-market.css', 'utf8');
-  assert.match(css, /\.ar-cf-acts \{ position: sticky; bottom: -40px;/);
+  assert.ok(!/\.ar-cf-acts \{[^}]*position: (sticky|fixed)/.test(css), '단추 띠는 고정하지 않는다 — 경고와 받는 곳을 가렸다(2026-12-17 검토)');
   assert.match(css, /\.ar-cf-acts \.row button \{ min-height: 44px; white-space: nowrap;/);
   const fill = up.slice(up.indexOf('function fillPreset'), up.indexOf('function reviewOpen'));
   assert.ok(!/payto/i.test(fill), 'fillPreset 는 받는 주소를 건드리지 않는다');

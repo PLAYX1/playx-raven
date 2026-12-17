@@ -158,7 +158,9 @@ export function mountUsedMarket(host: HTMLElement, deps: UsedDeps) {
       } catch (e) {
         if (my !== seq) return;
         list.innerHTML = ""; foot.hidden = true; host.hidden = false;
-        say.innerHTML = `<span class="danger">${copyHtml("중고 물건을 읽지 못했어요.")} ${esc(deps.errText(e))}</span>`;
+        // 개발자용 원문(「Error: …」)은 화면에 올리지 않는다.
+        const why = deps.errText(e);
+        say.innerHTML = `<span class="danger">${copyHtml("중고 물건을 읽지 못했어요.")} ${/\bError\b/.test(why) ? copyHtml("잠시 뒤 다시 눌러 주세요.") : esc(why)}</span>`;
         return;
       }
       if (my !== seq) return;

@@ -69,7 +69,7 @@ function installPay({ xpub, a00, operator, opened }) {
     pay_qr_rvn_receipts: () => st.rvn,
     pay_qr_rvn: () => ({ txid: 'ef'.repeat(32), sellerSats: '0', feeSats: '0' }),
     pay_qr_rvn_fee_estimate: () => '226000',
-    pay_qr_rvn_check: () => st.rvnCheck ?? { state: 'unknown' },
+    pay_qr_rvn_check: () => st.rvnCheck ?? { state: 'unsent' },
     pay_qr_rvn_tx_fee: () => st.txFee ?? '10000000',
     pay_qr_mine: ({ addresses }) => addresses.map(() => !st.notMine),
     btc_pay_resolve: () => st.btcResolve ?? { state: 'unknown' },
@@ -608,7 +608,29 @@ for (const theme of ['light', 'dark']) test(`1280px ${theme} RVN 보내기 결�
   await page.waitForSelector('[data-pq="pay-rvn"]', { visible: true, timeout: 10000 });
   assert.equal(await paid('a8b2c3d4e5f60718'), null);
   assert.match(await text(page, '.pq-notice.ok'), /다시 내도 돼요/);
-  assert.deepEqual((await calls(page, 'pay_qr_rvn_check')).map(c => c.args), [{ payTo: OTHER_RVN, priceSats: '1000000000', payRef: 'a8b2c3d4e5f60718', asset: null }]);
+  assert.deepEqual((await calls(page, 'pay_qr_rvn_check')).map(c => c.args).at(-1), { payTo: OTHER_RVN, priceSats: '1000000000', payRef: 'a8b2c3d4e5f60718', asset: null });
+  // 서명본이 남은 결제 → 「전달됐는지 확인하지 못했어요」 · 확인 창은 그 거래의 실제 수수료(어림 226000 이 아니라 310000).
+  await answer(() => ({ txid: 'ef'.repeat(32) }));
+  await page.evaluate(() => { window.__pq.rvnCheck = { state: 'resend', net: '310000' }; });
+  const est = (await calls(page, 'pay_qr_rvn_fee_estimate')).length;
+  await page.click('[data-pq="pay-rvn"]'); await page.waitForSelector('.pc-wrap [data-pc-go]', { visible: true });
+  const sheet = await text(page, '.pc-box');
+  assert.match(sheet, /전에 확인한 결제/); assert.match(sheet, /네트워크 수수료\s*0\.0031 RVN/); assert.match(sheet, /전달됐는지 확인하지 못했어요\. 같은 거래만 다시 보내요\./);
+  assert.equal((await calls(page, 'pay_qr_rvn_fee_estimate')).length, est, '새 거래의 어림을 쓰지 않는다');
+  await shot(page, `pq-e16-rvn-resend-${theme}.png`); await page.click('.pc-wrap [data-pc-stop]');
+  // 내는 중에 앱이 꺼져 거래 번호도 표시도 없는 기록 → 「이미 낸 결제」라고 하지 않고 러스트가 확인한다.
+  const crash = async (ref, check) => {
+    await page.evaluate((r, c) => { const s = JSON.parse(localStorage.getItem('rv-payqr-v1') ?? '{}'); s.paid = { ...s.paid, [r]: { via: 'rvn', at: Date.now() } }; localStorage.setItem('rv-payqr-v1', JSON.stringify(s)); window.__pq.rvnCheck = c; }, ref, check);
+    await page.click('#page-payqr .pq-back'); await readQr(page, qrText(req({ ref, btc: undefined })));
+  };
+  await crash('a1a2c3d4e5f60718', { state: 'unknown' });
+  await page.waitForSelector('.pq-notice.warn', { visible: true, timeout: 10000 });
+  assert.match(await text(page, '#payqr-host'), /전달 확인 필요/); assert.ok(!/이미 낸 결제/.test(await text(page, '#page-payqr')));
+  await crash('a2a2c3d4e5f60718', { state: 'sent', txid: 'cd'.repeat(32) });
+  await page.waitForFunction(() => /확인 기다리는 중/.test(document.querySelector('#payqr-host .pq-status')?.textContent ?? ''), { timeout: 10000 });
+  assert.equal((await paid('a2a2c3d4e5f60718')).txid, 'cd'.repeat(32));
+  await crash('a3a2c3d4e5f60718', { state: 'unsent' });
+  await page.waitForSelector('[data-pq="pay-rvn"]', { visible: true, timeout: 10000 }); assert.equal(await paid('a3a2c3d4e5f60718'), null, '안 나갔으면 다시 낼 수 있다');
   assert.deepEqual(errors, []);
   await page.close();
 });

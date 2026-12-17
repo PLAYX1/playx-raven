@@ -42,6 +42,7 @@ export type PayQrDeps = {
 /** 러스트가 붙이는 표지(번역 전 글 앞머리). 화면은 **이것만** 보고 가른다 — 번역된 글로 가르지 않는다. */
 type Marker = "PAYQR_UNSURE" | "PAYQR_REJECTED" | "BTC_UNSURE" | "BTC_REJECTED" | "NEED_PASS";
 const rawErr = (e: unknown): string => String(e instanceof Error ? e.message : e ?? "").trim();
+const RESEND_SAY = "전달됐는지 확인하지 못했어요. 같은 거래만 다시 보내요.";
 const markerOf = (e: unknown): Marker | null => (/^(PAYQR_UNSURE|PAYQR_REJECTED|BTC_UNSURE|BTC_REJECTED|NEED_PASS): /.exec(rawErr(e))?.[1] as Marker | undefined) ?? null;
 
 // ── 글자 ─────────────────────────────────────────────────────────────
@@ -485,8 +486,10 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
       const r = readPayRequest(raw, ctx.net, now());
       request = r; choice = r.rvn ? "rvn" : "btc"; tier = "fast"; pasted = ""; say(""); page = "choose";
       // 앞서 「전달 확인 필요」로 남은 결제면 고르기 대신 그 화면으로(다시 내지 않게).
-      const p = readStore(ctx.net).paid[r.ref];
-      if (p?.unsure) { sent = { via: p.via, txid: p.txid ?? "", paySats: (p.via === "btc" ? r.btc?.sats : r.rvn?.sats) ?? 0, feeSats: null, unsure: true }; page = "sent"; }
+      // 거래 번호가 없는 기록(내는 중에 앱이 꺼졌다)도 「이미 냈다」고 하지 않는다 — 러스트가 사실을 확인한다.
+      const p = readStore(ctx.net).paid[r.ref], cut = !!p && !p.txid && !p.unsure;
+      if (p && (p.unsure || cut)) { sent = { via: p.via, txid: p.txid ?? "", paySats: (p.via === "btc" ? r.btc?.sats : r.rvn?.sats) ?? 0, feeSats: null, unsure: true }; page = "sent"; }
+      if (cut) void recheckSent();
       if (btcOffered(r)) void loadBtc();
     } catch (e) { say(problemText(e), "bad"); }
     paint();
@@ -507,6 +510,8 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
 
   // ───── 손님: 고르기 ─────
   const paidFor = (r: PayRequest | null) => (r ? readStore(ctx.net).paid[r.ref] : undefined);
+  /** 같은 결제의 기록이 이미 있을 때의 말 — 거래 번호가 있어야 「이미 낸 결제」다. */
+  const paidSay = (r: PayRequest) => t(paidFor(r)?.txid && !paidFor(r)?.unsure ? "이미 낸 결제예요. 같은 QR로 다시 내지 않아요." : "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.");
   /** 내 비트코인 주소(받기·거스름·결제 QR 주소)인가 — 내 QR 을 내가 읽은 것. 이용료만 나가고 돈이 돌아온다. */
   function myBtcAddress(a: string): boolean {
     if (ctx.scan?.addrs.some((x) => x.address === a)) return true;
@@ -517,7 +522,7 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
     const r = request!;
     const rv = r.rvn ? (() => { try { return rvnPaySplit(r); } catch { return null; } })() : null;
     const paid = paidFor(r);
-    const blocked = !!paid;
+    const blocked = !!paid && !sending;
     const offered = btcOffered(r);
     let btcRow = "";
     if (offered && r.btc) {
@@ -529,7 +534,7 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
         (btcReady() && !ctx.account && rv ? `<button type="button" class="linkish pq-openbtc" data-pq="open-btc">${esc(t("비트코인 지갑 열기"))}</button>` : "");
     }
     const pickRvn = choice === "rvn" && !!rv;
-    return (blocked ? `<p class="pq-band bad" role="alert">${ICON.warn}<span>${esc(t("이미 낸 결제예요. 같은 QR로 다시 내지 않아요."))}</span></p>` : "") +
+    return (blocked ? `<p class="pq-band bad" role="alert">${ICON.warn}<span>${esc(paidSay(r))}</span></p>` : "") +
       (btcOverLimit(r) && !r.asset ? `<p class="pq-band warn">${ICON.warn}<span>${esc(t("BTC는 한 번에 0.001 BTC까지라 이 결제는 RVN으로만 낼 수 있어요."))}</span></p>` : "") +
       `<div class="pq-card pq-choose"><div class="pq-head"><h2 class="pq-title">${esc(r.title)}</h2><span class="pq-kindtag">${esc(t(r.kind === "goods" ? "물건 값" : "서비스 값"))}</span></div>` +
       `<div class="pq-choices" role="radiogroup" aria-label="${esc(t("결제 방법"))}">` +
@@ -558,13 +563,25 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
     try {
       // 네트워크 수수료 어림(노드가 같은 출력으로 채워 보기만). 잔액이 모자라면 여기서 멈춘다.
       let networkFeeAtoms: string | null = null;
-      try { networkFeeAtoms = await deps.invoke<string>("pay_qr_rvn_fee_estimate", args); }
+      // 앞서 낸 흔적부터 사실로 본다: 나갔으면 「이미 냈다」 · 모르면 확인 화면 · 서명본이 남았으면 그 거래만 다시 보낸다(그 거래의 실제 수수료로 확인받는다).
+      const was = await deps.invoke<{ state: string; txid?: string; net?: string }>("pay_qr_rvn_check", args);
+      if (was.state === "sent" && was.txid) {
+        save((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: "rvn", at: now(), txid: was.txid } } }));
+        sent = { via: "rvn", txid: was.txid, paySats: split.total, feeSats: null }; say(""); page = "sent"; return;
+      }
+      const again = was.state === "resend" && /^\d{1,12}$/.test(String(was.net));
+      if (!again && was.state !== "unsent") {
+        save((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: "rvn", at: now(), unsure: true } } }));
+        sent = { via: "rvn", txid: "", paySats: split.total, feeSats: null, unsure: true }; say(""); page = "sent"; return;
+      }
+      if (again) networkFeeAtoms = was.net!;
+      else try { networkFeeAtoms = await deps.invoke<string>("pay_qr_rvn_fee_estimate", args); }
       catch (e) { if (markerOf(e) === "PAYQR_REJECTED") throw e; networkFeeAtoms = null; }
-      const yes = await deps.confirmPay({ title: "결제 확인", receive: r.title, qty: null, priceAtoms: split.total, feeAtoms: split.devFee, feeIncluded: true, payTo: r.rvn.payTo, networkFeeAtoms, ok: "내기" });
+      const yes = await deps.confirmPay({ title: again ? "전에 확인한 결제" : "결제 확인", ...(again ? { note: RESEND_SAY } : {}), receive: r.title, qty: null, priceAtoms: split.total, feeAtoms: split.devFee, feeIncluded: true, payTo: r.rvn.payTo, networkFeeAtoms, ok: "내기" });
       if (!yes || !deps.active()) return;
       // 창을 보는 사이 시간이 지났거나 다른 창에서 냈으면 보내지 않는다.
       if (payRequestExpired(r, now())) throw new BtcPayError("expired");
-      if (paidFor(r)) throw new Error(t("이미 낸 결제예요. 같은 QR로 다시 내지 않아요."));
+      if (paidFor(r)) throw new Error(paidSay(r));
       // 「이미 낸 결제」 잠금은 보내기 **전에** — 못 남기면 보내지 않는다.
       store = mutateStoreStrict((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: "rvn", at: now() } } }), ctx.net);
       locked = true;
@@ -640,7 +657,7 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
   async function payBtc() {
     const r = request;
     if (!r?.btc || busy) return;
-    if (paidFor(r)) { say(t("이미 낸 결제예요. 같은 QR로 다시 내지 않아요."), "bad"); paint(); return; }
+    if (paidFor(r)) { say(paidSay(r), "bad"); paint(); return; }
     if (payRequestExpired(r, now())) { say(new BtcPayError("expired").message, "bad"); paint(); return; }
     if (myBtcAddress(r.btc.payTo)) { say(t("내 비트코인 주소로 된 결제 QR이에요. 판매자 화면의 QR을 읽어 주세요."), "bad"); paint(); return; }
     const before = plans()[tier]?.plan;
@@ -664,7 +681,7 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
       if (!pass || !deps.active()) return;
       // 서명 바로 전에 한 번 더: 시간 · 이미 낸 결제.
       if (payRequestExpired(r, now())) throw new BtcPayError("expired");
-      if (paidFor(r)) throw new Error(t("이미 낸 결제예요. 같은 QR로 다시 내지 않아요."));
+      if (paidFor(r)) throw new Error(paidSay(r));
       // 「이미 낸 결제」 잠금은 보내기 **전에** 쓴다(두 창·두 번 누름) — 못 남기면 보내지 않는다. 러스트도 결제마다 기록을 쥔다.
       store = mutateStoreStrict((s) => ({ ...s, paid: { ...s.paid, [r.ref]: { via: "btc", at: now() } } }), ctx.net);
       locked = true;
@@ -709,6 +726,10 @@ export function mountPayQr(host: HTMLElement, deps: PayQrDeps) {
         // BTC: 그 결제에 쓴 조각은 「다시 쓸 조각」으로 바꾼다 — 다시 낼 때 그 조각을 같이 써야 앞 서명과 충돌해 둘 중 하나만 산다.
         if (s0.via === "btc") save((s) => ({ ...s, spent: s.spent.map((x) => (x.ref === r.ref ? { ...x, reuse: true } : x)) }));
         sent = null; page = "choose"; say(t("보내지 않은 것을 확인했어요. 다시 내도 돼요."), "ok");
+      } else if (got.state === "resend") {
+        // 서명까지 했는데 전해졌는지 모르는 결제 — 다시 내면 러스트가 **그 서명본만** 다시 전한다. 사람이 확인 창을 다시 지난다.
+        unlock(r.ref);
+        sent = null; page = "choose"; say(t(RESEND_SAY), "warn");
       } else say(t("아직 확인되지 않았어요. 잠시 뒤 다시 확인해 주세요."), "warn");
     } catch (e) { say(shown(e), "bad"); }
     finally { busy = false; paint(); }

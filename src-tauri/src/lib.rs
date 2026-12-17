@@ -218,6 +218,9 @@ mod talk_notify;
 mod arcade;
 mod maju;
 // 11-13 「게임 올리기」 — 고른 폴더만 살펴보고 붙잡는다(화면이 경로를 못 준다).
+// 12-17 게임 안 「한 번 사면 계속 열리는 것」(rv-app-item v1) — 값표 · 사기 · 가졌나.
+mod arcade_items;
+mod arcade_money;
 mod arcade_upload;
 mod arcade_preview;
 mod arcade_guard;
@@ -405,8 +408,14 @@ pub fn run() {
             send::send_ack,
             arcade::arcade_catalog_sources,
             arcade::arcade_entry_reachable,
-            arcade::arcade_pay,
-            arcade::arcade_ack,
+            arcade_items::arcade_items_table,
+            arcade_items::arcade_item_owned,
+            arcade_items::arcade_quote,
+            arcade_items::arcade_pay,
+            arcade_items::arcade_give,
+            arcade_items::arcade_sent,
+            arcade_items::arcade_ack,
+            arcade_items::arcade_set_aside,
             maju::maju_call,
             maju::maju_pay,
             maju::maju_ack,
@@ -429,6 +438,7 @@ pub fn run() {
             arcade_upload::arcade_pick_folder,
             arcade_upload::arcade_pin_folder,
             arcade_upload::arcade_picked_write,
+            arcade_upload::arcade_picked_items,
             arcade_upload::arcade_preview_open,
             upload::ipfs_add_file,
             upload::ipfs_add_bundle,

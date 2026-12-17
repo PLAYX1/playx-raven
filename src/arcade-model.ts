@@ -120,25 +120,25 @@ export function gameUrl(p: Pick<ArcadeProduct, "docCid" | "entry" | "locked"> & 
   return href.startsWith(ARCADE_LINK_BASE) ? href : null;
 }
 
-/** 표지 그림 — 게임 폴더 맨 위의 cover.png/jpg/webp(파일 목록에 있고 잠기지 않은 것만). 없으면 null(색 칸 그대로). */
-export const COVER_FILES = ["cover.png", "cover.webp", "cover.jpg"] as const;
-export function coverUrl(p: Pick<ArcadeProduct, "docCid" | "doc">): string | null {
+/** 게임 폴더의 파일 하나 — 서명된 파일 목록에 있고 잠기지 않은 것만. 후보 중 첫째, 없으면 null. */
+function fileUrl(p: Pick<ArcadeProduct, "docCid" | "doc">, names: readonly string[]): string | null {
   if (!/^[A-Za-z0-9]{46,100}$/.test(p.docCid)) return null;
   const files = Array.isArray((p.doc as { files?: unknown })?.files) ? (p.doc as { files: { path?: unknown }[] }).files : [];
   const locked = new Set(Array.isArray(p.doc?.lock?.paths) ? p.doc.lock!.paths : []);
-  const hit = COVER_FILES.find((name) => files.some((f) => f?.path === name) && !locked.has(name));
+  const hit = names.find((name) => files.some((f) => f?.path === name) && !locked.has(name));
   return hit ? `${ARCADE_LINK_BASE}${p.docCid}/${hit}` : null;
 }
+/** 12-17 게임 안 물건 그림 — 게임 폴더의 rv-items/<id>.png(webp·jpg). 없으면 null(그림 없이 글만). */
+export const itemImageUrl = (p: Pick<ArcadeProduct, "docCid" | "doc">, id: string): string | null =>
+  /^[a-z0-9][a-z0-9-]{0,31}$/.test(id) ? fileUrl(p, ["png", "webp", "jpg"].map((x) => `rv-items/${id}.${x}`)) : null;
+
+/** 표지 그림 — 게임 폴더 맨 위의 cover.png/jpg/webp(파일 목록에 있고 잠기지 않은 것만). 없으면 null(색 칸 그대로). */
+export const COVER_FILES = ["cover.png", "cover.webp", "cover.jpg"] as const;
+export const coverUrl = (p: Pick<ArcadeProduct, "docCid" | "doc">): string | null => fileUrl(p, COVER_FILES);
 
 /** 11-27 미리보기 영상 — 맨 위 preview.mp4/webm(라비가 올리기 때 떠 둔 몇 초). 규칙은 표지와 같다(파일 목록에 있고 잠기지 않은 것만). */
 export const PREVIEW_FILES = ["preview.mp4", "preview.webm"] as const;
-export function previewUrl(p: Pick<ArcadeProduct, "docCid" | "doc">): string | null {
-  if (!/^[A-Za-z0-9]{46,100}$/.test(p.docCid)) return null;
-  const files = Array.isArray((p.doc as { files?: unknown })?.files) ? (p.doc as { files: { path?: unknown }[] }).files : [];
-  const locked = new Set(Array.isArray(p.doc?.lock?.paths) ? p.doc.lock!.paths : []);
-  const hit = PREVIEW_FILES.find((name) => files.some((f) => f?.path === name) && !locked.has(name));
-  return hit ? `${ARCADE_LINK_BASE}${p.docCid}/${hit}` : null;
-}
+export const previewUrl = (p: Pick<ArcadeProduct, "docCid" | "doc">): string | null => fileUrl(p, PREVIEW_FILES);
 
 /** 무료 게임만 결제 없이 연다. 한 판마다 내는 게임이라 「이미 산 게임」은 없다(폰과 같은 규칙, 대표 11-03). */
 export const playsWithoutPay = (p: Pick<ArcadeProduct, "priceSats">) => p.priceSats === 0;

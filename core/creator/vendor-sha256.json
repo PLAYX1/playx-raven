@@ -89,6 +89,7 @@
     "core/creator/keepers.ts": "3e1f4526450e670de8dddd8844b32b772d58cffc15dc0a251977619ac2ceb0df",
     "core/signed-lists/arcade-block.ts": "f2ca09ae941889e2f55c1a7607c830095bf11979b1cc0d1120359256d9a24cae",
     "core/creator/arcade-file-check.ts": "ab82dcc9ded5c3fee04e1ff0dfce7609324a7e02aea693ba010040a022204a5f",
+    "core/creator/arcade-items.ts": "0a63f6931611fac4a33e71e74e8417aefd4652a05e586852e3740e43a95191ec",
     "core/store/coin-trade.ts": "ee86cf8a737629895c5371e98886251e76ea188bce538b3e0cc68b9a02c5bc96",
     "core/creator/product-translations.ts": "26b7261a9f1e799a6c7b388b398b5d0ce745f8429a9abce7ac2a77c95b600d11",
     "core/creator/tool-name.ts": "efef01a7e3cd7bc277cae4e8d2aa25885331adf98521f1847ce6ee1a9e89e50e",

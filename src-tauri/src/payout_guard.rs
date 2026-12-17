@@ -26,6 +26,18 @@ fn private_new(path: &Path) -> std::io::Result<fs::File> {
     }
     options.open(path)
 }
+/// 새로 만들기만 한다(있으면 실패 — 덮어쓰지 않는다). 디스크까지 내린 뒤에 돌아온다.
+pub fn create_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = path.parent().ok_or("저장 경로 오류")?;
+    fs::create_dir_all(dir).map_err(|_| "저장 폴더 생성 실패")?;
+    let mut f = private_new(path).map_err(|_| "기록 생성 실패")?;
+    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|_| "기록 저장 실패")?;
+    sync_parent(path)
+}
+/// 이 칸에 남은 기록이 있나 — 읽지 못해도, 있는지조차 모르면 있다고 본다.
+pub fn pending_left(dir: &Path, lane: &str) -> bool {
+    !matches!(fs::symlink_metadata(dir.join(format!("{lane}.pending"))), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("저장 경로 오류")?;
     fs::create_dir_all(dir).map_err(|_| "저장 폴더 생성 실패")?;
@@ -60,8 +72,9 @@ impl MutationGuard {
         let path = dir.join(format!("{lane}.guard"));
         // 결제 QR 칸만: 이 표지는 파일 몇 개를 고치는 동안(밀리초)만 쥔다 — 네트워크를 기다리지 않는다.
         // 10분 넘게 남아 있으면 앞 프로세스가 그 사이 죽은 것이다(확인: 파일 시각). 지우고 한 번만 다시 잡는다.
+        // 12-17 오락실(한 판 `arcplay-` · 예전 `arcade` · 게임 안 물건 `arcitem-`)도 같은 까닭으로. 두 번 보내기는 이 표지가 아니라 `.pending` 이 막는다.
         // 다른 칸은 예전대로 닫힌 채 둔다(사람이 본다).
-        if (lane.starts_with("payqr-") || lane.starts_with("btcpay-")) && stale_guard(&path) { let _ = fs::remove_file(&path); }
+        if (lane == "arcade" || ["payqr-", "btcpay-", "arcitem-", "arcplay-"].iter().any(|p| lane.starts_with(p))) && stale_guard(&path) { let _ = fs::remove_file(&path); }
         let f = private_new(&path).map_err(|_| BLOCKED)?;
         f.sync_all().map_err(|_| BLOCKED)?;
         sync_parent(&path)?;
@@ -287,6 +300,16 @@ pub fn settle_pending(dir: &Path, lane: &str, id: &str, intent: &[u8], txid: Opt
     sync_parent(&marker)
 }
 
+/// 거래 번호도 없는 예전 기록을 **사람이 확인하고** 옆으로 치운다(지우지 않는다 — `….set-aside-<초>`). 저절로 부르지 않는다.
+pub fn set_aside(dir: &Path, lane: &str) -> Result<(), String> {
+    if !name_ok(lane) { return Err("지급 식별자 오류".into()); }
+    let _mutation = MutationGuard::take(dir, lane)?;
+    let marker = dir.join(format!("{lane}.pending"));
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "시계 오류")?.as_secs();
+    fs::rename(&marker, dir.join(format!("{lane}.set-aside-{secs}"))).map_err(|_| BLOCKED)?;
+    sync_parent(&marker)
+}
+
 /// 이 칸·이 결제의 영수증이 있나 — 내용(intent)을 모를 때(BTC 는 거래 번호가 내용에 들어 있다).
 /// Ok(None) = 영수증 없음(파일이 없다) · Ok(Some(txid)) · Err = 읽지 못함·망가짐(부르는 쪽은 「모름」으로 닫는다).
 pub fn receipt_any(dir: &Path, lane: &str, id: &str) -> Result<Option<String>, String> {
@@ -365,10 +388,16 @@ mod pending_tests {
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(STALE_GUARD_SECS + 5);
         fs::File::options().write(true).open(&g).unwrap().set_modified(old).unwrap();
         assert!(matches!(begin(&d, "payqr-eeeeeeeeeeeeeeee", "eeeeeeeeeeeeeeee", b"[5]").unwrap(), Begin::New(_)), "10분 넘은 표지는 풀린다");
-        let g2 = d.join("arcade.guard");
+        let g3 = d.join("arcade.guard");
+        fs::write(&g3, b"").unwrap();
+        assert!(begin(&d, "arcade", "x1", b"[6]").is_err());
+        fs::File::options().write(true).open(&g3).unwrap().set_modified(old).unwrap();
+        assert!(matches!(begin(&d, "arcade", "x1", b"[6]").unwrap(), Begin::New(_)), "오락실 칸도 10분 넘은 표지는 풀린다");
+        assert!(begin(&d, "arcade", "x2", b"[6]").is_err(), "그래도 결과를 모르는 기록(.pending)은 그대로 막는다");
+        let g2 = d.join("send.guard");
         fs::write(&g2, b"").unwrap();
         fs::File::options().write(true).open(&g2).unwrap().set_modified(old).unwrap();
-        assert!(begin(&d, "arcade", "x1", b"[6]").is_err(), "다른 칸은 사람이 본다");
+        assert!(begin(&d, "send", "x1", b"[6]").is_err(), "다른 칸은 사람이 본다");
         let _ = fs::remove_dir_all(&d);
     }
 }

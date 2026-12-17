@@ -79,7 +79,7 @@ export const PURCHASES_KEY = 'rv-market-purchases-v1';
 
 /** 상품 등급 설명(배지를 누르면). */
 const TIER_SAY: Record<string, string> = {
-  verified: '「검증됨」 — 레이븐볼트가 검토한 인증 가게예요.',
+  verified: '「검증됨」 — 레이븐볼트가 검토한 확인 판매자예요.',
   bonded: '「보증 · 미검증」 — 자동 점검과 보증만 통과한 판매자예요.',
   unverified: '「미검증」 — 검토하지 않은 판매자예요. 외부 링크로만 볼 수 있어요.',
 };

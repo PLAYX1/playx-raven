@@ -55,6 +55,7 @@ import { TALK_SOCIAL_COPY } from "./talk-social-copy";
 import { TALK_DESK_COPY } from "./talk-desk-copy";
 import { SHOP_TALK_COPY } from "./shop-talk-copy";
 import { ARCADE_COPY } from "./arcade-copy";
+import { ARCADE_ITEMS_COPY } from "./arcade-items-copy";
 import { MAJU_COPY } from "./maju-copy";
 import { AUCTION_COPY } from "./auction-copy";
 import { PAY_QR_COPY } from "./pay-qr-copy";
@@ -5767,6 +5768,10 @@ for (const [source, values] of Object.entries(WALLET_LINK_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 // 11-12 장터 「바로 해 보는 게임」(src/arcade-market.ts). 이미 있는 번역은 덮지 않는다.
+// 12-17 게임 안에서 파는 것(src/arcade-items-copy.ts)
+for (const [source, values] of Object.entries(ARCADE_ITEMS_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
 for (const [source, values] of Object.entries(ARCADE_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
