@@ -123,7 +123,55 @@ pub fn keep_wallet_before_new_node(path: &str) -> Result<(), String> {
     if skipped_old(path).is_none() {
         return Ok(());
     }
-    copy_wallet_once(&crate::paths::raven_dir(), &crate::paths::app_dir().join("wallet-before-new-node"))
+    let dir = crate::paths::raven_dir();
+    // 옛 노드를 막 껐으면 아직 지갑을 닫는 중일 수 있다. 자물쇠가 풀린 뒤에 복사한다.
+    if !copy_dir().exists() && dir.join("wallet.dat").exists() {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !lock_free(&dir) {
+            if std::time::Instant::now() > end {
+                return Err("레이븐 코어가 아직 이 지갑을 쓰고 있어요. 레이븐 코어를 닫고 잠시 뒤 다시 눌러 주세요.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+    copy_wallet_once(&dir, &copy_dir())
+}
+
+fn copy_dir() -> std::path::PathBuf { crate::paths::app_dir().join("wallet-before-new-node") }
+
+/// 새 노드가 지갑을 열고 암호까지 확인됐다 — 사본은 제 일을 다 했다.
+/// 🔴 남겨 두면 나중에 암호를 걸어도 **암호 없는 옛 열쇠**가 이 폴더에 그대로 있다(페이블 12-17).
+/// 우리가 만든 사본 폴더만 지운다. 쓰는 지갑은 안 건드린다.
+pub fn drop_wallet_copy() {
+    let d = copy_dir();
+    if d.join("wallet.dat").is_file() {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// 코어가 자료 폴더에 거는 자물쇠(`.lock`)가 풀려 있나. 확인만 하고 곧바로 놓는다.
+fn lock_free(dir: &std::path::Path) -> bool {
+    let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).open(dir.join(".lock")) else {
+        return !dir.join(".lock").exists();
+    };
+    #[cfg(unix)]
+    {
+        // 코어는 fcntl 자물쇠를 쓴다(flock 과 서로 못 본다). 묻기만 한다.
+        use std::os::unix::io::AsRawFd;
+        let mut l: libc::flock = unsafe { std::mem::zeroed() };
+        l.l_type = libc::F_WRLCK as _;
+        l.l_whence = libc::SEEK_SET as _;
+        let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETLK, &mut l) };
+        r != 0 || l.l_type == libc::F_UNLCK as libc::c_short
+    }
+    #[cfg(windows)]
+    {
+        match f.try_lock() {
+            Ok(()) => { let _ = f.unlock(); true }
+            Err(std::fs::TryLockError::WouldBlock) => false,
+            Err(_) => true,
+        }
+    }
 }
 
 fn copy_wallet_once(datadir: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
@@ -189,6 +237,7 @@ fn describe(running: Option<&str>, path: Option<String>, file_line: Option<Strin
         "restart_to_new": restart,
         // 깔려 있던 옛 노드를 건너뛰었으면 그 판. 조용히 바꾸지 않고 화면이 말한다.
         "skipped_old": skipped,
+        "wallet_copy": Some(copy_dir()).filter(|d| d.join("wallet.dat").is_file()),
         // 🔴 못 읽었으면 못 읽었다고 한다. 낡은 것으로 몰지 않는다.
         "say": match ok {
             Some(true) => "이 판으로 끝까지 따라잡을 수 있습니다.".to_string(),

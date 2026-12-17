@@ -61,6 +61,8 @@ function inPlace(b, s, description) {
   return out;
 }
 
+/** 함께 넣는 Kubo 의 판. 워크플로가 실제 파일에 물어 같은지 본다. */
+const KUBO = '0.43.0';
 const pad = (b, n) => Buffer.concat([b, Buffer.alloc((n - (b.length % n)) % n)]);
 const up = (v, n) => Math.ceil(v / n) * n;
 /** VS_VERSIONINFO 한 블록: 길이 · 값 길이 · 종류 · 열쇠 · (4바이트 맞춤) 값 · 아이들. */
@@ -72,12 +74,15 @@ function block(key, type, value, count, kids = []) {
   return b;
 }
 function versionInfo(description) {
-  const none = Buffer.alloc(0), text = u16(description + '\0');
+  const none = Buffer.alloc(0);
+  // 🔴 판 번호 칸이 비면 윈도우 도구(.NET)가 설명까지 빈칸으로 읽는다(12-17 빌드 실측). 출처도 함께 적는다.
+  const strings = Object.entries({ FileDescription: description, FileVersion: KUBO, ProductName: 'Kubo (IPFS)', ProductVersion: KUBO })
+    .map(([k, v]) => { const t = u16(v + '\0'); return block(k, 1, t, t.length / 2); });
   const fixed = Buffer.alloc(52);
   fixed.writeUInt32LE(0xfeef04bd, 0); fixed.writeUInt32LE(0x10000, 4);
   fixed.writeUInt32LE(0x40004, 32); fixed.writeUInt32LE(1, 36); // 윈도우 NT · 실행 파일
   return block('VS_VERSION_INFO', 0, fixed, 52, [
-    block('StringFileInfo', 1, none, 0, [block('040904b0', 1, none, 0, [block('FileDescription', 1, text, text.length / 2)])]),
+    block('StringFileInfo', 1, none, 0, [block('040904b0', 1, none, 0, strings)]),
     block('VarFileInfo', 1, none, 0, [block('Translation', 0, Buffer.from([0x09, 0x04, 0xb0, 0x04]), 4)]),
   ]);
 }

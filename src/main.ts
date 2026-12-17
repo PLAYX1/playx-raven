@@ -4660,6 +4660,9 @@ async function paintPartBody(): Promise<void> {
         (nv?.skipped_old && nv?.ok !== false
           ? `<p class="meta" style="margin-top:12px">${escapeHtml(tf("이 컴퓨터에 깔린 옛 레이븐 코어({0}) 대신 새 노드로 같은 지갑을 열어요. 깔린 프로그램과 지갑 파일은 지우지 않아요. 옛 레이븐 코어는 이제 열지 마세요.", String(nv.skipped_old)))}</p>`
           : "") +
+        (nv?.wallet_copy
+          ? `<p class="meta">${copyHtml("새 노드로 바꾸기 전 지갑 사본을 남겨 뒀어요. 지갑 암호를 걸거나 풀면 지워요.")}<br /><code class="addr">${escapeHtml(String(nv.wallet_copy))}</code></p>`
+          : "") +
         // 🔴 못 따라잡는 판이면 **제일 먼저** 말한다. 며칠 기다린 뒤에
         //    알게 되면 그 며칠이 통째로 버려진다.
         (nv?.restart_to_new

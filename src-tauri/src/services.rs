@@ -367,6 +367,14 @@ pub async fn services_start(only: Option<String>) -> Result<Value, String> {
     start_parts(files).await
 }
 
+/// 옛 노드 대신 새 노드로 처음 켜기 전의 지갑 사본. 못 남겼으면 까닭(자물쇠를 기다리므로 따로 돌린다).
+async fn keep_wallet_first() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| which("ravend").and_then(|p| crate::nodever::keep_wallet_before_new_node(&p).err()))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// 노드를 켜고, `files` 면 파일창고도 켠다. 켤 때(`boot.rs`)와 첫 실행
 /// (`open_shop`)은 모드를 보고(`mode::autostart_now`) 여기로 온다.
 pub async fn start_parts(files: bool) -> Result<Value, String> {
@@ -382,7 +390,7 @@ pub async fn start_parts(files: bool) -> Result<Value, String> {
         skipped.push(json!({ "what": "노드", "why": why }));
     } else if status["node"]["running"].as_bool().unwrap_or(false) {
         skipped.push(json!({ "what": "노드", "why": "이미 켜져 있습니다" }));
-    } else if let Some(why) = which("ravend").and_then(|p| crate::nodever::keep_wallet_before_new_node(&p).err()) {
+    } else if let Some(why) = keep_wallet_first().await {
         skipped.push(json!({ "what": "노드", "why": why }));
     } else if let Some(path) = which("ravend") {
         let datadir = crate::paths::raven_dir().to_string_lossy().to_string();
