@@ -241,6 +241,8 @@ export type SongSellPorts = {
   /** 이 곡만의 받는 주소(Rust work_pay_address — 있으면 다시 쓰고 없을 때만 만든다). */
   payTo(key: string, kind: SellKind): Promise<string>;
   fee(): Promise<FeeContext>;
+  /** 노드에 묻지 않고 바로 아는 일정(실린 서명 일정). 화면이 높이를 기다리는 동안 쓴다. */
+  feeNow?(): FeeContext;
   /** 잠근 곡을 내 곡 보관 자리에 둔다 → { cid(보관 자리 CID), urls(바깥에서 받을 주소), sha256, size(목록 값) }. */
   /** lock = 이 상품 열쇠로 잠겼는지 Rust 가 올리기 전에 확인할 값(열쇠는 넘기지 않는다 — 이미 열쇠 폴더에 있다). */
   putCipher(cipher: Uint8Array, lock: { productId: string; path: string; plainSize: number; plainSha256: string }): Promise<StoredCipher>;

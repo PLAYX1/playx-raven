@@ -1335,6 +1335,14 @@ function choose(title: string, message: string, yes: string, alt: string): Promi
 
 /// 화면 조각을 불러오지 못했을 때 빈 화면으로 두지 않는다(0.9.29) — 「불러오지 못했어요」와 「다시 시도」 단추를 그 칸 끝에 붙인다.
 /// 이미 붙어 있으면 또 붙이지 않는다. 단추를 누르면 안내를 지우고 같은 길을 다시 탄다(또 안 되면 다시 붙는다).
+/** 화면 조각을 내려받는 동안의 한 줄(12-18 — 느린 컴퓨터에서 10~30초 빈 종이로 보였다). 이미 그려졌으면 아무것도 안 한다. 돌려준 함수가 걷는다. */
+function paintLoading(host: HTMLElement | null): () => void {
+  if (!host || host.childElementCount) return () => undefined;
+  const p = document.createElement("p");
+  p.className = "meta loading-line"; p.setAttribute("role", "status"); p.innerHTML = copyHtml("불러오는 중…");
+  host.appendChild(p);
+  return () => p.remove();
+}
 function paintLoadFail(host: HTMLElement | null, retry: () => void, what: string, e: unknown) {
   console.warn(`${what} load failed`, e);
   if (!host || host.querySelector(":scope > .load-fail")) return;
@@ -5752,7 +5760,7 @@ function showPage(id: string) {
     bulkScreen = mountBulkScreen($("page-bulk"), { publisher: storeKeyBulkPublisher(key, undefined, connected) });
   }).catch((e) => paintLoadFail($("page-bulk"), () => showPage("bulk"), "bulk-products-ui", e));
   // 12-14 데스크탑 곡 팔기 — 스위치가 켜졌을 때만 여기까지 온다(위). 흐름은 song-sell-core(지갑 core 그대로).
-  if (id === "song-sell") void songSellMount().then((s) => s.enter()).catch((e) => paintLoadFail($("page-song-sell"), () => showPage("song-sell"), "song-sell", e));
+  if (id === "song-sell") { const off = paintLoading($("page-song-sell")); void songSellMount().then((s) => s.enter()).finally(off).catch((e) => paintLoadFail($("page-song-sell"), () => showPage("song-sell"), "song-sell", e)); }
   if (id === "artist") void artistLoad();
   // 🔴 **여태 모드를 바꿀 때만 그렸다.** 메뉴로 「돕는 중」에 다시 들어오면
   //    빈 화면이었다 — 8초 타이머가 도는 동안만 채워지고, 장사 모드에서는
@@ -18168,6 +18176,7 @@ async function openShopTalk() {
 async function openSellerToday() {
   const host = document.getElementById("shoptab-today");
   if (!host) return;
+  const off = paintLoading(host);
   try {
     if (!sellerToday) {
       const m = await import("./seller-today");
@@ -18183,6 +18192,7 @@ async function openSellerToday() {
       });
     }
     await sellerToday.refresh();
+    off();
     if (sellerTodayTick === undefined) {
       sellerTodayTick = window.setInterval(() => {
         if (currentPage !== "shop" || !document.getElementById("shoptab-today")?.classList.contains("on")) return;

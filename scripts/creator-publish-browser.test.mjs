@@ -23,7 +23,7 @@ const built = await build({ entryPoints: [join(root, 'scripts/fixtures/creator-c
 const core = { exports: {} };
 new Function('require', 'exports', 'module', built.outputFiles[0].text)(createRequire(import.meta.url), core.exports, core);
 // 장터 쪽 시험 상품(이미 체인에 있는 옛 RV. 상품)은 시험 고정물 legacyManifestForTest 로 재현한다 — 새 발행(publishContent)은 옛 이름을 막는다.
-const { mockCid, signMessageForTest, randomKey, addressOf, verifyManifest, legacyManifestForTest, MockPinAdapter, CREATOR_PUBLISH_PAUSED, CREATOR_PAUSE_SAY } = core.exports;
+const { mockCid, signMessageForTest, randomKey, addressOf, verifyManifest, legacyManifestForTest, MockPinAdapter, CREATOR_PUBLISH_PAUSED, CREATOR_PAUSE_SAY, CREATOR_MOVED_SAY } = core.exports;
 // 🔒 옛 이름 발행 화면 흐름 시험은 잠금(CREATOR_PUBLISH_PAUSED)이 풀릴 때만 돈다(지우지 않는다). 지갑 core 가 옛 RV. 새 발행을 늘 막으므로 풀 때 새 이름 규칙으로 다시 쓴다.
 const PAUSED_SKIP = CREATOR_PUBLISH_PAUSED ? '「내 상품 올리기」 임시 잠금 중(src/creator-pause.ts) — 옛 RV. 이름으로 올리고 등록하는 화면 흐름. 잠금 해제 때 새 이름 규칙으로 다시 쓴다' : false;
 const marketBundle = (await build({ stdin: { contents: "import { wireOpenMarket } from './src/open-market.ts'; import { policySchedule } from './core/creator/fee-schedule.ts'; window.__wireOpenMarket = wireOpenMarket; window.__policySchedule = policySchedule;", resolveDir: root, loader: 'ts' },
@@ -478,9 +478,9 @@ test('잠금 상태(출하 연결): 「내 상품 올리기」 마법사는 쉬�
   const report = {};
   for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     const page = await openCreator({ width, height: 844, theme });
-    assert.equal(await text(page, '#cw-paused'), CREATOR_PAUSE_SAY + ' 준비가 끝나면 다시 열려요.');
+    assert.equal(await text(page, '#cw-paused'), CREATOR_MOVED_SAY);
     assert.equal(await page.$eval('#cw-paused', e => e.getAttribute('role')), 'status');
-    assert.equal(await page.$eval('#dp-paused', e => e.textContent.includes('새 발행 방식으로 옮기는 중')), true, 'drop screen says the same');
+    assert.equal(await page.$eval('#dp-paused', e => e.textContent.includes('위 「올려 팔기」에서')), true, 'drop screen says the same');
     await page.click('#cw-guide-ok');
     assert.equal(await disabled(page, '#cw-start'), true, 'start stays locked even after 「읽었어요」');
     await page.evaluate(() => { const b = document.querySelector('#cw-start'); b.disabled = false; b.click(); }); // 단추를 우회해도 함수 입구가 막는다

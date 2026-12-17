@@ -21,17 +21,27 @@ pub(crate) fn request_close(app: &tauri::AppHandle) {
     let _=crate::ravi_companion::open_main(app);
     let _=app.emit_to("main", "ravi-close-requested", ());
 }
-async fn lock_state() -> &'static str {
-    match crate::raven::wallet_lock_state().await {
+fn lock_word(r: Result<Value, String>) -> &'static str {
+    match r {
         Ok(v) if v["encrypted"] == false => "unencrypted",
         Ok(v) if v["unlocked"] == false => "locked",
         Ok(v) if v["encrypted"] == true && v["unlocked"] == true => "open",
         _ => "unknown",
     }
 }
+async fn lock_state() -> &'static str { lock_word(crate::raven::wallet_lock_state().await) }
+/// 종료 창의 상태 질문(12-18). 노드가 바쁘면 보통 부름은 20초 넘게 줄을 서서 「상태를 확인하고 있어요…」에 멈춰 있었다.
+async fn lock_state_quick() -> &'static str { lock_word(crate::raven::wallet_lock_state_quick().await) }
+/// 종료 직전: 짧게 묻고, 모르면 한 번만 더 길게(끝이 있게) 묻는다. 그래도 모르면 unknown — 지어내지 않는다.
+async fn lock_state_bounded() -> &'static str {
+    match lock_state_quick().await {
+        "unknown" => tokio::time::timeout(std::time::Duration::from_secs(20), lock_state()).await.unwrap_or("unknown"),
+        s => s,
+    }
+}
 #[tauri::command]
 pub async fn ravi_lifecycle_status(app: tauri::AppHandle) -> Result<Value,String> {
-    let lock=lock_state().await;
+    let lock=lock_state_quick().await;
     let active=GATE.lock().unwrap_or_else(|e|e.into_inner()).active;
     Ok(json!({"lock":lock,"active":active,"tray":app.tray_by_id("main").is_some()}))
 }
@@ -42,7 +52,7 @@ pub async fn ravi_prepare_quit() -> Result<Value,String> {
         if g.active>0 || g.closing { return Err("진행 중인 전송이 끝난 뒤 종료해 주세요.".into()); }
         g.closing=true;
     }
-    let mut lock=lock_state().await;
+    let mut lock=lock_state_bounded().await;
     if lock=="open" {
         if crate::wallet::lock_wallet().await.is_err() {
             GATE.lock().unwrap_or_else(|e|e.into_inner()).closing=false;

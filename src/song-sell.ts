@@ -43,6 +43,8 @@ import { invokeTxInfo } from "./auto-deliver";
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 const RVN_ADDRESS = /^R[1-9A-HJ-NP-Za-km-z]{25,34}$/;
 const CHUNK = 32 * 1024;
+/** 이용료 높이를 기다리는 끝. 넘으면 높이 없이 실린 일정으로 간다(문서에는 일정 해시와 상한만 적힌다). */
+const FEE_HEIGHT_WAIT_MS = 8_000;
 const PENDING_KEY = "rv-song-sell-pending-v1";
 const STALE_KEY = "rv-song-sell-stale-v1";
 
@@ -61,6 +63,12 @@ export async function chainHeight(invoke: Invoke): Promise<{ height?: number; wa
     const b = o?.blocks;
     return o?.synced === true && typeof b === "number" && Number.isSafeInteger(b) && b > 0 ? { height: b + 1 } : { wait: "sync" };
   } catch { return { wait: "off" }; }
+}
+/** 높이를 정해진 시간만 기다린다. */
+async function heightSoon(invoke: Invoke): Promise<{ height?: number; wait?: "off" | "sync" }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<{ wait: "off" }>(r => { timer = setTimeout(() => r({ wait: "off" }), FEE_HEIGHT_WAIT_MS); });
+  try { return await Promise.race([chainHeight(invoke), late]); } finally { clearTimeout(timer); }
 }
 export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null; /** 시험 빌드 전용(song-sell-flag songSellTestFee) — { unverified: true } 면 확인 전 일정, 아니면 실린 서명 일정 + 준 높이. 출하 = 실린 서명 일정 + 내 노드 높이. */ fee?: () => Promise<unknown> } = {}): SongSellPorts & { announce: Announcer } {
   const sleep = opt.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)));
@@ -109,7 +117,8 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
     },
     fee: opt.fee
       ? async () => { const f = ((await opt.fee!()) ?? {}) as { unverified?: boolean; height?: number }; return f.unverified ? unsignedZeroFee() : embeddedFee(f.height); }
-      : async () => { const h = await chainHeight(invoke); return { ...embeddedFee(h.height), ...(h.wait ? { wait: h.wait } : {}) }; },
+      : async () => { const h = await heightSoon(invoke); return { ...embeddedFee(h.height), ...(h.wait ? { wait: h.wait } : {}) }; },
+    ...(opt.fee ? {} : { feeNow: () => embeddedFee() }),
     putCipher: (cipher, lock) => put(cipher, "song-cipher", "", lock),
     putPublic: (bytes, mime) => put(bytes, "public", mime),
     dropCipher: async cid => { await invoke("song_sell_store", { body: { action: "drop", cid } }); },
@@ -376,6 +385,8 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   let audioOk: boolean | null = null;
   /** 이용료 일정과 지금 높이. 높이를 몰랐으면(노드 꺼짐·따라잡는 중) 화면에 다시 오거나 칸을 고칠 때 다시 묻는다(10초에 한 번까지 — 저절로 되풀이하지 않는다). */
   function readFee() {
+    // 12-18 키오스크 실측: 노드가 바쁘면 높이 답이 안 와서 「규칙 확인 전」에 멈추고 단추가 잠겼다. 실린 서명 일정은 높이 없이도 확인되므로 먼저 쓴다.
+    if (!fee) fee = deps.ports.feeNow?.() ?? null;
     if (fee?.height || Date.now() - feeAt < 10_000) return;
     feeAt = Date.now();
     void deps.ports.fee().then(f => { fee = f; paint(); }).catch(() => undefined);
