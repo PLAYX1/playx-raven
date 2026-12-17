@@ -1,5 +1,5 @@
 /**
- * 음악 주간 차트 「이번 주 많이 산 곡」 — 12-05 페이블 판정(대표 확정) 그대로. 서버 집계 없음: 각 폰이 릴레이 글 + 체인 기록으로 같은 답을 낸다.
+ * 음악 주간 차트 「주간 많이 산 곡」 — 12-05 페이블 판정(대표 확정) 그대로. 서버 집계 없음: 각 폰이 릴레이 글 + 체인 기록으로 같은 답을 낸다.
  *
  * 세는 것 = 그 주(UTC 월 00:00 ~ 다음 월 00:00, 블록 시각)에 체인에서 확인된 1 RVN 이상 구매의 「서로 다른 구매자 수」.
  *   금액 합·재생·좋아요는 세지 않는다(탈중앙이라 재생·좋아요는 검증할 수 없다).
@@ -83,7 +83,15 @@ export type ChartSong = {
   operator?: boolean;
   /** 장르(판매자가 고른 값). 없으면 「기타」. */
   genre?: MusicGenre;
+  /** 12-17 종류. 없으면 노래. 책·파일은 product-chart.ts 가 넣는다. */
+  kind?: ChartKind;
+  /** 12-17 이 상품이 파는 값(원자 단위, 확인된 판마다). 있으면 결제 합계가 이 중 하나와 **정확히** 같을 때만 센다. */
+  prices?: readonly string[];
+  /** 12-17 그 밖에 판매자 것으로 확인된 주소(가게 주소·다른 상품의 받는 주소) — 여기서 낸 돈은 구매로 세지 않는다. */
+  sellerAddrs?: readonly string[];
 };
+export type ChartKind = 'music' | 'book' | 'digital';
+export const chartKindOf = (s: Pick<ChartSong, 'kind'> | undefined): ChartKind => s?.kind ?? 'music';
 /** 구매 한 건(주장) — 이 곡을 이 거래로 샀다. 믿지 않는다: verifier 가 체인 거래로 다시 확인한다. */
 export type ChartPurchase = { song: string; txid: string };
 /** 체인이 확인한 구매 사실. 없으면(null) 세지 않는다. */
@@ -128,6 +136,8 @@ export function musicChart(input: {
   isOperator?: (issuer: string) => boolean;
   /** 이 장르 곡만(없으면 전체). */
   genre?: MusicGenre;
+  /** 이 종류만(없으면 전체). 장르와 같이 사람 묶기 뒤에 거른다. */
+  kind?: ChartKind;
 }): MusicChart {
   const { week } = input;
   const operator = isOperatorFn(input.isOperator);
@@ -138,7 +148,7 @@ export function musicChart(input: {
   }
   // 올린 사람마다 받는 주소 전부 — 한 판매자의 다른 곡 주소로 산 것도 판매자 자신.
   const issuerAddrs = new Map<string, Set<string>>();
-  for (const s of songs.values()) { const set = issuerAddrs.get(s.issuer) ?? new Set<string>(); [...s.payTo, ...(s.productPayTo ?? [])].forEach(a => set.add(a)); issuerAddrs.set(s.issuer, set); }
+  for (const s of songs.values()) { const set = issuerAddrs.get(s.issuer) ?? new Set<string>(); [...s.payTo, ...(s.productPayTo ?? []), ...(s.sellerAddrs ?? [])].forEach(a => set.add(a)); issuerAddrs.set(s.issuer, set); }
 
   const excluded: ChartExcluded[] = [];
   const counted: { song: string; pay: ChartPayment }[] = [];
@@ -174,6 +184,7 @@ export function musicChart(input: {
   const people = new Set<number>();
   const perSong = new Map<string, { people: Set<number>; first: { h: number; txid: string } }>();
   counted.forEach(({ song, pay }, i) => {
+    if (input.kind && chartKindOf(songs.get(song)) !== input.kind) return;
     if (input.genre && musicGenreOf(songs.get(song)?.genre) !== input.genre) return;
     const who = find(i);
     people.add(who);
@@ -199,14 +210,14 @@ export const chartOpen = (chart: Pick<MusicChart, 'buyers' | 'songs'>): boolean 
 
 export type NewSongRow = { song: string; title: string; issuer: string; publishedAt: number; operator: boolean; image?: string | null; sellerName?: string };
 /** 「새로 올라온 곡」 — 최신순(같으면 곡 이름), 올린 사람마다 2곡, 모두 10곡. */
-export function newSongs(songs: readonly ChartSong[], options: { isOperator?: (issuer: string) => boolean; max?: number; genre?: MusicGenre } = {}): NewSongRow[] {
+export function newSongs(songs: readonly ChartSong[], options: { isOperator?: (issuer: string) => boolean; max?: number; genre?: MusicGenre; kind?: ChartKind } = {}): NewSongRow[] {
   const operator = isOperatorFn(options.isOperator);
   const max = options.max ?? NEW_SONGS_MAX;
   const sorted = [...songs].sort((a, b) => b.publishedAt - a.publishedAt || (songRoot(a.song) < songRoot(b.song) ? -1 : songRoot(a.song) > songRoot(b.song) ? 1 : 0));
   const perIssuer = new Map<string, number>(), seen = new Set<string>(), out: NewSongRow[] = [];
   for (const s of sorted) {
     const key = songRoot(s.song);
-    if (seen.has(key) || (options.genre && musicGenreOf(s.genre) !== options.genre)) continue;
+    if (seen.has(key) || (options.kind && chartKindOf(s) !== options.kind) || (options.genre && musicGenreOf(s.genre) !== options.genre)) continue;
     const n = perIssuer.get(s.issuer) ?? 0;
     if (n >= NEW_SONGS_PER_ISSUER) continue;
     seen.add(key); perIssuer.set(s.issuer, n + 1);
@@ -227,11 +238,11 @@ export type MusicChartView = (
 export function musicChartView(input: Parameters<typeof musicChart>[0]): MusicChartView {
   const chart = musicChart(input);
   if (chartOpen(chart) && chart.rows.length > 0) return { mode: 'chart', week: chart.week, rows: chart.rows, buyers: chart.buyers, songs: chart.songs };
-  return { mode: 'new', week: chart.week, rows: newSongs(input.songs, { isOperator: input.isOperator, genre: input.genre }), buyers: chart.buyers, songs: chart.songs };
+  return { mode: 'new', week: chart.week, rows: newSongs(input.songs, { isOperator: input.isOperator, genre: input.genre, kind: input.kind }), buyers: chart.buyers, songs: chart.songs };
 }
 /** 전체 + 장르별 보기. 장르가 하나뿐이면(아무도 안 골랐으면 모두 「기타」) byGenre 를 붙이지 않는다 — 전체와 같은 것을 두 번 보이지 않는다. */
 export function musicChartViews(input: Omit<Parameters<typeof musicChart>[0], 'genre'>): MusicChartView {
-  const all = musicChartView(input), genres = genresPresent(input.songs.map(s => musicGenreOf(s.genre)));
+  const all = musicChartView(input), genres = genresPresent(input.songs.filter(s => !input.kind || chartKindOf(s) === input.kind).map(s => musicGenreOf(s.genre)));
   if (genres.length < 2) return all;
   return { ...all, byGenre: Object.fromEntries(genres.map(genre => [genre, musicChartView({ ...input, genre })])) };
 }
@@ -305,6 +316,7 @@ export function productVerifier(txs: ReadonlyMap<string, NormalizedTx>, feeAddre
     let expected: number;
     try { expected = splitPaymentSats(Number(total)).devFee; } catch { return null; }
     if (BigInt(expected) !== fee) return null;
+    if (song.prices && !song.prices.includes(String(total))) return null; // 12-17 문서의 값과 다른 돈은 이 상품의 구매가 아니다
     const payers = [...new Set(ins)];
     return { txid: tx.txid, blockHeight: tx.blockHeight, blockTime: tx.blockTime, priceSats: Number(total), sellerShareSats: Number(seller), recipient: null, payers, sellerInputs: [] };
   };

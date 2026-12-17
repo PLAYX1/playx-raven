@@ -229,6 +229,7 @@ mod arcade_gw;
 mod song_store;
 mod song_sell;
 mod product_announce;
+mod product_buy;
 // 12-07 곡 받는 주소 「자동」 — 상품마다 이름표 주소 · 집 곡 주소 표를 서명해 올리기.
 mod song_payto;
 mod arcade_invoice;
@@ -494,6 +495,23 @@ pub fn run() {
             product_announce::product_announce_mine,
             product_announce::product_announce_products,
             product_announce::product_announce_doc,
+            product_buy::product_buy_prepare,
+            product_buy::product_buy_cancel,
+            product_buy::product_buy_sign,
+            product_buy::product_buy_send,
+            product_buy::product_buy_ledger,
+            product_buy::product_buy_resend,
+            product_buy::product_buy_confirmations,
+            product_buy::product_buy_kept_doc,
+            product_buy::product_buy_done,
+            product_buy::product_orders_read,
+            product_buy::product_orders_write,
+            product_buy::product_key_probe,
+            product_buy::product_door_query,
+            product_buy::product_door_publish,
+            product_buy::product_file_probe,
+            product_buy::product_file_get,
+            product_buy::product_file_read,
             chain_store::chain_store_issue,
             chain_store::chain_store_join,
             chain_store::chain_store_status,

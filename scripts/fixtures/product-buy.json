@@ -1,0 +1,123 @@
+{
+ "note": "가짜 열쇠로 만든 시험 자료(scripts/fixtures/product-buy-world.mjs)",
+ "productId": "52d495e503bf7d9151a592e5283d6e864d2bfd788f08bb000ba0a6eab0046118",
+ "docHash": "4e8aee4b9f307889f278a2622d5926b382588a513bc48e3976c7f7619535aa17",
+ "doc": {
+  "v": 1,
+  "kind": "book",
+  "seller": "036d9fb83be976fd6952a2bd25ea5f4ce626c08b13d3bf666b4bba67a026b3878a",
+  "payTo": "RWtrvPKiBoh9vxncayXMnxCaeJA49zyy38",
+  "title": "공유 시험 책",
+  "price": "300000000",
+  "media": [],
+  "feeBps": 300,
+  "feeSchedule": "e00e145c0c481777b711e65325caea15ce4ccef2be5b8e7232978921d7dd0ad0",
+  "rev": 0,
+  "id": null,
+  "prev": null,
+  "x": {
+   "deliverDoor": "8e2e3e11bedc46bd0fbbea4a935f7be586193e1bdd28f709cd44449e177fb7a0"
+  },
+  "lock": {
+   "scheme": "rv-lock-v1",
+   "chunk": 65536,
+   "keyId": "0b4a6d0b7313ad3c7a5ebaca48f5091c",
+   "wrap": "x25519-hkdf-sha256-xchacha20poly1305",
+   "deliver": [
+    "manual"
+   ],
+   "files": [
+    {
+     "path": "book.pdf",
+     "cid": "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG",
+     "plainSize": 70015,
+     "plainSha256": "83a1495fff75125d989382231914275cbb3d2fc9f017601243c3e3a81b829b35",
+     "cipher": {
+      "urls": [
+       "https://seller-desk.example.org/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"
+      ],
+      "sha256": "c4bbc7b93d204f30a463c94c4627f477b9c58c43e74fb785899fa284be8afc6e",
+      "size": 70095
+     }
+    }
+   ],
+   "downloadDays": 90
+  },
+  "sig": "IBhdTw9i6W4HaeBGOcqt7viHNyzxlufbQBkq9l3nUAAzWOFkku2cgTeYjDjuGYAIhJ2D0Nvse8Oul6auWHpEDBs="
+ },
+ "order": {
+  "productId": "52d495e503bf7d9151a592e5283d6e864d2bfd788f08bb000ba0a6eab0046118",
+  "docHash": "4e8aee4b9f307889f278a2622d5926b382588a513bc48e3976c7f7619535aa17",
+  "payTo": "RWtrvPKiBoh9vxncayXMnxCaeJA49zyy38",
+  "unitPriceAtoms": "300000000",
+  "qty": 1,
+  "shippingAtoms": "0",
+  "priceAtoms": "300000000",
+  "split": [
+   {
+    "role": "seller",
+    "address": "RWtrvPKiBoh9vxncayXMnxCaeJA49zyy38",
+    "atoms": "297000000"
+   },
+   {
+    "role": "fee",
+    "address": "RLFnbkjmf1VCVq7D9TZvRp7fv6W97rm2cB",
+    "atoms": "3000000"
+   }
+  ],
+  "buyerKeyHash": "3cc08dde48d26ff011f1ddf375db353b2d6f7af87179af9cdc9646411cab7423",
+  "nonce": "5fe051d46ef2093c49fd032e38e4aee6"
+ },
+ "orderHash": "867dc945c76d35e297fa5fcd585b25ac0474b1177685f07a8813169c714a2d1e",
+ "memo": "6a2552564c5402867dc945c76d35e297fa5fcd585b25ac0474b1177685f07a8813169c714a2d1e",
+ "txid": "b0699f56b63a0430b886d9978d9c58d09bbd65b13b77f5291cfcf755d23cc2f4",
+ "lockPub": "b2d9e43e2b2ecb5f3049973ce6c9ac770d6a23a9b05e1ec01bc61798fe04d35d",
+ "lockPriv": "3beda24e635b453ba6caef9d0d214aae17d5627894b3b47afab50e9d73a74c03",
+ "at": 1797500641,
+ "message": "RAVENVAULT-LOCK-REQ-V1\nRVP1:52d495e503bf7d9151a592e5283d6e864d2bfd788f08bb000ba0a6eab0046118\nb0699f56b63a0430b886d9978d9c58d09bbd65b13b77f5291cfcf755d23cc2f4\nb2d9e43e2b2ecb5f3049973ce6c9ac770d6a23a9b05e1ec01bc61798fe04d35d\n1797500641",
+ "request": "RVPQ1.eyJvcmRlciI6eyJidXllcktleUhhc2giOiIzY2MwOGRkZTQ4ZDI2ZmYwMTFmMWRkZjM3NWRiMzUzYjJkNmY3YWY4NzE3OWFmOWNkYzk2NDY0MTFjYWI3NDIzIiwiZG9jSGFzaCI6IjRlOGFlZTRiOWYzMDc4ODlmMjc4YTI2MjJkNTkyNmIzODI1ODhhNTEzYmM0OGUzOTc2YzdmNzYxOTUzNWFhMTciLCJub25jZSI6IjVmZTA1MWQ0NmVmMjA5M2M0OWZkMDMyZTM4ZTRhZWU2IiwicGF5VG8iOiJSV3RydlBLaUJvaDl2eG5jYXlYTW54Q2FlSkE0OXp5eTM4IiwicHJpY2VBdG9tcyI6IjMwMDAwMDAwMCIsInByb2R1Y3RJZCI6IjUyZDQ5NWU1MDNiZjdkOTE1MWE1OTJlNTI4M2Q2ZTg2NGQyYmZkNzg4ZjA4YmIwMDBiYTBhNmVhYjAwNDYxMTgiLCJxdHkiOjEsInNoaXBwaW5nQXRvbXMiOiIwIiwic3BsaXQiOlt7ImFkZHJlc3MiOiJSV3RydlBLaUJvaDl2eG5jYXlYTW54Q2FlSkE0OXp5eTM4IiwiYXRvbXMiOiIyOTcwMDAwMDAiLCJyb2xlIjoic2VsbGVyIn0seyJhZGRyZXNzIjoiUkxGbmJram1mMVZDVnE3RDlUWnZScDdmdjZXOTdybTJjQiIsImF0b21zIjoiMzAwMDAwMCIsInJvbGUiOiJmZWUifV0sInVuaXRQcmljZUF0b21zIjoiMzAwMDAwMDAwIn0sInJlcXVlc3QiOiJSVkxRMS5leUpoYzNObGRDSTZJbEpXVURFNk5USmtORGsxWlRVd00ySm1OMlE1TVRVeFlUVTVNbVUxTWpnelpEWmxPRFkwWkRKaVptUTNPRGhtTURoaVlqQXdNR0poTUdFMlpXRmlNREEwTmpFeE9DSXNJbUYwSWpveE56azNOVEF3TmpReExDSnNiMk5yVUhWaUlqb2lZakprT1dVME0yVXlZakpsWTJJMVpqTXdORGs1TnpOalpUWmpPV0ZqTnpjd1pEWmhNak5oT1dJd05XVXhaV013TVdKak5qRTNPVGhtWlRBMFpETTFaQ0lzSW5OcFp5STZJa2xRUjNNM1FqbE5XVmsyZUdKRmVFUnpZa2gzZVdaMldtbHdVMWcxYkRGVWQwZG5hRkJKZVdoWllXTXlURGt2YmxsTU5IUTNWRWhHVFRGSlZUSlNaVVEzYkRkWFUzZGxaMnRtV20xdmRVRkhabTFoUkdweE5EMGlMQ0owZUdsa0lqb2lZakEyT1RsbU5UWmlOak5oTURRek1HSTRPRFprT1RrM09HUTVZelU0WkRBNVltSmtOalZpTVROaU56ZG1OVEk1TVdObVkyWTNOVFZrTWpOall6Sm1OQ0lzSW5ZaU9qRjkiLCJ2IjoxfQ",
+ "orders": [
+  {
+   "v": 1,
+   "id": "867dc945c76d35e297fa5fcd585b25ac0474b1177685f07a8813169c714a2d1e",
+   "productId": "52d495e503bf7d9151a592e5283d6e864d2bfd788f08bb000ba0a6eab0046118",
+   "door": "8e2e3e11bedc46bd0fbbea4a935f7be586193e1bdd28f709cd44449e177fb7a0",
+   "title": "공유 시험 책",
+   "at": 1797500641808,
+   "txid": "b0699f56b63a0430b886d9978d9c58d09bbd65b13b77f5291cfcf755d23cc2f4",
+   "requestText": "RVPQ1.eyJvcmRlciI6eyJidXllcktleUhhc2giOiIzY2MwOGRkZTQ4ZDI2ZmYwMTFmMWRkZjM3NWRiMzUzYjJkNmY3YWY4NzE3OWFmOWNkYzk2NDY0MTFjYWI3NDIzIiwiZG9jSGFzaCI6IjRlOGFlZTRiOWYzMDc4ODlmMjc4YTI2MjJkNTkyNmIzODI1ODhhNTEzYmM0OGUzOTc2YzdmNzYxOTUzNWFhMTciLCJub25jZSI6IjVmZTA1MWQ0NmVmMjA5M2M0OWZkMDMyZTM4ZTRhZWU2IiwicGF5VG8iOiJSV3RydlBLaUJvaDl2eG5jYXlYTW54Q2FlSkE0OXp5eTM4IiwicHJpY2VBdG9tcyI6IjMwMDAwMDAwMCIsInByb2R1Y3RJZCI6IjUyZDQ5NWU1MDNiZjdkOTE1MWE1OTJlNTI4M2Q2ZTg2NGQyYmZkNzg4ZjA4YmIwMDBiYTBhNmVhYjAwNDYxMTgiLCJxdHkiOjEsInNoaXBwaW5nQXRvbXMiOiIwIiwic3BsaXQiOlt7ImFkZHJlc3MiOiJSV3RydlBLaUJvaDl2eG5jYXlYTW54Q2FlSkE0OXp5eTM4IiwiYXRvbXMiOiIyOTcwMDAwMDAiLCJyb2xlIjoic2VsbGVyIn0seyJhZGRyZXNzIjoiUkxGbmJram1mMVZDVnE3RDlUWnZScDdmdjZXOTdybTJjQiIsImF0b21zIjoiMzAwMDAwMCIsInJvbGUiOiJmZWUifV0sInVuaXRQcmljZUF0b21zIjoiMzAwMDAwMDAwIn0sInJlcXVlc3QiOiJSVkxRMS5leUpoYzNObGRDSTZJbEpXVURFNk5USmtORGsxWlRVd00ySm1OMlE1TVRVeFlUVTVNbVUxTWpnelpEWmxPRFkwWkRKaVptUTNPRGhtTURoaVlqQXdNR0poTUdFMlpXRmlNREEwTmpFeE9DSXNJbUYwSWpveE56azNOVEF3TmpReExDSnNiMk5yVUhWaUlqb2lZakprT1dVME0yVXlZakpsWTJJMVpqTXdORGs1TnpOalpUWmpPV0ZqTnpjd1pEWmhNak5oT1dJd05XVXhaV013TVdKak5qRTNPVGhtWlRBMFpETTFaQ0lzSW5OcFp5STZJa2xRUjNNM1FqbE5XVmsyZUdKRmVFUnpZa2gzZVdaMldtbHdVMWcxYkRGVWQwZG5hRkJKZVdoWllXTXlURGt2YmxsTU5IUTNWRWhHVFRGSlZUSlNaVVEzYkRkWFUzZGxaMnRtV20xdmRVRkhabTFoUkdweE5EMGlMQ0owZUdsa0lqb2lZakEyT1RsbU5UWmlOak5oTURRek1HSTRPRFprT1RrM09HUTVZelU0WkRBNVltSmtOalZpTVROaU56ZG1OVEk1TVdObVkyWTNOVFZrTWpOall6Sm1OQ0lzSW5ZaU9qRjkiLCJ2IjoxfQ",
+   "lockPub": "b2d9e43e2b2ecb5f3049973ce6c9ac770d6a23a9b05e1ec01bc61798fe04d35d",
+   "receipt": {}
+  }
+ ],
+ "fees": [
+  [
+   "50000000",
+   "0"
+  ],
+  [
+   "99999999",
+   "0"
+  ],
+  [
+   "100000000",
+   "1000000"
+  ],
+  [
+   "150000000",
+   "1500000"
+  ],
+  [
+   "300000000",
+   "3000000"
+  ],
+  [
+   "5000000000000",
+   "50000000000"
+  ],
+  [
+   "10000000000000",
+   "50000000000"
+  ]
+ ]
+}

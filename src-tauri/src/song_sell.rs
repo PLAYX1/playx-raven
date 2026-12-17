@@ -15,6 +15,14 @@ use serde_json::{json, Value};
 /// 2026-12-17 대표 결정 「다 넣어」로 켬. 다시 끄려면 이 줄과 src/song-sell-flag.ts 를 함께 바꾼다(scripts/song-sell.test.mjs 가 둘이 같은지 본다).
 pub const SONG_SELL_ENABLED: bool = true;
 pub const SHARE_ORIGIN: &str = "https://ravenvault.ex.erci.se";
+/// 상품 문서 창구 주소. 시험 빌드(regtest-harness)에서만 이 컴퓨터 안의 가짜 창구로 바꾼다 — 비어 있으면 닿지 않는 주소(운영 창구로 새지 않게).
+pub(crate) fn share_origin() -> String {
+    #[cfg(feature = "regtest-harness")]
+    if std::env::var("RV_HARNESS_NET").ok().as_deref() == Some("regtest") {
+        return std::env::var("RV_HARNESS_SHARE_ORIGIN").ok().filter(|o| o.starts_with("http://127.0.0.1:")).unwrap_or_else(|| "http://127.0.0.1:9".into());
+    }
+    SHARE_ORIGIN.to_string()
+}
 pub const ERR_CLOSED: &str = "올려 팔기는 아직 열리지 않았어요.";
 const DOC_MAX: usize = 16_384;
 
@@ -149,7 +157,7 @@ pub async fn song_sell_publish(doc: Value) -> Result<Value, String> {
     let body = publish_body(&doc)?;
     let r = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()
         .map_err(|_| "unavailable".to_string())?
-        .post(format!("{SHARE_ORIGIN}/api/publish")).header("Content-Type", "application/json").body(body).send().await;
+        .post(format!("{}/api/publish", share_origin())).header("Content-Type", "application/json").body(body).send().await;
     let Ok(r) = r else { return Ok(json!({ "status": 0, "body": Value::Null })) };
     let status = r.status().as_u16();
     let text = r.text().await.unwrap_or_default();
@@ -175,7 +183,7 @@ pub async fn song_sell_readback(hash: String) -> Result<Value, String> {
     if !hex64(&hash) { return Err("해시 모양이 맞지 않아요.".into()); }
     let r = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()
         .map_err(|_| "unavailable".to_string())?
-        .get(format!("{SHARE_ORIGIN}/r/{hash}")).header("Cache-Control", "no-cache").send().await;
+        .get(format!("{}/r/{hash}", share_origin())).header("Cache-Control", "no-cache").send().await;
     let Ok(r) = r else { return Ok(json!({ "status": 0 })) };
     let status = r.status().as_u16();
     let html = r.text().await.unwrap_or_default();
@@ -205,7 +213,7 @@ pub fn unregister_decision(accepted: bool, first: &str, second: Option<&str>) ->
 }
 async fn ask_r(product_id: &str) -> &'static str {
     let Ok(c) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build() else { return "unknown" };
-    let Ok(r) = c.get(format!("{SHARE_ORIGIN}/r/{product_id}")).header("Cache-Control", "no-cache").send().await else { return "unknown" };
+    let Ok(r) = c.get(format!("{}/r/{product_id}", share_origin())).header("Cache-Control", "no-cache").send().await else { return "unknown" };
     let status = r.status().as_u16();
     let html = r.text().await.unwrap_or_default();
     unregister_verdict(status, &html, product_id)

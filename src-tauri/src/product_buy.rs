@@ -1,0 +1,795 @@
+//! 데스크탑에서 장터 상품(노래·책·파일, rv-product v1) 사고 받기 — 돈 길의 Rust 쪽(2026-12-17).
+//!
+//! 화면(`src/product-buy.ts`)은 지갑 core(`product-buy`·`door-buyer`·`product-receive`)로 주문을 만들고 순서를 지킨다.
+//! 이 파일은 **화면을 믿지 않고** 같은 값을 서명된 상품 문서에서 다시 계산한다.
+//!
+//! ## 순서
+//! 1. `product_buy_prepare` 지금 판 문서를 고정 출처에서 직접 받아 서명·상품 번호를 확인 → 받는 곳·금액·이용료·메모를 **문서에서 다시 계산** →
+//!    노드로 거래를 만들기만 하고(서명 없음) 다시 읽어 검사 → 장부 수수료·총액을 돌려준다. 거래 글(hex)은 화면에 주지 않는다.
+//! 2. `product_buy_sign` 사람이 「N RVN 보내고 구매」를 누른 뒤: 화면에 보인 총액·지금 판 문서를 다시 맞춰 보고, 그 거래만 서명하고(전송 없음)
+//!    결제 주소 하나로 **열람 요청 문구만**(여기서 만든 글) 서명한다. 서명한 거래는 보내기 **전에** 원장(`product-buys.json`)에 적고 다시 읽는다.
+//! 3. 화면이 열람 개인키(`b.<거래 번호>`)와 주문 기록을 저장한다.
+//! 4. `product_buy_send` 디스크의 원장·열람 개인키·주문 기록(요청 글·주문 원문)을 **다시 읽어** 모두 맞을 때만 `sending` 을 먼저 적고 방송한다.
+//!
+//! ## 🔴 규칙
+//! - 화면이 준 출력 목록·주소·금액·거래 글을 그대로 보내는 명령은 없다. 아무 글이나 서명하는 명령도 없다.
+//! - 한 상품에 살아 있는 결제는 하나. 결과를 모르면(`unsure`) **거래를 먼저 찾고**, 사람이 다시 누르면 **같은 서명 거래**만 다시 보낸다(새 거래 금지).
+//! - 원장을 읽지 못하면 결제하지 않는다(닫힌 쪽). 앱 잠금 중에는 모든 명령이 거절된다(`app_lock` MUST_DENY). 라비·MCP 도구가 아니다.
+//! - 파일은 서명된 문서에 적힌 위치에서만 받는다: https 443 · 리다이렉트 없음 · 공개 주소로 풀린 IP 에 고정 · 크기 상한 · 다 받은 뒤 sha256.
+
+use crate::market::{build_unsigned, ensure_sales_allowed, inspect_on_node, is_before_signing, Expected};
+use crate::raven::call_rpc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const COIN: u64 = 100_000_000;
+/// core `OWNER_FEE_BPS` · `PRODUCT_FEE_CAP_ATOMS` · `MIN_FEE_OUTPUT_ATOMS` · `PRODUCT_DUST_ATOMS` · `MAX_PRICE_ATOMS` 과 같은 값(scripts/product-buy.test.mjs 가 맞춰 본다).
+pub const FEE_BPS: u64 = 100;
+pub const FEE_CAP_ATOMS: u64 = 500 * COIN;
+pub const FEE_MIN_ATOMS: u64 = 1_000_000;
+pub const DUST_ATOMS: u64 = 150_000;
+pub const ORDER_DOMAIN: &str = "RAVENVAULT-ORDER-V2";
+pub const MEMO_HEAD: &str = "6a2552564c5402";
+pub const REQUEST_DOMAIN: &str = "RAVENVAULT-LOCK-REQ-V1";
+const PENDING_TTL: Duration = Duration::from_secs(300);
+/// 서명만 하고 이만큼 지나면 보내지 않는다(다시 준비한다).
+const SIGNED_TTL_MS: i64 = 10 * 60_000;
+/// 입력 동전이 다른 거래에 쓰인 것을 처음 본 뒤 이만큼 지나야 「확실히 안 나감」으로 본다.
+const GONE_MS: i64 = 10 * 60_000;
+const LEDGER: &str = "product-buys.json";
+const ORDERS: &str = "product-orders.json";
+const ORDERS_MAX: usize = 8 * 1024 * 1024;
+const FILE_MAX: u64 = 201 * 1024 * 1024;
+const PROBE_MAX: u64 = 8 * 1024 * 1024;
+
+pub const ERR_LEDGER: &str = "이 컴퓨터의 구매 기록을 읽지 못해서 결제하지 않았어요. 돈은 나가지 않았어요.";
+pub const ERR_DOC: &str = "지금 파는 상품인지 확인하지 못했어요. 돈은 나가지 않았어요. 조금 뒤 다시 해 주세요.";
+pub const ERR_GONE: &str = "판매가 끝난 상품이에요. 돈은 나가지 않았어요.";
+pub const ERR_CHANGED: &str = "판매자가 방금 상품 정보를 바꿨어요. 돈은 나가지 않았어요. 상품을 다시 열어 확인해 주세요.";
+pub const ERR_ORDER: &str = "주문 내용이 상품 정보와 맞지 않아서 결제하지 않았어요. 돈은 나가지 않았어요.";
+pub const ERR_OWN: &str = "내 상품이에요. 돈은 나가지 않았어요.";
+pub const ERR_SYNC: &str = "노드가 아직 공개 장부를 따라잡는 중이에요. 다 받은 뒤에 살 수 있어요. 돈은 나가지 않았어요.";
+pub const ERR_PENDING: &str = "확인 시간이 지났어요. 다시 확인해 주세요. 돈은 나가지 않았어요.";
+pub const ERR_LIVE: &str = "이미 이 상품 값을 보냈어요. 다시 결제하지 않았어요.";
+pub const ERR_SAVE: &str = "주문 기록이 이 컴퓨터에 남지 않아서 보내지 않았어요. 돈은 나가지 않았어요.";
+const ERR_FILE: &str = "지금은 파일을 받을 수 없어요. 판매자의 컴퓨터가 꺼져 있을 수 있어요. 나중에 다시 해 보세요.";
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+fn hex_len(s: &str, n: usize) -> bool { s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
+fn hex64(s: &str) -> bool { hex_len(s, 64) }
+fn sha_hex(b: &[u8]) -> String { hex::encode(Sha256::digest(b)) }
+
+/// 시험 빌드에서만: 서명 문서의 메인넷 주소를 같은 hash160 의 regtest 글자로(노드에 묻는 자리). 출시 빌드는 그대로 돌려준다.
+fn node_addr(a: &str) -> String {
+    #[cfg(feature = "regtest-harness")]
+    if std::env::var("RV_HARNESS_NET").ok().as_deref() == Some("regtest") {
+        if let Ok(raw) = crate::electrum::base58check(a) {
+            if raw.first() == Some(&0x3c) { return crate::words::base58check(111, &raw[1..]); }
+        }
+    }
+    a.to_string()
+}
+
+/* ── 서명된 상품 문서 ─────────────────────────────────────────────────── */
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Facts {
+    pub product_id: String,
+    pub doc_hash: String,
+    pub pay_to: String,
+    pub price: u64,
+    pub seller: String,
+    pub door: String,
+    pub sha256: String,
+    pub size: u64,
+    /// 서명된 https 위치(판매자 주소 → 문서가 적은 게이트웨이).
+    pub urls: Vec<String>,
+    pub cid: Option<String>,
+}
+
+fn cid_shape(c: &str) -> bool {
+    (c.len() == 46 && c.starts_with("Qm") && c.bytes().all(|b| b.is_ascii_alphanumeric()))
+        || ((59..=101).contains(&c.len()) && c.starts_with('b') && c[1..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b)))
+}
+/// `https://…/ipfs/<cid>` 의 cid — 같은 파일을 내 IPFS 에서 먼저 찾을 때만 쓴다(바이트는 어차피 서명된 sha256 으로 본다).
+fn cid_in_url(u: &str) -> Option<String> {
+    let c = u.split_once("/ipfs/")?.1;
+    cid_shape(c).then(|| c.to_string())
+}
+
+/// 상품 문서 → 이 파일이 쓰는 사실. 판매자 서명·상품 번호·종류·창구·파일 하나를 모두 확인한다. 하나라도 어긋나면 None.
+pub fn facts_of(doc: &Value, product_id: &str) -> Option<Facts> {
+    let o = doc.as_object()?;
+    let s = |k: &str| o.get(k).and_then(Value::as_str);
+    if o.get("v").and_then(Value::as_i64) != Some(1) || !matches!(s("kind")?, "music" | "book" | "digital") { return None; }
+    let seller = s("seller")?;
+    if !crate::lan_cert::is_public_key(seller) || !crate::lan_cert::signed_by("RAVENVAULT-PRODUCT-V1", o, seller) { return None; }
+    let mut body = o.clone();
+    body.shift_remove("sig");
+    let text = crate::lan_proof::canonical_string(&Value::Object(body.clone())).ok()?;
+    if text.len() > 16_384 { return None; }
+    let rev = o.get("rev")?.as_i64()?;
+    let id = if rev == 0 { crate::storesign::product_id_of(&Value::Object(body))? } else { s("id")?.to_string() };
+    if rev < 0 || id != product_id || !hex64(product_id) { return None; }
+    let atoms = s("price")?;
+    if atoms.is_empty() || atoms.len() > 18 || atoms.starts_with('0') || !atoms.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    let door = o.get("x")?.get("deliverDoor")?.as_str()?;
+    if !hex64(door) { return None; }
+    // 공유 몫·공동구매가 있는 문서는 이 길로 사지 않는다(분할이 달라진다). 공유자 없이 사면 공유 몫은 0 이라 비율 칸만 있는 것은 괜찮다.
+    if o["x"].get("groupbuy").is_some() { return None; }
+    let files = o.get("lock")?.get("files")?.as_array()?;
+    if files.len() != 1 { return None; }
+    let c = files[0].get("cipher")?;
+    let (sha256, size) = (c.get("sha256")?.as_str()?, c.get("size")?.as_u64()?);
+    if !hex64(sha256) || size == 0 || size > FILE_MAX { return None; }
+    let mut urls: Vec<String> = c.get("urls").and_then(Value::as_array).map(|a| a.iter().filter_map(|u| u.as_str().map(str::to_string)).take(3).collect()).unwrap_or_default();
+    let cid = c.get("ipfs").and_then(|i| i.get("cid")).and_then(Value::as_str).filter(|c| cid_shape(c)).map(str::to_string).or_else(|| urls.iter().find_map(|u| cid_in_url(u)));
+    if let (Some(cid), Some(g)) = (&cid, c.get("ipfs").and_then(|i| i.get("gateways")).and_then(Value::as_array)) {
+        urls.extend(g.iter().filter_map(Value::as_str).take(3).map(|g| format!("{g}/ipfs/{cid}")));
+    }
+    Some(Facts { product_id: id, doc_hash: sha_hex(text.as_bytes()), pay_to: s("payTo")?.to_string(), price: atoms.parse().ok()?, seller: seller.into(), door: door.into(), sha256: sha256.into(), size, urls, cid })
+}
+
+/// 이용료 = 값의 1%(내림) → 상한 500 RVN → 0.01 RVN 미만이면 0. core `feeAmount` 와 같은 계산(공유 시험 값).
+pub fn fee_of(price: u64) -> u64 {
+    let f = ((price as u128 * FEE_BPS as u128 / 10_000) as u64).min(FEE_CAP_ATOMS);
+    if f < FEE_MIN_ATOMS { 0 } else { f }
+}
+
+/// 화면이 만든 주문 원문이 **문서에서 다시 계산한 것과 글자까지 같은지** 보고 주문 해시를 낸다. 수량 1 · 배송 0 · 공유자 없음만.
+pub fn order_hash(f: &Facts, order: &Value, fee_address: &str) -> Option<String> {
+    let o = order.as_object()?;
+    let nonce = o.get("nonce")?.as_str()?;
+    let buyer = o.get("buyerKeyHash")?.as_str()?;
+    if !hex_len(nonce, 32) || !hex64(buyer) || f.pay_to == fee_address { return None; }
+    let fee = fee_of(f.price);
+    let seller = f.price.checked_sub(fee).filter(|s| *s >= DUST_ATOMS)?;
+    let mut split = vec![json!({ "address": f.pay_to, "atoms": seller.to_string(), "role": "seller" })];
+    if fee > 0 { split.push(json!({ "address": fee_address, "atoms": fee.to_string(), "role": "fee" })); }
+    let p = f.price.to_string();
+    let want = json!({ "buyerKeyHash": buyer, "docHash": f.doc_hash, "nonce": nonce, "payTo": f.pay_to, "priceAtoms": p, "productId": f.product_id,
+        "qty": 1, "shippingAtoms": "0", "split": split, "unitPriceAtoms": p });
+    let text = crate::lan_proof::canonical_string(&want).ok()?;
+    if crate::lan_proof::canonical_string(order).ok()? != text { return None; }
+    Some(sha_hex(format!("{ORDER_DOMAIN}\n{text}").as_bytes()))
+}
+fn expected(f: &Facts, hash: &str) -> Expected {
+    let fee = fee_of(f.price);
+    Expected { seller: node_addr(&f.pay_to), seller_atoms: f.price - fee, fee_address: (fee > 0).then(|| node_addr(crate::arcade::ARCADE_FEE_ADDRESS)), fee_atoms: fee, memo_script: format!("{MEMO_HEAD}{hash}") }
+}
+
+/// 지금 판 문서를 고정 출처에서 받아 확인한다. 서명이 맞지 않는 답은 「모름」(팔고 있다고 여기지 않는다).
+async fn live_facts(product_id: &str) -> Result<(Facts, Value), String> {
+    let r = crate::product_announce::product_announce_doc(product_id.to_string()).await?;
+    match r["status"].as_i64() {
+        Some(200) => {
+            let f = facts_of(&r["doc"], product_id).ok_or(ERR_DOC)?;
+            SEEN.lock().map_err(|_| ERR_DOC)?.insert(product_id.to_string(), f.clone());
+            Ok((f, r["doc"].clone()))
+        }
+        Some(404) => Err(ERR_GONE.into()),
+        _ => Err(ERR_DOC.into()),
+    }
+}
+/// 이번 실행에서 서명까지 확인한 상품(결제 전 파일 점검이 이 주소만 부른다).
+static SEEN: std::sync::LazyLock<Mutex<HashMap<String, Facts>>> = std::sync::LazyLock::new(Default::default);
+
+/* ── 원장 ─────────────────────────────────────────────────────────────── */
+
+/// signed = 서명만 함(보낸 적 없음) · sending = 보내기 직전에 적음(결과 모를 수 있음) · sent = 노드가 아는 거래 · dead = 확실히 안 나감.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Entry {
+    pub id: String,
+    pub product_id: String,
+    pub doc_hash: String,
+    pub txid: String,
+    hex: String,
+    pub state: String,
+    pub at: i64,
+    pub door: String,
+    pub lock_pub: String,
+    pub lock_at: i64,
+    pub payer: String,
+    pub inputs: Vec<(String, u32)>,
+    pub total: String,
+    /// 서명된 상품 문서(공개 글). 판매가 끝나도 이 컴퓨터가 파일 위치와 열쇠를 확인할 수 있게 같이 둔다.
+    pub doc: Value,
+    #[serde(default)]
+    pub gone_since: i64,
+    #[serde(default)]
+    pub done: bool,
+}
+impl Entry {
+    fn live(&self) -> bool { matches!(self.state.as_str(), "sending" | "sent") }
+}
+
+/// 돈 길 전체를 한 번에 하나만. 원장 읽기→바꾸기→쓰기가 겹치지 않는다.
+static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn ledger_path() -> PathBuf { crate::paths::app_file(LEDGER) }
+fn read_ledger() -> Result<Vec<Entry>, String> {
+    match std::fs::read(ledger_path()) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|_| ERR_LEDGER.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(_) => Err(ERR_LEDGER.into()),
+    }
+}
+/// 쓰고 **다시 읽어** 같은 글인지 본다.
+fn write_ledger(list: &[Entry]) -> Result<(), String> {
+    let b = serde_json::to_vec(list).map_err(|_| ERR_SAVE)?;
+    crate::payout_guard::atomic_write(&ledger_path(), &b).map_err(|_| ERR_SAVE.to_string())?;
+    if std::fs::read(ledger_path()).ok().as_deref() != Some(&b[..]) { return Err(ERR_SAVE.into()); }
+    Ok(())
+}
+fn change(id: &str, f: impl FnOnce(&mut Entry)) -> Result<Entry, String> {
+    let mut list = read_ledger()?;
+    let e = list.iter_mut().find(|e| e.id == id).ok_or(ERR_LEDGER)?;
+    f(e);
+    let out = e.clone();
+    write_ledger(&list)?;
+    Ok(out)
+}
+
+/* ── ① 준비 ───────────────────────────────────────────────────────────── */
+
+struct Pending {
+    id: String,
+    hash: String,
+    hex: String,
+    facts: Facts,
+    total: u64,
+    payer: String,
+    inputs: Vec<(String, u32)>,
+    chain: String,
+    made: Instant,
+}
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+
+/// 입력 동전을 노드에 물어 (번호, 금액 합, 요청에 서명할 주소). 서명할 주소 = 내 보통 주소(P2PKH) 입력 가운데 첫 번째 —
+/// 여러 주소가 섞여 들어가도 판매자는 「서명한 주소가 입력 중 하나인가」만 본다(core processLockRequest).
+async fn inputs_of(decoded: &Value) -> Result<(Vec<(String, u32)>, u64, String), String> {
+    let bad = || "거래를 읽지 못했어요. 돈은 나가지 않았어요.".to_string();
+    let vins = decoded["vin"].as_array().filter(|v| !v.is_empty() && v.len() <= 50).ok_or("동전이 너무 잘게 나뉘어 있어요. 내 주소로 한 번 모은 뒤 다시 해 주세요. 돈은 나가지 않았어요.")?;
+    let (mut list, mut sum, mut payer) = (vec![], 0u64, None);
+    for v in vins {
+        let (t, n) = (v["txid"].as_str().ok_or_else(bad)?.to_string(), v["vout"].as_u64().ok_or_else(bad)? as u32);
+        let out = call_rpc("gettxout", json!([t, n, true])).await?;
+        sum = sum.checked_add((out["value"].as_f64().ok_or_else(bad)? * 1e8).round() as u64).ok_or_else(bad)?;
+        if payer.is_none() && out["scriptPubKey"]["type"] == "pubkeyhash" {
+            if let Some(a) = out["scriptPubKey"]["addresses"][0].as_str() {
+                let me = call_rpc("validateaddress", json!([a])).await?;
+                if me["ismine"] == true && me["iswatchonly"] != true { payer = Some(a.to_string()); }
+            }
+        }
+        list.push((t, n));
+    }
+    Ok((list, sum, payer.ok_or("결제할 동전의 주소로 확인 서명을 할 수 없어서 만들지 않았어요. 돈은 나가지 않았어요.")?))
+}
+
+async fn synced() -> bool {
+    call_rpc("getblockchaininfo", json!([])).await.is_ok_and(|i| crate::market::tip_from(&i)["synced"] == true || (i["chain"] == "regtest" && i["blocks"] == i["headers"]))
+}
+
+#[tauri::command(async)]
+pub async fn product_buy_prepare(product_id: String, order: Value) -> Result<Value, String> {
+    let _g = GATE.lock().await;
+    let chain = ensure_sales_allowed().await?;
+    if !synced().await { return Err(ERR_SYNC.into()); }
+    if read_ledger()?.iter().any(|e| e.product_id == product_id && e.live()) { return Err(ERR_LIVE.into()); }
+    let (facts, _) = live_facts(&product_id).await?;
+    let hash = order_hash(&facts, &order, crate::arcade::ARCADE_FEE_ADDRESS).ok_or(ERR_ORDER)?;
+    let e = expected(&facts, &hash);
+    crate::market::validate_plan_inputs(&e.seller, e.fee_address.as_deref(), &e.memo_script)?;
+    for a in std::iter::once(&e.seller).chain(e.fee_address.iter()) {
+        let v = call_rpc("validateaddress", json!([a])).await?;
+        if v["isvalid"] != true { return Err(ERR_ORDER.into()); }
+        if a == &e.seller && v["ismine"] == true { return Err(ERR_OWN.into()); }
+    }
+    if crate::arcade_listing::my_pubkey().as_deref() == Some(facts.door.as_str()) { return Err(ERR_OWN.into()); }
+    let b = build_unsigned(&e).await?;
+    let (inputs, sum, payer) = inputs_of(&b.decoded).await?;
+    let out: u64 = b.rows.iter().filter_map(|r| r["atoms"].as_str()?.parse::<u64>().ok()).sum();
+    if sum.checked_sub(out) != Some(b.net_fee) { return Err("공개 장부 수수료가 맞지 않아서 만들지 않았어요. 돈은 나가지 않았어요.".into()); }
+    let total = facts.price + b.net_fee;
+    let id = hex::encode(rand::random::<[u8; 12]>());
+    let reply = json!({ "id": id, "orderHash": hash, "priceAtoms": facts.price.to_string(), "feeAtoms": e.fee_atoms.to_string(), "networkFeeAtoms": b.net_fee.to_string(),
+        "totalAtoms": total.to_string(), "chain": chain, "expiresSecs": PENDING_TTL.as_secs() });
+    *PENDING.lock().map_err(|_| ERR_PENDING)? = Some(Pending { id, hash, hex: b.hex, facts, total, payer, inputs, chain, made: Instant::now() });
+    Ok(reply)
+}
+
+#[tauri::command(async)]
+pub fn product_buy_cancel() { if let Ok(mut g) = PENDING.lock() { *g = None; } }
+
+/* ── ② 서명(보내지 않음) ──────────────────────────────────────────────── */
+
+/// 열람 요청 문구 — core `lockRequestMessage` 와 같은 글. 화면은 공개키와 시각만 준다(글을 주지 못한다).
+pub fn request_message(product_id: &str, txid: &str, lock_pub: &str, at: i64) -> String {
+    format!("{REQUEST_DOMAIN}\nRVP1:{product_id}\n{txid}\n{lock_pub}\n{at}")
+}
+
+#[tauri::command(async)]
+pub async fn product_buy_sign(id: String, total_atoms: String, lock_pub: String, at: i64, passphrase: Option<String>) -> Result<Value, String> {
+    let _g = GATE.lock().await;
+    if !hex64(&lock_pub) || (at - now_ms() / 1000).abs() > 600 { return Err(ERR_ORDER.into()); }
+    let p = match PENDING.lock().map_err(|_| ERR_PENDING)?.take() {
+        Some(p) if p.id == id && p.made.elapsed() <= PENDING_TTL => p,
+        _ => return Err(ERR_PENDING.into()),
+    };
+    if total_atoms != p.total.to_string() { return Err("화면에 보인 총액과 달라서 결제하지 않았어요. 돈은 나가지 않았어요.".into()); }
+    if ensure_sales_allowed().await? != p.chain { return Err("네트워크가 바뀌어서 결제하지 않았어요. 돈은 나가지 않았어요.".into()); }
+    if !synced().await { return Err(ERR_SYNC.into()); }
+    // 결제 직전에 지금 판을 한 번 더 — 확인하지 못하면 결제하지 않는다.
+    let (now, doc) = live_facts(&p.facts.product_id).await?;
+    if now != p.facts { return Err(ERR_CHANGED.into()); }
+    if read_ledger()?.iter().any(|e| e.product_id == now.product_id && e.live()) { return Err(ERR_LIVE.into()); }
+    let e = expected(&now, &p.hash);
+    let (hex, payer, pid) = (p.hex.clone(), p.payer.clone(), now.product_id.clone());
+    let lp = lock_pub.clone();
+    let signed = crate::send::with_unlocked(passphrase, || async move {
+        let s = call_rpc("signrawtransaction", json!([hex])).await?;
+        if s["complete"] != true { return Err("서명을 마치지 못했어요. 돈은 나가지 않았어요.".to_string()); }
+        let hex = s["hex"].as_str().ok_or(ERR_ORDER)?.to_string();
+        let d = call_rpc("decoderawtransaction", json!([hex])).await?;
+        let txid = d["txid"].as_str().filter(|t| hex64(t)).ok_or(ERR_ORDER)?.to_string();
+        let sig = call_rpc("signmessage", json!([payer, request_message(&pid, &txid, &lp, at)])).await?;
+        Ok((hex, d, txid, sig.as_str().ok_or(ERR_ORDER)?.to_string()))
+    })
+    .await;
+    let (hex, decoded, txid, sig) = match signed {
+        Ok(v) => v,
+        Err(err) => {
+            if is_before_signing(&err) { if let Ok(mut g) = PENDING.lock() { *g = Some(p); } }
+            return Err(err);
+        }
+    };
+    // 서명한 거래를 다시 읽어 약속과 맞는지(입력도 그대로인지) 본다.
+    inspect_on_node(&decoded, &e).await?;
+    let ins: Vec<(String, u32)> = decoded["vin"].as_array().into_iter().flatten().filter_map(|v| Some((v["txid"].as_str()?.to_string(), v["vout"].as_u64()? as u32))).collect();
+    if ins != p.inputs { return Err(ERR_ORDER.into()); }
+    let mut list = read_ledger()?;
+    list.retain(|x| !(x.product_id == now.product_id && x.state == "signed")); // 보낸 적 없는 옛 서명은 지운다
+    list.push(Entry { id: p.hash.clone(), product_id: now.product_id, doc_hash: now.doc_hash, txid: txid.clone(), hex, state: "signed".into(), at: now_ms(), door: now.door, lock_pub, lock_at: at,
+        payer: p.payer, inputs: p.inputs, total: p.total.to_string(), doc, gone_since: 0, done: false });
+    write_ledger(&list)?;
+    Ok(json!({ "orderHash": p.hash, "txid": txid, "sig": sig }))
+}
+
+/* ── ③ 주문 기록 글(화면 core door-orders) ────────────────────────────── */
+
+#[tauri::command(async)]
+pub fn product_orders_read() -> Result<Option<String>, String> {
+    match std::fs::read_to_string(crate::paths::app_file(ORDERS)) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(ERR_LEDGER.into()),
+    }
+}
+#[tauri::command(async)]
+pub fn product_orders_write(text: String) -> Result<(), String> {
+    if text.len() > ORDERS_MAX || !serde_json::from_str::<Value>(&text).is_ok_and(|v| v.is_array()) { return Err(ERR_SAVE.into()); }
+    let p = crate::paths::app_file(ORDERS);
+    crate::payout_guard::atomic_write(&p, text.as_bytes()).map_err(|_| ERR_SAVE.to_string())?;
+    if std::fs::read(&p).ok().as_deref() != Some(text.as_bytes()) { return Err(ERR_SAVE.into()); }
+    Ok(())
+}
+
+/// 열쇠 자리가 지금 정말 쓰고 읽히나(결제 **전에** 묻는다). 시험 파일은 바로 지운다.
+#[tauri::command(async)]
+pub fn product_key_probe() -> bool {
+    use std::io::Write;
+    let dir = crate::paths::app_file("lock-keys");
+    if std::fs::create_dir_all(&dir).is_err() { return false; }
+    let p = dir.join(format!(".probe-{}", hex::encode(rand::random::<[u8; 8]>())));
+    let want = hex::encode(rand::random::<[u8; 32]>());
+    let ok = std::fs::OpenOptions::new().write(true).create_new(true).open(&p).and_then(|mut f| { f.write_all(want.as_bytes())?; f.sync_all() }).is_ok()
+        && std::fs::read_to_string(&p).ok().as_deref() == Some(want.as_str());
+    let _ = std::fs::remove_file(&p);
+    ok
+}
+
+/* ── ④ 보내기 ─────────────────────────────────────────────────────────── */
+
+/// 이어 받는 데 필요한 것이 **모두 디스크에 있나**: 주문 기록(요청 글 = 이 거래·이 열람 공개키·이 주문 원문) + 열람 개인키. 순수(시험).
+pub fn records_ok(e: &Entry, orders: &str, lock_priv: Option<&str>) -> bool {
+    let Some(priv_bytes) = lock_priv.and_then(|h| hex::decode(h).ok()).and_then(|b| <[u8; 32]>::try_from(b).ok()) else { return false };
+    if hex::encode(x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(priv_bytes)).to_bytes()) != e.lock_pub { return false; }
+    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(orders) else { return false };
+    let Some(o) = list.iter().find(|o| o["id"] == e.id.as_str()) else { return false };
+    if o["productId"] != e.product_id.as_str() || o["door"] != e.door.as_str() || o["lockPub"] != e.lock_pub.as_str() { return false; }
+    let Some(text) = o["requestText"].as_str().filter(|t| crate::auto_deliver::request_shape_ok(t)) else { return false };
+    let Some(inner) = crate::auto_deliver::request_inner(text) else { return false };
+    if inner["txid"] != e.txid.as_str() || inner["lockPub"] != e.lock_pub.as_str() || inner["asset"] != format!("RVP1:{}", e.product_id).as_str() { return false; }
+    let Some(order) = order_of_request(text) else { return false };
+    facts_of(&e.doc, &e.product_id).and_then(|f| order_hash(&f, &order, crate::arcade::ARCADE_FEE_ADDRESS)).as_deref() == Some(e.id.as_str())
+}
+fn order_of_request(text: &str) -> Option<Value> {
+    use base64::Engine;
+    let b = text.trim().strip_prefix("RVPQ1.")?;
+    let v: Value = serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b.trim_end_matches('=')).ok()?).ok()?;
+    v.get("order").cloned()
+}
+
+#[tauri::command(async)]
+pub async fn product_buy_send(order_hash: String) -> Result<Value, String> {
+    let _g = GATE.lock().await;
+    ensure_sales_allowed().await?;
+    let list = read_ledger()?;
+    let e = list.iter().find(|e| e.id == order_hash).ok_or(ERR_PENDING)?;
+    if e.state != "signed" || now_ms() - e.at > SIGNED_TTL_MS { return Err(ERR_PENDING.into()); }
+    if list.iter().any(|x| x.product_id == e.product_id && x.live()) { return Err(ERR_LIVE.into()); }
+    let orders = product_orders_read()?.ok_or(ERR_SAVE)?;
+    let key = crate::lockkey::get_named_key(&format!("b.{}", e.txid))?;
+    if !records_ok(e, &orders, key.as_deref()) { return Err(ERR_SAVE.into()); }
+    // 여기서부터는 「나갔을 수 있다」. 먼저 적고, 다시 읽히는 것을 본 뒤에만 방송한다.
+    let e = change(&order_hash, |e| e.state = "sending".into())?;
+    Ok(outcome(&broadcast(e).await?))
+}
+
+/// 서명한 그 거래만 방송하고 노드에 다시 묻는다. 방송 답이 무엇이든 판단은 `look` 이 한다.
+async fn broadcast(e: Entry) -> Result<Entry, String> {
+    let r = call_rpc("sendrawtransaction", json!([e.hex])).await;
+    if r.as_ref().ok().and_then(Value::as_str) == Some(e.txid.as_str()) { return change(&e.id, |x| { x.state = "sent".into(); x.gone_since = 0; }); }
+    look(e).await
+}
+
+fn outcome(e: &Entry) -> Value {
+    // 서명만 하고 보낸 적 없는 것은 「확실히 안 나감」이다(보내기 전에는 반드시 sending 을 먼저 적는다).
+    let s = match e.state.as_str() { "sent" => "sent", "sending" => "unsure", _ => "dead" };
+    json!({ "id": e.id, "productId": e.product_id, "txid": e.txid, "state": s, "at": e.at, "done": e.done })
+}
+
+/// 거래를 **찾기만** 한다(새로 보내지 않는다). 못 찾으면 그대로 「모름」.
+async fn look(e: Entry) -> Result<Entry, String> {
+    if !e.live() { return Ok(e); }
+    if call_rpc("getmempoolentry", json!([e.txid])).await.is_ok() { return if e.state == "sent" { Ok(e) } else { change(&e.id, |x| { x.state = "sent".into(); x.gone_since = 0; }) }; }
+    if let Ok(t) = call_rpc("gettransaction", json!([e.txid])).await {
+        let n = t["confirmations"].as_i64().unwrap_or(0);
+        if n >= 1 { return if e.state == "sent" { Ok(e) } else { change(&e.id, |x| { x.state = "sent".into(); x.gone_since = 0; }) }; }
+        // 다른 거래가 같은 동전을 써서 6번 넘게 확정됐다 = 이 거래는 이제 들어갈 수 없다.
+        if n <= -6 { return change(&e.id, |x| x.state = "dead".into()); }
+        return Ok(e);
+    }
+    if e.state != "sending" || !synced().await { return Ok(e); }
+    // 지갑도 대기 목록도 모르는 거래: 입력 동전이 **확정된** 다른 거래에 이미 쓰였으면(충분히 지난 뒤) 안 나간 것으로 본다.
+    for (t, n) in &e.inputs {
+        let parent_confirmed = call_rpc("gettransaction", json!([t])).await.is_ok_and(|p| p["confirmations"].as_i64().unwrap_or(0) >= 1);
+        let gone = parent_confirmed && call_rpc("gettxout", json!([t, n, false])).await.is_ok_and(|v| v.is_null());
+        if gone {
+            if e.gone_since == 0 { return change(&e.id, |x| x.gone_since = now_ms()); }
+            if now_ms() - e.gone_since >= GONE_MS { return change(&e.id, |x| x.state = "dead".into()); }
+            return Ok(e);
+        }
+    }
+    Ok(e)
+}
+
+/// 이 컴퓨터의 구매 원장(거래 글은 빼고). 결과를 모르는 것은 노드에서 먼저 찾아본다.
+#[tauri::command(async)]
+pub async fn product_buy_ledger() -> Result<Value, String> {
+    let _g = GATE.lock().await;
+    let mut out = vec![];
+    for e in read_ledger()? { out.push(outcome(&if e.live() && !e.done { look(e.clone()).await.unwrap_or(e) } else { e })); }
+    Ok(Value::Array(out))
+}
+/// 사람이 다시 눌렀을 때만: 먼저 찾고, 그래도 모르면 **같은 거래**를 한 번 더 보낸다.
+#[tauri::command(async)]
+pub async fn product_buy_resend(order_hash: String) -> Result<Value, String> {
+    let _g = GATE.lock().await;
+    ensure_sales_allowed().await?;
+    let e = read_ledger()?.into_iter().find(|e| e.id == order_hash).ok_or(ERR_LEDGER)?;
+    let e = look(e).await?;
+    Ok(outcome(&if e.state == "sending" { broadcast(e).await? } else { e }))
+}
+#[tauri::command(async)]
+pub async fn product_buy_confirmations(txid: String) -> Result<i64, String> {
+    if !read_ledger()?.iter().any(|e| e.txid == txid) { return Ok(0); }
+    Ok(call_rpc("gettransaction", json!([txid])).await.ok().and_then(|t| t["confirmations"].as_i64()).unwrap_or(0).max(0))
+}
+/// 산 상품의 서명 문서(결제할 때 확인해 둔 것). 없으면 null.
+#[tauri::command(async)]
+pub fn product_buy_kept_doc(product_id: String) -> Result<Value, String> {
+    Ok(read_ledger()?.into_iter().rev().find(|e| e.product_id == product_id && e.live()).map(|e| e.doc).unwrap_or(Value::Null))
+}
+#[tauri::command(async)]
+pub async fn product_buy_done(order_hash: String) -> Result<(), String> {
+    let _g = GATE.lock().await;
+    change(&order_hash, |e| e.done = true).map(|_| ())
+}
+
+/* ── 판매자 창구와 주고받기(릴레이) ───────────────────────────────────── */
+
+/// 물을 수 있는 것은 둘뿐: 창구 하나의 켜짐 신호(31407) · 내 주문의 상태 글(31408, d = 주문 해시). 순수(시험).
+pub fn door_filter_ok(f: &Value) -> bool {
+    let Some(o) = f.as_object() else { return false };
+    let one = |k: &str| o.get(k).and_then(Value::as_array).filter(|a| a.len() == 1).map(|a| a[0].clone());
+    let Some(kind) = one("kinds").and_then(|k| k.as_i64()) else { return false };
+    let d = one("#d").and_then(|d| d.as_str().map(str::to_string)).unwrap_or_default();
+    o.len() == 4 && o.get("limit").and_then(Value::as_i64).is_some_and(|n| (1..=5).contains(&n))
+        && one("authors").and_then(|a| a.as_str().map(hex64)) == Some(true)
+        && match kind { 31407 => d == "rv.seller-status", 31408 => hex64(&d), _ => false }
+}
+#[tauri::command(async)]
+pub async fn product_door_query(filter: Value) -> Result<Value, String> {
+    if !door_filter_ok(&filter) { return Err("물을 수 없는 내용이에요.".into()); }
+    let (l, _) = crate::nostrpub::query_filters(vec![filter]).await?;
+    Ok(Value::Array(l.into_iter().filter(crate::relay::verify).collect()))
+}
+/// 열람 요청 겉봉(kind 1059)을 **내가 산 상품의 창구**에게만 보낸다.
+#[tauri::command(async)]
+pub async fn product_door_publish(event: Value) -> Result<usize, String> {
+    let to: Vec<&str> = event["tags"].as_array().into_iter().flatten().filter(|t| t[0] == "p").filter_map(|t| t[1].as_str()).collect();
+    if event["kind"] != 1059 || to.len() != 1 || !read_ledger()?.iter().any(|e| e.live() && e.door == to[0]) { return Err("보낼 수 없는 내용이에요.".into()); }
+    let r = crate::nostrpub::nostr_publish(event).await?;
+    Ok(r["ok"].as_array().map_or(0, Vec::len))
+}
+
+/* ── 파일(잠긴 채로) 받기 ─────────────────────────────────────────────── */
+
+/// 주소 규칙(core `isSellerFileUrl` 과 같은 뜻): https · 계정/조각 없음 · 443 · 이름이 IP 나 내부 이름이 아님.
+pub fn file_url(text: &str) -> Option<reqwest::Url> {
+    let u = reqwest::Url::parse(text).ok()?;
+    let host = u.domain()?.to_ascii_lowercase();
+    let inner = ["localhost", "local", "internal", "lan", "home.arpa", "localdomain"].iter().any(|p| host == *p || host.ends_with(&format!(".{p}")));
+    (text.len() <= 300 && u.as_str() == text && u.scheme() == "https" && u.username().is_empty() && u.password().is_none() && u.fragment().is_none() && u.port().is_none() && host.contains('.') && !inner).then_some(u)
+}
+/// 이름을 풀어 **전부 공개 주소일 때만** 그 주소에 고정해 부른다. 리다이렉트·프록시 없음.
+async fn pinned_get(url: &str, range: Option<(u64, u64)>, total: Duration) -> Option<reqwest::Response> {
+    #[cfg(feature = "regtest-harness")]
+    if std::env::var("RV_HARNESS_NET").ok().as_deref() == Some("regtest") {
+        let local = std::env::var("RV_HARNESS_FILE_ORIGIN").ok().filter(|o| o.starts_with("http://127.0.0.1:"))?;
+        let path = file_url(url)?.path().to_string();
+        let mut q = reqwest::Client::new().get(format!("{local}{path}"));
+        if let Some((a, b)) = range { q = q.header("Range", format!("bytes={a}-{b}")); }
+        return q.send().await.ok();
+    }
+    let u = file_url(url)?;
+    let host = u.domain()?.to_string();
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 443)).await.ok()?.collect();
+    if addrs.is_empty() || addrs.len() > 32 || !addrs.iter().all(|a| crate::relay_share::ip_is_public(a.ip())) { return None; }
+    let c = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().resolve_to_addrs(&host, &addrs)
+        .connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(30)).timeout(total).build().ok()?;
+    let mut q = c.get(u).header("Accept-Encoding", "identity");
+    if let Some((a, b)) = range { q = q.header("Range", format!("bytes={a}-{b}")); }
+    q.send().await.ok()
+}
+async fn capped(mut r: reqwest::Response, max: u64) -> Option<Vec<u8>> {
+    let mut b = Vec::new();
+    while let Some(c) = r.chunk().await.ok()? {
+        if b.len() as u64 + c.len() as u64 > max { return None; }
+        b.extend_from_slice(&c);
+    }
+    Some(b)
+}
+
+/// 결제 전 파일 점검용 한 조각(core checkLockFiles 의 fetchRange). 방금 서명까지 확인한 상품에 **적힌 주소만** 부른다. 8MB 까지.
+#[tauri::command(async)]
+pub async fn product_file_probe(product_id: String, url: String, start: Option<u64>, end: Option<u64>) -> Result<Value, String> {
+    let f = SEEN.lock().map_err(|_| ERR_FILE)?.get(&product_id).cloned().ok_or(ERR_FILE)?;
+    if !f.urls.contains(&url) { return Err(ERR_FILE.into()); }
+    let range = match (start, end) { (Some(a), Some(b)) if b >= a && b < f.size && b - a < PROBE_MAX => Some((a, b)), (None, None) if f.size <= PROBE_MAX => None, _ => return Err(ERR_FILE.into()) };
+    let r = pinned_get(&url, range, Duration::from_secs(40)).await.ok_or(ERR_FILE)?;
+    let status = r.status().as_u16();
+    let total = if status == 206 { r.headers().get("content-range").and_then(|h| h.to_str().ok()).and_then(|h| h.rsplit_once('/')).and_then(|(_, n)| n.parse::<u64>().ok()) } else { r.content_length() };
+    // 조각을 달랬는데 통째로 주면 몸통은 받지 않는다.
+    let want = range.map_or(f.size, |(a, b)| b - a + 1);
+    let body = if status == 206 || (status == 200 && range.is_none()) { capped(r, want).await.ok_or(ERR_FILE)? } else { vec![] };
+    Ok(json!({ "status": status, "total": total, "data": crate::cert_assets::b64_encode(&body) }))
+}
+
+fn file_path(sha: &str) -> PathBuf { crate::paths::app_file("product-files").join(format!("{sha}.locked")) }
+fn kept(f: &Facts) -> bool {
+    use std::io::Read;
+    let p = file_path(&f.sha256);
+    if std::fs::metadata(&p).map(|m| m.len()).ok() != Some(f.size) { return false; }
+    let Ok(mut r) = std::fs::File::open(&p) else { return false };
+    let (mut h, mut b) = (Sha256::new(), vec![0u8; 1 << 20]);
+    loop { match r.read(&mut b) { Ok(0) => break, Ok(n) => h.update(&b[..n]), Err(_) => return false } }
+    hex::encode(h.finalize()) == f.sha256
+}
+async fn save_stream(mut r: reqwest::Response, f: &Facts) -> Option<()> {
+    use tokio::io::AsyncWriteExt;
+    let p = file_path(&f.sha256);
+    tokio::fs::create_dir_all(p.parent()?).await.ok()?;
+    let tmp = p.with_extension(format!("part-{}", hex::encode(rand::random::<[u8; 6]>())));
+    let done = async {
+        let mut out = tokio::fs::File::create(&tmp).await.ok()?;
+        let (mut h, mut n) = (Sha256::new(), 0u64);
+        while let Some(c) = r.chunk().await.ok()? {
+            n += c.len() as u64;
+            if n > f.size { return None; }
+            h.update(&c);
+            out.write_all(&c).await.ok()?;
+        }
+        out.sync_all().await.ok()?;
+        drop(out);
+        if n != f.size || hex::encode(h.finalize()) != f.sha256 { return None; }
+        tokio::fs::rename(&tmp, &p).await.ok()
+    }.await;
+    if done.is_none() { let _ = tokio::fs::remove_file(&tmp).await; }
+    done
+}
+fn facts_for(order_hash: &str) -> Result<Facts, String> {
+    let e = read_ledger()?.into_iter().find(|e| e.id == order_hash && e.live()).ok_or(ERR_FILE)?;
+    facts_of(&e.doc, &e.product_id).ok_or_else(|| ERR_FILE.into())
+}
+/// 내가 산 파일(잠긴 채)을 이 컴퓨터에 둔다: 이미 있으면 그대로 · 내 IPFS → 판매자 주소 순서. 크기와 sha256 이 서명과 같은 것만 남긴다.
+#[tauri::command(async)]
+pub async fn product_file_get(order_hash: String) -> Result<Value, String> {
+    let f = facts_for(&order_hash)?;
+    let f2 = f.clone();
+    let have = tokio::task::spawn_blocking(move || kept(&f2)).await.unwrap_or(false);
+    let ok = have || 'got: {
+        if let Some(c) = &f.cid {
+            let r = reqwest::Client::new().post(format!("{}/cat?arg={c}&length={}", crate::ports::IPFS_API, f.size + 1)).timeout(Duration::from_secs(25)).send().await;
+            if let Ok(r) = r { if r.status().is_success() && save_stream(r, &f).await.is_some() { break 'got true; } }
+        }
+        for u in &f.urls {
+            if let Some(r) = pinned_get(u, None, Duration::from_secs(1800)).await {
+                if r.status().as_u16() == 200 && save_stream(r, &f).await.is_some() { break 'got true; }
+            }
+        }
+        false
+    };
+    if !ok { return Err(ERR_FILE.into()); }
+    Ok(json!({ "size": f.size, "sha256": f.sha256 }))
+}
+/// 받아 둔 잠긴 파일의 한 구간(조각 인증·열기는 화면 core 가 한다).
+#[tauri::command(async)]
+pub fn product_file_read(order_hash: String, offset: u64, length: u64) -> Result<String, String> {
+    use std::io::{Read, Seek};
+    let f = facts_for(&order_hash)?;
+    if length == 0 || length > crate::lockkey::RANGE_MAX || offset.checked_add(length).is_none_or(|e| e > f.size) { return Err(ERR_FILE.into()); }
+    let mut r = std::fs::File::open(file_path(&f.sha256)).map_err(|_| ERR_FILE)?;
+    r.seek(std::io::SeekFrom::Start(offset)).map_err(|_| ERR_FILE)?;
+    let mut b = vec![0u8; length as usize];
+    r.read_exact(&mut b).map_err(|_| ERR_FILE)?;
+    Ok(crate::cert_assets::b64_encode(&b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const FEE: &str = crate::arcade::ARCADE_FEE_ADDRESS;
+    /// scripts/product-buy.test.mjs 가 core 로 다시 만들어 맞춰 보는 공유 자료(가짜 열쇠).
+    fn fx() -> Value { serde_json::from_str(include_str!("../../scripts/fixtures/product-buy.json")).unwrap() }
+    fn s(v: &Value, k: &str) -> String { v[k].as_str().unwrap().to_string() }
+    fn facts() -> Facts { let f = fx(); facts_of(&f["doc"], f["productId"].as_str().unwrap()).unwrap() }
+    fn entry() -> Entry {
+        let f = fx();
+        Entry { id: s(&f, "orderHash"), product_id: s(&f, "productId"), doc_hash: s(&f, "docHash"), txid: s(&f, "txid"), hex: "00".into(), state: "signed".into(), at: 1, door: facts().door, lock_pub: s(&f, "lockPub"),
+            lock_at: f["at"].as_i64().unwrap(), payer: "R".into(), inputs: vec![("ab".repeat(32), 0)], total: "1".into(), doc: f["doc"].clone(), gone_since: 0, done: false }
+    }
+
+    #[test]
+    fn 서명된_문서만_사실이_된다() {
+        let f = fx();
+        let x = facts();
+        assert_eq!(x.doc_hash, s(&f, "docHash"));
+        assert_eq!((x.price, x.urls.len(), x.cid.is_some()), (300_000_000, 1, true));
+        let id = s(&f, "productId");
+        let edit = |g: &dyn Fn(&mut Value)| { let mut d = f["doc"].clone(); g(&mut d); facts_of(&d, &id) };
+        assert!(edit(&|d| d["price"] = json!("1")).is_none(), "값을 고친 문서");
+        assert!(edit(&|d| d["payTo"] = json!(FEE)).is_none(), "받는 주소를 고친 문서");
+        assert!(edit(&|d| d["x"]["deliverDoor"] = json!("ab".repeat(32))).is_none(), "창구를 고친 문서");
+        assert!(edit(&|d| d["lock"]["files"][0]["cipher"]["urls"] = json!(["https://evil.example/x"])).is_none(), "파일 주소를 고친 문서");
+        assert!(edit(&|d| { d.as_object_mut().unwrap().remove("sig"); }).is_none());
+        assert!(facts_of(&f["doc"], &"0".repeat(64)).is_none(), "다른 상품 번호");
+    }
+
+    #[test]
+    fn 이용료는_core_와_같다() {
+        for row in fx()["fees"].as_array().unwrap() {
+            assert_eq!(fee_of(row[0].as_str().unwrap().parse().unwrap()).to_string(), row[1].as_str().unwrap(), "{row}");
+        }
+    }
+
+    #[test]
+    fn 주문은_문서에서_다시_계산한_것과_글자까지_같아야_한다() {
+        let (f, x) = (fx(), facts());
+        let h = order_hash(&x, &f["order"], FEE).unwrap();
+        assert_eq!(h, s(&f, "orderHash"));
+        let e = expected(&x, &h);
+        assert_eq!(e.memo_script, s(&f, "memo"));
+        assert_eq!((e.seller_atoms, e.fee_atoms, e.fee_address.as_deref()), (297_000_000, 3_000_000, Some(FEE)));
+        let edit = |g: &dyn Fn(&mut Value)| { let mut o = f["order"].clone(); g(&mut o); order_hash(&x, &o, FEE) };
+        for (why, r) in [
+            ("판매자 주소", edit(&|o| o["split"][0]["address"] = json!("RNGDRFWckcucuJ3Yurrq34MazDzMX3QjHB"))),
+            ("판매자 금액", edit(&|o| o["split"][0]["atoms"] = json!("296999999"))),
+            ("이용료 주소", edit(&|o| o["split"][1]["address"] = json!("RNGDRFWckcucuJ3Yurrq34MazDzMX3QjHB"))),
+            ("이용료 빠짐", edit(&|o| { o["split"].as_array_mut().unwrap().pop(); })),
+            ("값", edit(&|o| o["priceAtoms"] = json!("1"))),
+            ("수량", edit(&|o| o["qty"] = json!(2))),
+            ("다른 판", edit(&|o| o["docHash"] = json!("1".repeat(64)))),
+            ("다른 상품", edit(&|o| o["productId"] = json!("1".repeat(64)))),
+            ("공유 줄 끼우기", edit(&|o| o["split"].as_array_mut().unwrap().insert(1, json!({ "role": "share", "address": "RNGDRFWckcucuJ3Yurrq34MazDzMX3QjHB", "atoms": "1" })))),
+            ("모르는 칸", edit(&|o| o["extra"] = json!(1))),
+            ("난수 모양", edit(&|o| o["nonce"] = json!("zz"))),
+        ] { assert!(r.is_none(), "{why}"); }
+    }
+
+    #[test]
+    fn 열람_요청_문구는_core_와_같다() {
+        let f = fx();
+        assert_eq!(request_message(&s(&f, "productId"), &s(&f, "txid"), &s(&f, "lockPub"), f["at"].as_i64().unwrap()), s(&f, "message"));
+    }
+
+    #[test]
+    fn 기록이_모두_있고_서로_맞을_때만_보낼_수_있다() {
+        let (f, e) = (fx(), entry());
+        let (orders, key) = (f["orders"].to_string(), s(&f, "lockPriv"));
+        assert!(records_ok(&e, &orders, Some(&key)));
+        assert!(!records_ok(&e, &orders, None), "열람 개인키 없음");
+        assert!(!records_ok(&e, &orders, Some(&"11".repeat(32))), "다른 열람 개인키");
+        assert!(!records_ok(&e, "[]", Some(&key)) && !records_ok(&e, "x", Some(&key)), "주문 기록 없음·깨짐");
+        let edit = |k: &str, v: Value| { let mut o = f["orders"].clone(); o[0][k] = v; records_ok(&e, &o.to_string(), Some(&key)) };
+        assert!(!edit("requestText", Value::Null) && !edit("requestText", json!("RVPQ1.aaaaaaaaaaaaaaaaaaaaaaaa")) && !edit("lockPub", json!("ab".repeat(32))) && !edit("door", json!("ab".repeat(32))));
+        let mut other = e.clone(); other.txid = "cd".repeat(32);
+        assert!(!records_ok(&other, &orders, Some(&key)), "다른 거래의 요청 글");
+    }
+
+    #[test]
+    fn 원장의_상태는_보낸_적_없음과_모름을_가른다() {
+        let mut e = entry();
+        for (st, want, live) in [("signed", "dead", false), ("sending", "unsure", true), ("sent", "sent", true), ("dead", "dead", false)] {
+            e.state = st.into();
+            assert_eq!(outcome(&e)["state"], want); assert_eq!(e.live(), live);
+        }
+        assert!(outcome(&e).get("hex").is_none() && !outcome(&e).to_string().contains("doc"), "거래 글은 화면에 주지 않는다");
+    }
+
+    #[test]
+    fn 릴레이에는_정해진_두_가지만_묻는다() {
+        let ok = |k: i64, d: &str| json!({ "kinds": [k], "authors": ["ab".repeat(32)], "#d": [d], "limit": 5 });
+        assert!(door_filter_ok(&ok(31407, "rv.seller-status")) && door_filter_ok(&ok(31408, &"cd".repeat(32))));
+        assert!(!door_filter_ok(&ok(31408, "x")) && !door_filter_ok(&ok(1, "rv.seller-status")) && !door_filter_ok(&json!({ "kinds": [31408] })) && !door_filter_ok(&json!([])));
+        let mut f = ok(31408, &"cd".repeat(32)); f["authors"] = json!(["ab".repeat(32), "cd".repeat(32)]); assert!(!door_filter_ok(&f));
+        let mut f = ok(31408, &"cd".repeat(32)); f["limit"] = json!(500); assert!(!door_filter_ok(&f));
+        let mut f = ok(31408, &"cd".repeat(32)); f["since"] = json!(1); assert!(!door_filter_ok(&f));
+    }
+
+    #[test]
+    fn 파일은_바깥_https_이름으로만_받는다() {
+        assert!(file_url("https://seller-desk.example.org/ipfs/QmX").is_some());
+        for bad in ["http://a.example.org/x", "https://127.0.0.1/x", "https://[::1]/x", "https://10.0.0.4/x", "https://localhost/x", "https://nas.local/x", "https://a.internal/x", "https://u:p@a.example.org/x", "https://a.example.org:8443/x", "https://a.example.org/x#f", "https://router/x", "file:///etc/passwd", "ftp://a.example.org/x"] {
+            assert!(file_url(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn 준비_없이는_서명도_전송도_없다() {
+        product_buy_cancel();
+        assert_eq!(product_buy_sign("x".into(), "1".into(), "ab".repeat(32), now_ms() / 1000, None).await.unwrap_err(), ERR_PENDING);
+        assert!(product_buy_sign("x".into(), "1".into(), "zz".into(), 0, None).await.is_err());
+        assert!(product_buy_send("ab".repeat(32)).await.is_err());
+        assert!(product_buy_prepare("ab".repeat(32), json!({})).await.is_err(), "체인을 모르면 만들지 않는다");
+    }
+
+    #[test]
+    fn 화면은_주소나_금액_목록이나_거래_글이나_서명할_글을_넘길_수_없다() {
+        let me = include_str!("product_buy.rs");
+        let body = &me[..me.find("#[cfg(test)]\nmod tests").unwrap()];
+        for line in body.lines().filter(|l| l.contains("pub async fn product_") || l.contains("pub fn product_")) {
+            for bad in ["address", "outputs", "hex:", "message", "fee", "split"] { assert!(!line.contains(bad), "{line}"); }
+        }
+        assert_eq!(body.matches("\"sendrawtransaction\"").count(), 1, "보내는 곳은 한 곳");
+        assert_eq!(body.matches("\"signrawtransaction\"").count(), 1);
+        assert_eq!(body.matches("\"signmessage\"").count(), 1);
+        // 전송 전에 sending 을 먼저 적는다.
+        let send = &body[body.find("pub async fn product_buy_send").unwrap()..];
+        let send = &send[..send.find("\n}\n").unwrap()];
+        assert!(send.find("records_ok").unwrap() < send.find("\"sending\"").unwrap() && send.find("\"sending\"").unwrap() < send.find("broadcast(").unwrap());
+        // 준비 단계에는 서명·전송·잠금 풀기가 없다.
+        let prep = &body[body.find("pub async fn product_buy_prepare").unwrap()..body.find("pub fn product_buy_cancel").unwrap()];
+        for bad in ["signraw", "sendraw", "with_unlocked", "walletpassphrase"] { assert!(!prep.contains(bad), "{bad}"); }
+        // 라비·MCP 도구가 아니다.
+        for src in [include_str!("ravi_agent.rs"), include_str!("mcp_local.rs"), include_str!("server.rs"), include_str!("wallet_link.rs")] { assert!(!src.contains("product_buy"), "다른 문에서 부르지 않는다"); }
+    }
+}

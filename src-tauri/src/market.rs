@@ -49,7 +49,7 @@ pub fn sales_allowed_on(chain: Option<&str>, enabled: bool) -> Result<(), String
     }
 }
 
-async fn ensure_sales_allowed() -> Result<String, String> {
+pub(crate) async fn ensure_sales_allowed() -> Result<String, String> {
     #[cfg(test)]
     {
         return Err(CHAIN_UNKNOWN_SAY.into());
@@ -267,6 +267,55 @@ pub fn inspect_decoded(decoded: &Value, e: &Expected, mine: &dyn Fn(&str) -> boo
     Ok(rows)
 }
 
+/// 만들기만 한 거래(서명·전파 없음)와 노드가 채운 거래를 다시 읽어 확인한 출력. 열린 장터(아래)와 상품 구매(product_buy.rs)가 같이 쓴다.
+pub(crate) struct Built {
+    pub hex: String,
+    pub net_fee: u64,
+    pub rows: Vec<Value>,
+    pub decoded: Value,
+}
+/// 약속한 받는 곳(판매자·이용료·메모)으로 노드에 거래를 만들게 하고, 채워진 거래를 다시 읽어 **정확히 약속대로**일 때만 돌려준다.
+pub(crate) async fn build_unsigned(e: &Expected) -> Result<Built, String> {
+    let mut outs = serde_json::Map::new();
+    outs.insert(e.seller.clone(), json!(format!("{}", rvn_text(e.seller_atoms)).parse::<f64>().unwrap_or(0.0)));
+    if let Some(f) = &e.fee_address {
+        outs.insert(f.clone(), json!(rvn_text(e.fee_atoms).parse::<f64>().unwrap_or(0.0)));
+    }
+    outs.insert("data".into(), json!(e.memo_script[4..].to_string()));
+    let raw = call_rpc("createrawtransaction", json!([[], Value::Object(outs)])).await?;
+    let raw = raw.as_str().ok_or("거래를 만들지 못했어요.")?.to_string();
+    let funded = match call_rpc("fundrawtransaction", json!([raw, { "lockUnspents": false }])).await {
+        Ok(v) => v,
+        Err(err) if err.to_lowercase().contains("insufficient") => return Err("잔액이 모자라요(가격과 네트워크 수수료를 합친 금액이 필요해요). 돈은 나가지 않았어요.".into()),
+        Err(err) => return Err(err),
+    };
+    let hex = funded.get("hex").and_then(Value::as_str).ok_or("거래를 채우지 못했어요.")?.to_string();
+    let net_fee = atoms_of(&funded["fee"]).ok_or("네트워크 수수료를 알 수 없어요.")?;
+    if net_fee > MAX_NETWORK_FEE_ATOMS {
+        return Err("네트워크 수수료가 이상하게 커서 만들지 않았어요.".into());
+    }
+    let decoded = call_rpc("decoderawtransaction", json!([hex])).await?;
+    let rows = inspect_on_node(&decoded, e).await?;
+    Ok(Built { hex, net_fee, rows, decoded })
+}
+
+/// 거래 안의 출력을 약속과 다시 맞춰 본다(서명한 뒤에도 부른다). 거스름 주소가 내 것인지는 노드에 묻는다.
+pub(crate) async fn inspect_on_node(decoded: &Value, e: &Expected) -> Result<Vec<Value>, String> {
+    // 거스름 주소가 이 지갑 것인지 노드에 묻는다(한 번에 한 주소).
+    let mut mine_set = std::collections::BTreeSet::new();
+    for o in decoded["vout"].as_array().cloned().unwrap_or_default() {
+        if let Some(a) = o["scriptPubKey"]["addresses"][0].as_str() {
+            if a != e.seller && e.fee_address.as_deref() != Some(a) {
+                let v = call_rpc("validateaddress", json!([a])).await?;
+                if v["ismine"].as_bool().unwrap_or(false) {
+                    mine_set.insert(a.to_string());
+                }
+            }
+        }
+    }
+    inspect_decoded(decoded, e, &|a| mine_set.contains(a))
+}
+
 #[tauri::command]
 pub async fn market_purchase_prepare(
     asset: String,
@@ -293,38 +342,7 @@ pub async fn market_purchase_prepare(
     }
     let e = Expected { seller: seller_address, seller_atoms, fee_address, fee_atoms, memo_script };
 
-    let mut outs = serde_json::Map::new();
-    outs.insert(e.seller.clone(), json!(format!("{}", rvn_text(e.seller_atoms)).parse::<f64>().unwrap_or(0.0)));
-    if let Some(f) = &e.fee_address {
-        outs.insert(f.clone(), json!(rvn_text(e.fee_atoms).parse::<f64>().unwrap_or(0.0)));
-    }
-    outs.insert("data".into(), json!(e.memo_script[4..].to_string()));
-    let raw = call_rpc("createrawtransaction", json!([[], Value::Object(outs)])).await?;
-    let raw = raw.as_str().ok_or("거래를 만들지 못했어요.")?.to_string();
-    let funded = match call_rpc("fundrawtransaction", json!([raw, { "lockUnspents": false }])).await {
-        Ok(v) => v,
-        Err(err) if err.to_lowercase().contains("insufficient") => return Err("잔액이 모자라요(가격과 네트워크 수수료를 합친 금액이 필요해요). 돈은 나가지 않았어요.".into()),
-        Err(err) => return Err(err),
-    };
-    let hex = funded.get("hex").and_then(Value::as_str).ok_or("거래를 채우지 못했어요.")?.to_string();
-    let net_fee = atoms_of(&funded["fee"]).ok_or("네트워크 수수료를 알 수 없어요.")?;
-    if net_fee > MAX_NETWORK_FEE_ATOMS {
-        return Err("네트워크 수수료가 이상하게 커서 만들지 않았어요.".into());
-    }
-    let decoded = call_rpc("decoderawtransaction", json!([hex])).await?;
-    // 거스름 주소가 이 지갑 것인지 노드에 묻는다(한 번에 한 주소).
-    let mut mine_set = std::collections::BTreeSet::new();
-    for o in decoded["vout"].as_array().cloned().unwrap_or_default() {
-        if let Some(a) = o["scriptPubKey"]["addresses"][0].as_str() {
-            if a != e.seller && e.fee_address.as_deref() != Some(a) {
-                let v = call_rpc("validateaddress", json!([a])).await?;
-                if v["ismine"].as_bool().unwrap_or(false) {
-                    mine_set.insert(a.to_string());
-                }
-            }
-        }
-    }
-    let rows = inspect_decoded(&decoded, &e, &|a| mine_set.contains(a))?;
+    let Built { hex, net_fee, rows, .. } = build_unsigned(&e).await?;
     let total = e.seller_atoms + e.fee_atoms + net_fee;
     let id = {
         use rand::RngCore;
@@ -619,7 +637,7 @@ mod tests {
         let src = include_str!("market.rs");
         let prod = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
         // 준비 함수 안에는 서명·전파·잠금 해제가 없다.
-        let prep = &prod[prod.find("pub async fn market_purchase_prepare").unwrap()..prod.find("pub async fn market_purchase_send").unwrap()];
+        let prep = &prod[prod.find("pub(crate) async fn build_unsigned").unwrap()..prod.find("pub async fn market_purchase_send").unwrap()];
         for bad in ["signrawtransaction", "sendrawtransaction", "walletpassphrase", "with_unlocked"] {
             assert!(!prep.contains(bad), "준비 단계가 {bad} 를 부른다");
         }

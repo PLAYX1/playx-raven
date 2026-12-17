@@ -106,7 +106,7 @@ pub async fn product_announce_doc(product_id: String) -> Result<Value, String> {
     if !hex64(&product_id) { return Err("상품 번호가 올바르지 않아요.".into()); }
     let lost = || Ok(json!({ "status": 0 }));
     let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(8)).redirect(reqwest::redirect::Policy::none()).build() else { return lost() };
-    let Ok(mut r) = c.get(format!("{}/r/{product_id}/doc.json", crate::song_sell::SHARE_ORIGIN)).header("Accept", "application/json").send().await else { return lost() };
+    let Ok(mut r) = c.get(format!("{}/r/{product_id}/doc.json", crate::song_sell::share_origin())).header("Accept", "application/json").send().await else { return lost() };
     let status = r.status().as_u16();
     if status != 200 { return Ok(json!({ "status": status })); }
     let mut body: Vec<u8> = Vec::new();
@@ -153,6 +153,6 @@ mod tests {
         for c in ["product_announce_publish", "product_announce_list", "product_announce_mine", "product_announce_doc", "product_announce_me", "product_announce_products"] { assert!(!crate::app_lock::allowed_while_locked(c), "{c}"); }
         let me = include_str!("product_announce.rs"); let body = &me[..me.find("#[cfg(test)]").unwrap()];
         for bad in ["call_rpc", "sendrawtransaction", "walletpassphrase", "signing_key(", "http://", "println!"] { assert!(!body.contains(bad), "{bad}"); }
-        assert_eq!(body.matches("SHARE_ORIGIN)").count(), 1, "바깥 주소는 고정 출처의 상품 ID 하나");
+        assert_eq!(body.matches("share_origin())").count(), 1, "바깥 주소는 고정 출처의 상품 ID 하나");
     }
 }

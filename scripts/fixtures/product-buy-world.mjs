@@ -1,0 +1,83 @@
+// 시험 장면: 파는 쪽(서명 문서·잠긴 파일·창구)과 이 컴퓨터(Rust 명령 흉내). 진짜 열쇠·돈·네트워크 없음.
+import { createHash } from 'node:crypto';
+export const key = l => new Uint8Array(createHash('sha256').update(`ravenvault-test-only-fake-seed:${l}`).digest());
+export const hex = b => Buffer.from(b).toString('hex');
+const sha = b => createHash('sha256').update(b).digest('hex');
+const CID = 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG';
+export const DOOR_KEY = key('door'), SHOP = key('buy-shop'), BUYER = key('buyer');
+export const PLAIN = { music: Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x24, 0x10, 0, 0]), Buffer.from('WAVEfmt '), Buffer.alloc(4100, 7)]), book: Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(70000, 65), Buffer.from('\n%%EOF')]), digital: Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(900, 3)]) };
+const PATH = { music: 'song.wav', book: 'book.pdf', digital: 'file.zip' };
+
+/** 서명된 상품 + 잠긴 파일 + 상품 열쇠. */
+export function sell(B, { kind = 'book', title = '동네 산책 안내서', price = '300000000', door = true, rev = null } = {}, shop = SHOP) {
+  const draft = { v: 1, kind, seller: B.pubOf(shop), payTo: B.sellerAddressOf(B.pubOf(shop)), title, price, media: [], feeBps: 300, feeSchedule: B.feeTrackV2Hash(B.EMBEDDED_FEE_TRACK), rev: rev ? 1 : 0, id: rev?.productId ?? null, prev: rev?.docHash ?? null,
+    x: door ? { deliverDoor: B.pubOf(DOOR_KEY).slice(2) } : {} };
+  const asset = B.productLockAsset(rev?.productId ?? B.productIdOf(draft)), K = B.newProductKey(), path = PATH[kind], s = B.sealLockedFile({ key: K, asset, path, bytes: new Uint8Array(PLAIN[kind]) });
+  let lock = B.buildLockSection({ asset, key: K, files: [{ path, plainSize: s.plainSize, plainSha256: s.plainSha256, cid: CID }] });
+  lock = B.withCipherLocation(B.withDownloadTerms(lock, { downloadDays: 90, ...(kind === 'music' ? { formats: { [path]: 'wav' } } : {}) }), path, s.cipher, [`https://seller-desk.example.org/ipfs/${CID}`]);
+  const v = B.verifyProductLock(B.signProductDocForTest(B.attachProductLock(draft, lock), shop));
+  return { v, K, cipher: s.cipher };
+}
+
+/** 이 컴퓨터 + 공개 장부 + 창구. disk = 꺼졌다 켜져도 남는 것. */
+export function world(B, items, { disk = { ledger: [], orders: null, keys: {} }, height = B.EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT + 100_000, sellerOn = true } = {}) {
+  const w = { calls: [], disk, chain: disk.chain ??= [], items, height, fail: {}, sellerOn, notes: [], pend: null, n: 0 };
+  const by = id => w.items.find(x => x.v.productId === id);
+  const door = B.pubOf(DOOR_KEY).slice(2);
+  w.invoke = async (cmd, a = {}) => {
+    w.calls.push({ cmd, a });
+    const bad = w.fail[cmd]; if (bad) { const r = typeof bad === 'function' ? bad(a) : bad; if (r) throw typeof r === 'string' ? new Error(r) : r; }
+    const L = w.disk.ledger, row = e => ({ id: e.id, productId: e.productId, txid: e.txid, state: e.state === 'sent' ? 'sent' : e.state === 'sending' ? (w.chain.some(t => t.txid === e.txid) ? (e.state = 'sent') : 'unsure') : 'dead', at: e.at, done: !!e.done });
+    switch (cmd) {
+      case 'product_announce_doc': { const x = by(a.productId); return !x ? { status: 404 } : x.down ? { status: 503 } : { status: 200, doc: structuredClone(x.live ?? x.v.doc) }; }
+      case 'market_chain_tip': return { height: w.height };
+      case 'product_buy_ledger': return L.map(row);
+      case 'product_orders_read': return w.disk.orders;
+      case 'product_orders_write': w.disk.orders = a.text; return null;
+      case 'product_key_probe': return true;
+      case 'lock_secret_put': if (w.disk.keys[a.name] && w.disk.keys[a.name] !== a.hex) throw new Error('EXISTS'); w.disk.keys[a.name] = a.hex; return { ok: true };
+      case 'lock_secret_get': return { hex: w.disk.keys[a.name] ?? null };
+      case 'product_buy_prepare': { const fee = a.order.split.find(r => r.role === 'fee')?.atoms ?? '0'; w.pend = { id: `p${++w.n}`, order: a.order, productId: a.productId, total: String(BigInt(a.order.priceAtoms) + 226000n) }; return { id: w.pend.id, orderHash: B.orderHash(a.order), priceAtoms: a.order.priceAtoms, feeAtoms: fee, networkFeeAtoms: '226000', totalAtoms: w.pend.total }; }
+      case 'product_buy_cancel': w.pend = null; return null;
+      case 'product_buy_sign': {
+        if (!w.pend || w.pend.id !== a.id || a.totalAtoms !== w.pend.total) throw new Error('준비');
+        const txid = sha(Buffer.from(w.pend.id + JSON.stringify(w.pend.order))), sig = B.signMessageWithKeyForTest(B.lockRequestMessage({ asset: B.productLockAsset(w.pend.productId), txid, lockPub: a.lockPub, at: a.at }), BUYER);
+        w.disk.ledger = [...L.filter(e => !(e.productId === w.pend.productId && e.state === 'signed')), { id: B.orderHash(w.pend.order), productId: w.pend.productId, txid, state: 'signed', at: Date.now(), order: w.pend.order, doc: by(w.pend.productId).v.doc, lockPub: a.lockPub }];
+        return { orderHash: B.orderHash(w.pend.order), txid, sig };
+      }
+      case 'product_buy_send': case 'product_buy_resend': {
+        const e = L.find(x => x.id === a.orderHash), o = JSON.parse(w.disk.orders ?? '[]').find(x => x.id === a.orderHash);
+        if (cmd === 'product_buy_send') { if (e.state !== 'signed' || !o?.requestText || o.lockPub !== e.lockPub || !w.disk.keys[`b.${e.txid}`]) throw new Error('기록 없음'); e.state = 'sending'; }
+        if (w.net !== 'lost') { if (!w.chain.some(t => t.txid === e.txid)) w.chain.push({ txid: e.txid, order: e.order, doc: e.doc }); }
+        if (w.net === 'reply-lost') throw new Error('SENT_UNKNOWN');
+        return row(e);
+      }
+      case 'product_buy_confirmations': return w.chain.some(t => t.txid === a.txid) ? 2 : 0;
+      case 'product_buy_kept_doc': return L.findLast(e => e.productId === a.productId && ['sending', 'sent'].includes(e.state))?.doc ?? null;
+      case 'product_buy_done': L.find(e => e.id === a.orderHash).done = true; return null;
+      case 'product_door_query': return a.filter.kinds[0] === 31408 ? w.notes.filter(n => n.tags.some(t => t[0] === 'd' && t[1] === a.filter['#d'][0])) : [];
+      case 'product_door_publish': if (w.sellerOn) serve(a.event); return 2;
+      case 'product_file_probe': { const x = by(a.productId); if (x.fileDown) throw new Error('끊김'); return { status: 200, total: x.cipher.length, data: Buffer.from(x.cipher).toString('base64') }; }
+      case 'product_file_get': { const e = L.find(x => x.id === a.orderHash); if (by(e.productId)?.fileDown) throw new Error('지금은 파일을 받을 수 없어요.'); return { size: 1 }; }
+      case 'product_file_read': { const e = L.find(x => x.id === a.orderHash); return Buffer.from(w.items.find(x => x.v.productId === e.productId).cipher.slice(a.offset, a.offset + a.length)).toString('base64'); }
+    }
+    throw new Error(`모르는 명령 ${cmd}`);
+  };
+  /** 판매자 컴퓨터: 겉봉을 열고 core 판정(서명·체인 출력·메모·이용료 1%)을 통과할 때만 열쇠 글을 올린다. */
+  function serve(event) {
+    const r = B.openDeliverRequest(DOOR_KEY, event); if (!r) return;
+    const d = B.decodeProductLockRequest(r.text), x = by(d.productId), t = w.chain.find(c => c.txid === d.request.txid);
+    const tx = t ? { txid: t.txid, confirmations: 2, inputAddresses: [B.sellerAddressOf(B.pubOf(BUYER))], outputs: outputsOf(B, t.order) } : null;
+    const y = B.checkProductLockRequest({ requestText: r.text, product: B.verifyProductLock(x.v.doc), key: x.K, tx, feeBps: 100, minFeeBps: 100, ledger: { list: () => [], add() {} }, refunded: new Set(), now: Date.now(), minConfirmations: 1 });
+    const at = Math.floor(Date.now() / 1000), base = { v: 1, txid: d.request.txid, lockPub: d.request.lockPub, at };
+    w.verdict = y;
+    w.notes.push(B.sealDeliverStatus(DOOR_KEY, r.from, y.state === 'ready' ? { ...base, s: 'delivered', grant: y.grant } : { ...base, s: 'refused', code: y.code }));
+  }
+  w.serve = serve; w.door = door;
+  w.buyer = (o = {}) => B.productBuyer(w.invoke, { timing: { timeoutMs: 2000, pollMs: 5, offlineAfterMs: 200 }, ...o });
+  w.count = c => w.calls.filter(x => x.cmd === c).length;
+  return w;
+}
+const p2pkh = (B, address) => `76a914${hex(b58(address).slice(1, 21))}88ac`;
+const outputsOf = (B, order) => [...order.split.map(r => ({ atoms: r.atoms, scriptHex: p2pkh(B, r.address) })), { atoms: '0', scriptHex: B.encodeOrderMemo(B.orderHash(order)) }];
+function b58(s) { const A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'; let n = 0n; for (const c of s) n = n * 58n + BigInt(A.indexOf(c)); return Buffer.from(n.toString(16).padStart(50, '0'), 'hex'); }
