@@ -213,6 +213,8 @@ pub async fn pay_qr_rvn(pay_to: String, price_sats: String, pay_ref: String, ass
     if addr["is_mine"].as_bool().unwrap_or(false) { return Err(format!("{REJECTED}내 지갑 주소로 된 결제 QR이에요. 판매자 화면의 QR을 읽어 주세요.")); }
     let had_pass = passphrase.is_some();
     let dir = crate::paths::app_file("payouts");
+    // 같은 결제를 지금 내는 중이면(BTC 쪽이든 또 누른 것이든) 「모름」 — 다시 보내지 않는다.
+    let _turn = crate::payout_guard::PayTurn::take(&dir, &p.pay_ref).ok_or_else(|| format!("{UNSURE}{UNSURE_SAY}"))?;
     if crate::payout_guard::touched(&dir, &[format!("btcpay-{}", p.pay_ref)], &p.pay_ref) { return Err(format!("{REJECTED}{OTHER_RAIL_SAY}")); }
     let done = |txid: &str, replayed: bool| Ok(json!({ "txid": txid, "sellerSats": p.seller.to_string(), "feeSats": p.fee.to_string(), "replayed": replayed }));
     let unsure = || format!("{UNSURE}{UNSURE_SAY}");

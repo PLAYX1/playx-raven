@@ -322,6 +322,20 @@ pub fn receipt_any(dir: &Path, lane: &str, id: &str) -> Result<Option<String>, S
     if bytes.len() < 65 || bytes[64] != b'\n' || !bytes[..64].iter().all(|b| b.is_ascii_hexdigit()) { return Err(BLOCKED.into()); }
     Ok(Some(String::from_utf8(bytes[..64].to_vec()).map_err(|_| BLOCKED)?))
 }
+/// 같은 결제 QR 을 지금 내고 있는 한 사람 자리 — 상대 수단 기록을 보고 내 기록을 남기기까지 사이에 다른 수단(BTC·RVN)이 끼어들지 못하게.
+/// 명령 처음(`touched` 보다 먼저)에 잡아 끝까지 쥔다. 운영체제 파일 잠금이라 앱이 두 개 떠 있어도 막고, 앱이 죽으면 저절로 풀린다.
+/// 잡지 못했거나 잠금 파일을 만들 수 없으면 None — 부르는 쪽은 보내지 않는다. 잠금 파일은 지우지 않는다(지우면 서로 다른 파일을 잠글 수 있다).
+pub struct PayTurn(#[allow(dead_code)] fs::File);
+impl PayTurn {
+    pub fn take(dir: &Path, pay_ref: &str) -> Option<PayTurn> {
+        if !name_ok(pay_ref) { return None; }
+        fs::create_dir_all(dir).ok()?;
+        let f = OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(format!("turn-{pay_ref}.lock"))).ok()?;
+        f.try_lock().ok()?;
+        Some(PayTurn(f))
+    }
+}
+
 /// 이 결제(id)가 다른 칸(`lanes`)에 기록이 있나 — 대기 중이거나 영수증이 있으면(또는 읽지 못하면) true.
 /// 같은 결제 QR 을 BTC·RVN 두 수단으로 두 번 내지 않게 한다.
 pub fn touched(dir: &Path, lanes: &[String], id: &str) -> bool {
@@ -347,6 +361,16 @@ mod pending_tests {
         let d = std::env::temp_dir().join(format!("rv-guard-{tag}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn 같은_결제는_한_번에_한_수단만_낸다() {
+        let d = dir("turn");
+        let a = PayTurn::take(&d, "turn-a").unwrap();
+        assert!(PayTurn::take(&d, "turn-a").is_none(), "다른 수단이 끼어들지 못한다");
+        assert!(PayTurn::take(&d, "turn-b").is_some(), "다른 결제는 막지 않는다");
+        drop(a);
+        assert!(PayTurn::take(&d, "turn-a").is_some(), "끝나면 풀린다");
     }
 
     #[test]
