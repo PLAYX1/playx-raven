@@ -1,3 +1,4 @@
+import { safeReceivedFile } from '../core/creator/product-file';
 import { x25519 } from '@noble/curves/ed25519';
 import { hex as bytesHex } from '../core/creator/bytes';
 import { verifyManifest, type BookSection, type CreatorManifest, type LockFile, type MusicSection } from '../core/creator/manifest';
@@ -403,7 +404,9 @@ export function wireLockBuyer(deps: BuyerDeps) {
     };
     try {
       const plain = await decryptToMemory({ key, asset: p.asset, file: lf, read, signal: ac.signal });
-      const url = URL.createObjectURL(new Blob([plain.slice().buffer as ArrayBuffer], { type: entry.mime })); urls.push(url);
+      // 12-17 소리가 아닌 파일(책·디지털)의 형식은 판매자가 적은 말이 아니라 실제 머리와 이름이 맞을 때만 믿는다(core safeReceivedFile — 아니면 저장만 되는 형식).
+      const type = entry.mime.startsWith('audio/') ? entry.mime : safeReceivedFile(lf.path, plain).mime;
+      const url = URL.createObjectURL(new Blob([plain.slice().buffer as ArrayBuffer], { type })); urls.push(url);
       plain.fill(0);
       const media = el('lk-b-media');
       if (entry.mime.startsWith('audio/')) {

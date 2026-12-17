@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import { installFixture } from './desktop-fixture.mjs';
+import { musicScene } from './fixtures/market-music-scene.mjs';
 
 globalThis.navigator ??= { language: 'ko' };
 const root = resolve(import.meta.dirname, '..');
@@ -21,6 +22,11 @@ const built = await build({ entryPoints: [join(root, 'scripts/fixtures/song-sell
 const mod = { exports: {} };
 new Function('require', 'exports', 'module', built.outputFiles[0].text)(createRequire(import.meta.url), mod.exports, mod);
 const S = mod.exports;
+// 장터 「노래」 칸 장면을 만드는 부품(scripts/fixtures/market-music-entry.ts).
+const builtM = await build({ entryPoints: [join(root, 'scripts/fixtures/market-music-entry.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent', loader: { '.css': 'empty', '.txt': 'text' } });
+const modM = { exports: {} };
+new Function('require', 'exports', 'module', builtM.outputFiles[0].text)(createRequire(import.meta.url), modM.exports, modM);
+const M = modM.exports;
 const hex = b => Buffer.from(b).toString('hex');
 const sha = b => createHash('sha256').update(b).digest('hex');
 const SHOP = Uint8Array.from(Buffer.from('11'.repeat(32), 'hex'));
@@ -97,13 +103,21 @@ function fakeRust(opts = {}) {
       case 'creator_dropped_read': { if (st.readDelay?.[a.root]) await new Promise(r => setTimeout(r, st.readDelay[a.root])); const b = st.files.get(a.root); if (!b) throw new Error('방금 창에 놓은 파일·폴더만 읽을 수 있어요.'); return { size: b.length, data: Buffer.from(b).toString('base64') }; }
       case 'auto_deliver_store': st.queue = a.queue; return null;
       case 'chain_overview': if (st.chain === null) throw new Error('노드 없음'); return st.chain ?? { blocks: S.EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT + 9, synced: true };
+      // 12-17 장터 「노래」 칸(scripts/fixtures/market-music-scene.mjs)
+      case 'market_browse': return (opts.scene?.listings ?? []).filter(l => !a.category || l.category === a.category);
+      case 'market_my_listings': return [];
+      case 'market_music_listings': return opts.scene?.rows ?? [];
+      case 'market_song_catalog': return { version: 1, songs: [] };
+      case 'market_chart_address': st.chartReads = (st.chartReads ?? 0) + 1; return opts.scene.book(a.address);
+      case 'swap_take_listing': (st.takes ??= []).push(a.broadcast); if (a.broadcast) return { txid: 'f'.repeat(64) }; return { check: { asset: a.listing.asset, amount: 1, price: 3, fee: 0.03, total: 3.03 }, take: { fee: 0.01 } };
       case 'auto_deliver_set': st.autoSet = true; throw new Error('곡 팔기 화면은 자동 보내기를 켜지 않는다');
     }
     return undefined;
   }
   return { st, call };
 }
-const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview'];
+const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
+  'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing'];
 /** 시험 자리(song-sell-flag songSellTestFee): 높이를 모르는 실린 서명 일정(정산 줄은 숫자 없음). 출하 빌드에는 이 자리가 없다.
  *  fee: null = 출하 길(실린 서명 일정 + 가짜 노드 chain_overview 높이) · { unverified: true } = 확인 전 일정. */
 const TEST_FEE = {};
@@ -135,7 +149,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); if (work && !process.env.RV_KEEP_WORK) rmSync(work, { recursive: true, force: true }); });
 
-async function openPage({ width, height = 900, rust, reduced = false, fee = TEST_FEE, theme = 'dark', colorScheme = null }) {
+async function openPage({ width, height = 900, rust, reduced = false, fee = TEST_FEE, theme = 'dark', colorScheme = null, enter = true }) {
   await browser.defaultBrowserContext().overridePermissions(origin, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
   const page = await browser.newPage();
   await page.setViewport({ width, height, deviceScaleFactor: 1 });
@@ -159,6 +173,7 @@ async function openPage({ width, height = 900, rust, reduced = false, fee = TEST
   await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.getElementById('creator-open'), { timeout: 20000 });
   await new Promise(r => setTimeout(r, 600));
+  if (!enter) return { page, errors };
   await page.evaluate(() => document.getElementById('creator-open').click());
   await enterSongSell(page);
   return { page, errors };
@@ -891,4 +906,125 @@ test('아스트라 7차 P2: 앞 파일 읽기가 늦게 끝나도 나중에 놓�
   assert.match(await textOf(page, '#ss-time'), /\/ 0:03$/);
   assert.deepEqual(errors, []);
   await page.close();
+});
+
+/* ── 12-17 노래·책·파일 · 장르 · 장터 「노래」 칸 ── */
+const snap = async (page, name) => { await page.mouse.move(1, 1); await new Promise(r => setTimeout(r, 250)); await page.screenshot({ path: join(shots, `${name}.png`), fullPage: false }); };
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const pickKind = async (page, kind) => { await page.click(`#ss-kinds [data-kind="${kind}"]`); await page.waitForFunction(k => document.querySelector(`#ss-kinds [data-kind="${k}"]`).getAttribute('aria-checked') === 'true', {}, kind); };
+const visible = (page, sel) => page.$eval(sel, e => e.checkVisibility());
+async function addFile(page, file, title, price) {
+  await (await page.$('#ss-file')).uploadFile(file);
+  await page.waitForFunction(() => !document.getElementById('ss-filled').hidden, { timeout: 10000 });
+  await page.$eval('#ss-title', (e, v) => { e.value = v; e.dispatchEvent(new Event('input')); }, title);
+  await page.$eval('#ss-price', e => { e.value = ''; }); await page.type('#ss-price', price);
+}
+const stampDone = async page => { await page.click('#ss-rights'); await page.click('#ss-go'); await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent.includes('도장 완료'), { timeout: 20000 }); };
+
+for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1440, 'dark']]) {
+  const tag = `${width}-${theme}`;
+  test(`노래·책·파일 ${tag}: 종류 바꾸기 → 종류마다 다른 칸 · 올라감 · 문서 kind·경로 · 넘침 없음 · 단추 한 줄`, async () => {
+    const pdf = join(work, '작은 책.pdf'), img = join(work, 'cover.png'), fake = join(work, '위장.pdf');
+    writeFileSync(pdf, '%PDF-1.7\n작은 책 한 권'); writeFileSync(img, PNG); writeFileSync(fake, '<!doctype html>');
+    // 노래 + 장르
+    const r1 = fakeRust({ publishDelay: 30 }), a = await openPage({ width, theme, rust: r1, reduced: true });
+    assert.equal(await textOf(a.page, '#ss-kinds [data-kind="book"]'), '책');
+    await snap(a.page, `sell-0-empty-${tag}`);
+    await addSong(a.page); await a.page.$eval('#ss-title', e => { e.value = '밤의 신호'; e.dispatchEvent(new Event('input')); });
+    assert.equal(await visible(a.page, '#ss-player'), true); assert.equal(await visible(a.page, '#ss-doc'), false);
+    const pressed = () => a.page.$$eval('#ss-genres [aria-checked="true"]', l => l.map(e => e.dataset.genre));
+    assert.deepEqual(await pressed(), [], '장르는 안 골라도 된다');
+    await a.page.click('[data-genre="rock"]'); await a.page.click('[data-genre="rock"]'); assert.deepEqual(await pressed(), [], '다시 누르면 풀림');
+    await a.page.click('[data-genre="ballad"]'); assert.deepEqual(await pressed(), ['ballad']);
+    await a.page.evaluate(() => scrollTo(0, 0)); await snap(a.page, `sell-1-song-${tag}`);
+    await noOverflowAndOneLineButtons(a.page, width);
+    await a.page.$eval('#ss-go', e => e.scrollIntoView({ block: 'end' })); await snap(a.page, `sell-1-song-confirm-${tag}`);
+    await stampDone(a.page);
+    const song = JSON.parse(r1.st.products[0].doc);
+    assert.equal(song.kind, 'music'); assert.equal(song.x.genre, 'ballad');
+    assert.deepEqual(a.errors, []); await a.page.close();
+    // 책
+    const r2 = fakeRust({ publishDelay: 30 }), b = await openPage({ width, theme, rust: r2, reduced: true });
+    await pickKind(b.page, 'book');
+    await (await b.page.$('#ss-file')).uploadFile(fake);
+    await b.page.waitForFunction(() => document.getElementById('ss-say').textContent.includes('실제 내용이 달라요'));
+    assert.equal(await b.page.$eval('#ss-filled', e => e.hidden), true, '위장 파일은 카드가 되지 않는다');
+    await addFile(b.page, pdf, '작은 책', '7');
+    assert.equal(await visible(b.page, '#ss-doc'), true);
+    for (const sel of ['#ss-player', '#ss-cover', '#ss-genres']) assert.equal(await visible(b.page, sel), false, sel);
+    await b.page.$eval('#ss-go', e => { e.disabled = false; e.click(); }); await new Promise(r => setTimeout(r, 200));
+    assert.equal(r2.st.signs, 0, '권리 확인 없이는 서명 안 함');
+    await b.page.evaluate(() => scrollTo(0, 0)); await snap(b.page, `sell-2-book-${tag}`);
+    await noOverflowAndOneLineButtons(b.page, width);
+    await b.page.$eval('#ss-go', e => e.scrollIntoView({ block: 'end' })); await snap(b.page, `sell-2-book-confirm-${tag}`);
+    await stampDone(b.page);
+    const book = S.verifyProductLock(JSON.parse(r2.st.products[0].doc));
+    assert.equal(book.doc.kind, 'book'); assert.equal(book.holder.lock.files[0].path, 'file.pdf'); assert.ok(!('format' in book.holder.lock.files[0]));
+    assert.ok(!r2.st.products[0].doc.includes('작은 책.pdf'));
+    assert.equal(r2.st.signs, 1); await b.page.evaluate(() => scrollTo(0, 0)); await snap(b.page, `sell-2-book-done-${tag}`);
+    await noOverflowAndOneLineButtons(b.page, width);
+    assert.deepEqual(b.errors, []); await b.page.close();
+    // 파일(사진이면 그 사진이 카드에)
+    const r3 = fakeRust({ publishDelay: 30 }), c = await openPage({ width, theme, rust: r3, reduced: true });
+    await pickKind(c.page, 'digital'); await addFile(c.page, img, '포스터', '2');
+    assert.equal(await c.page.$$eval('#ss-doc img', l => l.length), 1);
+    await c.page.evaluate(() => scrollTo(0, 0)); await snap(c.page, `sell-3-file-${tag}`);
+    await noOverflowAndOneLineButtons(c.page, width);
+    await stampDone(c.page);
+    const file = S.verifyProductLock(JSON.parse(r3.st.products[0].doc));
+    assert.equal(file.doc.kind, 'digital'); assert.equal(file.holder.lock.files[0].path, 'file.png');
+    assert.deepEqual(c.errors, []); await c.page.close();
+  });
+
+  test(`장터 「노래」 ${tag}: 장르 거르기 → 지난주 순위 → 장르 순위는 문턱 미달이면 새 곡 → 「보기」 → 사기 확인(읽었어요 전에는 보내지 않음)`, async () => {
+    const rust = fakeRust({ scene: musicScene(M) });
+    const { page, errors } = await openPage({ width, theme, rust, reduced: true, enter: false });
+    await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
+    await page.waitForFunction(() => document.querySelectorAll('#page-trade.on #lm-list .lm-card').length === 6, { timeout: 20000 });
+    assert.equal(await page.$eval('#lm-music', e => e.hidden), true, '「전체」 칸에는 순위·장르 없음');
+    await page.click('#lm-chips [data-lm-cat="music"]');
+    await page.waitForSelector('#lm-music [data-lm-genre="ballad"]', { timeout: 10000 });
+    assert.equal(rust.st.chartReads ?? 0, 0, '순위를 누르기 전에는 장부를 읽지 않는다');
+    const shown = () => page.$$eval('#lm-list .lm-card', l => l.filter(e => e.checkVisibility()).map(e => e.querySelector('h3').textContent));
+    await page.click('[data-lm-genre="ballad"]');
+    assert.deepEqual((await shown()).sort(), ['밤바다', '봄 편지', '첫눈'].sort());
+    const top = () => page.$eval('#lm-music', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); });
+    const oneLine = async () => { const r = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, tall: [...document.querySelectorAll('#lm-music button, #lm-chart button')].filter(b => { const g = document.createRange(); g.selectNodeContents(b); return new Set([...g.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(b => b.textContent) })); assert.ok(r.sw <= width + 1, `가로 넘침 ${r.sw}`); assert.deepEqual(r.tall, []); };
+    await top(); await snap(page, `market-1-genre-${tag}`); await oneLine();
+    await page.click('[data-lm-genre=""]'); assert.equal((await shown()).length, 6);
+    await page.click('[data-lm-view="chart"]');
+    await page.waitForSelector('#lm-chart .lm-rank', { timeout: 15000 });
+    assert.deepEqual(await page.$$eval('#lm-chart .lm-song strong', l => l.map(e => e.textContent)), ['첫눈', '밤바다', '새벽길', '봄 편지', '골목 노래']);
+    assert.equal(await page.$eval('#lm-list', e => e.checkVisibility()), false, '순위와 목록을 겹쳐 보이지 않는다');
+    await top(); await snap(page, `market-2-chart-${tag}`); await oneLine();
+    await page.click('[data-lm-genre="ballad"]');
+    await page.waitForFunction(() => document.getElementById('lm-chart').textContent.includes('장르는 판매자가 고른 값이에요'), { timeout: 5000 });
+    assert.equal(await page.$$eval('#lm-chart .lm-rank', l => l.length), 0, '발라드는 문턱 미달 — 순위 숫자 없음');
+    await snap(page, `market-3-genre-chart-${tag}`); await oneLine();
+    await page.click('[data-lm-genre=""]'); await page.waitForSelector('#lm-chart .lm-rank');
+    await page.click('#lm-chart [data-lm-see]');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('lm-card'));
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector('h3').textContent), '첫눈');
+    // 사기 확인: 미리보기만(보내지 않음) → 「읽었어요」를 눌러야 「정말 사기」가 켜진다.
+    await page.evaluate(() => document.activeElement.querySelector('[data-lm-buy]').click());
+    await page.waitForSelector('.lm-confirm [data-lm-go]', { timeout: 10000 });
+    assert.deepEqual(rust.st.takes, [false]); assert.equal(await page.$eval('[data-lm-go]', b => b.disabled), true);
+    await page.$eval('.lm-confirm', e => e.scrollIntoView({ block: 'center' })); await snap(page, `market-4-buy-confirm-${tag}`);
+    await page.evaluate(() => document.querySelector('[data-lm-go]').click()); await new Promise(r => setTimeout(r, 200));
+    assert.deepEqual(rust.st.takes, [false], '확인 전에는 보내지 않는다');
+    for (const w of FORBIDDEN) assert.ok(!(await page.$eval('#lm-music', e => e.innerText) + await page.$eval('#lm-list', e => e.innerText)).includes(w), w);
+    assert.deepEqual(errors, []); await page.close();
+  });
+}
+
+test('입구에 PDF 하나를 놓으면 책으로 바로 들어간다', async () => {
+  const rust = fakeRust({ publishDelay: 30 });
+  const { page, errors } = await openPage({ width: 1440, rust, enter: false });
+  rust.st.files.set('/drop/책.pdf', Buffer.from('%PDF-1.7\n책'));
+  await page.evaluate(() => document.getElementById('creator-open').click());
+  await page.waitForFunction(() => document.querySelector('#page-creator.on') && window.__events['drop-files']);
+  await page.evaluate(() => window.__TAURI_INTERNALS__.runCallback(window.__events['drop-files'], { event: 'drop-files', id: 1, payload: { paths: ['/drop/책.pdf'] } }));
+  await page.waitForFunction(() => document.querySelector('#page-song-sell.on') && !document.getElementById('ss-filled').hidden, { timeout: 20000 });
+  assert.equal(await page.$eval('#ss-kinds [data-kind="book"]', e => e.getAttribute('aria-checked')), 'true');
+  assert.deepEqual(errors, []); await page.close();
 });
