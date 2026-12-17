@@ -393,4 +393,8 @@ export const SELL_ALL_COPY: Record<string, [string, string, string]> = {
   "돈을 보낸 주소를 이 컴퓨터에서 확인하지 못했어요. 거래를 보고 사장님이 직접 환불해 주세요.": ["This computer couldn't confirm the paying address. The owner should check the payment and refund by hand.", "このコンピューターでは送金元を確認できませんでした。店主が取引を見て返金してください。", "这台电脑无法确认付款地址。请店主核对交易后手动退款。"],
   "돈을 보낸 주소를 이 컴퓨터에서 확인하지 못해 자동으로 보내지 않았어요. 거래를 보고 사장님이 직접 보내 주세요.": ["Not sent automatically because this computer couldn't confirm the paying address. The owner should check the payment and send by hand.", "このコンピューターで送金元を確認できず、自動では送りませんでした。店主が取引を見て送ってください。", "这台电脑无法确认付款地址，因此没有自动发送。请店主核对交易后手动发送。"],
   "파일이 제대로 잠기지 않아서 올리지 않았어요. 다시 해 주세요.": ["The file wasn't locked properly, so it wasn't posted. Please try again.", "ファイルが正しくロックされなかったため出品していません。もう一度お試しください。", "文件未正确上锁，因此没有上架。请重试。"],
+  "위 칸에 표시하면 구매할 수 있어요": ["Tick the box above to buy", "上の欄にチェックすると購入できます", "勾选上方选项后即可购买"],
+  "이용료 포함": ["fee included", "利用料込み", "含使用费"],
+  "노드에서 결제를 확인하지 못했어요. 노드가 켜져 있는지 보고 잠시 뒤 다시 눌러 주세요.": ["Couldn't check the payment on your node. Make sure the node is running, then try again shortly.", "ノードで支払いを確認できませんでした。ノードが起動しているか確かめて、少し後にもう一度押してください。", "未能通过节点确认付款。请确认节点正在运行，稍后再试。"],
+  "앱이 잠겨서 저장하지 않았어요. 잠금을 풀고 다시 저장해 주세요.": ["The app was locked, so nothing was saved. Unlock it and save again.", "アプリがロックされたため保存しませんでした。ロックを解除してもう一度保存してください。", "应用已锁定，未保存。请解锁后重新保存。"],
 };

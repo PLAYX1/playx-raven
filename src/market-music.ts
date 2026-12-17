@@ -12,6 +12,7 @@ import { copyHtml, t, tf } from "./i18n";
 import { fmtRvn } from "./amount-ui";
 import { imageInfo } from "./listing-image";
 import { kindArt } from "./kind-art";
+import { W, isUniqueLot } from "./buy-words";
 import type { ProductCard, ProductShelf } from "./product-announce";
 import { blockbookReader, insightReader, type GetJson } from "../core/game-pay/direct-history";
 import type { FeatherAddressHistory } from "../core/market/used/feather";
@@ -25,7 +26,7 @@ import { isOfficialPubkey } from "./talk-official";
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 /** 화면이 이미 받아 둔 판매 중 글(listing-market.ts ListingView 의 필요한 칸만). */
-export type MusicItem = { asset: string; pubkey: string; title: string; pay: unknown; publishedAt: number; image: string; genre?: string; priceRvn?: number };
+export type MusicItem = { asset: string; pubkey: string; title: string; pay: unknown; publishedAt: number; image: string; genre?: string; priceRvn?: number; amount?: number };
 
 export const MUSIC_CHART_NOTE = "산 사람 수 기준 · 지갑 주소로 셉니다 · 조작을 완전히 막지는 못합니다";
 export type ShelfKind = ProductCard["kind"];
@@ -154,16 +155,16 @@ export function chartHtml(view: MusicChartView, items: readonly MusicItem[], gen
   const copy = KIND_CHART_TEXT[kind], shown = new Map(prods.filter(c => c.kind === kind && (!genre || musicGenreOf(c.genre) === genre)).map(c => [c.productId, c] as const));
   const cardOf = (song: string) => shown.get(productIdOfChartKey(song) ?? ""), keep = (r: { song: string }) => !productIdOfChartKey(r.song) || !!cardOf(r.song);
   const art = (image?: string | null) => { const i = imageInfo(image); return `<span class="lm-art">${kindArt(kind, 22)}${i?.auto ? `<img src="${esc(i.src)}" alt="" loading="lazy" data-onfail="remove" />` : ""}</span>`; };
-  const words = (title: string, sub: readonly string[]) => { const s = sub.filter(Boolean).join(" · "); return `<span class="lm-words"><strong translate="no">${esc(title)}</strong>${s ? `<span class="lm-sub">${s}</span>` : ""}</span>`; };
-  const genreText = (g?: string) => (isMusicGenre(g) && g !== "other" ? copyHtml(MUSIC_GENRE_LABELS[g]) : "");
+  const words = (title: string, sub: readonly string[]) => { const s = sub.filter(Boolean).map(x => `<span class="lm-bit">${x}</span>`).join(""); return `<span class="lm-words"><strong translate="no">${esc(title)}</strong>${s ? `<span class="lm-sub">${s}</span>` : ""}</span>`; };
+  const genreText = (g?: string) => (isMusicGenre(g) && g !== "other" ? `<span class="lm-bitg">${copyHtml(MUSIC_GENRE_LABELS[g])}</span>` : "");
   const row = (r: NewSongRow | (MusicChartView & { mode: "chart" })["rows"][number]) => {
     const rank = "rank" in r ? r.rank : null, buyers = "buyers" in r ? r.buyers : null, c = cardOf(r.song);
     const at = c ? -1 : items.findIndex(i => i.asset.split("#")[0] === r.song && i.pubkey === r.issuer), it = at < 0 ? null : items[at];
     const head = `${rank === null ? "" : `<span class="lm-rank">${rank}</span>`}`, count = buyers === null ? "" : `<span class="lm-buyers" aria-label="${esc(tf("산 사람 {0}명", buyers))}">${esc(tf("{0}명", buyers))}</span>`;
     if (c) return `<li class="lm-song" data-lm-row="${esc(c.productId)}">${head}<button type="button" class="lm-songlook" data-lm-look="${esc(c.productId)}" aria-label="${esc(tf("{0} 자세히 보기", c.title))}"><span class="lm-art"${c.cover ? ` data-pb-cover="${esc(c.productId)}"` : ""}>${kindArt(c.kind, 22)}</span>` +
-      words(c.title, [esc(fmtRvn(Number(c.priceAtoms) / 1e8)), genreText(c.genre)]) + `</button>${count}${c.preview ? `<button type="button" class="pb-hearbtn" data-pb-hear="${esc(c.productId)}" aria-label="${esc(tf("{0} 미리듣기", c.title))}"></button>` : hears ? NO_HEAR : ""}<button type="button" class="ghost lm-see" data-lm-look="${esc(c.productId)}">${copyHtml("보기")}</button></li>`;
+      words(c.title, [`${esc(fmtRvn(Number(c.priceAtoms) / 1e8))} <span class="lm-fee">${copyHtml(W.feeInShort)}</span>`, genreText(c.genre)]) + `</button>${count}${c.preview ? `<button type="button" class="pb-hearbtn" data-pb-hear="${esc(c.productId)}" aria-label="${esc(tf("{0} 미리듣기", c.title))}"></button>` : hears ? NO_HEAR : ""}<button type="button" class="ghost lm-see" data-lm-look="${esc(c.productId)}">${copyHtml("보기")}</button></li>`;
     return `<li class="lm-song" data-lm-row="${at < 0 ? "" : `s:${at}`}">${head}${art(r.image ?? it?.image)}` +
-      words(r.title, [typeof it?.priceRvn === "number" && it.priceRvn > 0 ? esc(fmtRvn(it.priceRvn)) : "", genreText(it?.genre), r.operator ? copyHtml("운영자가 만든 곡") : "", r.sellerName ? `<span translate="no">${esc(r.sellerName)}</span>` : ""]) + count +
+      words(r.title, [typeof it?.priceRvn === "number" && it.priceRvn > 0 ? esc(fmtRvn(it.priceRvn)) + (isUniqueLot(it.asset, it.amount) ? ` <span class="lm-fee">${copyHtml(W.feeOutShort)}</span>` : "") : "", genreText(it?.genre), r.operator ? copyHtml("운영자가 만든 곡") : "", r.sellerName ? `<span translate="no">${esc(r.sellerName)}</span>` : ""]) + count +
       (hears ? NO_HEAR : "") + (at < 0 ? NO_SEE : `<button type="button" class="ghost lm-see" data-lm-see="${at}">${copyHtml("보기")}</button>`) + `</li>`;
   };
   const lines = view.mode === "chart" ? view.rows.filter(keep)

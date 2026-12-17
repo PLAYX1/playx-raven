@@ -8,7 +8,7 @@ import { fillLook, lookHtml, lookOf, rvn, short } from "./product-look";
 import { openConfirm, type ConfirmDialog } from "./confirm-dialog";
 import { OPENED_SAY, openableHere, receivedView, revealButton, saveReceived, sizeText } from "./lock-ui";
 import { miniPlayer, playIcon, playOnly } from "./mini-player";
-import { W, row } from "./buy-words";
+import { W, row, wireAgree } from "./buy-words";
 import { productInfoOf, type ProductInfo } from "../core/market/product-info";
 import { BUYER_STAGE_TEXT, type BuyerState } from "../core/creator/auto-deliver-nostr";
 import { ORDER_NOT_SAVED_TEXT } from "../core/creator/door-buyer";
@@ -207,6 +207,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
   let got: ReturnType<typeof fileRow> | null = null, quoted = false;
   const acts = (inner: string) => `<div class="cd-acts">${inner}</div>`;
   const shut = `<button type="button" class="ghost" data-pb-stop>${copyHtml("닫기")}</button>`;
+  const x = `<button type="button" class="ghost cd-x" data-pb-stop aria-label="${esc(t("닫기"))}"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>`;
   const wire = () => { dlg.box.querySelectorAll<HTMLElement>("[data-pb-stop]").forEach(b => { b.onclick = () => dlg.close(); }); };
   const draw = (html: string) => { if (!dlg.open) return false; dlg.box.innerHTML = html; dlg.box.scrollTop = 0; wire(); return true; };
   const waiting = (text: string) => draw(say("meta", copyHtml(text)) + acts(shut));
@@ -216,7 +217,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
     waiting("상품 정보를 확인하는 중…");
     try {
       const info = await productInfo(productId, deps);
-      if (!draw(lookHtml(lookOf(info), acts(`<button type="button" class="cd-go" data-pb-buy>${copyHtml("구매")}</button>${shut}`)))) return;
+      if (!draw(lookHtml(lookOf(info), acts(`<button type="button" class="cd-go" data-pb-buy>${copyHtml("구매")}</button>${shut}`)) + x)) return;
       dlg.box.querySelector<HTMLElement>("[data-pb-buy]")!.onclick = () => void confirm();
       fillProduct(dlg.box, info, productId, deps);
     } catch (e) { fail(e); }
@@ -256,14 +257,15 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
       row(W.net, esc(rvn(q.netAtoms))) + row(W.total, esc(rvn(q.totalAtoms)), "cd-total") + (q.balanceAtoms ? row(W.balance, esc(rvn(q.balanceAtoms)), "pb-part") : "") +
       row("판매자", `<span translate="no">${esc(short(q.prepared.view.sellerAddress))}</span>`) +
       (q.days ? row("다시 받기", esc(tf("{0}일", q.days))) : "") + `</dl>` +
+      `<p class="pb-live" data-live="${q.live}">${copyHtml(SEND_TEXT[q.live])}</p>` +
       `<p class="cd-warn">${copyHtml(W.warn)}</p>` +
       `<label class="cd-check"><input type="checkbox" data-pb-agree /> <span>${copyHtml(W.agree)}</span></label>` +
-      `<p class="pb-live" data-live="${q.live}">${copyHtml(SEND_TEXT[q.live])}</p>` +
+      `<p class="cd-need" data-pb-need>${copyHtml(W.need)}</p>` +
       acts(`<button type="button" class="cd-go" data-pb-go disabled>${esc(tf("{0} 보내고 구매", rvn(q.totalAtoms)))}</button><button type="button" class="ghost" data-pb-stop>${copyHtml("그만두기")}</button>`) +
       `<p data-pb-line role="status"${note ? ' class="cd-bad"' : ""}>${esc(note)}</p></div>`);
     const go = dlg.box.querySelector<HTMLButtonElement>("[data-pb-go]")!, stop = dlg.box.querySelector<HTMLButtonElement>("[data-pb-stop]")!, agree = dlg.box.querySelector<HTMLInputElement>("[data-pb-agree]")!, line = dlg.box.querySelector<HTMLElement>("[data-pb-line]")!;
     agree.focus({ preventScroll: true });
-    agree.onchange = () => { go.disabled = !agree.checked; };
+    wireAgree(agree, go, dlg.box.querySelector<HTMLElement>("[data-pb-need]")!);
     go.onclick = async () => {
       if (!agree.checked || go.disabled) return;
       const hold = (on: boolean) => { go.disabled = stop.disabled = agree.disabled = on; dlg.busy(on); };

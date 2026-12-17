@@ -22,8 +22,8 @@ export function makeNote(A, shop, v, { status = 'active', at = Math.floor(Date.n
 export function shelfScene(A, { unread = false } = {}) {
   const shop = testKey('other-shop'), now = Math.floor(Date.now() / 1000);
   const items = [
-    { kind: 'music', title: '늦은 버스', price: '450000000', genre: 'ballad', intro: '막차를 기다리며 쓴 노래' }, { kind: 'music', title: '파도 소리', price: '200000000' },
-    { kind: 'book', title: '동네 산책 안내서', price: '700000000', intro: '걸어서 한 시간, 골목 열두 곳' }, { kind: 'digital', title: '손글씨 글꼴 묶음', price: '1200000000' }, { kind: 'music', title: '내린 노래', price: '100000000' },
+    { kind: 'music', title: '늦은 버스', price: '450000000', genre: 'ballad', intro: '막차를 기다리며 쓴 노래' }, { kind: 'music', title: '파도 소리', price: '200000000', intro: '바닷가에서 녹음한 소리 위에 기타를 얹었어요' },
+    { kind: 'book', title: '동네 산책 안내서', price: '700000000', intro: '걸어서 한 시간, 골목 열두 곳' }, { kind: 'digital', title: '손글씨 글꼴 묶음', price: '1200000000', intro: '바로 쓰는 손글씨 글꼴 열두 벌이에요' }, { kind: 'music', title: '내린 노래', price: '100000000' },
   ].map(p => makeProduct(A, shop, p));
   const docs = Object.fromEntries(items.map(v => [v.productId, v.doc]));
   if (unread) docs[items[2].productId] = 503;

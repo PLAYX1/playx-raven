@@ -74,7 +74,7 @@ test('읽기 전용: 화면은 used_browse 하나만 부르고 · 러스트는 �
   assert.match(read('src-tauri/src/lib.rs'), /used_listing::used_browse,\s+used_listing::used_photo,/, '명령 등록');
   const photoFn = body.slice(body.indexOf('pub async fn used_photo'));
   assert.ok(photoFn.indexOf('check_photo(&hash, &bytes)') > 0 && photoFn.indexOf('check_photo(&hash, &bytes)') < photoFn.indexOf('"dataUrl": data'), '지문 확인 뒤에만 사진을 돌려준다');
-  assert.match(read('index.html'), /<div class="um" id="um-host"><\/div>/);
+  assert.match(read('index.html'), /<div id="um-box"><div class="um" id="um-host"><\/div><\/div>/);
 });
 
 test('문구: 금지어 없음 · 화면이 쓰는 한국어 문구가 모두 번역 사전에 있다', () => {

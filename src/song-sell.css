@@ -199,6 +199,7 @@ main #page-song-sell .ss-play { flex: 0 0 auto; width: 44px; height: 44px; min-h
 .ss-days-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .ss-days { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ss-days-label { font-size: 14px; color: var(--ss-ink-2); margin-right: 4px; white-space: nowrap; }
+@media (max-width: 480px) { .ss-days:has([data-days]) .ss-days-label { flex: 0 0 100%; margin: 0; } .ss-days:has([data-days]) { width: 100%; } .ss-days [data-days] { flex: 1 1 0; min-width: 0; padding-inline: 6px; white-space: nowrap; } }
 .ss-chip { border: 1px solid var(--ss-line); background: transparent; color: var(--ss-ink-2); cursor: pointer; }
 .ss-chip[aria-checked="true"] { border-color: var(--ss-brass); color: var(--ss-brass); background: rgba(232, 184, 109, 0.1); }
 /* 도장을 누른 뒤 · 끝난 뒤: 칸은 읽기만 */
