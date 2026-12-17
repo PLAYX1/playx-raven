@@ -327,6 +327,42 @@ fn keychain_access_is_an_exact_path() {
     }
 }
 
+const ALLOWED: &[&str] = &[
+    "http://127.0.0.1:8080/ipfs/",       // 우리 IPFS 게이트웨이
+    "https://console.groq.com/",         // 열쇠 받기 — Groq
+    "https://console.anthropic.com/",    // 열쇠 받기 — Anthropic
+    "https://console.x.ai/",             // 열쇠 받기 — xAI
+    "https://dev.meta.ai/",              // 열쇠 받기 — Meta AI
+    "https://aistudio.google.com/",      // 열쇠 받기 — Google (…/apikey)
+    "https://platform.openai.com/",      // 열쇠 받기 — OpenAI
+    "https://openrouter.ai/",            // 열쇠 받기 — OpenRouter
+    "https://ollama.com/",               // 내 컴퓨터의 AI
+    "https://lmstudio.ai/",              // 내 컴퓨터의 AI
+    "https://github.com/trexminer/",     // 채굴기 받기
+    "https://github.com/todxx/",         // 채굴기 받기
+    "https://github.com/rezahussain/thinminerpro", // 맥 채굴기(mining.rs mac_miners)
+    "https://xcreate.com/macminer/",     // 맥 채굴기(mining.rs mac_miners)
+    "https://www.ravencoin.org/",        // 레이븐코인 공식
+    "https://rvn.ex.erci.se/",           // 우리 사이트
+];
+
+/// 화면이 열어도 되는 바깥 자리인가. 채굴기는 권하는 주소(miner_kit)와 **글자 그대로 같을 때만** 연다.
+/// 🔴 12-17 실기: 권하는 채굴기를 kawpowminer 로 바꾸고 이 목록에는 안 넣어 「공식 페이지에서 받기」가 아무 일도 안 했다.
+///    그래서 채굴기 주소는 여기 따로 적지 않고 miner_kit 것을 본다 — 두 벌이면 또 어긋난다.
+fn known_place(url: &str) -> bool {
+    ALLOWED.iter().any(|p| url.starts_with(p)) || crate::miner_kit::Kind::ALL.iter().any(|k| k.url() == url)
+}
+
+#[cfg(test)]
+#[test]
+fn every_recommended_miner_page_opens_and_nothing_else() {
+    for k in crate::miner_kit::Kind::ALL { assert!(known_place(k.url()), "{}", k.url()); }
+    for m in crate::mining::mac_miners().as_array().unwrap() { assert!(known_place(m["url"].as_str().unwrap()), "{m}"); }
+    for bad in ["https://github.com/", "https://github.com/RavenCommunity/other", "https://github.com/RavenCommunity/kawpowminer/releases/latest?x=1", "file:///C:/Windows", "https://example.com/"] {
+        assert!(!known_place(bad), "{bad}");
+    }
+}
+
 /// Hands a local gateway URL to the system browser.
 ///
 /// Rendering arbitrary PDFs and documents inside a wallet-adjacent window is not
@@ -342,23 +378,7 @@ pub async fn open_external(url: String) -> Result<(), String> {
     // 아무 주소나 열면 안 되는 이유는 그대로다: 이 함수는 화면이 준 글자를
     // 그대로 받는데, 화면에는 자산 발행자가 적은 남의 글자가 섞인다. 그래서
     // **우리가 아는 곳만** 연다. 목록에 없는 곳은 열지 않는다.
-    const ALLOWED: &[&str] = &[
-        "http://127.0.0.1:8080/ipfs/",       // 우리 IPFS 게이트웨이
-        "https://console.groq.com/",         // 열쇠 받기 — Groq
-        "https://console.anthropic.com/",    // 열쇠 받기 — Anthropic
-        "https://console.x.ai/",             // 열쇠 받기 — xAI
-        "https://dev.meta.ai/",              // 열쇠 받기 — Meta AI
-        "https://aistudio.google.com/",      // 열쇠 받기 — Google (…/apikey)
-        "https://platform.openai.com/",      // 열쇠 받기 — OpenAI
-        "https://openrouter.ai/",            // 열쇠 받기 — OpenRouter
-        "https://ollama.com/",               // 내 컴퓨터의 AI
-        "https://lmstudio.ai/",              // 내 컴퓨터의 AI
-        "https://github.com/trexminer/",     // 채굴기 받기
-        "https://github.com/todxx/",         // 채굴기 받기
-        "https://www.ravencoin.org/",        // 레이븐코인 공식
-        "https://rvn.ex.erci.se/",           // 우리 사이트
-    ];
-    if !is_keychain_access_target(&url) && !is_microphone_settings_target(&url) && !ALLOWED.iter().any(|p| url.starts_with(p)) {
+    if !is_keychain_access_target(&url) && !is_microphone_settings_target(&url) && !known_place(&url) {
         // 오류 문구도 한국어로. 영어 원문은 사장에게 아무것도 알려주지 않는다.
         return Err(format!(
             "이 주소는 열지 않습니다. 우리가 아는 곳만 엽니다.\n{url}"

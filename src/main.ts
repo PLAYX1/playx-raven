@@ -16083,7 +16083,7 @@ async function paintMinerPlan(): Promise<any> {
          <ol class="mn-steps">${["아래 「공식 페이지에서 받기」를 눌러요. 윈도우라면 이름에 win이 들어간 파일을 받아요.", "받은 파일의 압축을 다운로드 폴더에 풀어요.", "여기로 돌아와 「다시 찾기」를 눌러요."].map((x) => `<li>${escapeHtml(t(x))}</li>`).join("")}</ol>
          ${escapeHtml(t("채굴 프로그램은 백신이 자주 막아서 앱에 넣어 두지 않았어요. 경고가 뜨면 공식 페이지에서 받은 파일이 맞는지 먼저 확인하세요."))}<br />${escapeHtml(fee)}${amd}</div>
        <div class="row sx-acts"><button id="mn-get" class="sx-primary">${escapeHtml(t("공식 페이지에서 받기"))}</button><button class="ghost" id="mn-again">${escapeHtml(t("다시 찾기"))}</button></div>`;
-  document.getElementById("mn-get")?.addEventListener("click", () => void invoke("open_external", { url: p.url }).catch(() => {}));
+  document.getElementById("mn-get")?.addEventListener("click", () => void invoke("open_external", { url: p.url }).catch((e) => sure(t("브라우저를 열지 못했습니다"), errText(e), t("닫기"))));
   document.getElementById("mn-again")?.addEventListener("click", () => void paintMinerPlan());
   return p;
 }
