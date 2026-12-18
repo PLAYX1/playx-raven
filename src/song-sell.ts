@@ -29,6 +29,8 @@ import { readDeskProducts, type DeskProduct } from "../core/creator/auto-deliver
 import { orderProduct } from "./desk-probe";
 import { readAutoQueue } from "../core/creator/auto-deliver";
 import { intermediaryFooterHtml } from "./intermediary-footer";
+import { hasScreenBannedWord } from "../core/ravi/draft-bundle";
+import { introProblem } from "../core/market/product-info";
 import { DESK_QUEUE_EVENT, withDeskQueue } from "./desk-queue-lock";
 import { decodeProductLockRequest } from "../core/creator/product-lock";
 import { base64Decode, base64Encode, sha256Hex } from "../core/creator/bytes";
@@ -1167,6 +1169,27 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     dropPaths,
     /** 「내 상품 올리기」에 놓은 파일로 들어올 때 — 종류를 먼저 맞춘다(도장을 찍은 초안이 있으면 그대로 둔다). */
     pickKind,
+    /**
+     * 12-18 라비 올려 팔기 초안(ravi prepare_sale) — 종류·제목·가격·소개만 채운다.
+     * 권리 확인은 늘 꺼 두고(사람의 진술), 파일 고르기·올리기·서명은 사람이 누른다. 화면에 쓰지 않는 말·링크가 든 칸은 채우지 않는다.
+     * 올리는 중이거나 서명한 초안이 있으면 건드리지 않는다(false).
+     */
+    async prefill(d: { kind: SellKind; title?: string; priceText?: string; intro?: string }): Promise<boolean> {
+      if (busy || signed()) return false;
+      await pickKind(d.kind);
+      const clean = (v: string | undefined, max: number) => {
+        const x = (v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+        return x && !hasScreenBannedWord(x) && !introProblem(x) ? x : "";
+      };
+      const title = clean(d.title, TITLE_MAX), intro = clean(d.intro, INTRO_MAX), price = (d.priceText ?? "").trim();
+      if (title) $<HTMLInputElement>("ss-title").value = title;
+      if (/^\d+(?:\.\d{1,8})?$/.test(price)) $<HTMLInputElement>("ss-price").value = price;
+      if (intro) $<HTMLTextAreaElement>("ss-intro").value = intro;
+      $<HTMLInputElement>("ss-rights").checked = false;
+      paint();
+      say(t(song ? "라비가 채운 초안이에요. 내용을 보고, 권리 확인은 직접 눌러 주세요." : "라비가 채운 초안이에요. 팔 파일을 고르고, 권리 확인은 직접 눌러 주세요."), "ss-working");
+      return true;
+    },
     /** 시험용: 지금 상태. */
     state: () => ({ kind, done, busy, hasSong: !!song, signed: signed() }),
   };

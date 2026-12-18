@@ -12658,6 +12658,7 @@ async function chatAgent(q: string, note = "") {
         if (done.length) chatSay("did", done.join(" · "));
       } else if (p.name === "open_screen") raviOpenScreen(p.args.screen);
       else if (p.name === "prepare_promo") await openRaviPromo(q);
+      else if (p.name === "prepare_sale") await raviPrepareSale(p.args);
       else if (p.name === "prepare_node") raviConfirmNode(p.args.action);
       else if (p.name === "prepare_setting") raviConfirmSetting(p.args.key, p.args.value);
     }
@@ -13010,6 +13011,37 @@ const 환불후보 = new Map<string, { order: string; rvn: number; item: string 
 
 let raviRequestPending = false;
 let promoOpening = false;
+/**
+ * 12-18 라비 올려 팔기(prepare_sale · 페이블·네온·아스트라 합의): 라비는 초안만 채워 화면을 연다.
+ * 파일 고르기·권리 확인·올리기·서명은 사람이 누른다. 게임은 한 질문 — 「한 번 사서 계속」(파일로 팔기) / 「한 판마다」(오락실).
+ */
+async function raviPrepareSale(args: any) {
+  if (!sellerModeOn()) { chatSay("ai", t("올려 팔기는 판매자 모드에서 열려요. 설정에서 판매자 모드를 켜 주세요.")); return; }
+  const kind = String(args?.kind ?? "");
+  const draft = { title: typeof args?.title === "string" ? args.title : undefined, intro: typeof args?.intro === "string" ? args.intro : undefined,
+    priceText: typeof args?.price_rvn === "number" && Number.isFinite(args.price_rvn) ? String(Number(args.price_rvn.toFixed(8))) : undefined };
+  const toSell = async (k: "music" | "book" | "digital") => {
+    showPage("song-sell");
+    const ok = await songSellMount().then(s => s.prefill({ kind: k, ...draft })).catch(() => false);
+    chatSay("ai", ok ? t("올려 팔기 화면에 초안을 채워 뒀어요. 파일을 고르고 권리 확인을 직접 누른 뒤 올려 주세요. 아직 올라가지 않았어요.")
+      : t("올리던 것이 있어서 초안을 채우지 않았어요. 올려 팔기 화면을 확인해 주세요."));
+  };
+  const toArcade = () => { arcadeUploadNext = true; showPage("trade"); chatSay("ai", t("오락실 게임 올리기 화면을 열었어요. 게임과 한 판 값을 정하고 직접 올려 주세요. 아직 올라가지 않았어요.")); };
+  if (kind === "music" || kind === "book" || kind === "digital") return toSell(kind);
+  if (kind !== "game") return;
+  if (args?.game_mode === "arcade") return toArcade();
+  if (args?.game_mode === "sell") return toSell("digital");
+  const box = document.createElement("div"); box.className = "msg ai ravi-sale-ask";
+  const q = document.createElement("p"); q.textContent = t("이 게임은 한 번 사면 계속 하는 게임인가요, 한 판마다 돈을 내는 오락실 게임인가요?");
+  const row = document.createElement("div"); row.className = "row";
+  const once = document.createElement("button"); once.type = "button"; once.textContent = t("한 번 사서 계속");
+  const play = document.createElement("button"); play.type = "button"; play.className = "ghost"; play.textContent = t("한 판마다 내기");
+  const done = () => { once.disabled = play.disabled = true; };
+  once.onclick = () => { done(); void toSell("digital"); };
+  play.onclick = () => { done(); toArcade(); };
+  row.append(once, play); box.append(q, row); $("chat-log").append(box);
+}
+
 async function openRaviPromo(request = "") {
   if (promoOpening) return;
   promoOpening = true;
