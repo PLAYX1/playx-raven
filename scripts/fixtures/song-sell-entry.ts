@@ -27,6 +27,6 @@ export { EMBEDDED_FEE_TRACK, EMBEDDED_FEE_TRACK_ENVELOPE, EMBEDDED_FEE_TRACK_LAU
 export { feeTrackV2Hash, isVerifiedFeeTrackV2 } from '../../core/creator/fee-track-v2';
 export { quoteFee } from '../../core/creator/fee-policy';
 export { intermediaryFooterHtml } from '../../src/intermediary-footer';
-export { INTERMEDIARY_NOTICE_KO, OPERATOR_INFO_KO } from '../../core/store/intermediary-notice';
+export { INTERMEDIARY_NOTICE_KO, OPERATOR_INFO_KO, OPERATOR_SHORT_KO, OPERATOR_MORE_KO } from '../../core/store/intermediary-notice';
 export { judgeProductAuto } from '../../core/creator/auto-deliver-product';
 export { sealLockedFile } from '../../core/creator/lock';

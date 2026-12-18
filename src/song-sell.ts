@@ -349,7 +349,7 @@ const MARKUP = `
           <button type="button" class="ss-btn ss-ghost" id="ss-discard" hidden>${copyHtml("처음부터 다시")}</button>
           <button type="button" class="ss-btn ss-ghost" id="ss-next" hidden>${copyHtml("다음 곡 올리기")}</button>
         </div>
-        ${intermediaryFooterHtml({}, "ss-legal")}
+        ${intermediaryFooterHtml({}, "ss-legal", true)}
       </section>
       <section class="ss-delivery" id="ss-delivery" hidden aria-label="${esc(t("파일 보내기"))}">
         <div class="ss-head"><span class="ss-head-title">${copyHtml("파일 보내기")}</span></div>

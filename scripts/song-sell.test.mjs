@@ -712,10 +712,15 @@ test('「통신판매 당사자 아님」 + 운영자 정보: core 글자 그대
   const html = S.intermediaryFooterHtml({}, 'x-legal');
   assert.ok(html.includes(S.INTERMEDIARY_NOTICE_KO) && html.includes(S.OPERATOR_INFO_KO), '두 줄');
   assert.match(html, /^<footer class="rv-legal" id="x-legal" role="note">/);
-  assert.match(readFileSync('src/song-sell.ts', 'utf8'), /intermediaryFooterHtml\(\{\}, "ss-legal"\)/);
+  // 12-18 페이블: 판매 화면은 접힌 한 줄(당사자 아님 문장은 그대로 늘) · 장터 첫 화면은 전부.
+  assert.match(readFileSync('src/song-sell.ts', 'utf8'), /intermediaryFooterHtml\(\{\}, "ss-legal", true\)/);
+  const small = S.intermediaryFooterHtml({}, 'y-legal', true);
+  assert.ok(small.includes(S.INTERMEDIARY_NOTICE_KO) && small.includes(S.OPERATOR_INFO_KO) && small.includes('운영 PLAY X(엑서사이즈)'), '접힌 판도 당사자 아님 + 펼치면 전부');
+  assert.match(small, /<details class="rv-legal-more"><summary>.*운영 PLAY X\(엑서사이즈\).* · .*사업자 정보.*<\/summary><p>/);
+  assert.ok(S.OPERATOR_INFO_KO.startsWith('운영: PLAY X(엑서사이즈) · '), '상호 병기');
   assert.match(readFileSync('src/open-market.ts', 'utf8'), /intermediaryFooterHtml\(\{\}, 'mk-legal'\)/);
   const copy = readFileSync('src/song-sell-copy.ts', 'utf8');
-  for (const k of [S.INTERMEDIARY_NOTICE_KO, S.OPERATOR_INFO_KO]) assert.ok(copy.includes(JSON.stringify(k) + ': ['), `번역: ${k.slice(0, 12)}`);
+  for (const k of [S.INTERMEDIARY_NOTICE_KO, S.OPERATOR_INFO_KO, S.OPERATOR_SHORT_KO, S.OPERATOR_MORE_KO]) assert.ok(copy.includes(JSON.stringify(k) + ': ['), `번역: ${k.slice(0, 12)}`);
 });
 
 test('페이블 P1 장터가 받은 판(200 ok): 다시 읽기가 늦어도 「받았어요 · 늦어지고 있어요」 · 치우지 않음 · 다시 누르면 올리지 않고 읽기만', async () => {
