@@ -159,6 +159,33 @@ fn permitted(consent: &Consent, name: &str) -> bool {
 }
 /// 대화가 시작될 때 허락된 도구 중 하나라도 지금은 막혔는가.
 fn narrowed(started: &Consent, now: &Consent) -> bool { NAMES.iter().any(|n| permitted(started, n) && !permitted(now, n)) }
+/// 사람이 적은 「숫자 + RVN/레이븐」(사이 띄어쓰기 허용) 가운데 price 와 같은 것이 있는가.
+fn said_price(original: &str, price: f64) -> bool {
+    let cs: Vec<char> = original.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i].is_ascii_digit() && (i == 0 || !(cs[i - 1].is_ascii_digit() || cs[i - 1] == '.')) {
+            let mut j = i;
+            while j < cs.len() && (cs[j].is_ascii_digit() || cs[j] == '.') { j += 1; }
+            let num: String = cs[i..j].iter().collect();
+            let mut k = j;
+            while k < cs.len() && cs[k] == ' ' { k += 1; }
+            let rest: String = cs[k..].iter().take(3).collect::<String>().to_lowercase();
+            if (rest.starts_with("rvn") || rest.starts_with("레이븐")) && num.parse::<f64>().ok() == Some(price) { return true; }
+            i = j;
+        } else { i += 1; }
+    }
+    false
+}
+/// prepare_sale 인자에서 사람이 이 질문에 말하지 않은 가격·게임 방식을 뺀다.
+fn sale_args_from_words(args: &Value, original: &str) -> Value {
+    let mut a = args.clone();
+    if let Some(o) = a.as_object_mut() {
+        if o.contains_key("price_rvn") && !write_allowed("prepare_sale", &json!({"kind":"digital","price_rvn":o["price_rvn"]}), original) { o.remove("price_rvn"); }
+        if o.contains_key("game_mode") && !write_allowed("prepare_sale", &json!({"kind":"game","game_mode":o["game_mode"]}), original) { o.remove("game_mode"); }
+    }
+    a
+}
 // Capabilities are bound to the immutable current user message, never model text/history/results.
 fn write_allowed(name: &str, args: &Value, original: &str) -> bool {
     let q = original.to_lowercase();
@@ -179,11 +206,21 @@ fn write_allowed(name: &str, args: &Value, original: &str) -> bool {
         }
         "prepare_promo" => any(&q, &["홍보", "promotion", "promo"]),
         "prepare_sale" => {
-            if !any(&q, &["팔아", "팔고", "팔래", "팔게", "판매", "올려", "올리", "sell", "list it", "出品", "出售", "上架"]) { return false; }
-            // 가격은 사람이 이 질문에 적은 숫자만(라비가 정하지 않는다). 없으면 칸을 비워 두고 사람이 적는다.
+            // 「팔」·「판매」 말이 있어야 한다. 「올려」만으로는 안 된다(「사진 올려줘」「가격 올려줘」) — 장터·가게와 함께일 때만.
+            let sell = any(&q, &["팔아", "팔고", "팔래", "팔게", "판매", "sell", "list it", "出品", "出售", "上架"])
+                || (any(&q, &["올려", "올리"]) && any(&q, &["장터", "가게", "상점", "마켓", "market", "shop", "store"]));
+            if !sell { return false; }
+            // 게임 방식은 사람이 말했을 때만 — 아니면 화면이 두 단추로 묻는다.
+            match args.get("game_mode").and_then(Value::as_str) {
+                None => {}
+                Some("arcade") => if !any(&q, &["오락실", "한 판", "한판", "판마다", "판당", "arcade", "per play", "pay per play"]) { return false; },
+                Some("sell") => if !any(&q, &["한 번 사", "한번 사", "한 번 사서", "계속 하는", "buy once", "one-time", "one time"]) { return false; },
+                Some(_) => return false,
+            }
+            // 가격은 사람이 이 질문에 「숫자 + RVN/레이븐」으로 적은 값만(「3곡」「2000년대」는 가격이 아니다).
             match args.get("price_rvn").and_then(Value::as_f64) {
                 None => true,
-                Some(price) => original.split(|c: char| !(c.is_ascii_digit() || c == '.')).any(|w| w.parse::<f64>().ok() == Some(price)),
+                Some(price) => said_price(original, price),
             }
         }
         "prepare_node" => {
@@ -503,10 +540,16 @@ async fn run_loop(model: &impl Model, source: &impl Source, original: &str, cons
         progress(name);
         if is_write(name) {
             // 목록에 안 보여 준 준비 도구를 모델이 지어내 불러도 막는다(정보 선택 전 송금 준비 등).
-            if !permitted(consent, name) || !write_allowed(name, &v["args"], original) { log(name, false)?; return Err("이번에 직접 요청한 준비만 할 수 있어요. 주소와 금액은 직접 적어 주세요.".into()); }
+            // 올려 팔기: 사람이 말하지 않은 가격·게임 방식은 버리고 초안만 연다(가격은 사람이 적고, 방식은 화면이 묻는다).
+            let args = if name == "prepare_sale" { sale_args_from_words(&v["args"], original) } else { v["args"].clone() };
+            if !permitted(consent, name) || !write_allowed(name, &args, original) {
+                log(name, false)?;
+                let why = if name == "prepare_sale" { "올려 팔기는 「이 파일 팔아줘」처럼 직접 말해 주세요." } else { "이번에 직접 요청한 준비만 할 수 있어요. 주소와 금액은 직접 적어 주세요." };
+                return Err(why.into());
+            }
             log(name, true)?;
             // Stop immediately. No model-generated follow-up can add or change a prepared action.
-            return Ok(json!({"reply":"확인할 화면을 준비했어요. 최종 실행은 직접 확인해 주세요.","prepared":[{"name":name,"args":v["args"]}]}));
+            return Ok(json!({"reply":"확인할 화면을 준비했어요. 최종 실행은 직접 확인해 주세요.","prepared":[{"name":name,"args":args}]}));
         }
         let result = read_tool(source, name, &v["args"], Some(consent), original, tz).await;
         log(name, result.as_ref().is_ok_and(|r| r["status"] == "ok"))?;
@@ -854,6 +897,23 @@ mod tests {
         assert!(!write_allowed("prepare_sale", &json!({"kind":"digital"}), "파일 팔 수 있어? 어떻게 해?"), "질문은 허락이 아니다");
         assert!(!write_allowed("prepare_sale", &json!({"kind":"digital"}), "팔지 마"));
         assert!(!write_allowed("prepare_sale", &json!({"kind":"digital"}), "잔액 알려줘"));
+        // 12-18 페이블: 가격은 「숫자+RVN」만 · 게임 방식은 사람 말에 · 「올려」는 장터와 함께
+        assert!(!write_allowed("prepare_sale", &json!({"kind":"music","price_rvn":3.0}), "노래 3곡 팔아줘"), "곡 수는 가격이 아니다");
+        assert!(!write_allowed("prepare_sale", &json!({"kind":"music","price_rvn":2000.0}), "2000년대 노래 팔아줘"));
+        assert!(write_allowed("prepare_sale", &json!({"kind":"music","price_rvn":3.0}), "노래 3곡 3 레이븐에 팔아줘"));
+        assert!(write_allowed("prepare_sale", &json!({"kind":"music","price_rvn":0.5}), "sell this for 0.5rvn"));
+        assert!(!write_allowed("prepare_sale", &json!({"kind":"game","game_mode":"arcade"}), "이 게임 팔아줘"), "방식은 화면이 묻는다");
+        assert!(write_allowed("prepare_sale", &json!({"kind":"game","game_mode":"arcade"}), "이 게임 한 판마다 돈 받게 팔아줘"));
+        assert!(write_allowed("prepare_sale", &json!({"kind":"game","game_mode":"sell"}), "한 번 사면 계속 하는 게임으로 팔아줘"));
+        assert!(write_allowed("prepare_sale", &json!({"kind":"game"}), "이 게임 팔아줘"));
+        assert!(!write_allowed("prepare_sale", &json!({"kind":"digital"}), "사진 올려줘"));
+        assert!(!write_allowed("prepare_sale", &json!({"kind":"digital"}), "가격 올려줘"));
+        // 말하지 않은 가격·방식은 빼고 초안은 연다
+        let a = sale_args_from_words(&json!({"kind":"game","price_rvn":3.0,"game_mode":"arcade","title":"t"}), "이 게임 3개 팔아줘");
+        assert_eq!(a, json!({"kind":"game","title":"t"}));
+        assert!(write_allowed("prepare_sale", &a, "이 게임 3개 팔아줘"));
+        let a = sale_args_from_words(&json!({"kind":"music","price_rvn":0.1}), "0.1 RVN에 팔아줘");
+        assert_eq!(a["price_rvn"], 0.1);
         assert!(GENERAL.contains(&"prepare_sale"), "개인 정보 없이도 초안은 채운다");
     }
     #[test]

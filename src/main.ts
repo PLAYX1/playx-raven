@@ -13019,7 +13019,7 @@ async function raviPrepareSale(args: any) {
   if (!sellerModeOn()) { chatSay("ai", t("올려 팔기는 판매자 모드에서 열려요. 설정에서 판매자 모드를 켜 주세요.")); return; }
   const kind = String(args?.kind ?? "");
   const draft = { title: typeof args?.title === "string" ? args.title : undefined, intro: typeof args?.intro === "string" ? args.intro : undefined,
-    priceText: typeof args?.price_rvn === "number" && Number.isFinite(args.price_rvn) ? String(Number(args.price_rvn.toFixed(8))) : undefined };
+    priceText: typeof args?.price_rvn === "number" && Number.isFinite(args.price_rvn) ? args.price_rvn.toFixed(8).replace(/\.?0+$/, "") : undefined };
   const toSell = async (k: "music" | "book" | "digital") => {
     showPage("song-sell");
     const ok = await songSellMount().then(s => s.prefill({ kind: k, ...draft })).catch(() => false);
@@ -13037,8 +13037,9 @@ async function raviPrepareSale(args: any) {
   const once = document.createElement("button"); once.type = "button"; once.textContent = t("한 번 사서 계속");
   const play = document.createElement("button"); play.type = "button"; play.className = "ghost"; play.textContent = t("한 판마다 내기");
   const done = () => { once.disabled = play.disabled = true; };
-  once.onclick = () => { done(); void toSell("digital"); };
-  play.onclick = () => { done(); toArcade(); };
+  const stillSeller = () => { if (sellerModeOn()) return true; chatSay("ai", t("올려 팔기는 판매자 모드에서 열려요. 설정에서 판매자 모드를 켜 주세요.")); return false; };
+  once.onclick = () => { done(); if (stillSeller()) void toSell("digital"); };
+  play.onclick = () => { done(); if (stillSeller()) toArcade(); };
   row.append(once, play); box.append(q, row); $("chat-log").append(box);
 }
 

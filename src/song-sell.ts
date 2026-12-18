@@ -1176,7 +1176,9 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
      */
     async prefill(d: { kind: SellKind; title?: string; priceText?: string; intro?: string }): Promise<boolean> {
       if (busy || signed()) return false;
+      if (done) resetDraft();                                   // 다 올린 뒤 = 다음 초안(옛 값으로 되돌아가지 않게)
       await pickKind(d.kind);
+      if (busy || signed()) return false;                       // 고르는 사이 사람이 도장을 눌렀으면 손대지 않는다
       const clean = (v: string | undefined, max: number) => {
         const x = (v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
         return x && !hasScreenBannedWord(x) && !introProblem(x) ? x : "";

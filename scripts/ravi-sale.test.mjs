@@ -9,7 +9,8 @@ test('초안 채우기는 권리 확인을 늘 끄고, 올리기·서명을 부�
   const f = body(sell, 'async prefill(');
   assert.match(f, /\$<HTMLInputElement>\("ss-rights"\)\.checked = false/);
   assert.doesNotMatch(f, /checked = true|goPress|session\.post|signerFor|ensureUnlocked/);
-  assert.match(f, /if \(busy \|\| signed\(\)\) return false/, '올리는 중·서명한 초안은 건드리지 않는다');
+  assert.equal(f.match(/if \(busy \|\| signed\(\)\) return false/g)?.length, 2, '올리는 중·서명한 초안은 앞뒤로 두 번 막는다');
+  assert.match(f, /if \(done\) resetDraft\(\);[\s\S]*await pickKind/, '다 올린 뒤엔 새 초안부터');
   assert.match(f, /hasScreenBannedWord\(x\)/, '화면 금지어(수익·투자·보장 …)가 든 칸은 채우지 않는다');
   assert.match(f, /introProblem\(x\)/, '링크·연락처·사칭이 든 칸은 채우지 않는다');
 });
@@ -24,5 +25,6 @@ test('라비 응답은 초안 화면을 열 뿐 — 「올렸다」고 말하지
 test('Rust: prepare_sale 는 준비 도구 · 가격은 사람이 적은 숫자만 · 시스템 글에 권리·서명 금지', () => {
   assert.match(rust, /"prepare_node", "prepare_setting", "prepare_sale"\]/);
   assert.match(rust, /never the rights checkbox, never signing or posting/);
-  assert.match(rust, /"prepare_sale" => \{\n\s+if !any\(&q, &\["팔아"/);
+  assert.match(rust, /Some\(price\) => said_price\(original, price\)/, '가격은 「숫자+RVN」만');
+  assert.match(rust, /sale_args_from_words\(&v\["args"\], original\)/, '말하지 않은 가격·방식은 뺀다');
 });
