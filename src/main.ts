@@ -10098,14 +10098,27 @@ function addSeedUnlock(host: HTMLElement, error: unknown, retry: () => Promise<u
  * 12-18 아스트라 검토: ensureUnlocked 는 암호가 틀리거나 노드가 답하지 않아도 false 를 돌려줘서, 올려 팔기 화면이
  * 그것을 「그만뒀어요」(사장이 취소)로 보였다. 이 판은 false = 취소뿐이고, 열지 못한 것은 (오류 창을 보인 뒤) 던진다.
  */
+/** 노드가 「바빠서 바로 답하지 못했다」(raven.rs BUSY_SAY) — 고장이 아니라 늦음. */
+let lastStrictUnlock = 0;
+function isNodeBusy(msg: string): boolean { return /노드가 바빠|busy/i.test(msg); }
+
 async function ensureUnlockedStrict(why: string): Promise<boolean> {
-  let lock: any;
-  try { lock = await invoke("wallet_lock_state"); }
-  catch (e) { await sure(t("지갑을 열지 못했습니다"), errText(e), t("닫기")); throw new Error("unlock-failed"); }
-  if (!lock?.encrypted || lock?.unlocked) return true;
+  // 12-18 키오스크: 큰 지갑은 getwalletinfo 가 화면용 짧은 질문(3초)보다 오래 걸려 「노드가 바빠」로 끝났다.
+  // 바쁘다는 답만은 「잠겼는지 모름」으로 보고 몇 번 더 물은 뒤, 그래도 모르면 잠긴 것으로 보고 암호를 묻는다(열기는 긴 질문).
+  let lock: any = null;
+  for (let i = 0; i < 3 && !lock; i++) {
+    try { lock = await invoke("wallet_lock_state"); }
+    catch (e) {
+      if (!isNodeBusy(errText(e))) { await sure(t("지갑을 열지 못했습니다"), errText(e), t("닫기")); throw new Error("unlock-failed"); }
+      if (i < 2) await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+  if (lock && (!lock.encrypted || lock.unlocked)) return true;
+  // 잠겼는지 모르는데 방금(45초 안) 이 앱에서 60초로 열었다면 — 다시 묻지 않는다. 그래도 잠겼으면 서명이 [SEED_LOCKED] 로 알려 주고 한 번 더 묻는다.
+  if (!lock && Date.now() - lastStrictUnlock < 45_000) { lastStrictUnlock = 0; return true; } // 한 번만 — 다시 잠겼으면 다음엔 묻는다
   const pass = await ask("지갑 암호", why, { password: true });
   if (!pass) return false;
-  try { await invoke("unlock_for", { passphrase: pass, seconds: 60 }); return true; }
+  try { await invoke("unlock_for", { passphrase: pass, seconds: 60 }); lastStrictUnlock = Date.now(); return true; }
   catch (e) { await sure(t("지갑을 열지 못했습니다"), errText(e), t("닫기")); throw new Error("unlock-failed"); }
 }
 

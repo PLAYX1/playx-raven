@@ -54,3 +54,14 @@ test('취소와 실패는 다른 말', () => {
   assert.notEqual(S.SAY.sign, S.SAY.signFailed);
   assert.match(S.SAY.signFailed, /서명하지 못했어요/);
 });
+
+// 12-18 키오스크: 큰 지갑은 잠금 상태 질문(화면용 3초)이 「노드가 바빠」로 끝난다 — 그것만으로 올리기를 멈추지 않는다.
+import { readFileSync as __read } from 'node:fs';
+test('잠금 상태가 바쁘면 다시 묻고, 그래도 모르면 암호를 묻는다(멈추지 않는다)', () => {
+  const m = __read(new URL('../src/main.ts', import.meta.url), 'utf8');
+  const i = m.indexOf('async function ensureUnlockedStrict('), f = m.slice(i, m.indexOf('\n}\n', i));
+  assert.match(f, /isNodeBusy\(errText\(e\)\)/);
+  assert.match(f, /for \(let i = 0; i < 3 && !lock; i\+\+\)/);
+  assert.match(f, /lastStrictUnlock = 0; return true;/, '방금 연 지름길은 한 번만');
+  assert.match(f, /lastStrictUnlock = Date\.now\(\); return true;/);
+});
