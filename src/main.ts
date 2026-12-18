@@ -5540,8 +5540,8 @@ function songSellMount(): Promise<NonNullable<typeof songSellScreen>> {
   songSellLoading ??= Promise.all([import("./song-sell"), import("./device-connect")]).then(([{ mountSongSell, tauriSongSellPorts }, { tauriStoreKey }]) => {
     const call = (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) as Promise<never>;
     songSellScreen = mountSongSell($("page-song-sell"), {
-      invoke: call, enabled: songSellOpen(), ports: tauriSongSellPorts(call, tauriStoreKey((cmd, args) => invoke(cmd, args), storeDocId), { fee: songSellTestFee(), unlock: () => ensureUnlocked(t("상품에 서명하려면 지갑을 열어야 해요.")) }),
-      ensureUnlocked: (why) => ensureUnlocked(why),
+      invoke: call, enabled: songSellOpen(), ports: tauriSongSellPorts(call, tauriStoreKey((cmd, args) => invoke(cmd, args), storeDocId), { fee: songSellTestFee(), unlock: () => ensureUnlockedStrict(t("상품에 서명하려면 지갑을 열어야 해요.")) }),
+      ensureUnlocked: (why) => ensureUnlockedStrict(why),
       openAutoSetting: () => { showPage("creator"); jumpToEl("ad-card"); },
     });
     return songSellScreen;
@@ -10092,6 +10092,21 @@ function renderSummary() {
 /// 취소하면 `false` 를 준다 — 부르는 쪽이 거기서 멈춰야 한다.
 function addSeedUnlock(host: HTMLElement, error: unknown, retry: () => Promise<unknown>) {
   seedUnlockButton(host, error, () => ensureUnlocked(t("지갑을 열면 방금 하던 일을 다시 시도합니다.")), retry, t("지갑 열기"));
+}
+
+/**
+ * 12-18 아스트라 검토: ensureUnlocked 는 암호가 틀리거나 노드가 답하지 않아도 false 를 돌려줘서, 올려 팔기 화면이
+ * 그것을 「그만뒀어요」(사장이 취소)로 보였다. 이 판은 false = 취소뿐이고, 열지 못한 것은 (오류 창을 보인 뒤) 던진다.
+ */
+async function ensureUnlockedStrict(why: string): Promise<boolean> {
+  let lock: any;
+  try { lock = await invoke("wallet_lock_state"); }
+  catch (e) { await sure(t("지갑을 열지 못했습니다"), errText(e), t("닫기")); throw new Error("unlock-failed"); }
+  if (!lock?.encrypted || lock?.unlocked) return true;
+  const pass = await ask("지갑 암호", why, { password: true });
+  if (!pass) return false;
+  try { await invoke("unlock_for", { passphrase: pass, seconds: 60 }); return true; }
+  catch (e) { await sure(t("지갑을 열지 못했습니다"), errText(e), t("닫기")); throw new Error("unlock-failed"); }
 }
 
 async function ensureUnlocked(why: string): Promise<boolean> {

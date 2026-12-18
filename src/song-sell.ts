@@ -188,7 +188,7 @@ export type SongSellScreenDeps = {
   ports: SongSellPorts & { announce?: Announcer };
   /** 스위치(기본 = src/song-sell-flag.ts). 시험 빌드만 켠다. */
   enabled: boolean;
-  /** 노드 지갑 잠금 풀기(main.ts ensureUnlocked — 새 잠금 화면을 만들지 않는다). false = 취소. */
+  /** 노드 지갑 잠금 풀기(main.ts ensureUnlockedStrict — 새 잠금 화면을 만들지 않는다). false = 사장이 취소 · 열지 못하면 던진다(오류 창은 이미 보였다). */
   ensureUnlocked: (why: string) => Promise<boolean>;
   /** 기존 「자고 있어도 팔기」 칸(#ad-card)으로 데려간다. 켜거나 끄지는 않는다. */
   openAutoSetting: () => void;
@@ -926,7 +926,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
         if (rechecks < 6) { rechecks++; recheckTimer = window.setTimeout(() => { if (acceptedOnly() && !busy) void goPress(); }, 20_000); }
         return;
       }
-      const msg = e instanceof SongSellError ? e.message : /잠겨/.test(String((e as Error)?.message ?? e)) ? "앱 잠금을 풀고 다시 눌러 주세요." : "올리지 못했어요. 다시 눌러 주세요.";
+      const msg = e instanceof SongSellError ? e.message : (e as Error)?.message === "unlock-failed" ? "지갑을 열지 못했어요. 아무것도 올라가지 않았어요. 다시 눌러 주세요." : /잠겨/.test(String((e as Error)?.message ?? e)) ? "앱 잠금을 풀고 다시 눌러 주세요." : "올리지 못했어요. 다시 눌러 주세요.";
       // 서명·보관·등록이 이미 끝났으면 그렇다고 적는다(「도장 전」이 아니다). 다시 누르면 같은 문서를 다시 올린다.
       if (e instanceof SongSellError && e.sent) say(t(msg), "ss-working");   // 보냈는데 답이 없다 — 「안 올라갔어요」라고 단정하지 않는다
       else if (signed()) say(`${t("서명과 보관은 끝났어요. 아직 올라가지는 않았어요.")} ${t(msg)}`, "ss-bad");
