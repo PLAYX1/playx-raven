@@ -5540,7 +5540,7 @@ function songSellMount(): Promise<NonNullable<typeof songSellScreen>> {
   songSellLoading ??= Promise.all([import("./song-sell"), import("./device-connect")]).then(([{ mountSongSell, tauriSongSellPorts }, { tauriStoreKey }]) => {
     const call = (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) as Promise<never>;
     songSellScreen = mountSongSell($("page-song-sell"), {
-      invoke: call, enabled: songSellOpen(), ports: tauriSongSellPorts(call, tauriStoreKey((cmd, args) => invoke(cmd, args), storeDocId), { fee: songSellTestFee() }),
+      invoke: call, enabled: songSellOpen(), ports: tauriSongSellPorts(call, tauriStoreKey((cmd, args) => invoke(cmd, args), storeDocId), { fee: songSellTestFee(), unlock: () => ensureUnlocked(t("상품에 서명하려면 지갑을 열어야 해요.")) }),
       ensureUnlocked: (why) => ensureUnlocked(why),
       openAutoSetting: () => { showPage("creator"); jumpToEl("ad-card"); },
     });

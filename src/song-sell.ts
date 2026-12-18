@@ -23,6 +23,7 @@ import {
   DAY_CHOICES, DEFAULT_DAYS, INTRO_MAX, SAY, TITLE_MAX, SongSellError, atomsText, feeCeilingBps, manualDeliverQueue, priceAtoms, priceProblem, productKeyName, settlementAtBps, settlementOf, songProblems, songSellSession, unsignedZeroFee, embeddedFee, feeVerified,
   FILE_PRODUCT_EXT, MUSIC_GENRES, MUSIC_GENRE_LABELS, MUSIC_KIND, SELL_KINDS, openProblems, fileProductMime, isFileProductKind, FILE_PRODUCT_MAX_BYTES,
   type FeeContext, type PendingDraft, type SongFile, type SongSellInput, type SongSellPorts, type DiscardResult, type SellKind, type MusicGenre,
+  SIGN_DECLINED, isSeedLocked,
 } from "./song-sell-core";
 import { readDeskProducts, type DeskProduct } from "../core/creator/auto-deliver-product";
 import { orderProduct } from "./desk-probe";
@@ -70,7 +71,7 @@ async function heightSoon(invoke: Invoke): Promise<{ height?: number; wait?: "of
   const late = new Promise<{ wait: "off" }>(r => { timer = setTimeout(() => r({ wait: "off" }), FEE_HEIGHT_WAIT_MS); });
   try { return await Promise.race([chainHeight(invoke), late]); } finally { clearTimeout(timer); }
 }
-export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null; /** 시험 빌드 전용(song-sell-flag songSellTestFee) — { unverified: true } 면 확인 전 일정, 아니면 실린 서명 일정 + 준 높이. 출하 = 실린 서명 일정 + 내 노드 높이. */ fee?: () => Promise<unknown> } = {}): SongSellPorts & { announce: Announcer } {
+export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: { sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number; storage?: Storage | null; /** 시험 빌드 전용(song-sell-flag songSellTestFee) — { unverified: true } 면 확인 전 일정, 아니면 실린 서명 일정 + 준 높이. 출하 = 실린 서명 일정 + 내 노드 높이. */ fee?: () => Promise<unknown>; /** 12-18 서명 직전 지갑 열기(main.ts ensureUnlocked). 올리기 앞에서 연 60초가 파일 보관·확인 창을 기다리는 사이 지나 「[SEED_LOCKED]」로 실패하던 것을 막는다. false = 사장이 그만둠. */ unlock?: () => Promise<boolean> } = {}): SongSellPorts & { announce: Announcer } {
   const sleep = opt.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)));
   const storage = opt.storage === undefined ? browserStorage() : opt.storage;
   const store = async (body: Record<string, unknown>) => {
@@ -106,7 +107,22 @@ export function tauriSongSellPorts(invoke: Invoke, storeKey: StoreKeyPort, opt: 
   }
   return {
     seller: async () => (await storeKey.info())?.storeKey ?? null,
-    signerFor: (kind, body, also) => storeKey.signerFor(kind, body as never, also),
+    signerFor: (kind, body, also) => {
+      const sign = storeKey.signerFor(kind, body as never, also);
+      if (!opt.unlock) return sign;
+      const unlock = opt.unlock;
+      return async digest => {
+        // 서명 바로 앞에서 다시 연다 — 앞에서 연 시간이 보관하는 사이 지났을 수 있다(열려 있으면 묻지 않는다).
+        if (!(await unlock())) throw new Error(SIGN_DECLINED);
+        try { return await sign(digest); }
+        catch (e) {
+          // 확인 창을 오래 보는 사이 지갑이 다시 잠겼다 — 한 번만 다시 열고 다시 묻는다(확인 창도 다시 뜬다: 서명 허락은 건너뛰지 않는다).
+          if (!isSeedLocked(e)) throw e;
+          if (!(await unlock())) throw new Error(SIGN_DECLINED);
+          return await sign(digest);
+        }
+      };
+    },
     announce: announcer(invoke as never, storeKey, storage),
     door: async () => { const d = await invoke<unknown>("song_sell_door"); return typeof d === "string" ? d : null; },
     payTo: async (key, kind) => {

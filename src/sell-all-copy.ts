@@ -338,6 +338,8 @@ export const SELL_ALL_COPY: Record<string, [string, string, string]> = {
   "계속 올리기": ["Continue posting", "出品を続ける", "继续上架"],
   "켜지 못했어요. 다시 눌러 주세요.": ["Couldn't turn it on. Please press again.", "オンにできませんでした。もう一度押してください。", "未能开启，请再点一次。"],
   "그만뒀어요. 아무것도 올라가지 않았어요.": ["Stopped. Nothing was posted.", "やめました。何も出品されていません。", "已取消，没有上架任何内容。"],
+  "서명하지 못했어요. 지갑이 다시 잠겼거나 노드가 바빠요. 아무것도 올라가지 않았어요. 다시 눌러 주세요.": ["Couldn’t sign. The wallet locked again or the node is busy. Nothing was posted. Please press again.", "署名できませんでした。ウォレットが再びロックされたか、ノードが混んでいます。何も出品されていません。もう一度押してください。", "未能签名。钱包已重新锁定或节点繁忙。没有上架任何内容。请再按一次。"],
+  "상품에 서명하려면 지갑을 열어야 해요.": ["Open the wallet to sign the item.", "商品に署名するにはウォレットを開いてください。", "要为商品签名，请先打开钱包。"],
   "올리지 못했어요. 다시 눌러 주세요.": ["Couldn't post. Please press again.", "出品できませんでした。もう一度押してください。", "未能上架，请再点一次。"],
   "파일 보내기가 켜져 있는지 읽지 못했어요.": ["Couldn't read whether file sending is on.", "ファイルの送信がオンか読み取れませんでした。", "无法读取文件发送是否开启。"],
   "파일 보내기가 켜져 있어요. 결제가 확인되면 이 컴퓨터가 바로 보내요.": ["File sending is on. This computer sends as soon as the payment is confirmed.", "ファイルの送信はオンです。支払いが確認されると、このコンピューターがすぐに送ります。", "文件发送已开启。付款确认后，这台电脑会立即发送。"],

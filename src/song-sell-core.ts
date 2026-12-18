@@ -269,6 +269,14 @@ export type SongSellPorts = {
 };
 
 export const productKeyName = (productId: string) => `p.${productId}`;
+/** 사장이 서명을 그만뒀다(지갑 열기 취소·확인 창 취소). 이 말만 「그만뒀어요」로 보인다. */
+export const SIGN_DECLINED = "store-sign-declined";
+const errText0 = (e: unknown) => String((e as Error)?.message ?? e ?? "");
+/** Rust identity::SeedFailure::Locked — 서명하러 12단어를 읽을 때 노드 지갑이 잠겨 있었다. */
+export const isSeedLocked = (e: unknown) => errText0(e).includes("[SEED_LOCKED]");
+/** Rust storesign::ERR_DECLINED — 확인 창에서 「취소」. */
+export const isSignDeclined = (e: unknown) => { const m = errText0(e); return m === SIGN_DECLINED || m.includes("서명을 허락하지 않았어요"); };
+
 export class SongSellError extends Error {
   constructor(readonly code: "closed" | "problems" | "fee" | "seller" | "store" | "store-urls" | "key" | "key-exists" | "sign" | "verify" | "register" | "publish" | "readback" | "signed", message: string, readonly problems: string[] = []) { super(message); }
   /** 서명·보관·등록이 이미 끝난 뒤의 실패인가(다시 누르면 같은 문서를 다시 올린다 — 다시 서명하지 않는다). */
@@ -293,6 +301,7 @@ export const SAY = {
   keyWrong: "이 컴퓨터에 있는 잠금 정보가 전에 올린 곡과 맞지 않아요. 지금 올리면 산 사람이 곡을 열 수 없어서 올리지 않았어요.",
   keyExists: "이 곡에는 이미 다른 잠금 정보가 있어요. 덮어쓰지 않았고 올리지 않았어요.",
   sign: "그만뒀어요. 아무것도 올라가지 않았어요.",
+  signFailed: "서명하지 못했어요. 지갑이 다시 잠겼거나 노드가 바빠요. 아무것도 올라가지 않았어요. 다시 눌러 주세요.",
   verify: "상품 정보를 다시 확인해 주세요. 올리지 않았어요.",
   full: "이 컴퓨터가 맡을 수 있는 상품 자리(2000개)가 다 찼어요. 새 상품은 올리지 않았어요.",
   register: "이 컴퓨터의 판매 목록에 넣지 못했어요. 올리지 않았어요.",
@@ -484,7 +493,7 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
       const author = await Promise.resolve(ports.announce?.author()).catch(() => null) ?? null;
       let also: { sig: string; digest: string } | null = null;
       try { doc = await signProductDoc(ports.signerFor("product", body, author ? { author, got: r => { also = r; } } : undefined), body); }
-      catch { await giveUp(); throw new SongSellError("sign", SAY.sign); }
+      catch (e) { await giveUp(); throw new SongSellError("sign", isSignDeclined(e) ? SAY.sign : SAY.signFailed); }
       // 알림 묶음은 없어도 상품은 올라간다(나중에 「다시 올리기」에서 따로 받는다).
       if (author && also) { try { ports.announce!.keep(productId, { author, sig: await bindingSig(productId, author, seller, also) }); } catch { /* 위와 같다 */ } }
       let verified: VerifiedProductLock;
