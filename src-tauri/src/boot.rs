@@ -166,6 +166,10 @@ fn prep_conf() -> Vec<String> {
 /// 사장이 껐으면 그건 결정이다. 켤 때마다 다시 켜면 그건 우리가 사장을
 /// 이기려 드는 것이고, 그런 프로그램은 지워진다. 표시를 남겨 한 번만 한다.
 fn prep_autostart() -> Option<String> {
+    // 켜져 있는데 적힌 앱이 사라졌으면(이름이 바뀐 옛 판) 지금 자리로 고친다. 끈 것은 되살리지 않는다.
+    if crate::autostart::autostart_heal() {
+        return Some("컴퓨터를 켤 때 같이 켜지는 설정이 옛 프로그램 이름을 가리키고 있어 바로잡았습니다".into());
+    }
     let stamp = crate::paths::app_file("autostart-asked");
     if stamp.exists() || crate::autostart::autostart_get() {
         return None;
@@ -218,19 +222,15 @@ fn prep_tunnel() -> Option<String> {
 ///    전기를 쓰기 시작하는 프로그램은 그 자체로 나쁜 프로그램이다.
 ///    할 수 있는 것은 **준비가 됐는지 대신 확인해 주는 것**까지다.
 fn mining_why() -> Value {
-    match crate::services::which("kawpowminer") {
-        Some(p) => json!({
-            "ready": true,
-            "why": "캐는 프로그램이 있습니다. 「채굴」에서 켜기만 하면 됩니다.",
-            "path": p,
-        }),
-        None => json!({
-            "ready": false,
-            // 못 하는 것을 「준비 중」이라고 얼버무리지 않는다.
-            "why": "이 컴퓨터로는 못 캡니다 — 캐는 프로그램(kawpowminer)이 없습니다. \
-                    채굴은 그래픽카드가 있는 따로 있는 기계에서 하고, 이 지갑 주소로 받으시면 됩니다.",
-        }),
+    let p = crate::mining::miner_plan();
+    let miner = p["miner"].as_str().unwrap_or("");
+    if p["ready"] == true {
+        return json!({ "ready": true, "why": "준비가 끝났어요. 「채굴 켜기」만 누르면 돼요.", "path": p["path"] });
     }
+    if p["can_mine"] == true {
+        return json!({ "ready": false, "why": format!("{miner} 을(를) 받아 다운로드 폴더에 두면 저절로 찾아요.") });
+    }
+    json!({ "ready": false, "why": p["gpu"]["why"] })
 }
 
 // ── 완전히 새 컴퓨터의 첫 노드 시작 ─────────────────────────────────────
@@ -333,7 +333,7 @@ pub async fn run() -> Value {
         "notes": notes,
         "started": started,
         "skipped": skipped,
-        "mining": mining_why(),
+        "mining": tauri::async_runtime::spawn_blocking(|| { crate::mining::sweep_at_boot(); mining_why() }).await.unwrap_or(Value::Null),
     })
 }
 

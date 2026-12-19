@@ -141,5 +141,5 @@ export function paintShareCard(box: HTMLElement, invoke: Invoke, errText: (e: un
       try { const r = await shareRound(invoke); draw(r ?? await invoke<any>("arcade_share_get")); } catch (err) { out.textContent = errText(err); b.disabled = false; }
     });
   };
-  void invoke<any>("arcade_share_get").then(draw).catch((e) => { box.textContent = errText(e); });
+  void invoke<any>("arcade_share_get").then(draw).catch((e) => { console.warn("arcade_share_get", e); box.textContent = t("함께 보관하기 설정을 지금은 읽지 못했어요. 잠시 뒤 다시 열어 주세요."); });
 }

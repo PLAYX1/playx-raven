@@ -103,6 +103,89 @@ fn plist_text() -> String {
     )
 }
 
+/// 로그인 때 띄울 실행 파일. 리눅스 AppImage 는 실행 중에만 있는 임시 자리(`/tmp/.mount_…`)를
+/// 돌려주므로, 그걸 적으면 재부팅 뒤 죽은 경로가 된다 — AppImage 파일 자체를 적는다.
+#[cfg(not(target_os = "macos"))]
+fn launch_exe() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(p) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    std::env::current_exe().ok()
+}
+
+/// plist 의 ProgramArguments 에서 여는 앱 경로만 꺼낸다. 우리가 쓴 모양(`open -a <….app>`)이 아니면 None — 손대지 않는다.
+fn plist_app_path(text: &str) -> Option<PathBuf> {
+    let args = text.split("<key>ProgramArguments</key>").nth(1)?.split("</array>").next()?;
+    let list: Vec<String> = args
+        .split("<string>")
+        .skip(1)
+        .filter_map(|x| x.split("</string>").next())
+        .map(|x| x.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+        .collect();
+    match list.as_slice() {
+        [open, flag, app] if open == "/usr/bin/open" && flag == "-a" && app.starts_with('/') && app.ends_with(".app") => Some(PathBuf::from(app)),
+        _ => None,
+    }
+}
+
+/// 다시 적어도 되는 자리인가. 설치 이미지(/Volumes)나 맥이 잠깐 옮겨 둔 자리(AppTranslocation)에서 켠 것을 적으면 또 죽은 경로가 된다.
+fn lasting_app(app: &std::path::Path) -> bool {
+    let s = app.to_string_lossy();
+    app.extension().is_some_and(|e| e == "app") && app.is_dir() && !s.starts_with("/Volumes/") && !s.contains("/AppTranslocation/")
+}
+
+/// 적힌 앱이 사라졌고 지금 앱 자리가 쓸 만할 때만 고친 글을 돌려준다. 다른 칸은 그대로 두고 경로 한 줄만 바꾼다.
+fn healed_plist(text: &str, now: &std::path::Path) -> Option<String> {
+    let old = plist_app_path(text)?;
+    if old.exists() || !lasting_app(now) {
+        return None;
+    }
+    let esc = |p: &std::path::Path| p.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let (from, to) = (format!("<string>{}</string>", esc(&old)), format!("<string>{}</string>", esc(now)));
+    (text.matches(&from).count() == 1).then(|| text.replace(&from, &to))
+}
+
+/// `reg query` 출력에서 적힌 실행 파일. 글자가 깨졌으면(한글 경로) 판단하지 않는다.
+#[cfg(any(target_os = "windows", test))]
+fn reg_exe_path(out: &str) -> Option<String> {
+    let v = out.lines().find_map(|l| l.split("REG_SZ").nth(1))?.trim().trim_matches('"').to_string();
+    (!v.is_empty() && !v.contains('\u{fffd}')).then_some(v)
+}
+
+/// 자동 시작이 **켜져 있는데** 적힌 프로그램이 사라졌으면 지금 자리로 고친다(앱 이름이 바뀌면 생긴다).
+///
+/// 🔴 항목이 없으면(사장이 끈 것) 만들지 않는다. 있고 살아 있으면 건드리지 않는다.
+/// `PLAY X Raven` → `RavenVault Desktop` 으로 이름이 바뀐 뒤, 설정은 「켜짐」인데 재부팅하면 안 뜨던 것을 고친다.
+pub fn autostart_heal() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let Ok(out) = crate::quiet::cmd("reg")
+            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", LABEL_WIN])
+            .output() else { return false };
+        let dead = out.status.success()
+            && reg_exe_path(&String::from_utf8_lossy(&out.stdout)).is_some_and(|p| !std::path::Path::new(&p).exists());
+        return dead && autostart_set(true).unwrap_or(false);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(text) = std::fs::read_to_string(agent_path()) else { return false };
+        let dead = text.lines().find_map(|l| l.strip_prefix("Exec=")).map(str::trim)
+            .is_some_and(|p| p.starts_with('/') && !std::path::Path::new(p).exists());
+        return dead && launch_exe().is_some_and(|p| !p.starts_with("/tmp")) && autostart_set(true).unwrap_or(false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let path = agent_path();
+        let Ok(text) = std::fs::read_to_string(&path) else { return false };
+        let argv = launch_argv();
+        let Some(now) = (argv.len() == 3).then(|| PathBuf::from(&argv[2])) else { return false };
+        return healed_plist(&text, &now).is_some_and(|t| std::fs::write(&path, t).is_ok());
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
 /// 지금 켜져 있나.
 #[tauri::command(async)]
 pub fn autostart_get() -> bool {
@@ -152,8 +235,7 @@ const LABEL_WIN: &str = "PLAY X Raven";
 pub fn autostart_set(on: bool) -> Result<bool, String> {
     #[cfg(target_os = "windows")]
     {
-        let exe = std::env::current_exe()
-            .map_err(|e| format!("이 프로그램의 자리를 찾지 못했습니다: {e}"))?;
+        let exe = launch_exe().ok_or("이 프로그램의 자리를 찾지 못했습니다.")?;
         let mut c = crate::quiet::cmd("reg");
         if on {
             c.args([
@@ -189,8 +271,7 @@ pub fn autostart_set(on: bool) -> Result<bool, String> {
         // 리눅스 데스크톱의 공통 규칙(freedesktop). 파일 하나면 된다.
         let path = agent_path();
         if on {
-            let exe = std::env::current_exe()
-                .map_err(|e| format!("이 프로그램의 자리를 찾지 못했습니다: {e}"))?;
+            let exe = launch_exe().ok_or("이 프로그램의 자리를 찾지 못했습니다.")?;
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)
                     .map_err(|e| format!("자동 시작 폴더를 만들지 못했습니다: {e}"))?;
@@ -361,5 +442,45 @@ mod tests {
         assert_eq!(n, 1, "plist 는 하나여야 한다");
         let _ = std::fs::remove_dir_all(&d);
         std::env::remove_var("PLAYX_RAVEN_LAUNCHAGENTS");
+    }
+
+    /// 🔴 앱 이름이 바뀌면 옛 이름이 적힌 항목은 「켜짐」인데 아무것도 안 연다.
+    #[test]
+    fn 사라진_앱만_고치고_끈_것과_산_것은_그대로다() {
+        let d = crate::paths::test_fixture_root().join("playx-autostart-heal");
+        let _ = std::fs::remove_dir_all(&d);
+        let (now, alive) = (d.join("RavenVault Desktop.app"), d.join("A & B.app"));
+        std::fs::create_dir_all(&now).unwrap();
+        std::fs::create_dir_all(&alive).unwrap();
+        let plist = |app: &str| format!("<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>{app}</string></array><key>RunAtLoad</key><true/>");
+        let gone = plist("/Applications/no-such-old-name.app");
+        let fixed = healed_plist(&gone, &now).expect("죽은 경로는 고쳐야 한다");
+        assert_eq!(plist_app_path(&fixed).unwrap(), now);
+        assert_eq!(fixed, plist(&now.to_string_lossy()), "경로 한 줄만 바뀐다");
+        let ok = plist(&alive.to_string_lossy().replace('&', "&amp;"));
+        assert!(healed_plist(&ok, &now).is_none(), "살아 있는 앱은 그대로");
+        assert!(healed_plist(&gone, std::path::Path::new("/Volumes/RavenVault/RavenVault Desktop.app")).is_none());
+        assert!(healed_plist(&gone, &d.join("no.app")).is_none(), "지금 자리가 없으면 적지 않는다");
+        assert!(healed_plist("<array><string>/bin/sh</string></array>", &now).is_none(), "우리가 쓴 모양이 아니면 손대지 않는다");
+        assert!(!lasting_app(std::path::Path::new("/private/var/folders/x/AppTranslocation/y/d/R.app")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn 꺼_둔_자동_시작은_되살리지_않는다() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let d = sandbox("heal-off");
+        assert!(!autostart_heal());
+        assert!(!autostart_get(), "사장이 끈 것을 다시 켜면 안 된다");
+        let _ = std::fs::remove_dir_all(&d);
+        std::env::remove_var("PLAYX_RAVEN_LAUNCHAGENTS");
+    }
+
+    #[test]
+    fn 윈도우_목록에서_경로를_읽는다() {
+        let out = "\r\nHKEY_CURRENT_USER\\Software\\X\r\n    PLAY X Raven    REG_SZ    C:\\Users\\a b\\RavenVault\\app.exe\r\n\r\n";
+        assert_eq!(reg_exe_path(out).as_deref(), Some("C:\\Users\\a b\\RavenVault\\app.exe"));
+        assert!(reg_exe_path("PLAY X Raven REG_SZ C:\\\u{fffd}\\app.exe").is_none(), "깨진 글자로는 판단하지 않는다");
+        assert!(reg_exe_path("").is_none());
     }
 }

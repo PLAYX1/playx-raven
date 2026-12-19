@@ -79,7 +79,7 @@ export const PURCHASES_KEY = 'rv-market-purchases-v1';
 
 /** 상품 등급 설명(배지를 누르면). */
 const TIER_SAY: Record<string, string> = {
-  verified: '「검증됨」 — 레이븐볼트가 검토한 인증 가게예요.',
+  verified: '「검증됨」 — 레이븐볼트가 검토한 확인 판매자예요.',
   bonded: '「보증 · 미검증」 — 자동 점검과 보증만 통과한 판매자예요.',
   unverified: '「미검증」 — 검토하지 않은 판매자예요. 외부 링크로만 볼 수 있어요.',
 };
@@ -156,12 +156,23 @@ export function wireOpenMarket(deps: MarketDeps) {
     const p = readPurchases();
     // v2: 기록이 없으면 칸째 숨긴다(빈 칸에 「없어요」를 또 쓰지 않는다).
     const card = document.getElementById('mk-purchases-card'); if (card) card.hidden = p.length === 0;
-    const text = (x: Purchase) => `${x.title} · ${x.asset} · ` + tf('판매자 {0} RVN + 수수료 {1} RVN', x.sellerRvn, x.feeRvn) + (x.networkFeeRvn ? tf(' + 네트워크 {0} RVN', x.networkFeeRvn) : '') + ' · ' + tf('거래 {0}…', x.txid.slice(0, 12)) + ' · ' + tr('자산은 받지 않았어요(기록만)');
-    if (!deps.lockBuyer) { list(el('mk-purchases'), p.length ? p.map(text) : [tr(T.PURCHASES_EMPTY)]); return; }
     const buyer = deps.lockBuyer;
+    /** 줄에는 제목·날짜와 할 일만, 금액 내역·번호는 「자세히」 안에(없애지 않는다 — 나중에 맞춰 볼 기록이다). */
+    const more = (x: Purchase) => {
+      const d = document.createElement('details'), s = document.createElement('summary'); s.textContent = tr('자세히'); d.append(s);
+      const row = (label: string, value: string, code = false) => { const r = document.createElement('p'), l = document.createElement('span'), v = document.createElement(code ? 'code' : 'span'); l.textContent = label; v.textContent = value; v.setAttribute('translate', 'no'); r.append(l, ' ', v); d.append(r); };
+      row(tr('판매자에게'), `${x.sellerRvn} RVN`); row(tr('이용료'), `${x.feeRvn} RVN`);
+      if (x.networkFeeRvn) row(tr('공개 장부 수수료'), `${x.networkFeeRvn} RVN`);
+      row(tr('거래 번호'), x.txid, true); row(tr('자산 이름'), x.asset, true);
+      const n = document.createElement('p'); n.textContent = tr('이 기록은 이 컴퓨터에만 있어요. 지갑에 들어온 자산은 없어요.'); d.append(n);
+      return d;
+    };
     el('mk-purchases').replaceChildren(...(p.length ? p.map(x => {
-      const li = document.createElement('li'); li.textContent = text(x);
-      if (x.manifestCid) { const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost mk-open-lock'; b.textContent = tr('열람하기'); b.onclick = () => void buyer.open(x); li.append(' ', b); }
+      const li = document.createElement('li'), head = document.createElement('div'); head.className = 'mk-p-head';
+      const name = document.createElement('b'); name.textContent = x.title; name.setAttribute('translate', 'no');
+      const day = document.createElement('small'); day.textContent = Number.isFinite(Date.parse(x.at)) ? tf('{0} 결제', new Date(x.at).toLocaleDateString()) : tr('결제함');
+      const t = document.createElement('span'); t.append(name, day); head.append(t); li.append(head, more(x));
+      if (buyer && x.manifestCid) { const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost mk-open-lock'; b.textContent = tr('열람하기'); b.onclick = () => void buyer.open(x); head.append(b); }
       return li;
     }) : [Object.assign(document.createElement('li'), { textContent: tr(T.PURCHASES_EMPTY) })]));
   }

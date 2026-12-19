@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 
+globalThis.navigator ??= { language: 'ko' };   // lock-ui 가 화면 말(i18n)을 쓴다
+
 async function moduleAt(path) {
   const built = await build({ entryPoints: [path], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent' });
   const mod = { exports: {} };

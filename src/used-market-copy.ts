@@ -8,6 +8,7 @@ export const USED_MARKET_COPY: Record<string, [string, string, string]> = {
     "这些是手机和网页钱包里发布的二手物品。咨询和购买请在手机或网页钱包里进行。",
   ],
   "중고 물건 가져오는 중…": ["Loading used goods…", "中古品を取得しています…", "正在获取二手物品…"],
+  "잠시 뒤 다시 눌러 주세요.": ["Please try again in a moment.", "しばらくしてからもう一度押してください。", "请稍后再试。"],
   "중고 물건을 읽지 못했어요.": ["Couldn’t load used goods.", "中古品を読み込めませんでした。", "无法读取二手物品。"],
   "나눔": ["Free", "ゆずります", "免费送"],
   "예약 중": ["Reserved", "予約中", "已预订"],

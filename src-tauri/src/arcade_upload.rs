@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::arcade_items::{ITEMS_FILE, ITEMS_FILE_MAX};
+
 const API: crate::ports::Addr = crate::ports::IPFS_API;
 /// core ARCADE_LIMITS 와 같은 값.
 pub const MAX_FILES: usize = 2000;
@@ -138,10 +140,13 @@ pub(crate) fn scan_answer(root: &Path) -> Result<Value, String> {
     let mut heads = serde_json::Map::new();
     for f in &files { heads.insert(f.path.clone(), json!(head_hex(&root.join(&f.path)))); }
     let name = root.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    // 12-17 게임 안에서 파는 값표(rv-items.json)가 있으면 글을 그대로 — 화면이 표로 보여 주고 모양을 검사한다. 너무 크거나 글이 아니면 null.
+    let items_text = files.iter().find(|f| f.path == ITEMS_FILE).filter(|f| f.size as usize <= ITEMS_FILE_MAX)
+        .and_then(|f| std::fs::read_to_string(root.join(&f.path)).ok());
     Ok(json!({
         "folder": name,
         "files": files.iter().map(|f| json!({ "path": f.path, "sha256": f.sha256, "size": f.size })).collect::<Vec<_>>(),
-        "skipped": skipped, "badNames": bad, "htmlTexts": texts, "heads": heads,
+        "skipped": skipped, "badNames": bad, "htmlTexts": texts, "heads": heads, "itemsText": items_text,
     }))
 }
 
@@ -180,6 +185,29 @@ pub async fn arcade_picked_write(name: String, bytes: Vec<u8>, replace: Option<b
         if std::fs::rename(&tmp, &target).is_err() { let _ = std::fs::remove_file(&tmp); return Err("파일을 쓰지 못했어요.".into()); }
         scan_answer(&root)
     }).await.map_err(|_| "파일을 쓰지 못했어요.".to_string())?
+}
+
+/// 12-17 「게임 안에서 팔 것」 값표(rv-items.json)를 **고른 폴더**에 쓴다. 빈 글 = 파일을 치운다. 모양이 틀리면 쓰지 않는다
+/// (지갑 core 와 같은 엄격한 규칙 — arcade_items::parse_items). 이름은 고정이라 다른 파일은 건드리지 못한다. 쓴 뒤 다시 훑은 답.
+#[tauri::command]
+pub async fn arcade_picked_items(text: String) -> Result<Value, String> {
+    if crate::app_lock::is_locked() { return Err("앱이 잠겨 있습니다.".into()); }
+    let root = PICKED.lock().map_err(|_| "상태 오류")?.clone().ok_or("먼저 게임 폴더를 골라 주세요.")?;
+    tokio::task::spawn_blocking(move || { write_items(&root, &text)?; scan_answer(&root) }).await.map_err(|_| "파일을 쓰지 못했어요.".to_string())?
+}
+
+fn write_items(root: &Path, text: &str) -> Result<(), String> {
+    let target = root.join(ITEMS_FILE);
+    let meta = std::fs::symlink_metadata(&target).ok();
+    if meta.as_ref().is_some_and(|m| !m.file_type().is_file()) { return Err("같은 이름의 폴더나 링크가 있어요.".into()); }
+    if text.is_empty() {
+        return if meta.is_some() { std::fs::remove_file(&target).map_err(|_| "파일을 쓰지 못했어요.".to_string()) } else { Ok(()) };
+    }
+    crate::arcade_items::parse_items(text.as_bytes()).map_err(|_| "게임 안에서 팔 것의 표가 맞지 않아요.".to_string())?;
+    let tmp = root.join(format!(".rv-maker-{}", new_token()));
+    std::fs::write(&tmp, text).map_err(|_| "파일을 쓰지 못했어요.".to_string())?;
+    if std::fs::rename(&tmp, &target).is_err() { let _ = std::fs::remove_file(&tmp); return Err("파일을 쓰지 못했어요.".into()); }
+    Ok(())
 }
 
 /// 미리보기 칸 주소(이 컴퓨터 127.0.0.1 전용 작은 서버). 고른 폴더가 없으면 오류.
@@ -270,6 +298,25 @@ mod tests {
         std::fs::write(base.join("big.bin"), vec![7u8; 500]).unwrap();
         assert_eq!(head_hex(&base.join("big.bin")).len(), HEAD_BYTES * 2);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn 값표는_맞을_때만_쓰고_빈_글이면_치운다() {
+        let d = std::env::temp_dir().join(format!("rv-arcade-items-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let good = r#"{"format":"rv-arcade-items","items":[{"id":"gold-sword","priceSats":"50000000","title":"황금 칼"}],"v":1}"#;
+        assert!(write_items(&d, "{}").is_err() && !d.join(ITEMS_FILE).exists(), "틀린 표는 쓰지 않는다");
+        write_items(&d, good).unwrap();
+        let a = scan_answer(&d).unwrap();
+        assert_eq!((a["itemsText"].as_str(), a["files"][0]["path"].as_str(), a["files"].as_array().unwrap().len()), (Some(good), Some(ITEMS_FILE), 1), "서명 대상 files 에 들어간다");
+        assert!(write_items(&d, "no").is_err());
+        assert_eq!(std::fs::read_to_string(d.join(ITEMS_FILE)).unwrap(), good, "틀린 표가 있던 표를 덮지 않는다");
+        write_items(&d, "").unwrap();
+        write_items(&d, "").unwrap();
+        assert!(!d.join(ITEMS_FILE).exists());
+        assert!(scan_answer(&d).unwrap()["itemsText"].is_null());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

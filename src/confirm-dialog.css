@@ -1,0 +1,33 @@
+/* 가운데 확인 창(src/confirm-dialog.ts). 지갑 암호 창(#askwrap 200)·앱 잠금 화면보다 늘 아래. */
+.cd-wrap { position: fixed; inset: 0; z-index: 190; display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: color-mix(in srgb, #000 55%, transparent); }
+.cd-box { width: 460px; max-width: 100%; max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 24px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; outline: none; word-break: keep-all; box-shadow: 0 18px 50px rgba(0,0,0,.28); }
+.cd-box h3 { margin: 0 0 4px; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; }
+.cd-box .cd-kicker { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: color-mix(in srgb, var(--text) 78%, transparent); }
+.cd-box .cd-code { margin: 0 0 14px; font-size: 14px; color: color-mix(in srgb, var(--text) 72%, transparent); overflow-wrap: anywhere; }
+.cd-rows { margin: 0; padding: 0; }
+.cd-rows > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.cd-rows dt { margin: 0; color: color-mix(in srgb, var(--text) 78%, transparent); }
+.cd-rows dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cd-rows .cd-total { border-top: 2px solid var(--text); padding-top: 12px; }
+.cd-rows .cd-total dt { color: var(--text); font-weight: 700; font-size: 16px; }
+.cd-rows .cd-total dd { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
+.cd-box p { margin: 10px 0 0; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+.cd-box .cd-warn { font-weight: 600; }
+.cd-box .cd-bad { color: color-mix(in srgb, var(--danger) 60%, var(--text)); font-weight: 600; } .cd-box .cd-good { color: var(--ok); font-weight: 600; }
+.cd-check { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 15px; line-height: 1.5; cursor: pointer; }
+.cd-check input { width: 24px !important; height: 24px !important; min-height: 0 !important; flex: 0 0 auto; margin: 0; }
+html body .cd-box .cd-acts { display: flex; gap: 12px; margin-top: 18px; }
+html body .cd-box .cd-acts button { min-height: 52px !important; margin: 0; padding: 0 18px; border-radius: 12px; font-size: 16px; font-weight: 700; white-space: nowrap; }
+html body .cd-box .cd-acts .cd-go { flex: 1 1 auto; background: var(--brand); color: var(--on-brand, #fff); border: 1px solid transparent; }
+html body .cd-box .cd-acts .cd-go:disabled { background: transparent !important; color: color-mix(in srgb, var(--text) 46%, transparent) !important; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); opacity: 1 !important; filter: none; cursor: default; }
+.cd-box .cd-need { margin: 10px 0 0; font-size: 15px; font-weight: 600; text-align: center; } .cd-need + .cd-acts { margin-top: 10px !important; }
+.cd-box { position: relative; } html body .cd-box .cd-x { position: absolute; top: 12px; right: 12px; z-index: 2; display: inline-grid; place-items: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px !important; margin: 0; padding: 0; border-radius: 50%; background: var(--panel); color: var(--text); } .cd-wide > .cd-x { display: none !important; }
+html body .cd-box .cd-acts .ghost { flex: 0 0 auto; }
+@media (max-width: 480px) {
+  .cd-box { padding: 20px 18px; }
+  html body .cd-box .cd-acts { flex-direction: column; }
+  html body .cd-box .cd-acts button { width: 100%; }
+}
+.cd-box .lm-confirm { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }

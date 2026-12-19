@@ -1,3 +1,4 @@
+import { safeReceivedFile, zipProblem } from '../core/creator/product-file';
 import { x25519 } from '@noble/curves/ed25519';
 import { hex as bytesHex } from '../core/creator/bytes';
 import { verifyManifest, type BookSection, type CreatorManifest, type LockFile, type MusicSection } from '../core/creator/manifest';
@@ -11,6 +12,9 @@ import { sellerSharePayment } from '../core/creator/lock-payment';
 import { pcmToWavClip } from '../core/creator/clip';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
 import { deliveryState } from './seed-share';
+import { extOf } from '../core/creator/limits';
+import { base64Encode } from '../core/creator/bytes';
+import { setCopyText, t as tr, tf } from './i18n';
 
 /*
  * 구매자 열람권(RV-LOCK v1, 수동 전달판)의 화면 배선. 암호 계산은 전부 core/creator/lock.ts(지갑 저장소에서 복사)가 하고, 여기는
@@ -52,7 +56,7 @@ const unhexOf = (s: string) => Uint8Array.from(s.match(/../g) ?? [], h => parseI
 const b64 = (s: string): Uint8Array => { const bin = atob(s); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const errText = (e: unknown) => e instanceof LockError ? `${e.code}${e.detail ? ':' + e.detail : ''}` : String((e as Error)?.message ?? e);
-const sizeText = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`;
+export const sizeText = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`;
 
 /* ── 열쇠 보관(Rust) ─────────────────────────────────────────────────── */
 export function secretStore(invoke: Invoke) {
@@ -270,6 +274,51 @@ export type BuyerDeps = {
   readRange?: (cid: string, offset: number, length: number) => Promise<Uint8Array>;
   now?: () => number; rng?: Rng;
 };
+/** 앱 안에서 바로 보여 줄 수 있는 것(소리·사진·MP4). PDF·EPUB·ZIP 은 저장한 뒤 다른 앱에서 연다(이 창의 CSP 는 PDF 틀을 막는다). */
+const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+export const openableHere = (path: string, mime: string): boolean => mime.startsWith('audio/') || IMAGE_EXT.has(extOf(path)) || extOf(path) === 'mp4';
+/**
+ * 저장할 이름. 확장자는 판매자가 서명한 경로가 아니라 **실제 내용**(core safeReceivedFile)으로만 정한다 — file.exe·file.html·file.lnk·위장 파일은 전부 `.bin`.
+ * 앞부분은 상품 제목이지만 파일 이름에 못 쓰는 글자·글 방향을 뒤집는 글자(이름 위장)·앞뒤 점은 뺀다.
+ */
+export function receivedFileName(title: string, path: string, plain: Uint8Array, many = false): { name: string; ext: string } {
+  const clean = (s: string) => Array.from(s.normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>:"/\\|?*]/gu, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '')).slice(0, 80).join('').replace(/[. ]+$/, '');
+  const { ext } = safeReceivedFile(path, plain);
+  let base = clean(title) || tr('산 파일');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(base)) base = `_${base}`;
+  const stem = many ? clean((path.split('/').pop() ?? '').replace(/\.[^.]*$/, '')) : '';
+  return { name: `${base}${stem ? ` - ${stem}` : ''}.${ext}`, ext };
+}
+export const OPENED_SAY = '파일을 열었어요. 판매자가 올린 파일과 내용이 같아요.';
+/**
+ * 푼 파일 → 화면 안 재생기(소리·사진·MP4). 소리가 아닌 파일의 형식은 판매자가 적은 말이 아니라 실제 머리와 이름이 맞을 때만 믿는다(core safeReceivedFile). 아니면 null.
+ * 열쇠로 산 옛 상품(아래)과 장터에서 산 파일(product-buy-ui.ts)이 같이 쓴다. url 은 부르는 쪽이 놓아 준다.
+ */
+export function receivedView(path: string, plain: Uint8Array, mime: string, title: string): { node: HTMLElement; url: string } | null {
+  const safe = safeReceivedFile(path, plain), audio = mime.startsWith('audio/');
+  if (!audio && safe.ext === 'bin') return null;
+  const url = URL.createObjectURL(new Blob([plain.slice().buffer as ArrayBuffer], { type: audio ? mime : safe.mime }));
+  const v = document.createElement(audio ? 'audio' : safe.ext === 'mp4' ? 'video' : 'img'); v.src = url;
+  if (v instanceof HTMLImageElement) v.alt = title; else v.controls = true;
+  return { node: v, url };
+}
+/** 푼 파일 저장: 저장 창은 Rust 가 열고 사람이 고른 자리에만 쓴다(화면은 이름만 권한다). saved = 「폴더에서 보기」 번호. */
+export async function saveReceived(deps: Pick<BuyerDeps, 'invoke'>, title: string, path: string, plain: Uint8Array, many = false): Promise<{ say: string; cls: '' | 'good' | 'bad'; saved?: number }> {
+  const f = receivedFileName(title, path, plain, many);
+  try {
+    const r = await deps.invoke<{ saved: number } | null>('received_file_save', { name: f.name, ext: f.ext, data: base64Encode(plain) });
+    if (!r) return { say: '저장하지 않았어요.', cls: '' };
+    const bad = /\.(zip|epub)$/i.test(path) && f.ext === 'bin' ? zipProblem(plain) : null;
+    return f.ext !== 'bin' ? { say: '저장했어요. 판매자가 올린 파일과 내용이 같아요.', cls: 'good', saved: r.saved }
+      : { say: bad === 'program' ? '저장했어요. 압축 안에 프로그램(실행 파일)이 있어요. 믿는 판매자가 아니면 열지 마세요.' : bad ? '저장했어요. 압축 파일을 확인하지 못했어요. 모르는 파일이면 열지 마세요.' : '저장했어요. 이 앱이 확인하지 못한 형식이에요. 모르는 파일이면 열지 마세요.', cls: '', saved: r.saved };
+  } catch (e) { return { say: tf('저장하지 못했어요({0}).', errText(e)), cls: 'bad' }; }
+}
+/** 「폴더에서 보기」 — 파일은 열지 않고 있는 폴더만 연다(방금 Rust 가 저장한 것만 · 번호로). */
+export function revealButton(deps: Pick<BuyerDeps, 'invoke'>, saved: number): HTMLButtonElement {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost'; b.dataset.lkReveal = ''; setCopyText(b, () => tr('폴더에서 보기'));
+  b.onclick = () => { void deps.invoke('received_file_reveal', { saved }).catch(e => { b.title = errText(e); setCopyText(b, () => tr('폴더를 열지 못했어요')); b.disabled = true; }); };
+  return b;
+}
 export const READ_WINDOW = 4 * 1024 * 1024;
 export function wireLockBuyer(deps: BuyerDeps) {
   const secrets = secretStore(deps.invoke);
@@ -296,7 +345,8 @@ export function wireLockBuyer(deps: BuyerDeps) {
     const ok = !!key && !!m.lock && lockKeyId(p.asset, key) === m.lock.keyId;
     key?.fill(0);
     el('lk-b-request-box').hidden = ok; el('lk-b-open-box').hidden = !ok;
-    el('lk-b-state').textContent = ok ? '열람 키가 이 컴퓨터에 있어요. 파일을 열 수 있어요.' : '아직 열람 키가 없어요. 열람 요청을 만들어 판매자에게 보내 주세요.';
+    el('lk-b-note').hidden = ok; // 이미 열 수 있으면 「기다려야 할 수 있어요」 안내는 사실이 아니다.
+    el('lk-b-state').textContent = ok ? '파일을 열 준비가 됐어요.' : '아직 열람 키가 없어요. 열람 요청을 만들어 판매자에게 보내 주세요.';
     if (ok) paintFiles();
     // 12-07 판매자 창구를 알면 받기 상태 한 줄(31407 신호 12분 안 = 지금 바로 받기). 열쇠는 판매자 컴퓨터에서만 온다.
     if (!ok && p.door && /^[a-f0-9]{64}$/.test(p.door)) {
@@ -306,7 +356,7 @@ export function wireLockBuyer(deps: BuyerDeps) {
   }
   async function open(p: BuyerPurchase) {
     closeAll(); el('lk-buyer').hidden = false; el('lk-buyer').scrollIntoView?.({ block: 'nearest' });
-    el('lk-b-title').textContent = `${p.title} · ${p.asset}`; el<HTMLTextAreaElement>('lk-b-request').value = ''; el<HTMLTextAreaElement>('lk-b-grant').value = '';
+    el('lk-b-title').textContent = p.title; el('lk-b-title').hidden = false; el('lk-b-asset').textContent = p.asset; el('lk-b-txid').textContent = p.txid; el('lk-b-note').hidden = false; el<HTMLTextAreaElement>('lk-b-request').value = ''; el<HTMLTextAreaElement>('lk-b-grant').value = '';
     el('lk-b-request-box').hidden = true; el('lk-b-open-box').hidden = true; say('상품 정보를 읽는 중…');
     if (!p.manifestCid) { say('이 결제 기록에는 상품 정보 주소가 없어요. 장터에서 이 상품을 다시 열어 주세요.', 'creator-bad'); return; }
     const bytes = await deps.fetch(p.manifestCid).catch(() => null);
@@ -335,7 +385,7 @@ export function wireLockBuyer(deps: BuyerDeps) {
     const { p } = cur;
     say('결제 거래를 읽는 중…');
     let inputs: string[] = [];
-    try { inputs = (await deps.invoke<{ inputAddresses?: string[] }>('lock_tx_info', { txid: p.txid }))?.inputAddresses ?? []; }
+    try { const r = await deps.invoke<{ inputAddresses?: string[] } | null>('lock_tx_info', { txid: p.txid }); if (!r) throw new Error('없음'); inputs = r.inputAddresses ?? []; }
     catch { say('노드에서 이 결제 거래를 찾지 못했어요 → 노드가 따라잡았는지 확인하고 다시 눌러 주세요.', 'creator-bad'); return; }
     // 열람 키쌍: 같은 결제로 다시 만들어도 같은 키쌍을 쓴다(허가 글이 이미 왔을 수 있다).
     let priv = await secrets.get(`b.${p.txid}`).catch(() => null);
@@ -371,24 +421,33 @@ export function wireLockBuyer(deps: BuyerDeps) {
 
   function paintFiles() {
     if (!cur) return;
-    const { m } = cur;
-    const ul = document.createElement('ul'); ul.id = 'lk-b-files';
-    for (const lf of m.lock!.files) {
+    const { p, m } = cur, files = m.lock!.files;
+    const ul = document.createElement('ul'); ul.id = 'lk-b-files'; ul.className = 'lk-files';
+    for (const lf of files) {
       const li = document.createElement('li');
-      const b = document.createElement('button'); b.type = 'button'; b.dataset.path = lf.path; b.textContent = `열기 · ${lf.path} · ${sizeText(lf.plainSize)}`;
-      b.onclick = () => void play(lf);
-      li.append(b); ul.append(li);
+      const name = document.createElement('span'); name.className = 'lk-b-name';
+      const b = document.createElement('b'); b.textContent = files.length > 1 ? (lf.path.split('/').pop() ?? lf.path).replace(/\.[^.]*$/, '') : p.title; b.setAttribute('translate', 'no');
+      const meta = document.createElement('small'); meta.textContent = `${extOf(lf.path).toUpperCase() || 'BIN'} · ${sizeText(lf.plainSize)}`;
+      name.append(b, meta);
+      const acts = document.createElement('span'); acts.className = 'lk-b-acts';
+      const act = (label: string, what: 'open' | 'save', ghost: boolean) => { const x = document.createElement('button'); x.type = 'button'; x.dataset.path = lf.path; x.dataset.act = what; x.textContent = label; if (ghost) x.className = 'ghost'; x.onclick = () => void use(lf, what); acts.append(x); };
+      const here = openableHere(lf.path, m.files.find(f => f.path === lf.path)?.mime ?? '');
+      if (here) act('열기', 'open', false);
+      act('저장', 'save', here);
+      li.append(name, acts); ul.append(li);
     }
-    el('lk-b-files-slot').replaceChildren(ul);
+    const out: HTMLElement[] = [ul];
+    if (files.some(lf => !openableHere(lf.path, m.files.find(f => f.path === lf.path)?.mime ?? ''))) { const n = document.createElement('p'); n.className = 'meta'; n.textContent = '저장한 뒤 다른 앱에서 열어요.'; out.push(n); }
+    el('lk-b-files-slot').replaceChildren(...out);
+    el('lk-b-title').hidden = files.length === 1;                // 파일 줄이 곧 상품 제목이다 — 같은 이름을 두 번 보이지 않는다
   }
-  /** 암호문을 구간으로 읽어 조각마다 풀고, 전체 평문 해시가 맞은 뒤에만 재생 주소(메모리 Blob)를 만든다. 디스크에는 아무것도 쓰지 않는다. */
-  async function play(lf: LockFile) {
-    if (!cur) return;
-    const { p, m } = cur;
-    clearMedia();
+  let busy = false;
+  /** 암호문을 구간으로 읽어 조각마다 풀고, 전체 평문 해시가 맞은 뒤에만 돌려준다(메모리). 틀리면 아무것도 열거나 저장하지 않는다. */
+  async function unlock(lf: LockFile): Promise<Uint8Array | null> {
+    const { p, m } = cur!;
     const entry = m.files.find(f => f.path === lf.path);
     const key = await secrets.get(`k.${p.asset}`).catch(() => null);
-    if (!entry || !key) { say('열람 키를 찾지 못했어요.', 'creator-bad'); return; }
+    if (!entry || !key) { say('열람 키를 찾지 못했어요.', 'creator-bad'); return null; }
     ac = new AbortController();
     const cancel = el<HTMLButtonElement>('lk-b-cancel'); cancel.hidden = false;
     cancel.onclick = () => { ac?.abort(); say('취소했어요. 풀어 둔 내용은 남기지 않았어요.'); };
@@ -403,20 +462,40 @@ export function wireLockBuyer(deps: BuyerDeps) {
     };
     try {
       const plain = await decryptToMemory({ key, asset: p.asset, file: lf, read, signal: ac.signal });
-      const url = URL.createObjectURL(new Blob([plain.slice().buffer as ArrayBuffer], { type: entry.mime })); urls.push(url);
-      plain.fill(0);
-      const media = el('lk-b-media');
-      if (entry.mime.startsWith('audio/')) {
-        const audio = document.createElement('audio'); audio.controls = true; audio.src = url; audio.id = 'lk-b-audio'; media.replaceChildren(audio);
-      } else {
-        const a = document.createElement('a'); a.href = url; a.download = lf.path.split('/').pop() ?? 'file'; a.textContent = `받기 · ${lf.path}`; a.id = 'lk-b-download'; media.replaceChildren(a);
-      }
-      say('풀었어요. 파일 내용이 상품 정보의 지문과 같아요.', 'creator-good');
       seedKeep(entry.cid, p.asset, true);
+      return plain;
     } catch (e) {
       const code = e instanceof LockError ? e.code : '';
       if (code !== 'aborted') say(code === 'plain-hash' || code === 'chunk' ? '파일이 변조됐거나 받는 중에 깨졌어요. 아무것도 열지 않았어요 → 다시 시도해 주세요.' : `파일을 받지 못했어요(${errText(e)}) → IPFS 가 켜져 있는지, 판매자가 파일을 보관 중인지 확인해 주세요.`, 'creator-bad');
+      return null;
     } finally { key.fill(0); cancel.hidden = true; ac = null; }
+  }
+  async function use(lf: LockFile, what: 'open' | 'save') {
+    if (!cur || busy) return;
+    busy = true;
+    const { p, m } = cur;
+    clearMedia();
+    try {
+      const plain = await unlock(lf);
+      if (!plain) return;
+      try {
+        if (cur?.p !== p) return; // 그사이 다른 상품을 열었다.
+        if (what === 'open') show(lf, plain, m.files.find(f => f.path === lf.path)?.mime ?? '');
+        else await keep(p, lf, plain, m.lock!.files.length > 1);
+      } finally { plain.fill(0); }
+    } finally { busy = false; }
+  }
+  function show(lf: LockFile, plain: Uint8Array, mime: string) {
+    const v = receivedView(lf.path, plain, mime, cur?.p.title ?? '');
+    if (!v) { say('파일 이름과 실제 내용이 달라서 열지 않았어요.', 'creator-bad'); return; }
+    urls.push(v.url); v.node.id = v.node.tagName === 'AUDIO' ? 'lk-b-audio' : 'lk-b-view';
+    el('lk-b-media').replaceChildren(v.node);
+    say(OPENED_SAY, 'creator-good');
+  }
+  async function keep(p: BuyerPurchase, lf: LockFile, plain: Uint8Array, many: boolean) {
+    const r = await saveReceived(deps, p.title, lf.path, plain, many);
+    say(r.say, r.cls && `creator-${r.cls}`);
+    if (r.saved !== undefined) el('lk-b-media').replaceChildren(revealButton(deps, r.saved));
   }
   return { open, close: closeAll };
 }

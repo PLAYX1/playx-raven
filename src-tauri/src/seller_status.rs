@@ -15,6 +15,7 @@
 //! - tags = `[["d","rv.seller-status"],["t","ravenvault-seller-status"],["expiration","<at+1800>"]]`
 //! - content(JSON, 키 순서 고정) = `{ kind:"rv.seller-status/1", state:"open"|"closed", at, app, name?, gw?, gwMs?, shopOpen?, games:[문서 CID…], gameCount }`
 //!   · `at` = 겉봉투 `created_at` 과 같다. 읽는 쪽은 다르면 버린다.
+//!   · `auto`(선택 · 12-17) = 파일 상품을 파는 컴퓨터만. true 면 결제 확인 뒤 저절로 보낸다, false 면 판매자가 직접 보낸다. 모르는 앱은 건너뛴다.
 //!   · `games` = 지금 바깥에 내주는 내 게임 **문서** CID(최대 50, 작은 것부터) · `gameCount` = 전체 수.
 //!   · `gwMs` = 이 컴퓨터가 자기 바깥 주소를 두드려 답을 받기까지(ms). 손님 폰에서 잰 값이 아니라 대략의 빠르기다.
 //!
@@ -72,6 +73,8 @@ pub struct Beat {
     pub gw: Option<String>,
     pub gw_ms: Option<u32>,
     pub shop_open: Option<bool>,
+    /// 파일 상품을 파는 컴퓨터만: 결제가 확인되면 **저절로** 보내나(자동 보내기 켜짐 + 앱 안 잠김). 파일을 내주는 신호(open)와 다른 말이다.
+    pub auto: Option<bool>,
     pub games: Vec<String>,
 }
 
@@ -99,6 +102,7 @@ pub fn content_of(b: &Beat) -> String {
             if let Some(ms) = b.gw_ms { m.insert("gwMs".into(), json!(ms.min(60_000))); }
         }
         if let Some(o) = b.shop_open { m.insert("shopOpen".into(), json!(o)); }
+        if let Some(a) = b.auto { m.insert("auto".into(), json!(a)); }
         let mut games: Vec<&String> = b.games.iter().filter(|c| crate::arcade::cid_ok(c)).collect();
         games.sort();
         games.dedup();
@@ -149,7 +153,7 @@ async fn gather(at: i64) -> Option<Beat> {
     // 가게(POS)가 있는 컴퓨터만 — 「지금 닫기」를 눌러 두었으면 false.
     let shop_open = name.as_ref().map(|_| !sh.get("closed_now").and_then(Value::as_bool).unwrap_or(false));
     let (gw, gw_ms) = match crate::arcade_gw::outside_origin_timed().await { Some((o, ms)) => (Some(o), Some(ms)), None => (None, None) };
-    Some(Beat { open: true, at, app: env!("CARGO_PKG_VERSION").into(), name, gw, gw_ms, shop_open, games })
+    Some(Beat { open: true, at, app: env!("CARGO_PKG_VERSION").into(), name, gw, gw_ms, shop_open, auto: crate::auto_deliver::auto_signal(), games })
 }
 
 fn closed_beat(at: i64) -> Beat {
@@ -229,7 +233,7 @@ mod tests {
 
     fn open_beat() -> Beat {
         Beat { open: true, at: 1_800_000_000, app: "0.9.58".into(), name: Some(" 플레이엑스 오락실 ".into()), gw: Some("https://kiosk.tail1234.ts.net".into()),
-            gw_ms: Some(420), shop_open: Some(true), games: vec![DOC_Z.into(), DOC_A.into(), DOC_A.into(), "../etc".into()] }
+            gw_ms: Some(420), shop_open: Some(true), auto: None, games: vec![DOC_Z.into(), DOC_A.into(), DOC_A.into(), "../etc".into()] }
     }
 
     /// 🔴 폰 `core/creator/seller-status.ts` 시험이 이 글자를 그대로 대조한다 — 한 칸이라도 바뀌면 둘 다 고친다.
@@ -237,6 +241,15 @@ mod tests {
     fn 내용은_키_순서_고정_게임은_모양_맞는_문서만_정렬_겹침없이() {
         assert_eq!(content_of(&open_beat()), format!(
             "{{\"kind\":\"rv.seller-status/1\",\"state\":\"open\",\"at\":1800000000,\"app\":\"0.9.58\",\"name\":\"플레이엑스 오락실\",\"gw\":\"https://kiosk.tail1234.ts.net\",\"gwMs\":420,\"shopOpen\":true,\"games\":[\"{DOC_A}\",\"{DOC_Z}\"],\"gameCount\":2}}"));
+    }
+
+    #[test]
+    fn 저절로_보내는지는_파일을_파는_컴퓨터만_싣는다() {
+        let mut b = open_beat();
+        assert!(!content_of(&b).contains("auto"));
+        for a in [true, false] { b.auto = Some(a); assert!(content_of(&b).contains(&format!("\"shopOpen\":true,\"auto\":{a},\"games\""))); }
+        b.open = false; assert!(!content_of(&b).contains("auto"));
+        assert_eq!(shape(&build_event(&SK, &b).unwrap()), Ok(()));
     }
 
     #[test]

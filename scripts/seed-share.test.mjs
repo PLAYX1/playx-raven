@@ -49,7 +49,7 @@ test('문구: 금지어 없음 · 대가 없음 · 열쇠는 나눠 주지 않�
 test('배선: 구매자 화면은 미리 받기(verified=false) · 연 뒤에만 확인됨 · Rust 명령 등록 · 열쇠는 seed.rs 에 없음', () => {
   const ui = read('src/lock-ui.ts');
   assert.match(ui, /seedKeep\(lf\.cid, p\.asset, false\)/);
-  const i = ui.indexOf("say('풀었어요."); assert.ok(i > 0 && ui.indexOf('seedKeep(entry.cid, p.asset, true)') > i, '평문 해시가 맞은 뒤에만 확인됨');
+  const i = ui.indexOf('await decryptToMemory({'); assert.ok(i > 0 && ui.indexOf('seedKeep(entry.cid, p.asset, true)') > i, '평문 해시가 맞은 뒤에만 확인됨');
   const lib = read('src-tauri/src/lib.rs');
   for (const c of ['seed_state', 'seed_settings_set', 'seed_keep', 'seed_seller_open']) assert.ok(lib.includes(`seed::${c},`), c);
   const lock = read('src-tauri/src/app_lock.rs');

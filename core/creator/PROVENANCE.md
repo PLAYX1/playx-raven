@@ -35,6 +35,8 @@
 
 - 한 판 넣기 통로(2026-11-13, 지갑 저장소 `claude/rv-buy-phone` 의 새 파일 — 같은 바이트): `core/creator/arcade-credit.ts`(게임 iframe ⇄ 지갑 postMessage v1 · 빈도 제한 · 미리 넣은 돈 없음). `vendor-sha256.json` 갱신.
 
+- 게임 안에서 파는 것(2026-12-17, 지갑 저장소 `claude/rv-sell-all` 작업 폴더의 파일 — 같은 바이트): `core/creator/arcade-items.ts`(값표 `rv-items.json` · rv-app-item v1). 화면 쪽(`phone/ui/arcade/item-host.ts`)은 같은 규칙을 `src/arcade-items.ts` 에 옮겼다. `vendor-sha256.json` 갱신.
+
 복사하지 않은 것: `core/creator/purchase.ts`(구매자 거래 — 지갑의 직접 결제 부품에 기댄다)와 시험 파일. 구매자 쪽 거래 시험은 지갑 저장소에서 돈다. 데스크탑은 `purchase.ts` 대신 공통 순수 부품(`purchase-plan.ts`·`payment-allowlist.ts`·`owner-id.ts`)을 쓰고, 러스트 거래 검사는 같은 공유 벡터로 시험한다.
 
 `manifest.ts` 는 `core/wallet-offline/base58check.ts`(이미 같은 바이트로 복사돼 있음)와 `core/playx-asset-proof/crypto.ts` 의 `concatBytes` 를 쓴다.
@@ -49,3 +51,12 @@
 - 대표 서명 이용료 일정(2026-12-14, 지갑 PR #53 브랜치 `claude/fee-track-embed-1214` 머리 `b798eb0` — master 의 #51·#52 포함): 새 파일 `core/creator/fee-track-v2.signed.json`(대표 서명 도구가 낸 봉투 · keyId 637b441883754c03 · 공개 문서) · `core/creator/fee-track-embedded.ts`(실린 일정 · 운영 키로 확인) · `core/market/unique-lot.ts`(fee-track-v2 의존 · secondary-fungible) · `core/store/intermediary-notice.ts`(「통신판매 당사자 아님」 + 운영자 정보), 갱신 `core/creator/operating-keys.ts`(FEE_TRACK_KEYS) · `core/creator/fee-track-v2.ts`(secondary-fungible · EXCHANGE_KINDS) · `core/creator/fee-policy.ts`(9종 상한 1% · 부가세 문구) · `core/product-ext/split.ts`(feeKindOf(kind, x) 한 줄 — 폰 견적과 같은 종류 판정) — 바이트 그대로, 패치 없음. 고정 수 94 → 98.
   위 🔶(1% 브랜치 미반영)은 이 동기화로 풀렸다. 곡 팔기(`src/song-sell-core.ts` embeddedFee)는 실린 서명 일정을 쓴다 — 폰 `network/real/index.ts` feeTrack 바닥과 같은 일정이라 문서 feeSchedule 이 폰 구매 때 확인하는 일정과 같다.
   지갑 원본과 바이트가 다른 옛 고정 파일(manifest-assemble · device · receipts · shop-order 의 문구·LAN v2 변경)은 이번 일과 무관해 손대지 않았다(다음 전체 동기화 때).
+- 노래·책·파일 팔기와 음악 장르(2026-12-17, 지갑 `claude/sell-all-kinds-1217` ba3f623): 새 파일 `core/creator/product-file.ts`(책·디지털 파일 검사·경로·받은 파일 확인) · `core/creator/music-genre.ts`(장르 13개 · `x.genre` · `["genre", id]`), 갱신 `core/market/song-sale-rules.ts`(선택 칸 genre — `core/media/vendor-sha256.json`). 바이트 그대로, 패치 없음. 고정 수 98 → 100.
+  음악 주간 차트 `core/market/music-chart.ts` 와 그 의존 전부(`core/market/{listing-translations,used/*}` · `core/game-pay/*` · `core/game-registry/{registry,registry-data,allowlist}` · `core/chain-gateway/*` · `core/mesh/chat.ts` · `core/talk/rvn-link.ts`)는 `core/market/vendor-chart-sha256.json` 에 따로 고정한다(`scripts/market-music.test.mjs` 가 확인).
+  데스크탑이 실제로 부르는 것은 차트 셈(music-chart)과 공개 장부 읽기 모양(direct-history 의 blockbookReader·insightReader)뿐이다 — 게임 등록부·게임 결제는 화면에 연결하지 않았다(차트가 타입으로만 기댄다).
+- 사고 받기 2차(2026-12-17, 지갑 `1a3c98d`): 새 파일 `held-file.ts`(파일 전체를 먼저 받아 확인) · `exclusive.ts`(한 번에 한 곳), 갱신 `door-buyer.ts` · `door-orders.ts` · `product-file.ts` · `product-receive.ts` · `auto-deliver-nostr.ts` · `bulk-products.ts` — 바이트 그대로, 패치 없음. 고정 수 109 → 111.
+  데스크탑은 주문 기록을 Rust 명령 한 건씩으로(`src/product-buy.ts` deskOrders), 잠긴 파일을 Rust 가 디스크에 둔다.
+- 사고 받기 3차(2026-12-17, 지갑 `4bd1343`): 새 파일 `order-trace.ts`, 갱신 `door-buyer.ts` · `door-orders.ts` · `exclusive.ts` · `held-file.ts` · `product-file.ts` · `seller-status.ts` · `auto-deliver.ts` · `auto-deliver-nostr.ts` · `core/product-ext/params.ts` — 바이트 그대로, 패치 없음. 고정 수 112 → 113.
+  🔴 `order-trace.ts` 의 바깥 장부 조회(`traceOrder`)는 데스크탑에 붙이지 않는다 — 자기 노드와 Rust 원장으로만 판정하고, 원장이 사라진 주문은 「확인 못 함」으로 둔다(모양 `SignedRef` · `TraceAsk` 만 쓴다).
+- 장터 상품 사고 받기(2026-12-17, 지갑 `claude/sell-all-kinds-1217` 91fddd7 · 5569f03): 폰·웹과 같이 쓰는 한 벌 — `product-buy.ts`(구매 확인 값·보내기 전 문) · `product-receive.ts`(열람 요청·열쇠 확인·열기) · `door-buyer.ts`·`door-orders.ts`(순서·이중 결제 막기·주문 기록) · `file-check.ts` · `seller-status.ts` · `core/product-ext/share-link.ts` · `core/media/product-media.ts` · `core/market/{music-chart,product-chart,product-info}.ts` 를 바이트 그대로 복사 — 패치 없음.
+  `core/talk/relay.ts` 는 **데스크탑 전용**이다(지갑 파일의 타입 두 개만 — 실제 통신은 Rust). 그래서 고정하지 않는다.

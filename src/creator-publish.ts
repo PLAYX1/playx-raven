@@ -8,7 +8,7 @@ import { BOND_SAY, OPEN_MARKET_SALES_ENABLED, feeNotice, type FeeNotice, type Fe
 import { MARKET_FEE_BPS_CEILING, type FeeSchedule } from '../core/creator/fee-schedule';
 import { splitPrice } from '../core/game-registry/platform-fee';
 import { LOCK_COPY, lockableType, lockedInputFor, markBackedUp, readBackups, saveKeyFile, type ClipMaker } from './lock-ui';
-import { CREATOR_PAUSE_SAY, CREATOR_PUBLISH_PAUSED, pauseNotice } from './creator-pause';
+import { CREATOR_MOVED_SAY, CREATOR_PAUSE_SAY, CREATOR_PUBLISH_PAUSED, pauseNotice } from './creator-pause';
 import { withOwnPayAddress } from './pay-address';
 
 /** 일정이 받을 수 있는 가장 높은 요율(코드 천장)로 나눠도 판매자 몫이 남는가 — 매니페스트 검사와 같은 기준. */
@@ -217,6 +217,7 @@ export function wireCreatorPublish(deps: CreatorDeps) {
   // 임시 잠금(creator-pause.ts): 안내 한 줄 + 시작·올리기·등록 단추를 막는다. 이미 올린 상품 보기·열람 처리는 그대로.
   if (paused) {
     const n = pauseNotice(document, 'cw-paused', paused); if (n && !el('cw-paused')) el('cw-test-note').after(n);
+    el('cw-test-note').hidden = n?.textContent === CREATOR_MOVED_SAY;
     for (const id of ['cw-start', 'cw-upload', 'cw-issue']) (el(id) as HTMLButtonElement).disabled = true;
   }
   input('cw-guide-ok').onchange = () => { (el('cw-start') as HTMLButtonElement).disabled = paused || !input('cw-guide-ok').checked; };

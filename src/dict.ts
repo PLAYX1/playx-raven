@@ -37,6 +37,7 @@ import { SELLER_TODAY_COPY } from "./seller-today-copy";
 import { USED_MARKET_COPY } from "./used-market-copy";
 import { SONG_PAYTO_COPY } from "./song-payto-copy";
 import { SONG_SELL_COPY } from "./song-sell-copy";
+import { SELL_ALL_COPY } from "./sell-all-copy";
 import { MCP_LOCAL_COPY } from "./mcp-local-copy";
 import { DESKTOP_COPY, PROMO_COPY, SETTINGS_TALK_090_COPY, TALK_RAVI_DISCUSS_COPY } from "./desktop-copy";
 import { CREATE_COPY } from "./create-copy";
@@ -44,6 +45,7 @@ import { CERT_COPY } from "./cert-copy";
 import { PAIRING_COPY } from "./pairing-copy";
 import { MAP_COPY } from "./map-copy";
 import { CHAIN_INFO_COPY } from "./chain-info-copy";
+import { MINING_COPY } from "./mining-copy";
 import { NODE_START_COPY } from "./node-start-copy";
 import { RAVI_LIFECYCLE_COPY } from "./ravi-lifecycle-copy";
 import { RAVI_CHAT_COPY } from "./ravi-chat-copy";
@@ -53,10 +55,12 @@ import { TALK_SOCIAL_COPY } from "./talk-social-copy";
 import { TALK_DESK_COPY } from "./talk-desk-copy";
 import { SHOP_TALK_COPY } from "./shop-talk-copy";
 import { ARCADE_COPY } from "./arcade-copy";
+import { ARCADE_ITEMS_COPY } from "./arcade-items-copy";
 import { MAJU_COPY } from "./maju-copy";
 import { AUCTION_COPY } from "./auction-copy";
 import { PAY_QR_COPY } from "./pay-qr-copy";
 import { BUNDLE1_COPY } from "./bundle1-copy";
+import { STARLIGHT_COPY } from "./starlight-copy";
 import { OPEN_MARKET_COPY } from "./open-market-copy";
 import { SEED_SAFETY_COPY } from "./seed-safety-copy";
 
@@ -5764,6 +5768,10 @@ for (const [source, values] of Object.entries(WALLET_LINK_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 // 11-12 장터 「바로 해 보는 게임」(src/arcade-market.ts). 이미 있는 번역은 덮지 않는다.
+// 12-17 게임 안에서 파는 것(src/arcade-items-copy.ts)
+for (const [source, values] of Object.entries(ARCADE_ITEMS_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
 for (const [source, values] of Object.entries(ARCADE_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
@@ -5928,7 +5936,6 @@ const WALLET_MOVE_STATIC_COPY: Record<string, [string, string, string]> = {
   "옮기기": ["Move", "移す", "转移"],
   "비었는지 확인": ["Check it's empty", "空か確認", "确认已清空"],
   "바꾸기": ["Switch", "切り替え", "切换"],
-  "만든 곳: 지갑 이사로 이 앱이 만든 새 12단어 · 앱 {0} · {1}": ["Made: new 12 words made by this app for a wallet move · app {0} · {1}", "作成元: ウォレット引っ越しでこのアプリが作った新しい12単語 · アプリ {0} · {1}", "来源：钱包搬家时本应用生成的新12个词 · 应用 {0} · {1}"],
 };
 for (const [source, values] of Object.entries(WALLET_MOVE_STATIC_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
@@ -5943,6 +5950,10 @@ for (const [source, values] of Object.entries(AUCTION_COPY)) {
 }
 // 12-02 출시판 ① 거래 한 바퀴(src/bundle1-copy.ts) — 결제 확인 시트·서명 확인·되팔기·열린 장터 입구·손님 쪽지·레일. 이미 있는 낱말은 그대로.
 for (const [source, values] of Object.entries(BUNDLE1_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-17 별빛 겉모습(src/starlight-copy.ts) — 날씨와 특별한 날. 이미 있는 낱말은 그대로.
+for (const [source, values] of Object.entries(STARLIGHT_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 // 12-02 v3 열린 장터(src/open-market-copy.ts) — open-market.ts 의 모든 글 · #page-market 고정 글.
@@ -5969,7 +5980,15 @@ for (const [source, values] of Object.entries(SONG_PAYTO_COPY)) {
 for (const [source, values] of Object.entries(SONG_SELL_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
+// 12-17 노래·책·파일 올려 팔기 · 장터 「노래」 장르·주간 순위(src/sell-all-copy.ts) — 이미 있는 낱말은 그대로.
+for (const [source, values] of Object.entries(SELL_ALL_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
 // 12-09 AI 연결(MCP) 설정 카드 · AI 초안 확인 칸(src/mcp-local-copy.ts) — 이미 있는 낱말은 그대로.
 for (const [source, values] of Object.entries(MCP_LOCAL_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 12-16 「채굴」 카드(src/mining-copy.ts) — 이미 있는 낱말은 그대로.
+for (const [source, values] of Object.entries(MINING_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }

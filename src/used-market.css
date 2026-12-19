@@ -2,8 +2,10 @@
 .um[hidden] { display: none; }
 .um-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 18px 0 0; }
 .um-head h3 { margin: 0; font-size: 19px; }
-.um-head .um-iconbtn { width: 44px; height: 44px; min-height: 44px; min-width: 44px; padding: 0; margin: 0; display: inline-flex;
+.um-head .um-iconbtn { width: 44px; height: 44px; min-height: 44px !important; min-width: 44px; padding: 0; margin: 0; display: inline-flex;
   align-items: center; justify-content: center; border-radius: 12px; flex: none; }
+/* 전역 단추 높이(64px · !important)에 눌려 세로로 길어지지 않게 — 정사각형. */
+html body main .um-head .um-iconbtn { width: 44px !important; height: 44px !important; min-height: 44px !important; }
 .um-head .um-iconbtn svg { width: 20px; height: 20px; }
 .um-lede { margin: 6px 0 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
 .um-say { margin: 8px 0 0; }

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
+globalThis.navigator ??= { language: 'ko' };   // 노드 20 에는 navigator 가 없다(i18n 이 읽는다)
 
 async function moduleAt(path) {
   const built = await build({ entryPoints: [path], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent' });
@@ -113,7 +114,7 @@ test('밤새 판매: 0확인 기다림 → 1확인에 전달(20 RVN ≤ 10,000) 
   clock.t += 120_000; await e.tick();
   const last = rust.s.notifies.at(-1);
   assert.deepEqual([last.sold, last.delivered, last.waiting, last.problems], [1, 1, 0, 1]);
-  assert.equal(ad.statusLine(e.status(), clock.t + 60_000), '판매 창구 켜짐 · 마지막 확인 1분 전');
+  assert.equal(ad.statusLine(e.status(), clock.t + 60_000), '파일 보내기 켜짐 · 마지막 확인 1분 전');
   assert.equal(last.checked, clock.t);
   assert.match(e.summaryLine(), /^1곡 팔림 · 전부 전달됨 · 1건 못 줌\(이유 확인\) · \+19\.8 RVN$/);
 });
@@ -158,7 +159,7 @@ test('노드·열쇠·잠금 문제는 거절이 아니라 다시 시도 · 잠�
   await lockedEngine.tick();
   assert.equal(grantOf(rust, C).state, 'waiting'); assert.equal(grantOf(rust, C).code, 'app-locked');
   assert.equal(lockedEngine.status().locked, true);
-  assert.equal(ad.statusLine(lockedEngine.status(), clock.t), '판매 창구 쉬는 중(앱 잠김)');
+  assert.equal(ad.statusLine(lockedEngine.status(), clock.t), '파일 보내기 쉬는 중(앱 잠김)');
   // 열쇠가 이 컴퓨터에 없음 → 판매자 쪽 문제(천천히 다시) · 거래 없음 → 기다림
   clock.t += 3_600_000;
   await engineOf(rust, chain, clock, { productKey: async () => null }).tick();
@@ -243,4 +244,34 @@ test('12-14 5차(페이블 P1-a): 꺼져 있고 이 컴퓨터에서 올린 곡(d
   // 켜면 예전처럼 옮겨서 판정한다.
   rust.s.on = true;
   assert.equal((await e.tick()).delivered, 1);
+});
+
+test('거절된 주문에 같은 요청이 다시 오면 다시 보고, 그 대기열이 파일에 남아 껐다 켜도 이어진다(added 가 false 여도)', async () => {
+  const rust = fakeRust(), clock = { t: 1_000_000 }, chain = new Map(), A = buyer(0x51), at = () => grantOf(rust, A);
+  rust.s.on = true; rust.post(await A.request());
+  await engineOf(rust, chain, clock).tick(); assert.equal(at().state, 'waiting');
+  // 거래가 끝내 안 보여 못 줌(대기열이 차서 밀려난 것도 같은 글자다).
+  const q = JSON.parse(rust.s.queue); Object.assign(q.orders[0], { state: 'refused', code: 'tx-missing' }); rust.s.queue = JSON.stringify(q);
+  clock.t += 3_600_000; rust.post(await A.request());
+  const r = core.enqueueAutoRequest(core.readAutoQueue(rust.s.queue), await A.request(), clock.t);
+  assert.deepEqual([r.added, r.queue.orders[0].state, r.queue.orders[0].againAt], [false, 'waiting', clock.t], 'core 는 새 주문이 아니라고 답한다');
+  // 판정 중에 꺼짐: 첫 저장(대기로 되돌린 것)만 남는다.
+  rust.s.failAfter = rust.s.saves + 1; await assert.rejects(engineOf(rust, chain, clock).tick()); rust.s.failAfter = Infinity;
+  assert.deepEqual([at().state, at().againAt], ['waiting', clock.t]);
+  // 켜면 이어서 — 이제 거래가 보인다.
+  chain.set(A.txid, () => A.tx(1)); clock.t += 60_000; await engineOf(rust, chain, clock).tick();
+  assert.equal(at().state, 'delivered'); assert.equal(JSON.parse(rust.s.queue).orders.length, 1);
+});
+
+test('다시 봐도 또 거절되면 againAt 이 남는다(Rust 문이 이 시각으로 같은 거절을 새로 올린다) · 10분 안에는 다시 보지 않는다 · 확정 거절은 그대로', async () => {
+  const rust = fakeRust(), clock = { t: 1_000_000 }, A = buyer(0x52), at = () => grantOf(rust, A), chain = new Map([[A.txid, () => A.tx(1)]]);
+  rust.s.on = true; rust.post(await A.request());
+  const none = { mine: () => [] };
+  await engineOf(rust, chain, clock, none).tick(); assert.deepEqual([at().state, at().code, at().againAt], ['refused', 'not-mine', undefined]);
+  clock.t += 1000; rust.post(await A.request()); await engineOf(rust, chain, clock, none).tick();
+  const first = at().againAt; assert.deepEqual([at().state, first], ['refused', clock.t]);
+  clock.t += 60_000; rust.post(await A.request()); await engineOf(rust, chain, clock, none).tick(); assert.equal(at().againAt, first);
+  clock.t += 600_000; rust.post(await A.request()); await engineOf(rust, chain, clock, none).tick(); assert.equal(at().againAt, clock.t);
+  const B2 = buyer(0x53, { noFee: true }); chain.set(B2.txid, () => B2.tx(1)); rust.post(await B2.request()); await engineOf(rust, chain, clock).tick();
+  assert.equal(grantOf(rust, B2).state, 'refused'); clock.t += 3_600_000; rust.post(await B2.request()); await engineOf(rust, chain, clock).tick(); assert.equal(grantOf(rust, B2).againAt, undefined);
 });

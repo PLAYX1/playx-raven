@@ -60,7 +60,7 @@ pub const LOCKED_ALLOWED: &[&str] = &[
     // 노드 켜기 — 노드가 꺼져 있으면 암호를 확인할 수 없다(잠금 풀기의 전제). 돈과 무관.
     "services_start",
     // 힘을 줄이는 것만(풀어 주는 것은 없음)
-    "lock_wallet", "auto_disable",
+    "lock_wallet", "auto_disable", "miner_stop",
 ];
 
 /// 잠긴 동안 이 명령을 불러도 되나.
@@ -160,6 +160,10 @@ pub(crate) fn still_unlocked(epoch: u64) -> bool {
     !g.state.locked && g.epoch == epoch
 }
 
+/// regtest 시험만: 「그사이 한 번 잠겼다 풀렸다」를 흉내 낸다(세대 번호만 올린다).
+#[cfg(feature = "regtest-harness")]
+pub(crate) fn lock_cycle_for_harness() { if let Ok(mut g) = cell().lock() { g.epoch += 1; } }
+
 /// 시험 전용: 파일·창 없이 메모리에서만 잠근다(실마다 따로인 cell).
 #[cfg(test)]
 pub(crate) fn lock_in_memory_for_test() {
@@ -167,6 +171,10 @@ pub(crate) fn lock_in_memory_for_test() {
     g.state = State::locked("manual", 1);
     g.epoch += 1;
 }
+
+/// 시험 전용: 메모리에서만 푼다(잠금 차례는 그대로 — 잠갔다 푼 것으로 남는다).
+#[cfg(test)]
+pub(crate) fn unlock_in_memory_for_test() { cell().lock().unwrap_or_else(|e| e.into_inner()).state = State::default(); }
 
 pub fn state() -> State {
     cell().lock().unwrap_or_else(|e| e.into_inner()).state.clone()
@@ -393,12 +401,14 @@ mod tests {
         "swap_make_lot", "swap_offer", "swap_take", "fulfil_sale", "deliver_remote_sale", "auto_fulfil",
         "auto_deliver_web", "auto_enable", "sweep_run", "sweep_configure", "ledger_sweep", "split_payment",
         "mark_sent", "publish_offer", "gb_refund_mark",
+        // 12-17 오락실 한 판 · 게임 안 아이템 사기 · 값표 쓰기
+        "arcade_quote", "arcade_pay", "arcade_give", "arcade_set_aside", "arcade_picked_items",
         // 지갑 파일 내보내기·가져오기·열쇠 인쇄(0.8.7)
         "wallet_export", "wallet_import_prepare", "wallet_import_apply", "wallet_import_cancel", "wallet_file_status", "key_sheet_print",
         // 코어용 wallet.dat 꺼내기 · 끌어다 놓은 백업에서 되살리기(0.9.0)
         "wallet_core_export", "restore_drop_inspect", "restore_drop_open", "restore_drop_apply", "restore_drop_cancel",
         // 구매자 열람권(RV-LOCK v1) 열쇠 보관·백업·결제 거래 읽기
-        "lock_secret_put", "lock_secret_get", "lock_key_export", "lock_key_import", "lock_tx_info", "lock_cid_range",
+        "lock_secret_put", "lock_secret_get", "lock_key_export", "received_file_save", "received_file_reveal", "lock_key_import", "lock_tx_info", "lock_cid_range",
         // 발행·자산 권한
         "issue_asset", "create_issue", "reissue", "issue_many_unique", "issue_qualifier", "issue_restricted",
         "tag_address", "untag_address", "freeze", "unfreeze", "rehearse_fund", "rehearse_issue",
@@ -427,7 +437,11 @@ mod tests {
         // 12-07 곡 받는 주소 자동(song_payto.rs) — 새 주소·서명 글 올리기
         "work_pay_address", "home_song_payto_state", "home_song_payto_publish",
         // 12-14 데스크탑 곡 팔기(song_sell.rs) — 잠근 곡 두기·상품 문서 등록·올리기·다시 읽기(가게 서명은 위 store_sign_doc)
-        "song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister",
+        "song_sell_door", "song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister",
+        // 12-17 장터 목록 알림(product_announce.rs)
+        "product_announce_me", "product_announce_publish", "product_announce_list", "product_announce_mine", "product_announce_products", "product_announce_doc",
+        // 12-17 장터 상품 사고 받기(product_buy.rs) — 준비·서명·전송·원장·주문 기록·창구·파일
+        "product_buy_prepare", "product_buy_cancel", "product_buy_sign", "product_buy_send", "product_buy_ledger", "product_buy_resend", "product_buy_confirmations", "product_buy_kept_doc", "product_buy_done", "product_orders_read", "product_order_put", "product_order_sign", "product_order_drop", "product_order_claim", "product_file_held", "product_key_probe", "product_door_query", "product_door_publish", "product_file_probe", "product_file_keep", "product_file_get", "product_file_read", "product_public_file",
     ];
 
     fn handler_commands() -> Vec<String> {
@@ -461,7 +475,7 @@ mod tests {
     #[test]
     fn song_sell_commands_and_shop_signing_are_refused_while_locked() {
         let registered = handler_commands();
-        for c in ["song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister", "store_sign_doc", "store_key_info", "lock_secret_put", "lock_secret_get"] {
+        for c in ["song_sell_door", "song_sell_store", "song_sell_register", "song_sell_publish", "song_sell_readback", "song_sell_unregister", "store_sign_doc", "store_key_info", "lock_secret_put", "lock_secret_get"] {
             assert!(MUST_DENY.contains(&c), "{c} 가 MUST_DENY 에 없다");
             assert!(registered.iter().any(|r| r == c), "{c} 가 lib.rs 에 등록돼 있지 않다");
             assert!(!allowed_while_locked(c), "잠긴 동안 {c} 가 열려 있다");

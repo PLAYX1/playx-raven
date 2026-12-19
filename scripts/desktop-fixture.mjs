@@ -1,13 +1,14 @@
 // Shared synthetic desktop fixture for real-Chrome harnesses (home, contrast, sales mode).
 // Serialized into the page before ANY production code runs. Only public synthetic
 // metadata, never mnemonic/private-key/password/account-public-key material.
-export function installFixture({theme, sales, seller = false}) {
+export function installFixture({theme, sales, seller = false, trim = false}) {
   localStorage.clear(); sessionStorage.clear();
   localStorage.setItem('ravenvault-theme', theme);
   localStorage.setItem('playx-raven-lang', 'ko');
   localStorage.setItem('rv-ravi-start-off', '1');
   localStorage.setItem('rv-companion-page', 'home');
   if (seller) localStorage.setItem('rv-seller-mode', '1');
+  if (!trim) localStorage.setItem('rv-old-sell-tools', '1'); // 옛 올리기 화면 시험은 계속 돌린다(src/creator-pause.ts) — 사용자에게 보이는 걷은 화면은 trim:true
   const calls = [], unavailable = [], forbidden = [], callbacks = new Map(); let callbackId = 1;
   window.__homeFixture = {calls, unavailable, forbidden};
   const txs = Array.from({length:8}, (_, i) => ({

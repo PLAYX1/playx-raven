@@ -112,3 +112,34 @@ html body main #page-market .mk-tabs button[aria-pressed="true"] { border: 2px s
 /* 12-14 「통신판매 당사자 아님」 + 운영자 정보 — 장터·곡 팔기 맨 아래 작은 회색 글(src/intermediary-footer.ts). */
 html body .rv-legal { margin: 18px 0 4px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--muted, #888) 22%, transparent); color: var(--muted, #888); font-size: 12px; line-height: 1.55; }
 html body .rv-legal p { margin: 0 0 2px; font-size: 12px !important; /* index.html main p 16px !important 를 이 작은 고지 줄만 이긴다 */ line-height: 1.55; color: inherit; font-weight: 400; overflow-wrap: anywhere; word-break: keep-all; }
+html body .rv-legal-more { margin: 0; }
+html body .rv-legal-more > summary { cursor: pointer; list-style: none; font-size: 12px; color: inherit; white-space: nowrap; }
+html body .rv-legal-more > summary::-webkit-details-marker { display: none; }
+html body .rv-legal-more > summary::after { content: " ›"; }
+html body .rv-legal-more[open] > summary::after { content: " ⌄"; }
+html body .rv-legal-more > p { margin-top: 4px; }
+
+/* 12-17 산 파일 열기 · 내 결제 기록: 글머리 점 없이 이름은 왼쪽, 할 일은 오른쪽. 번호는 「자세히」 안. */
+#lk-buyer #lk-b-title { margin: 0 0 4px; font-size: 18px; font-weight: 700; }
+ul.lk-files { list-style: none; margin: 12px 0 0; padding: 0; }
+ul.lk-files > li, .mk-p-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+ul.lk-files > li { padding: 12px 0; border-top: 1px solid var(--line); }
+ul.lk-files > li:first-child { border-top: 0; }
+.lk-b-name, .mk-p-head > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.lk-b-name b, .mk-p-head b { font-size: 16px; }
+.lk-b-name small, .mk-p-head small { font-size: 14px; color: color-mix(in srgb, var(--text) 76%, transparent); }
+.lk-b-acts { display: flex; flex: 0 0 auto; gap: 8px; }
+html body main ul.lk-files .lk-b-acts button, html body main .mk-p-head button { min-height: 44px !important; margin: 0; padding: 0 18px; font-size: 15px !important; white-space: nowrap; flex: 0 0 auto; }
+:is(#lk-b-media, .lk-media) :is(img, video) { display: block; max-width: 100%; max-height: 70vh; margin-top: 12px; border-radius: 12px; }
+:is(#lk-b-media, .lk-media) audio { display: block; width: 100%; margin-top: 12px; }
+:is(.lk-b-more, #mk-purchases details) { margin-top: 10px; font-size: 14px; color: color-mix(in srgb, var(--text) 78%, transparent); }
+:is(.lk-b-more, #mk-purchases details) summary { min-height: 32px; line-height: 32px; cursor: pointer; font-size: 14px; }
+html body main :is(.lk-b-more, #mk-purchases details) p { margin: 4px 0; font-size: 14px !important; }
+:is(.lk-b-more, #mk-purchases details) code { overflow-wrap: anywhere; }
+#mk-purchases > li + li { padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 520px) {
+  ul.lk-files > li { flex-wrap: wrap; } .lk-b-acts { flex: 1 1 100%; } html body main ul.lk-files .lk-b-acts button { flex: 1 1 0; }
+}
+/* 12-18 화면 정리 — 잠긴 옛 입구를 걷는다(creator-pause.ts oldSellToolsHidden). */
+body.rv-trim #page-creator > :is(.dp, .dp-to-drop, .cw-steps, .cw-resume, .cw-panel, .cw-error, .cw-nav, .cw-paused, #cw-test-note),
+body.rv-trim #page-games > :is(#market-open, #bulk-open) { display: none !important; }

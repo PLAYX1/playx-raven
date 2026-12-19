@@ -1,7 +1,7 @@
 /* 끌어놓기 발행(src/drop-publish.ts) + 판매 페이지 템플릿(src/drop-look.ts). 변수는 drop-tokens.css. */
 
 /* ── 모드: 끌어놓기 화면 / 자세히(마법사) ── */
-#page-creator[data-mode="drop"] > :not(.dp):not(#lk-s-toggle):not(#lk-seller):not(#ad-card):not(#sp-card):not(#kp-card):not(#om-card):not(#ss-entry) { display: none !important; }
+body:not(.rv-trim) #page-creator[data-mode="drop"] > :not(.dp):not(#lk-s-toggle):not(#lk-seller):not(#ad-card):not(#sp-card):not(#kp-card):not(#seed-card):not(#om-card):not(#ss-entry) { display: none !important; }
 /* 12-14 곡 올려 팔기 입구(src/song-sell.ts) — 스위치가 켜졌을 때만 보인다(hidden 은 그대로 숨김). */
 #page-creator > #ss-entry[hidden] { display: none !important; }
 #page-creator[data-mode="wizard"] > .dp { display: none !important; }

@@ -98,6 +98,8 @@ pub struct Door {
     pub replies: BTreeMap<String, Vec<String>>,
     /// "d|buyer" → (상태, 확인 수, 마지막으로 올린 시각)
     pub pushed: BTreeMap<String, (String, i64, i64)>,
+    /// "txid|lockPub" → 손님이 마지막으로 요청한 시각(초). 늦게 다시 켠 손님에게 이미 만든 열쇠 글을 다시 올린다.
+    pub asked: BTreeMap<String, i64>,
 }
 impl Door {
     fn from_value(v: &Value) -> Door {
@@ -114,11 +116,12 @@ impl Door {
                 if let (Some(s), Some(c), Some(at)) = (p["s"].as_str(), p["conf"].as_i64(), p["at"].as_i64()) { d.pushed.insert(k.clone(), (s.into(), c, at)); }
             }
         }
+        d.asked = v["asked"].as_object().map(|m| m.iter().filter_map(|(k, t)| Some((k.clone(), t.as_i64()?))).collect()).unwrap_or_default();
         d
     }
     fn to_value(&self) -> Value {
         let pushed: serde_json::Map<String, Value> = self.pushed.iter().map(|(k, (s, c, at))| (k.clone(), json!({ "s": s, "conf": c, "at": at }))).collect();
-        json!({ "cursor": self.cursor, "seen": self.seen, "replies": self.replies, "pushed": pushed })
+        json!({ "cursor": self.cursor, "seen": self.seen, "replies": self.replies, "pushed": pushed, "asked": self.asked })
     }
     pub fn add_reply(&mut self, txid: &str, lock_pub: &str, buyer: &str) {
         let l = self.replies.entry(format!("{txid}|{lock_pub}")).or_default();
@@ -161,9 +164,10 @@ pub fn plan_push(queue: &Value, door: &Door, now: i64) -> Vec<Planned> {
         let Some(buyers) = door.replies.get(&format!("{txid}|{lp}")) else { continue };
         let s = o["state"].as_str().unwrap_or("waiting");
         let conf = o["conf"].as_i64().unwrap_or(0);
-        // 오래 끝난 주문은 더 올리지 않는다(릴레이 만료와 같은 30일).
+        // 오래 끝난 주문은 더 올리지 않는다(릴레이 만료와 같은 30일). 손님이 그 뒤에 다시 요청하면 그때부터 다시 30일.
         let done_ms = o["deliveredAt"].as_i64().or_else(|| o["received"].as_i64()).unwrap_or(0);
-        if s != "waiting" && now - done_ms / 1000 > KEEP_SEC { continue; }
+        let last = (done_ms / 1000).max(door.asked.get(&format!("{txid}|{lp}")).copied().unwrap_or(0));
+        if s != "waiting" && now - last > KEEP_SEC { continue; }
         let extra = match s {
             "waiting" => json!({ "conf": conf, "need": o["need"].as_i64().unwrap_or(0) }),
             "delivered" => json!({ "grant": o["grant"] }),
@@ -176,7 +180,9 @@ pub fn plan_push(queue: &Value, door: &Door, now: i64) -> Vec<Planned> {
             let prev = door.pushed.get(&key);
             let due = match prev {
                 None => true,
-                Some((ps, pc, pat)) => ps != s || (s == "waiting" && (*pc != conf || now - pat >= WAITING_REPUBLISH_SEC)) || (s != "waiting" && now - pat >= REPUBLISH_SEC),
+                Some((ps, pc, pat)) => ps != s || (s == "waiting" && (*pc != conf || now - pat >= WAITING_REPUBLISH_SEC)) || (s != "waiting" && now - pat >= REPUBLISH_SEC)
+                    // 거절된 주문을 다시 판정해 또 거절했다(againAt = core 가 다시 보기 시작한 때) — 사는 쪽은 지난 거절을 건너뛰고 기다리므로 새 시각으로 다시 올린다.
+                    || (s == "refused" && o["againAt"].as_i64().is_some_and(|t| t / 1000 >= *pat)),
             };
             if !due { continue; }
             // 덮어쓰기 글은 더 새 시각이어야 바뀐다 — 손님도 「새 소식」을 시각으로 안다.
@@ -233,7 +239,7 @@ async fn run_door_as(sk: &[u8; 32], file: &str, handed: bool) -> Result<Value, S
             };
             match crate::auto_deliver::inbox_add(&q, &format!("nostr:{}", &from[..16])) {
                 Ok(_) => {
-                    if let Some((t, l)) = request_ref(&q) { door.add_reply(&t, &l, &from); }
+                    if let Some((t, l)) = request_ref(&q) { door.add_reply(&t, &l, &from); door.asked.insert(format!("{t}|{l}"), t0); }
                     door.mark_seen(id);
                     pulled += 1;
                 }
@@ -358,11 +364,33 @@ mod tests {
         assert!(plan_push(&q("delivered", 1), &door, now + 3600).is_empty());
         assert_eq!(plan_push(&q("delivered", 1), &door, now + 1 + REPUBLISH_SEC).len(), 1, "6시간마다 다시");
         assert!(plan_push(&q("delivered", 1), &door, 1_000_000_000 + KEEP_SEC + 10).is_empty(), "30일 지나면 그만");
+        // 산 사람이 40일 뒤에 처음 켜서 다시 요청했다 → 이미 만든 열쇠 글을 다시 올린다(저장했다 읽어도).
+        let late = 1_000_000_000 + 40 * 86_400; door.asked.insert(format!("{t}|{l}"), late);
+        let mut door = Door::from_value(&door.to_value());
+        assert_eq!(plan_push(&q("delivered", 1), &door, late).len(), 1, "다시 요청하면 다시 30일");
+        assert!(plan_push(&q("delivered", 1), &door, late + KEEP_SEC + 10).is_empty());
         // 손님은 한 주문에 넷까지(오래된 것부터 밀림)
         for i in 0..6 { door.add_reply(&t, &l, &format!("{:02x}", i).repeat(32)); }
         assert_eq!(door.replies[&format!("{t}|{l}")].len(), 4);
         // 저장 모양 왕복
         assert_eq!(Door::from_value(&door.to_value()), door);
+    }
+
+    #[test]
+    fn 다시_판정해_또_거절되면_새_시각으로_바로_올린다() {
+        // 사는 쪽은 「다시 요청하기」 뒤 지난 거절(at 이 같거나 앞)을 건너뛴다 — 같은 이유로 또 거절돼도 새 글이 나가야 기다리지 않는다.
+        let (t, l, b, now) = ("ab".repeat(32), "cd".repeat(32), "ef".repeat(32), 1_800_000_000i64);
+        let mut door = Door::default(); door.add_reply(&t, &l, &b);
+        let q = |again: Option<i64>| { let mut o = json!({ "txid": t, "lockPub": l, "state": "refused", "conf": 0, "need": 1, "code": "tx-missing", "received": now * 1000 }); if let Some(x) = again { o["againAt"] = json!(x * 1000); } json!({ "orders": [o] }) };
+        let p = plan_push(&q(None), &door, now); assert_eq!((p.len(), p[0].6), (1, now));
+        door.pushed.insert(p[0].0.clone(), ("refused".into(), 0, now));
+        assert!(plan_push(&q(None), &door, now + 900).is_empty(), "다시 보지 않았으면 그대로");
+        let r = plan_push(&q(Some(now + 900)), &door, now + 901); assert_eq!((r.len(), r[0].3.as_str()), (1, "refused"));
+        assert!(r[0].6 > now && r[0].5.contains("\"code\":\"tx-missing\""));
+        door.pushed.insert(r[0].0.clone(), ("refused".into(), 0, r[0].6));
+        assert!(plan_push(&q(Some(now + 900)), &door, now + 960).is_empty(), "한 번만");
+        // 같은 초에 다시 거절돼도 시각은 앞으로만 간다.
+        let same = plan_push(&q(Some(now + 901)), &door, now + 901); assert_eq!((same.len(), same[0].6), (1, now + 902));
     }
 
     #[test]

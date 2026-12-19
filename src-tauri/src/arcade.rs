@@ -7,9 +7,7 @@
 //!    문서는 이 컴퓨터의 IPFS(127.0.0.1:8080)에서 먼저, 없으면 레이븐볼트 공유 사이트(`/g/<CID>/doc`)에서 받는다.
 //!    🔴 어디서 받든 믿지 않는다 — TS 가 판매자 서명(verifyArcadeProduct)과 「문서의 assetName = 그 자산」을 다시 확인한다.
 //! ② `arcade_entry_reachable` — 게임 시작 파일을 지금 받을 수 있나(돈을 내고 못 하는 일이 없게, 폰 gameEntryReachable 과 같은 뜻).
-//! ③ `arcade_pay` — 한 판 결제: **한 거래**(`sendmany`) 안에 판매자 99% + 레이븐볼트 수수료 1%.
-//!    🔴 화면이 보낸 나누기를 그대로 믿지 않는다 — 게임값으로 여기서 다시 나눠(`split_price`, 지갑 platform-fee.ts 와 같은 규칙)
-//!       같을 때만 보낸다. 수수료 주소는 코드 고정. 사람이 「정말 내기」를 누를 때만 불린다(자동 결제 없음).
+//! ③ 나누기(`split_price`, 지갑 platform-fee.ts 와 같은 규칙)와 수수료 주소(코드 고정). 보내기는 `arcade_money.rs` 한 곳뿐이다.
 //!    🔴 우리가 돈을 들고 있지 않는다: 손님 지갑이 판매자에게 직접 보낸다(noncustody.rs 의 선).
 use serde_json::{json, Value};
 
@@ -26,8 +24,8 @@ const DOC_MAX: usize = 512 * 1024;
 /// 한 번에 살펴볼 자산 수 · 문서를 받아 볼 자산 수.
 const LIST_MAX: usize = 500;
 const DOCS_MAX: usize = 60;
-const SITE: &str = "https://ravenvault.ex.erci.se";
-const LOCAL_GATEWAY: crate::ports::Addr = crate::ports::IPFS_GW;
+pub(crate) const SITE: &str = "https://ravenvault.ex.erci.se";
+pub(crate) const LOCAL_GATEWAY: crate::ports::Addr = crate::ports::IPFS_GW;
 /// 21억 RVN 상한(atoms) — MAX_PRICE_ATOMS 보다 넉넉하지 않게.
 const MAX_ATOMS: u64 = 21_000_000_000 * 100_000_000;
 
@@ -60,7 +58,7 @@ pub(crate) fn product_like(name: &str) -> bool {
     name.starts_with("RVLT/") && (name.matches('/').count() >= 2 || name.contains('#'))
 }
 
-async fn get_capped(url: &str) -> Option<Vec<u8>> {
+pub(crate) async fn get_capped(url: &str) -> Option<Vec<u8>> {
     let r = client().get(url).send().await.ok()?;
     if !r.status().is_success() {
         return None;
@@ -213,7 +211,7 @@ pub fn split_price(price: u64) -> Result<(u64, u64), String> {
     if price < 1 || price > MAX_ATOMS {
         return Err("게임값이 맞지 않습니다.".into());
     }
-    let mut fee = (price * ARCADE_FEE_BPS + 9_999) / 10_000;
+    let mut fee = ((price as u128 * ARCADE_FEE_BPS as u128 + 9_999) / 10_000) as u64;
     if fee < DUST_ATOMS {
         fee = DUST_ATOMS;
     }
@@ -227,58 +225,6 @@ pub fn split_price(price: u64) -> Result<(u64, u64), String> {
 /// atoms → RVN 글자(소수 8자리 정확히). 노드의 금액 칸은 글자도 받는다(AmountFromValue) — 부동소수 반올림이 끼지 않는다.
 pub(crate) fn atoms_json(a: u64) -> Value {
     json!(format!("{}.{:08}", a / 100_000_000, a % 100_000_000))
-}
-
-/// 한 판 결제. 사람이 확인 창에서 「정말 내기」를 누른 뒤에만 불린다.
-#[tauri::command]
-pub async fn arcade_pay(
-    request_id: String,
-    doc_cid: String,
-    pay_to: String,
-    price_atoms: u64,
-    seller_atoms: u64,
-    fee_atoms: u64,
-    passphrase: Option<String>,
-) -> Result<Value, String> {
-    if !cid_ok(&doc_cid) {
-        return Err("게임 문서 주소가 맞지 않습니다.".into());
-    }
-    let (seller, fee) = split_price(price_atoms)?;
-    if seller != seller_atoms || fee != fee_atoms {
-        return Err("나눈 값이 맞지 않아 보내지 않았습니다.".into());
-    }
-    let pay_to = pay_to.trim().to_string();
-    if pay_to == ARCADE_FEE_ADDRESS {
-        // sendmany 는 주소로 묶는다 — 같은 주소 둘은 한 출력으로 합쳐져 나누기가 사라진다.
-        return Err("판매자 주소와 수수료 주소가 같습니다.".into());
-    }
-    let addr = crate::send::check_address(pay_to.clone()).await?;
-    if !addr["valid"].as_bool().unwrap_or(false) {
-        return Err("판매자 받는 주소가 올바르지 않습니다.".into());
-    }
-    let intent = serde_json::to_vec(&json!(["arcade", doc_cid, pay_to, seller, ARCADE_FEE_ADDRESS, fee]))
-        .map_err(|_| "지급 내용 오류")?;
-    crate::send::with_unlocked(passphrase, || async {
-        let guard = match crate::payout_guard::begin(&crate::paths::app_file("payouts"), "arcade", &request_id, &intent)? {
-            crate::payout_guard::Begin::Done(txid) => return Ok(json!({ "txid": txid, "replayed": true })),
-            crate::payout_guard::Begin::New(guard) => guard,
-        };
-        let mut outs = serde_json::Map::new();
-        outs.insert(pay_to.clone(), atoms_json(seller));
-        outs.insert(ARCADE_FEE_ADDRESS.to_string(), atoms_json(fee));
-        let result = call_rpc("sendmany", json!(["", Value::Object(outs)])).await?;
-        let txid = result.as_str().map(str::to_string).ok_or_else(|| "sendmany did not return a txid".to_string())?;
-        guard.complete_waiting_ack(&txid)?;
-        crate::refund::remember_ours(&txid);
-        Ok(json!({ "txid": txid, "sellerAtoms": seller, "feeAtoms": fee }))
-    })
-    .await
-}
-
-/// 결과를 화면이 받았다 — 결제 칸의 「미확인」 표시를 푼다(send_ack 와 같은 일).
-#[tauri::command(async)]
-pub fn arcade_ack(request_id: String) -> Result<(), String> {
-    crate::payout_guard::acknowledge(&crate::paths::app_file("payouts"), "arcade", &request_id)
 }
 
 #[cfg(test)]
@@ -342,7 +288,7 @@ mod tests {
         let src = include_str!("arcade.rs");
         let end = src.find("#[cfg(test)]").unwrap();
         let body = &src[..end];
-        assert_eq!(body.matches("call_rpc(\"sendmany\"").count(), 1, "결제 부름은 arcade_pay 한 곳뿐");
+        assert!(!body.contains("(\"sendmany\"") && !body.contains("sendrawtransaction"), "보내기는 arcade_money.rs 한 곳뿐");
         assert!(!body.contains("sendtoaddress"), "판매자·수수료를 두 거래로 나누지 않는다");
     }
 }

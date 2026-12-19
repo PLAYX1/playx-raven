@@ -143,7 +143,7 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
         const labels = [...nav.querySelectorAll(':scope > a[data-page]')].filter(seen).map(a => a.querySelector('span:not(.ordbadge)')?.textContent.trim());
         return { items, labels };
       });
-      assert.deepEqual(rail.items.slice(0, 5), ['talk', 'trade', 'home', 'shop', 'ravi'], `${width}: 레일 순서 ${rail.items}`);
+      assert.deepEqual(rail.items.slice(0, 5), ['talk', 'ravi', 'home', 'trade', 'shop'], `${width}: 레일 순서 ${rail.items}`);
       assert.ok(!rail.items.includes('settings') && !rail.items.includes('parts'), `${width}: 노드·설정은 더 보기 안 ${rail.items}`);
       assert.ok(rail.items.includes('more'), `${width}: 더 보기 단추`);
       assert.equal(rail.labels.filter(l => l === '지갑').length, 0, `${width}: 「지갑」 두 번 → 「내 지갑」 하나`);
@@ -221,7 +221,7 @@ test('출시판 ① 거래 한 바퀴 — 세 폭', async () => {
       await page.waitForSelector('.pc-wrap .pc-box');
       const pay = await checkScreen(page, '.pc-wrap', '결제 확인');
       assert.deepEqual(pay.filled, ['약 10.002 RVN 보내기'], `${width}: 단추 금액 = 모두 보낼 금액`);
-      for (const want of ['받을 것', '값', '10 RVN', '이용료 1%(0.1 RVN) 포함 · 판매자 9.9 RVN', '네트워크 수수료', '0.00226 RVN', '받는 곳', '무송 베이커리', '인증 가게', SELLER, '모두 보낼 금액', '약 10.002 RVN', '보낸 RVN은 누구도 되돌릴 수 없어요.']) assert.ok(pay.text.includes(want), `${width}: 결제 확인에 「${want}」`);
+      for (const want of ['받을 것', '값', '10 RVN', '이용료 1%(0.1 RVN) 포함 · 판매자 9.9 RVN', '네트워크 수수료', '0.00226 RVN', '받는 곳', '무송 베이커리', '확인 판매자', SELLER, '모두 보낼 금액', '약 10.002 RVN', '보낸 RVN은 누구도 되돌릴 수 없어요.']) assert.ok(pay.text.includes(want), `${width}: 결제 확인에 「${want}」`);
       const payLook = await page.evaluate(() => { const lines = el => { const rg = document.createRange(); rg.selectNodeContents(el); return new Set([...rg.getClientRects()].filter(x => x.width > 2).map(x => Math.round(x.top))).size; };
         const recv = document.querySelector('.pc-recv'), note = document.querySelector('.pc-row small'), g = document.querySelector('.pc-grand');
         return { recv: recv.textContent.replace(/\u00a0/g, ' '), recvLines: lines(recv), noteLines: lines(note), grandRow: g.classList.contains('pc-row') && g.firstElementChild.textContent === '모두 보낼 금액' && g.lastElementChild.textContent.replace(/\u00a0/g, ' ') === '약 10.002 RVN',

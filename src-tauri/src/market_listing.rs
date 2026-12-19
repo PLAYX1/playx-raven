@@ -35,7 +35,7 @@
 //! ["d","rvswap:<txid>:<vout>"] ["title",..] ["summary",..] ["published_at",초]
 //! ["price","<RVN 8자리>","RVN"] ["t","playx"] ["t","ravencoin"] ["t","rv-swap"]
 //! ["t",<분류>] ["status","active"|"sold"|"cancelled"] ["asset",이름,"<수량>"]
-//! ["outpoint",txid,"<vout>"] ["pay",<0번 출력 주소>] ["swap",<hex>,"v1"] ["image",url]?
+//! ["outpoint",txid,"<vout>"] ["pay",<0번 출력 주소>] ["swap",<hex>,"v1"] ["image",url]? ["genre",<장르>]?(음악만)
 //! content = 설명(글자 그대로)
 //! ```
 //!
@@ -55,6 +55,18 @@ const D_PREFIX: &str = "rvswap:";
 const SWAP_VERSION: &str = "v1";
 /// 고를 수 있는 분류. 이 밖의 것은 안 받는다 — 화면이 모르는 분류는 길을 잃는다.
 pub(crate) const CATEGORIES: [&str; 7] = ["music", "game", "image", "book", "ticket", "work", "other"];
+/// 음악 장르(2026-12-17) — `core/creator/music-genre.ts` MUSIC_GENRES 와 같은 목록·순서(시험이 맞춰 본다).
+/// 🔴 `["t", …]` 가 아니라 `["genre", id]` 한 줄이다 — 분류도 `t` 에서 찾고 `other` 가 겹친다.
+pub(crate) const MUSIC_GENRES: [&str; 13] = ["ballad", "dance", "hiphop", "rnb", "rock", "trot", "jazz", "classical", "ccm", "electronic", "ost", "kids", "other"];
+/// 읽을 때: 음악 글의 아는 장르만. 나머지는 없는 것으로(장르 하나 때문에 글을 버리지 않는다).
+fn genre_of(category: &str, g: Option<&str>) -> Option<String> {
+    g.filter(|g| category == "music" && MUSIC_GENRES.contains(g)).map(str::to_string)
+}
+/// 올릴 때: 안 고르면 None. 음악이 아닌데 왔거나 모르는 값이면 올리지 않는다.
+fn clean_genre(category: &str, g: Option<String>) -> Result<Option<String>, String> {
+    let Some(g) = g.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()) else { return Ok(None) };
+    genre_of(category, Some(&g)).map(Some).ok_or_else(|| "장르가 올바르지 않습니다.".into())
+}
 /// 웹 쪽 읽는 곳과 맞춘 한도. 태그 값 하나가 이보다 길면 안 올리고 안 읽는다.
 const MAX_VALUE: usize = 1024;
 const MAX_TITLE_CHARS: usize = 100;
@@ -192,6 +204,8 @@ pub(crate) struct Listing {
     pub published_at: i64,
     pub created_at: i64,
     pub status: String,
+    /// 음악 장르(안 골랐으면 None).
+    pub genre: Option<String>,
 }
 
 /// 글의 태그를 만든다. 순서도 계약이다(`preserve_order`).
@@ -214,6 +228,9 @@ pub(crate) fn build_tags(l: &Listing) -> Value {
     ];
     if let Some(img) = &l.image {
         tags.push(json!(["image", img]));
+    }
+    if let Some(g) = genre_of(&l.category, l.genre.as_deref()) {
+        tags.push(json!(["genre", g]));
     }
     Value::Array(tags)
 }
@@ -308,6 +325,7 @@ pub(crate) fn parse_listing(ev: &Value) -> Result<Listing, String> {
         Some(u) => clean_image(Some(u.to_string())).ok().flatten(),
         None => None,
     };
+    let genre = genre_of(&category, tag_at(tags, "genre", 1));
     let created_at = ev.get("created_at").and_then(Value::as_i64).unwrap_or(0);
     let published_at = tag_at(tags, "published_at", 1)
         .and_then(|s| s.parse::<i64>().ok())
@@ -331,6 +349,7 @@ pub(crate) fn parse_listing(ev: &Value) -> Result<Listing, String> {
         published_at,
         created_at,
         status,
+        genre,
     })
 }
 
@@ -449,6 +468,8 @@ pub(crate) fn view(l: &Listing, me: Option<&str>, check: Option<Result<(), Strin
         "swap": l.swap,
         "image": l.image,
         "publishedAt": l.published_at,
+        "createdAt": l.created_at,
+        "genre": l.genre,
         "status": l.status,
         "mine": me.is_some_and(|m| m == l.pubkey),
         "check": { "ok": ok, "reason": reason },
@@ -493,6 +514,7 @@ fn listing_from_view(v: &Value) -> Result<Listing, String> {
         published_at: v.get("publishedAt").and_then(Value::as_i64).unwrap_or(0),
         created_at: 0,
         status: s("status"),
+        genre: genre_of(&s("category"), v.get("genre").and_then(Value::as_str)),
     })
 }
 
@@ -615,6 +637,7 @@ pub async fn market_publish_listing(
     summary: String,
     category: String,
     image: Option<String>,
+    genre: Option<String>,
 ) -> Result<Value, String> {
     let offer_hex = offer_hex.trim().to_ascii_lowercase();
     if !is_hex(&offer_hex) || offer_hex.len() > MAX_VALUE {
@@ -624,6 +647,7 @@ pub async fn market_publish_listing(
     let summary = clean_line(&summary, "설명", MAX_SUMMARY_CHARS, false)?;
     let category = clean_category(&category)?;
     let image = clean_image(image)?;
+    let genre = clean_genre(&category, genre)?;
 
     // 체인에 묻는다 — 내 글이라도 글자를 믿지 않는다.
     let dec = call_rpc("decoderawtransaction", json!([offer_hex.clone()])).await?;
@@ -666,6 +690,7 @@ pub async fn market_publish_listing(
         published_at: at,
         created_at: at,
         status: "active".into(),
+        genre,
     };
     // 사는 쪽이 할 확인을 내 글에도 똑같이 — 글로 만든 뒤 다시 읽어 맞춰 본다.
     check_decoded(&l, &dec)?;
@@ -684,6 +709,31 @@ pub async fn market_publish_listing(
     }))
 }
 
+/// 이 글들을 쓴 사람들의 지움 요청(NIP-09 · 서명 확인한 것만).
+pub(crate) async fn deletions_of(events: &[Value]) -> Vec<Value> {
+    // 지움 요청은 글쓴이별로 묻는다(한 번에 10명씩, 최대 30명).
+    let mut authors: Vec<String> = Vec::new();
+    for e in events {
+        if let Some(pk) = e.get("pubkey").and_then(Value::as_str) {
+            if !authors.iter().any(|a| a == pk) && authors.len() < 30 {
+                authors.push(pk.to_string());
+            }
+        }
+    }
+    use futures_util::future::join_all;
+    let dels = join_all(
+        authors
+            .chunks(10)
+            .map(|c| crate::nostrpub::nostr_query(vec![KIND_DELETE], c.to_vec(), vec![])),
+    )
+    .await;
+    dels.into_iter()
+        .filter_map(Result::ok)
+        .flat_map(|v| v["events"].as_array().cloned().unwrap_or_default())
+        .filter(crate::relay::verify)
+        .collect()
+}
+
 /// 장터 둘러보기. 판매 중인 것만, 글쓴이·물건마다 가장 새 글 하나, 지운 것 제외.
 ///
 /// 체인 확인은 **최대 30개**만 한다(그 이상은 안 돌려준다). 확인에 실패한 것도
@@ -698,31 +748,10 @@ pub async fn market_browse(category: Option<String>, limit: Option<u32>) -> Resu
     let limit = limit.unwrap_or(MAX_CHECK as u32).clamp(1, MAX_CHECK as u32) as usize;
     let events = crate::nostrpub::nostr_query_tag(vec![KIND_LISTING], "t".into(), vec![SWAP_TAG.into()], 200).await?;
 
-    // 지움 요청은 글쓴이별로 묻는다(한 번에 10명씩, 최대 30명).
-    let mut authors: Vec<String> = Vec::new();
-    for e in &events {
-        if let Some(pk) = e.get("pubkey").and_then(Value::as_str) {
-            if !authors.iter().any(|a| a == pk) && authors.len() < 30 {
-                authors.push(pk.to_string());
-            }
-        }
-    }
-    use futures_util::future::join_all;
-    let dels = join_all(
-        authors
-            .chunks(10)
-            .map(|c| crate::nostrpub::nostr_query(vec![KIND_DELETE], c.to_vec(), vec![])),
-    )
-    .await;
-    let deletions: Vec<Value> = dels
-        .into_iter()
-        .filter_map(Result::ok)
-        .flat_map(|v| v["events"].as_array().cloned().unwrap_or_default())
-        .filter(crate::relay::verify)
-        .collect();
-
+    let deletions = deletions_of(&events).await;
     let picked = select_browse(events, &deletions, category.as_deref(), limit);
     let me = my_pubkey_on_disk();
+    use futures_util::future::join_all;
     let checks = join_all(picked.iter().map(chain_check)).await;
     let out: Vec<Value> = picked
         .iter()
@@ -730,6 +759,26 @@ pub async fn market_browse(category: Option<String>, limit: Option<u32>) -> Resu
         .map(|(l, c)| view(l, me.as_deref(), Some(c.map(|_| ()))))
         .collect();
     Ok(json!(out))
+}
+
+/// 음악 글 고르기(판매 중·팔림 · 지운 것 제외 · 체인 확인 없음).
+pub(crate) fn select_music(events: Vec<Value>, deletions: &[Value]) -> Vec<Listing> {
+    let verified: Vec<Value> = events.into_iter().filter(crate::relay::verify).collect();
+    newest_per_d(verified)
+        .into_iter()
+        .filter(|e| !is_deleted(e, deletions))
+        .filter_map(|e| parse_listing(&e).ok())
+        .filter(|l| l.category == "music")
+        .collect()
+}
+
+/// 주간 순위(core/market/music-chart)가 셀 음악 글 — **팔린 글도** 돌려준다. 살 수 있는지는 확인하지 않는다(`check.ok` 는 늘 false —
+/// 이 목록으로 사기 단추를 그리지 않는다). 순위는 공개 장부의 거래로만 세므로 글이 거짓이어도 사람 수가 늘지 않는다.
+#[tauri::command]
+pub async fn market_music_listings() -> Result<Value, String> {
+    let events = crate::nostrpub::nostr_query_tag(vec![KIND_LISTING], "t".into(), vec![SWAP_TAG.into()], 200).await?;
+    let deletions = deletions_of(&events).await;
+    Ok(json!(select_music(events, &deletions).iter().map(|l| view(l, None, None)).collect::<Vec<_>>()))
 }
 
 /// 내가 올린 물건 전부(판매 중·팔림·취소). 판매 중인 것만 체인에 확인한다.
@@ -1136,7 +1185,57 @@ mod tests {
             published_at: 1_700_000_000,
             created_at: 1_700_000_000,
             status: "active".into(),
+            genre: None,
         }
+    }
+
+    #[test]
+    fn 장르는_음악_글에만_한_줄_태그로_실리고_모르는_값은_없는_것으로_읽는다() {
+        // 목록·순서 = 지갑 core 복사본
+        let ts = include_str!("../../core/creator/music-genre.ts");
+        let row = ts.split("export const MUSIC_GENRES = [").nth(1).unwrap().split(']').next().unwrap();
+        let ids: Vec<&str> = row.split(',').map(|x| x.trim().trim_matches('\'')).collect();
+        assert_eq!(ids, MUSIC_GENRES);
+        // 안 고르면 예전 글 그대로(태그 없음)
+        let old = build_tags(&sample());
+        assert!(!old.as_array().unwrap().iter().any(|t| t[0] == "genre"));
+        let l = Listing { genre: Some("ballad".into()), ..sample() };
+        let mut want = old.as_array().unwrap().clone();
+        want.push(json!(["genre", "ballad"]));
+        assert_eq!(build_tags(&l), Value::Array(want));
+        let back = parse_listing(&signed(&l, 7)).unwrap();
+        assert_eq!((back.category.as_str(), back.genre.as_deref()), ("music", Some("ballad")));
+        assert_eq!(view(&back, None, None)["genre"], "ballad");
+        // 「팔렸음」·「내렸음」으로 다시 올려도 장르가 남는다
+        assert_eq!(parse_listing(&signed(&Listing { status: "sold".into(), ..back }, 7)).unwrap().genre.as_deref(), Some("ballad"));
+        // 모르는 값 · 음악이 아닌 글
+        let with = |cat: &str, g: &str| {
+            let mut t = build_tags(&Listing { category: cat.into(), ..sample() }).as_array().unwrap().clone();
+            t.push(json!(["genre", g]));
+            parse_listing(&synthetic_signed_event(30402, Value::Array(t), "", 7)).unwrap().genre
+        };
+        assert_eq!(with("music", "polka"), None);
+        assert_eq!(with("other", "ballad"), None);
+        assert!(!build_tags(&Listing { category: "book".into(), genre: Some("rock".into()), ..sample() }).to_string().contains("genre"));
+        assert_eq!(clean_genre("music", None), Ok(None));
+        assert_eq!(clean_genre("music", Some(" ".into())), Ok(None));
+        assert_eq!(clean_genre("music", Some("jazz".into())), Ok(Some("jazz".into())));
+        assert!(clean_genre("music", Some("polka".into())).is_err());
+        assert!(clean_genre("book", Some("jazz".into())).is_err());
+    }
+
+    #[test]
+    fn 순위가_세는_음악_글은_팔린_글도_담고_지운_글과_다른_종류는_뺀다() {
+        let sold = Listing { status: "sold".into(), ..sample() };
+        let tx2 = TX.replace("aa", "bb");
+        let book = Listing { category: "book".into(), txid: tx2.clone(), d: d_of(&tx2, 1), ..sample() };
+        let got = select_music(vec![signed(&sold, 7), signed(&book, 7), signed(&sample(), 8)], &[]);
+        assert_eq!(got.len(), 2);
+        assert!(got.iter().all(|l| l.category == "music") && got.iter().any(|l| l.status == "sold"));
+        assert_eq!(view(&got[0], None, None)["check"]["ok"], false, "순위용 목록으로는 사기 단추가 켜지지 않는다");
+        let mut broken = signed(&sample(), 9);
+        broken["content"] = json!("바꿈");
+        assert!(select_music(vec![broken], &[]).is_empty(), "서명이 틀린 글");
     }
 
     fn signed(l: &Listing, key: u8) -> Value {

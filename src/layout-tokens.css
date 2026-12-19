@@ -26,6 +26,8 @@
 /* ① 전역 button:hover 가 ghost 단추에도 짙은 --brand-light 배경을 깔아 글자가 사라졌다(라이트 1.3:1·다크 1.9:1).
  *    ghost 는 배경을 글자색 8% 로만 물들인다. 개별 화면 규칙(.gdel 등, 더 구체적)은 그대로 이긴다. */
 html body button.ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); border-color: color-mix(in srgb, var(--text) 45%, transparent); }
+/* ①-2 12-17 실기: 노드 화면의 탭(RVN 노드·채굴·IPFS …)도 같은 병 — 마우스를 올리면 짙은 바탕에 짙은 글자라 이름이 사라졌다. */
+html body button.tab:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
 /* ② 다크에서 --danger(#A5160F)가 글자로 쓰이면 2.3:1 — 글자일 때만 밝은 빨강(단추 배경은 그대로). */
 :root[data-theme="dark"] :not(button).danger { color: #ff8a80; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :not(button).danger { color: #ff8a80; } }

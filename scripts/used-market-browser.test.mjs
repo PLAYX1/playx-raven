@@ -74,7 +74,7 @@ test('읽기 전용: 화면은 used_browse 하나만 부르고 · 러스트는 �
   assert.match(read('src-tauri/src/lib.rs'), /used_listing::used_browse,\s+used_listing::used_photo,/, '명령 등록');
   const photoFn = body.slice(body.indexOf('pub async fn used_photo'));
   assert.ok(photoFn.indexOf('check_photo(&hash, &bytes)') > 0 && photoFn.indexOf('check_photo(&hash, &bytes)') < photoFn.indexOf('"dataUrl": data'), '지문 확인 뒤에만 사진을 돌려준다');
-  assert.match(read('index.html'), /<div class="um" id="um-host"><\/div>/);
+  assert.match(read('index.html'), /<div id="um-box"><div class="um" id="um-host"><\/div><\/div>/);
 });
 
 test('문구: 금지어 없음 · 화면이 쓰는 한국어 문구가 모두 번역 사전에 있다', () => {
@@ -294,7 +294,7 @@ test('실제 앱: 장터를 열면 「중고」 칸에 물건이 보인다 · 40
     assert.ok(m.minBtn >= 44, `${w}: 단추 높이 ${m.minBtn}`); assert.ok(m.inside, `${w}: 칸 밖으로 나감`);
     const text = await page.$eval('#um-host', (e) => e.textContent);
     for (const word of BANNED) assert.ok(!text.includes(word), `${w}: 금지어 「${word}」`);
-    assert.equal(await page.$eval('#um-host', (e) => e.getBoundingClientRect().top < document.querySelector('#page-trade .lm-head').getBoundingClientRect().top), true, '중고 칸은 맞교환 제안 위');
+    assert.equal(await page.$eval('#um-host', (e) => e.getBoundingClientRect().top > document.querySelector('#page-trade .lm-head').getBoundingClientRect().top), true, '중고 칸은 노래·책·작품 목록 아래(12-17 화면 검토)');
     if (SHOTS) {
       await page.evaluate(() => document.querySelector('#um-host').scrollIntoView({ block: 'start' }));
       await new Promise((r) => setTimeout(r, 300));

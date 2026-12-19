@@ -23,7 +23,7 @@ const built = await build({ entryPoints: [join(root, 'scripts/fixtures/creator-c
 const core = { exports: {} };
 new Function('require', 'exports', 'module', built.outputFiles[0].text)(createRequire(import.meta.url), core.exports, core);
 // 장터 쪽 시험 상품(이미 체인에 있는 옛 RV. 상품)은 시험 고정물 legacyManifestForTest 로 재현한다 — 새 발행(publishContent)은 옛 이름을 막는다.
-const { mockCid, signMessageForTest, randomKey, addressOf, verifyManifest, legacyManifestForTest, MockPinAdapter, CREATOR_PUBLISH_PAUSED, CREATOR_PAUSE_SAY } = core.exports;
+const { mockCid, signMessageForTest, randomKey, addressOf, verifyManifest, legacyManifestForTest, MockPinAdapter, CREATOR_PUBLISH_PAUSED, CREATOR_PAUSE_SAY, CREATOR_MOVED_SAY } = core.exports;
 // 🔒 옛 이름 발행 화면 흐름 시험은 잠금(CREATOR_PUBLISH_PAUSED)이 풀릴 때만 돈다(지우지 않는다). 지갑 core 가 옛 RV. 새 발행을 늘 막으므로 풀 때 새 이름 규칙으로 다시 쓴다.
 const PAUSED_SKIP = CREATOR_PUBLISH_PAUSED ? '「내 상품 올리기」 임시 잠금 중(src/creator-pause.ts) — 옛 RV. 이름으로 올리고 등록하는 화면 흐름. 잠금 해제 때 새 이름 규칙으로 다시 쓴다' : false;
 const marketBundle = (await build({ stdin: { contents: "import { wireOpenMarket } from './src/open-market.ts'; import { policySchedule } from './core/creator/fee-schedule.ts'; window.__wireOpenMarket = wireOpenMarket; window.__policySchedule = policySchedule;", resolveDir: root, loader: 'ts' },
@@ -478,9 +478,9 @@ test('잠금 상태(출하 연결): 「내 상품 올리기」 마법사는 쉬�
   const report = {};
   for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     const page = await openCreator({ width, height: 844, theme });
-    assert.equal(await text(page, '#cw-paused'), CREATOR_PAUSE_SAY + ' 준비가 끝나면 다시 열려요.');
+    assert.equal(await text(page, '#cw-paused'), CREATOR_MOVED_SAY);
     assert.equal(await page.$eval('#cw-paused', e => e.getAttribute('role')), 'status');
-    assert.equal(await page.$eval('#dp-paused', e => e.textContent.includes('새 발행 방식으로 옮기는 중')), true, 'drop screen says the same');
+    assert.equal(await page.$eval('#dp-paused', e => e.textContent.includes('위 「올려 팔기」에서')), true, 'drop screen says the same');
     await page.click('#cw-guide-ok');
     assert.equal(await disabled(page, '#cw-start'), true, 'start stays locked even after 「읽었어요」');
     await page.evaluate(() => { const b = document.querySelector('#cw-start'); b.disabled = false; b.click(); }); // 단추를 우회해도 함수 입구가 막는다
@@ -638,7 +638,7 @@ test('buyer: list → detail → auto-check → preview → confirm (fee split) 
   await page.click('#mk-c-pay');
   await page.waitForFunction(() => /보냈어요/.test(document.querySelector('#mk-c-say').textContent));
   assert.deepEqual(await page.evaluate(() => window.__buys), [{ asset: 'RV.B.SEA_BOOK', sellerAddress: RECEIVING, priceAtoms: '30000000000', sellerAtoms: '28500000000', feeAtoms: '1500000000', feeBps: 500, tier: 'bonded' }]);
-  assert.match(await text(page, '#mk-purchases'), /바다 이야기 · RV\.B\.SEA_BOOK · 판매자 285 RVN \+ 수수료 15 RVN · 거래 abababababab….*자산은 받지 않았어요/);
+  assert.match(await text(page, '#mk-purchases'), /바다 이야기.*결제.*자세히.*판매자에게 285 RVN.*이용료 15 RVN.*거래 번호 (ab)+.*RV\.B\.SEA_BOOK.*지갑에 들어온 자산은 없어요/s);
   // Music: preview player limited to its window.
   await page.click('#mk-c-cancel'); await page.click('#mk-d-back');
   await openItem(page, 'RV.M.MORNING_SONG');
@@ -767,7 +767,7 @@ test('purchase: the confirm screen only PREPARES (nothing sent), shows seller/fe
   await page.click('#mk-c-pay');
   await page.waitForFunction(() => /보냈어요/.test(document.querySelector('#mk-c-say').textContent));
   assert.deepEqual((await page.evaluate(() => window.__pcalls)).map(c => c[0]), ['prepare', 'send']);
-  assert.match(await text(page, '#mk-purchases'), /바다 이야기 · RV\.B\.SEA_BOOK · 판매자 285 RVN \+ 수수료 15 RVN \+ 네트워크 0\.00226 RVN · 거래 cdcdcdcdcdcd….*자산은 받지 않았어요/);
+  assert.match(await text(page, '#mk-purchases'), /바다 이야기.*판매자에게 285 RVN.*이용료 15 RVN.*공개 장부 수수료 0\.00226 RVN.*거래 번호 (cd)+.*지갑에 들어온 자산은 없어요/s);
   const rec = JSON.parse(await page.evaluate(() => localStorage.getItem('rv-market-purchases-v1')))[0];
   assert.equal(rec.assetReceived, false); assert.equal(rec.tier, 'bonded'); assert.equal(rec.networkFeeRvn, '0.00226'); assert.equal(rec.memoScript, '6a0452564450'); assert.equal(rec.sellerAddress, RECEIVING);
   // 두 번 눌러도 다시 보내지 않는다.

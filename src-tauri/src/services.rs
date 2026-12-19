@@ -63,8 +63,9 @@ fn bundled(name: &str) -> Option<std::path::PathBuf> {
 /// 것은 건드리지 않는다.** 이쪽을 골랐다. 설치 프로그램이 잠긴 파일을 만날
 /// 일이 아예 없어진다.
 ///
-/// ⚠️ 같은 것인지는 **크기로** 본다. 우리가 넣는 것은 위쪽에 못 박아 둔
-/// 판(ravend 4.8.0 · kubo 0.43.0)뿐이라, 판이 바뀌면 크기가 바뀐다.
+/// ⚠️ 같은 것인지는 **크기와 시각으로** 본다. 크기만 보면 이름표(윈도우 파일 설명)만
+/// 바꾼 판은 크기가 같을 수 있어 옛 사본이 남는다(12-17). 설치된 것이 사본보다
+/// 새것이면 다시 복사한다.
 /// 복사가 실패하면(= 지금 그게 돌고 있으면) 있던 것을 그대로 쓴다 —
 /// 판을 올리려다 가게를 세우는 것이 제일 나쁘다.
 fn runnable_copy(src: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -72,7 +73,9 @@ fn runnable_copy(src: &std::path::Path) -> Option<std::path::PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let dst = dir.join(src.file_name()?);
     let same = match (std::fs::metadata(src), std::fs::metadata(&dst)) {
-        (Ok(a), Ok(b)) => a.len() == b.len(),
+        (Ok(a), Ok(b)) => {
+            a.len() == b.len() && !matches!((a.modified(), b.modified()), (Ok(x), Ok(y)) if x > y)
+        }
         _ => false,
     };
     if !same && std::fs::copy(src, &dst).is_ok() {
@@ -200,14 +203,17 @@ pub fn which(name: &str) -> Option<String> {
     //    「설치되어 있지 않습니다」만 말하고, 코어를 멀쩡히 깔아 둔 사장은
     //    자기가 뭘 잘못했는지 영영 알 수 없다. 실제로 그 상태였다.
     let looked: Vec<String> = cands.iter().map(|p| p.to_string_lossy().to_string()).collect();
-    let hit = cands
+    let installed = cands
         .into_iter()
-        .find(|p| p.is_file())
+        .filter(|p| p.is_file())
         .map(|p| p.to_string_lossy().to_string())
-        .or_else(|| look_on_path(name))
-        // 아무 데도 없으면 우리가 같이 넣은 것을 쓴다. 사장이 아무것도
-        // 안 깔아도 가게가 돌아야 한다.
-        .or_else(|| bundled(name).map(|p| p.to_string_lossy().to_string()));
+        .chain(std::iter::once_with(|| look_on_path(name)).flatten());
+    // 🔴 12-17 — 「깔린 것이 먼저」는 **노드 판이 멀쩡할 때만** 맞다. 시험 컴퓨터에 예전에 깔아 둔
+    //    레이븐 코어 4.6.1 이 있었고, 앱은 함께 든 4.8.0 대신 그것을 켰다. 4.8.0 미만은 합의 수정 전이라
+    //    끝까지 못 따라잡는다(nodever.rs). 그래서 노드만은 판을 물어보고, 낡은 것이 **확실하면** 건너뛴다.
+    //    파일창고(ipfs)는 그대로 깔린 것이 먼저다 — 옛 자료 형식 문제(위 주석)가 남아 있다.
+    let is_old: fn(&str) -> bool = if name == "ravend" { crate::nodever::known_old } else { |_| false };
+    let hit = pick(installed, is_old, || bundled(name).map(|p| p.to_string_lossy().to_string()));
     if hit.is_none() {
         if let Ok(mut g) = LOOKED.lock() {
             g.get_or_insert_with(Default::default)
@@ -215,6 +221,25 @@ pub fn which(name: &str) -> Option<String> {
         }
     }
     hit
+}
+
+/// 깔린 것들 가운데 쓸 것을 고른다(순수 함수, 시험이 본다).
+///
+/// ① 낡지 않은 첫 번째(판을 못 읽은 것도 여기 — 모르는 것을 낡았다고 하지 않는다)
+/// ② 없으면 함께 든 것 ③ 그것도 없으면 낡은 것이라도 — 「노드가 없습니다」보다 낫고, 판은 화면이 말한다.
+fn pick(
+    installed: impl Iterator<Item = String>,
+    is_old: impl Fn(&str) -> bool,
+    bundled: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let mut old = None;
+    for p in installed {
+        if !is_old(&p) {
+            return Some(p);
+        }
+        old.get_or_insert(p);
+    }
+    bundled().or(old)
 }
 
 /// 마지막으로 훑어 본 자리들. 「없습니다」라고 말할 때 같이 보여 준다.
@@ -342,6 +367,14 @@ pub async fn services_start(only: Option<String>) -> Result<Value, String> {
     start_parts(files).await
 }
 
+/// 옛 노드 대신 새 노드로 처음 켜기 전의 지갑 사본. 못 남겼으면 까닭(자물쇠를 기다리므로 따로 돌린다).
+async fn keep_wallet_first() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| which("ravend").and_then(|p| crate::nodever::keep_wallet_before_new_node(&p).err()))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// 노드를 켜고, `files` 면 파일창고도 켠다. 켤 때(`boot.rs`)와 첫 실행
 /// (`open_shop`)은 모드를 보고(`mode::autostart_now`) 여기로 온다.
 pub async fn start_parts(files: bool) -> Result<Value, String> {
@@ -357,6 +390,8 @@ pub async fn start_parts(files: bool) -> Result<Value, String> {
         skipped.push(json!({ "what": "노드", "why": why }));
     } else if status["node"]["running"].as_bool().unwrap_or(false) {
         skipped.push(json!({ "what": "노드", "why": "이미 켜져 있습니다" }));
+    } else if let Some(why) = keep_wallet_first().await {
+        skipped.push(json!({ "what": "노드", "why": why }));
     } else if let Some(path) = which("ravend") {
         let datadir = crate::paths::raven_dir().to_string_lossy().to_string();
         // 🔴 새 컴퓨터에는 이 폴더(%APPDATA%\Raven)가 없다. 코어는 없는 폴더를
@@ -496,17 +531,23 @@ pub async fn start_parts(files: bool) -> Result<Value, String> {
         //    파일창고도 같이 죽어서, 손님이 밤에 사진을 못 본다.
         let mut ipfs_cmd = crate::quiet::cmd(&path);
         ipfs_cmd.args(["daemon", "--migrate=true"]);
+        ipfs_cmd.args(ipfs_light_args(&ipfs_config_text()));
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
             // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
             ipfs_cmd.creation_flags(0x0800_0000 | 0x0000_0200 | 0x0100_0000);
         }
-        match ipfs_cmd
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+        let spawned = ipfs_cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        // 🔴 12-17 실기 — 설치 마법사의 「실행하기」로 켜면 윈도우가 앱을 잡에 묶어 두고 빠져나가기를
+        //    막아 「액세스가 거부되었습니다(os error 5)」로 파일창고만 안 켜졌다. 노드에는 있던 예비 길이
+        //    여기에는 없었다. 떼어 놓기 없이 한 번 더 켠다 — 안 켜지는 것보다 낫다.
+        #[cfg(target_os = "windows")]
+        let spawned = spawned.or_else(|_| {
+            use std::os::windows::process::CommandExt;
+            ipfs_cmd.creation_flags(0x0800_0000 | 0x0000_0200).spawn()
+        });
+        match spawned {
             Ok(child) => {
                 remember("ipfs", child);
                 started.push(json!({ "what": "IPFS", "note": "" }));
@@ -891,9 +932,42 @@ pub async fn open_shop() -> Result<Value, String> {
     Ok(json!({ "services": svc, "health": health }))
 }
 
+/// 12-18 키오스크 실측 — kubo 기본(auto)은 바깥에서 닿는 컴퓨터를 **남의 길 찾기 안내소(DHT 서버)**로 만든다.
+/// 그래서 상대가 2만 3천까지 붙고 N100 의 CPU 13~19% 를 내내 썼다. 우리 파일을 알리고 내주는 데는 필요 없는 일이라
+/// 손님 쪽(autoclient)으로 켠다. 사람이 설정에 직접 적어 둔 값(Routing.Type)이 있으면 그것을 따른다.
+fn ipfs_light_args(config: &str) -> &'static [&'static str] {
+    match serde_json::from_str::<Value>(config) {
+        Ok(v) if v.pointer("/Routing/Type").map_or(true, |t| t.is_null() || t.as_str() == Some("")) => &["--routing=autoclient"],
+        _ => &[],
+    }
+}
+fn ipfs_config_text() -> String {
+    let dir = std::env::var("IPFS_PATH").map(std::path::PathBuf::from).unwrap_or_else(|_| crate::paths::home().join(".ipfs"));
+    std::fs::read_to_string(dir.join("config")).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::node_why;
+
+    #[test]
+    fn ipfs_light_routing_respects_hand_set_value() {
+        for c in [r#"{"Routing":{}}"#, r#"{}"#, r#"{"Routing":{"Type":null}}"#] { assert_eq!(super::ipfs_light_args(c), &["--routing=autoclient"]); }
+        for c in [r#"{"Routing":{"Type":"dhtserver"}}"#, "", "깨진 글"] { assert!(super::ipfs_light_args(c).is_empty()); }
+    }
+
+    /// 🔴 12-17 실측: 옛 레이븐 코어가 깔린 컴퓨터에서 함께 든 새 노드 대신 옛 것을 켰다.
+    #[test]
+    fn 낡은_노드는_건너뛰고_함께_든_것을_쓴다() {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
+        let old = |p: &str| p.starts_with("old");
+        let ours = || Some("ours".to_string());
+        assert_eq!(super::pick(v(&["old1"]), old, ours).as_deref(), Some("ours"));
+        assert_eq!(super::pick(v(&["old1", "good"]), old, ours).as_deref(), Some("good"), "멀쩡한 것이 깔려 있으면 그것이 먼저");
+        assert_eq!(super::pick(v(&["good"]), old, ours).as_deref(), Some("good"));
+        assert_eq!(super::pick(v(&["old1", "old2"]), old, || None).as_deref(), Some("old1"), "우리 것이 없으면 있는 것이라도");
+        assert_eq!(super::pick(v(&[]), old, || None), None);
+    }
 
     /// 리눅스 deb·AppImage 의 resources 폴더 이름은 `productName` 이다.
     /// 이름을 바꾸면서 이 상수를 잊으면 리눅스에서 같이 넣은 노드를 못 찾는다.
@@ -937,6 +1011,18 @@ mod tests {
         );
         // 잡에서 안 빠져나오면 앱을 닫을 때 노드도 같이 죽는다.
         assert!(body.contains("BREAKAWAY"), "잡에서 빠져나와야 밤새 산다");
+    }
+
+    /// 🔴 잡이 빠져나가기를 막으면 떼어 놓기는 접근 거부로 실패한다. 노드와 파일창고 둘 다
+    ///    떼어 놓기 없이 한 번 더 켜야 한다(12-17 실기: 설치 직후 첫 실행에서 파일창고만 꺼져 있었다).
+    #[test]
+    fn 떼어_놓기가_막히면_그냥_한_번_더_켠다() {
+        let src = include_str!("services.rs");
+        let i = src.find("let mut ipfs_cmd").expect("파일창고를 켜는 자리가 있어야 한다");
+        let end = src[i..].find("remember(").expect("켠 뒤 기억하는 자리가 있어야 한다");
+        let body = &src[i..i + end];
+        assert!(body.contains(&format!("spawned.{}(", "or_else")), "파일창고에 예비 길이 없다");
+        assert_eq!(body.matches("0x0100_0000").count(), 1, "예비 길에서는 떼어 놓기를 빼야 한다");
     }
 
     /// 🔴 사장이 읽는 문장이다. 여기가 틀리면 코어를 켜 둔 사장이 「노드가

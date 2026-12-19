@@ -339,7 +339,7 @@ test('잠금 상태(출하 연결): 끌어놓기 화면은 쉬운 안내 한 줄
   };
   for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     const page = await openDrop({ width, theme });
-    assert.match(await txt(page, '#dp-paused'), /^새 발행 방식으로 옮기는 중이라 지금은 상품 올리기를 잠시 사용할 수 없어요\./);
+    assert.equal(await txt(page, '#dp-paused'), '노래·책·파일은 위 「올려 팔기」에서 올려요. 게임은 장터 「게임 올리기」에서 올려요.'); // 12-18 올려 팔기가 열린 뒤의 안내
     report[`${width}-${theme}-idle`] = await measure(page);
     await htmlDrop(page, ALBUM, { target: '.app, body' });
     await waitState(page, 'blocked');

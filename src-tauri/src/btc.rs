@@ -577,6 +577,8 @@ pub async fn btc_pay_order(passphrase: String, order: PayOrder, plan: PayPlan, p
     let op = operator_address(n);
     let dir = crate::paths::app_file("payouts");
     let lane = format!("btcpay-{pay_ref}");
+    // 같은 결제를 지금 RVN 으로 내는 중이면 BTC 로 시작하지 않는다(기록을 보고 남기는 사이에 끼어들지 못하게).
+    let Some(_turn) = crate::payout_guard::PayTurn::take(&dir, &pay_ref) else { return Err(format!("{BTC_REJECTED}{OTHER_RAIL_SAY}")) };
     // 이미 끝난 같은 결제(영수증)면 그 거래를 돌려준다 · 영수증이 망가졌으면 모름.
     match crate::payout_guard::receipt_any(&dir, &lane, &pay_ref) {
         Ok(Some(t)) => return Ok(json!({ "state": "sent", "txid": t, "replayed": true })),

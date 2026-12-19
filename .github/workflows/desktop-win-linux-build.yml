@@ -136,6 +136,8 @@ jobs:
           set -euo pipefail
           sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d" " -f1 | tr -d '\\\r'; else shasum -a 256 "$1" | cut -d" " -f1 | tr -d '\\\r'; fi; }
           sha512() { if command -v sha512sum >/dev/null; then sha512sum "$1" | cut -d" " -f1 | tr -d '\\\r'; else shasum -a 512 "$1" | cut -d" " -f1 | tr -d '\\\r'; fi; }
+          # 12-17 윈도우 러너에서 unzip 이 사라졌다(실행 49966152035, 127). 없으면 기본으로 있는 7z 로 푼다.
+          unzipto() { if command -v unzip >/dev/null; then unzip -q "$1" -d "$2"; else 7z x -y -bso0 "-o$2" "$1"; fi; }
           fetch() {
             for try in 1 2 3; do
               curl -fsSL --retry 2 --retry-delay 3 --max-time 300 "$1" -o "$2" && return 0
@@ -156,8 +158,8 @@ jobs:
           GOT=$(sha256 "$W/$RF"); [ "$GOT" = "$RW" ] || { echo "🔴 ravend 해시 불일치: 받은 $GOT / 적힌 $RW"; exit 1; }
           GOT=$(sha512 "$W/$KF"); [ "$GOT" = "$KW" ] || { echo "🔴 kubo 해시 불일치: 받은 $GOT / 적힌 $KW"; exit 1; }
           echo "해시 일치: $RF (sha256) · $KF (sha512)"
-          case "$RF" in *.zip) unzip -q "$W/$RF" -d "$W/node" ;; *) tar -xzf "$W/$RF" -C "$W/node" ;; esac
-          case "$KF" in *.zip) unzip -q "$W/$KF" -d "$W/ipfs" ;; *) tar -xzf "$W/$KF" -C "$W/ipfs" ;; esac
+          case "$RF" in *.zip) unzipto "$W/$RF" "$W/node" ;; *) tar -xzf "$W/$RF" -C "$W/node" ;; esac
+          case "$KF" in *.zip) unzipto "$W/$KF" "$W/ipfs" ;; *) tar -xzf "$W/$KF" -C "$W/ipfs" ;; esac
           BIN=$(find "$W/node" -type f -name "ravend$EXT" | head -1); [ -n "$BIN" ] || { echo "🔴 꾸러미 안에 ravend$EXT 없음"; exit 1; }
           cp "$BIN" "src-tauri/vendor/ravend$EXT"
           BIN=$(find "$W/ipfs" -type f -name "ipfs$EXT" | head -1); [ -n "$BIN" ] || { echo "🔴 꾸러미 안에 ipfs$EXT 없음"; exit 1; }
@@ -170,6 +172,17 @@ jobs:
             for f in src-tauri/vendor/ravend$EXT src-tauri/vendor/ipfs$EXT; do echo "$(sha256 "$f")  $f"; done
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # 체크섬 대조가 끝난 뒤에만. 윈도우 방화벽 창에 「ipfs」 대신 레이븐볼트 이름이 뜨게 한다(12-17).
+      - name: 윈도우 창에 보이는 이름표
+        if: matrix.label == 'windows'
+        # 바꾼 파일이 **정말 켜지는지** 여기서 본다. 안 켜지면 묶지 않고 멈춘다.
+        run: |
+          set -euo pipefail
+          node scripts/name-win-binaries.mjs src-tauri/vendor | tee -a "$GITHUB_STEP_SUMMARY"
+          ./src-tauri/vendor/ravend.exe -version | grep -F 'v4.8.0'
+          ./src-tauri/vendor/ipfs.exe version | grep -F '0.43.0'
+          powershell -NoProfile -Command "Get-ChildItem src-tauri/vendor/*.exe | ForEach-Object { \$d=\$_.VersionInfo.FileDescription; if (\$d -notlike 'RavenVault*') { throw \"name missing: \$(\$_.Name)\" }; \$_.Name + ' = ' + \$d }"
 
       # release.yml 과 같은 방식: 이 빌드 안에서만 tauri.conf.json 의 resources 를 켠다
       # (저장소의 tauri.conf.json 은 바꾸지 않는다 — 커밋되지 않는 CI 작업본).

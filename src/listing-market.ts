@@ -2,7 +2,7 @@
  * 0.9.17 맞교환 장터 화면 · 「장터에 올리기」 · 「내 글」.
  *
  * 러스트 명령(swap.rs · market 쪽)은 따로 만든다. 여기는 보여 주고 누르는 것만.
- *   market_publish_listing({offerHex, title, summary, category, image?}) → {eventId, d, listing}
+ *   market_publish_listing({offerHex, title, summary, category, image?, genre?}) → {eventId, d, listing}
  *   market_browse({category?, limit?})       → ListingView[]
  *   market_my_listings()                     → ListingView[]
  *   market_cancel_listing({d, passphrase?})  → {txid, eventId}
@@ -14,10 +14,14 @@
  * 🔴 답의 모양을 믿지 않는다 — 배열이 아니면 빈 목록, 숫자가 아니면 그 줄을 안 그린다(지어낸 숫자를 보이지 않는다).
  */
 import "./listing-market.css";
-import { t, copyHtml, setCopyText } from "./i18n";
+import { t, tf, copyHtml, setCopyText } from "./i18n";
+import { openConfirm } from "./confirm-dialog";
+import { W, isUniqueLot, row, wireAgree } from "./buy-words";
+import { imageInfo } from "./listing-image";
+import { KIND_LABEL, kindArt } from "./kind-art";
+import type { ProductCard, ProductShelf } from "./product-announce";
 import { fmtRvn } from "./amount-ui";
-/** core/market/auction.ts `isUniqueLot` 과 같은 규칙(무거운 core 를 끌어오지 않으려고 한 줄로) — 이름에 #(맨 앞 아님) · 1개. */
-const isUniqueLot = (asset: string, amount = 1): boolean => asset.includes("#") && !asset.startsWith("#") && amount === 1;
+import { MUSIC_GENRES, MUSIC_GENRE_LABELS, isMusicGenre, type MusicGenre } from "../core/creator/music-genre";
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -29,6 +33,8 @@ export interface ListingDeps {
   fmtQty: (n: number) => string;
   /** 0.9.60 올리기 전 복구 단어 경고(seed-leak.ts). false 면 올리지 않는다. 없으면 묻지 않는다. */
   seedGuard?: (text: string) => Promise<boolean>;
+  /** 올려 판 상품을 사고 받을 수 있는 앱인가. 아니면 그 상품을 보이지 않는다 — 사도 받을 수 없으면 안 된다. */
+  canBuy?: boolean;
 }
 
 export const LISTING_CATEGORIES: readonly (readonly [string, string])[] = [
@@ -36,11 +42,18 @@ export const LISTING_CATEGORIES: readonly (readonly [string, string])[] = [
   ["ticket", "티켓"], ["work", "작품"], ["other", "기타"],
 ];
 const CATEGORY_LABEL = new Map(LISTING_CATEGORIES.map(([id, ko]) => [id, ko]));
+/** 둘러보기 칩 — 「파일」은 올려 판 상품(/r 링크)에만 있는 종류라 글 올리기 칸에는 없다. */
+const FILES = "digital";
+/** 중고(src/used-market.ts) — 「전체」 아래와 이 칩에서만 보인다. 글은 폰·웹 지갑이 올린 것이라 맞교환 목록에는 없다. */
+const USED = "used";
+const CHIPS: readonly (readonly [string, string])[] = [["", "전체"], ...LISTING_CATEGORIES.flatMap((c) => (c[0] === "book" ? [c, [FILES, "파일"] as const] : [c])), [USED, "중고"]];
 
 export interface ListingView {
   d: string; pubkey: string; eventId: string; title: string; summary: string; category: string;
   asset: string; amount: number; priceRvn: number; pay: unknown; outpoint: { txid: string; vout: number };
   swap: unknown; image: string; publishedAt: number; status: string; mine: boolean; check: { ok: boolean; reason: string };
+  /** 12-17 판매자가 고른 음악 장르. 음악이 아니거나 모르는 값이면 칸이 없다. */
+  genre?: MusicGenre;
 }
 
 function esc(s: unknown): string {
@@ -72,6 +85,7 @@ export function normalizeListing(raw: any): ListingView | null {
     status: String(raw.status ?? ""), mine: raw.mine === true,
     // check 가 없으면 「살 수 있다」로 두지 않는다 — 러스트가 확인한 것만 믿는다.
     check: { ok: check.ok === true, reason: String(check.reason ?? "") },
+    ...(raw.category === "music" && isMusicGenre(raw.genre) ? { genre: raw.genre } : {}),
     // 원본은 그대로 들고 다닌다 — swap_take_listing 에는 받은 그대로 돌려준다.
     __raw: raw,
   } as ListingView & { __raw: unknown };
@@ -80,21 +94,6 @@ const rawOf = (l: ListingView): unknown => (l as any).__raw ?? l;
 const listOf = (r: unknown): ListingView[] =>
   (Array.isArray(r) ? r : []).map(normalizeListing).filter((x): x is ListingView => !!x);
 
-/* ── 그림 ────────────────────────────────────────────────────────
-   🔴 남이 적은 https 주소를 저절로 열면 그 서버가 읽는 사람의 IP·시각을 안다(이야기 사진과 같은 규칙).
-      IPFS(이 컴퓨터의 파일창고)와 nostr.build 만 저절로 그리고, 나머지는 「그림 보기」를 눌러야 연다. */
-function imageInfo(raw: string): { src: string; auto: boolean } | null {
-  const s = String(raw || "").trim();
-  if (!s) return null;
-  const cid = s.match(/^ipfs:\/\/([A-Za-z0-9]{20,100}(?:\/[\w.-]+)*)$/)?.[1] || s.match(/^https?:\/\/[^\s"'<>]+\/ipfs\/([A-Za-z0-9]{20,100}(?:\/[\w.-]+)*)$/)?.[1];
-  if (cid) return { src: `http://127.0.0.1:8080/ipfs/${cid}`, auto: true };
-  try {
-    const u = new URL(s);
-    if (u.protocol !== "https:" || s.length > 500) return null;
-    const h = u.hostname;
-    return { src: u.href, auto: h === "nostr.build" || h.endsWith(".nostr.build") };
-  } catch { return null; }
-}
 /** 러스트(clean_image)와 같은 규칙: 비었거나 https:// · ipfs:// 로 시작하고 빈칸·따옴표·꺾쇠가 없다. */
 export function validImageAddress(raw: string): boolean {
   const s = raw.trim();
@@ -134,39 +133,63 @@ function cardHtml(l: ListingView, deps: ListingDeps, mode: "browse" | "mine" | "
   const cat = CATEGORY_LABEL.get(l.category) || "기타";
   const head =
     `<div class="lm-top"><span class="lm-cat">${copyHtml(cat)}</span>` +
+    (l.genre ? ` <span class="lm-cat">${copyHtml(MUSIC_GENRE_LABELS[l.genre])}</span>` : "") +
     (mode === "mine" ? ` <span class="lm-status">${copyHtml(statusLabel(l.status))}</span>` : "") +
     (mode === "browse" && l.mine ? ` <span class="lm-status">${copyHtml("내가 올린 것")}</span>` : "") +
     `</div>`;
   const body =
     `<h3 translate="no">${esc(l.title)}</h3>` +
     (l.summary ? `<p class="lm-sum" translate="no">${esc(l.summary)}</p>` : "") +
-    `<p class="lm-asset"><span translate="no">${esc(l.asset)}</span> · ${esc(deps.fmtQty(l.amount))}${copyHtml("개")}</p>` +
     // 12-03: 개발비 1% 는 한 점(#, 1개)만. 수량형 자산 글에는 그 말을 적지 않는다.
-    `<p class="lm-price"><b>${esc(fmtRvn(l.priceRvn))}</b>${isUniqueLot(l.asset, l.amount) ? ` <span class="meta">${copyHtml("개발비 1% 별도")}</span>` : ""}</p>`;
+    `<p class="lm-price"><b>${esc(fmtRvn(l.priceRvn))}</b>${isUniqueLot(l.asset, l.amount) ? ` <span class="lm-fee">${copyHtml(W.feeOutShort)}</span>` : ""}</p>`;
   const why = off || mineBad
     ? `<p class="lm-why"><b>${copyHtml("살 수 없어요")}</b>${l.check.reason ? ` — ${esc(t(l.check.reason))}` : ""}</p>`
     : "";
   const acts =
-    mode === "browse" && l.check.ok && !l.mine ? `<div class="row lm-acts"><button type="button" data-lm-buy="${esc(key)}">${copyHtml("사기")}</button></div>`
+    mode === "browse" && l.check.ok && !l.mine ? `<div class="row lm-acts"><button type="button" data-lm-buy="${esc(key)}">${copyHtml("구매")}</button></div>`
     : mode === "mine" && isOpen(l) ? `<div class="row lm-acts"><button type="button" class="ghost" data-lm-cancel="${esc(key)}">${copyHtml("내리기")}</button></div>`
     : "";
-  // 11-10 대표: 거래 책임은 사고파는 사람에게 — 카드마다 한 줄(전자상거래법 「당사자 아님」 고지와 같은 꼴).
-  const party = mode === "browse" && !l.mine ? `<p class="meta lm-party">${copyHtml("레이븐볼트는 거래 당사자가 아닙니다.")}</p>` : "";
-  return `<li class="card lm-card${off ? " lm-off" : ""}" data-lm-key="${esc(key)}">${imageHtml(l.image)}<div class="lm-body">${head}${body}${why}${party}${acts}` +
+  // 자산 이름·수량은 카드에서는 「자세히」 안에(구매 확인 창에는 그대로 보인다).
+  const code = `<details class="lm-more"><summary>${copyHtml("자세히")}</summary><p class="lm-asset"><span translate="no">${esc(l.asset)}</span> · ${esc(deps.fmtQty(l.amount))}${copyHtml("개")}</p></details>`;
+  // 거래 당사자 고지는 구매 확인 창에 한 번만(카드마다 되풀이하지 않는다).
+  return `<li class="card lm-card${off ? " lm-off" : ""}" data-lm-key="${esc(key)}">${imageHtml(l.image)}<div class="lm-body">${head}${body}${why}${code}${acts}` +
     `<div class="lm-step" data-lm-step="${esc(key)}"></div></div></li>`;
 }
 
-/* ── 사기: 미리보기 → 「정말 사기」 ────────────────────────────────── */
-async function buyFlow(l: ListingView, step: HTMLElement, deps: ListingDeps, onDone: () => void) {
+const atomsRvn = (atoms: string): string => fmtRvn(Number(atoms) / 1e8);
+/** 올려 판 상품 카드. 값·제목·표지 지문은 서명된 지금 판 문서에서 온 것이다(살 때 다시 확인한다 — product-buy.ts). */
+function productCardHtml(c: ProductCard): string {
+  return `<li class="card lm-card lm-prod" data-lm-prod="${esc(c.productId)}" data-lm-g="${esc(c.genre ?? "other")}">` +
+    `<div class="lm-coverbox"><button type="button" class="lm-cover" data-lm-look="${esc(c.productId)}" aria-label="${esc(tf("{0} 자세히 보기", c.title))}"${c.cover ? ` data-pb-cover="${esc(c.productId)}"` : ""}>${kindArt(c.kind)}</button>` +
+    (c.preview ? `<button type="button" class="pb-hearbtn lm-coverhear" data-pb-hear="${esc(c.productId)}" aria-label="${esc(tf("{0} 미리듣기", c.title))}"></button>` : "") + `</div><div class="lm-body">` +
+    `<div class="lm-top"><span class="lm-cat">${copyHtml(KIND_LABEL[c.kind])}</span>${c.genre ? ` <span class="lm-cat">${copyHtml(MUSIC_GENRE_LABELS[c.genre])}</span>` : ""}</div>` +
+    `<h3 translate="no">${esc(c.title)}</h3>` + (c.intro ? `<p class="lm-sum" translate="no">${esc(c.intro)}</p>` : "") +
+    `<p class="lm-price"><b>${esc(atomsRvn(c.priceAtoms))}</b> <span class="lm-fee">${copyHtml(W.feeInShort)}</span></p>` +
+    `<div class="row lm-acts"><button type="button" data-lm-prodbuy="${esc(c.productId)}">${copyHtml("구매")}</button><button type="button" class="ghost" data-lm-look="${esc(c.productId)}">${copyHtml("보기")}</button></div></div></li>`;
+}
+
+/* ── 구매: 미리보기 → 가운데 확인 창 → 「N RVN 보내고 구매」 ─────────────────── */
+async function buyFlow(l: ListingView, step: HTMLElement, deps: ListingDeps, onDone: () => void, back: HTMLElement | null = null) {
   if (!(await deps.ensureUnlocked(t("살 때 내 몫을 서명하려면 지갑을 열어야 합니다.")))) return;
-  step.innerHTML = `<p class="meta">${copyHtml("거래를 만들어 확인하는 중…")}</p>`;
-  let p: any;
+  const dlg = openConfirm({ title: t("구매 전에 확인해 주세요"), back });
+  const say = (cls: string, text: string) => `<p class="${cls}" role="status">${text}</p>`;
+  const shut = `<div class="cd-acts"><button type="button" class="ghost" data-lm-stop="1">${copyHtml("닫기")}</button></div>`;
+  const head = (asset: string, amount: number) => `<p class="cd-kicker">${copyHtml("구매 전에 확인해 주세요")}</p><h3 translate="no">${esc(l.title || asset)}</h3>` +
+    `<p class="cd-code"><span translate="no">${esc(asset)}</span> · ${esc(deps.fmtQty(amount))}${copyHtml("개")}</p>`;
+  const wireStop = () => { dlg.box.querySelector<HTMLButtonElement>("[data-lm-stop]")!.onclick = () => dlg.close(); };
+  /** 끝난 결과는 창과 카드 두 곳에 — 창을 닫아도 거래 번호가 사라지지 않게. */
+  const finish = (html: string) => { dlg.busy(false); step.innerHTML = html; if (dlg.open) { dlg.box.innerHTML = head(l.asset, l.amount) + html + shut; wireStop(); dlg.box.querySelector<HTMLButtonElement>("[data-lm-stop]")!.focus(); } };
+  dlg.box.innerHTML = head(l.asset, l.amount) + say("meta", copyHtml("거래를 만들어 확인하는 중…")) + shut; wireStop();
+  let p: any, balance: number | null = null;
   try {
+    const money = deps.invoke<any>("wallet_balance").then((w) => num(w?.confirmed), () => null);   // 못 읽으면 그 줄을 안 그린다
     p = await deps.invoke<any>("swap_take_listing", { listing: rawOf(l), broadcast: false, passphrase: null, expect: null });
+    balance = await money;
   } catch (e) {
-    step.innerHTML = `<p class="meta danger">${esc(deps.errText(e))}</p>`;
+    if (dlg.open) { dlg.box.innerHTML = head(l.asset, l.amount) + say("cd-bad", esc(deps.errText(e))) + shut; wireStop(); }
     return;
   }
+  if (!dlg.open) return;                                     // 만드는 동안 닫았다 — 늦게 온 답은 버린다
   // 러스트 답: { check: swap_check 결과(price·fee=개발비·total=price+개발비), take: swap_take 미리보기(fee=공개 장부 수수료·dev_fee) }.
   //   모양이 바뀌어도 아는 숫자만 그린다 — 모르는 칸은 0 이 아니라 「안 그림」.
   const chk = p?.check && typeof p.check === "object" ? p.check : {};
@@ -177,56 +200,46 @@ async function buyFlow(l: ListingView, step: HTMLElement, deps: ListingDeps, onD
   const dev = pickNum(chk, ["fee"]) ?? pickNum(take, ["dev_fee", "devFee"]);
   const net = pickNum(take, ["fee"]);
   const sub = pickNum(chk, ["total"]) ?? (dev !== null ? price + dev : null);
-  // 「모두」 = 파는 사람 + 개발비 + 공개 장부 수수료. 하나라도 모르면 「모두」를 안 그린다.
+  // 「합계」 = 상품값 + 이용료 + 네트워크 수수료. 하나라도 모르면 「합계」를 안 그린다.
   const total = sub !== null && net !== null ? Math.round((sub + net) * 1e8) / 1e8 : null;
-  const row = (label: string, v: string, strong = false) =>
-    `<div class="kv"><b>${copyHtml(label)}</b><span>${strong ? `<b>${v}</b>` : v}</span></div>`;
-  step.innerHTML =
-    `<div class="lm-confirm" role="group">` +
-    `<h4>${copyHtml("사기 전에 확인해 주세요")}</h4>` +
-    row("받는 것", `<span translate="no">${esc(asset)}</span> ${esc(deps.fmtQty(amount))}${copyHtml("개")}`) +
-    row("파는 사람에게", esc(fmtRvn(price))) +
-    (dev !== null && dev > 0 ? row("개발비 1%", esc(fmtRvn(dev))) : "") +
-    (net !== null ? row("공개 장부 수수료", esc(fmtRvn(net))) : "") +
-    (total !== null ? row("모두", esc(fmtRvn(total)), true) : "") +
-    `<p class="meta">${copyHtml("한 거래 안에서 동시에 오갑니다. 먼저 보내지 않습니다.")}</p>` +
-    `<p class="lm-warn">${copyHtml("아직 돈은 나가지 않았어요. 「정말 사기」를 눌러야 보내요. 보낸 뒤에는 되돌릴 수 없어요.")}</p>` +
-    // 11-10 대표: 「책임은 본인에게」 — 읽었다고 눌러야 「정말 사기」가 켜진다.
-    `<label class="lm-agree"><input type="checkbox" data-lm-agree="1" /> <span>${copyHtml("레이븐볼트는 거래 당사자가 아닙니다. 물건·자산·대금에 대한 책임은 사고파는 두 사람에게 있습니다. 보낸 RVN은 돌려받을 수 없습니다.")} <b>${copyHtml("읽었어요")}</b></span></label>` +
-    `<div class="row"><button type="button" data-lm-go="1" disabled>${copyHtml("정말 사기")}</button>` +
+  dlg.box.innerHTML = `<div class="lm-confirm">` + head(asset, amount) +
+    `<dl class="cd-rows">` + row(W.price, esc(fmtRvn(price))) +
+    (dev !== null && dev > 0 ? row(W.feeOut, esc(fmtRvn(dev))) : "") +
+    (net !== null ? row(W.net, esc(fmtRvn(net))) : "") +
+    (total !== null ? row(W.total, esc(fmtRvn(total)), "cd-total") : "") + (balance !== null ? row(W.balance, esc(fmtRvn(balance)), "pb-part") : "") + `</dl>` +
+    `<p>${copyHtml("돈과 작품이 한 거래 안에서 동시에 오가요. 먼저 보내지 않아요.")}</p>` +
+    `<p class="cd-warn">${copyHtml(W.warn)}</p>` +
+    // 11-10 대표: 「책임은 본인에게」 — 읽었다고 눌러야 보내는 단추가 켜진다. 당사자 고지는 이 창에 한 번만.
+    `<label class="cd-check"><input type="checkbox" data-lm-agree="1" /> <span>${copyHtml(W.agree)}</span></label><p class="cd-need" data-lm-need="1">${copyHtml(W.need)}</p>` +
+    `<div class="cd-acts"><button type="button" class="cd-go" data-lm-go="1" disabled>${total !== null ? esc(tf("{0} 보내고 구매", fmtRvn(total))) : copyHtml("보내고 구매")}</button>` +
     `<button type="button" class="ghost" data-lm-stop="1">${copyHtml("그만두기")}</button></div>` +
-    `<p class="meta" data-lm-say="1" role="status"></p></div>`;
-  const go = step.querySelector<HTMLButtonElement>("[data-lm-go]")!;
-  const stop = step.querySelector<HTMLButtonElement>("[data-lm-stop]")!;
-  const say = step.querySelector<HTMLElement>("[data-lm-say]")!;
-  const agree = step.querySelector<HTMLInputElement>("[data-lm-agree]")!;
-  agree.onchange = () => { go.disabled = !agree.checked; };
-  stop.onclick = () => { step.innerHTML = ""; };
+    `<p data-lm-say="1" role="status"></p></div>`;
+  wireStop();
+  const go = dlg.box.querySelector<HTMLButtonElement>("[data-lm-go]")!;
+  const stop = dlg.box.querySelector<HTMLButtonElement>("[data-lm-stop]")!;
+  const line = dlg.box.querySelector<HTMLElement>("[data-lm-say]")!;
+  const agree = dlg.box.querySelector<HTMLInputElement>("[data-lm-agree]")!;
+  agree.focus({ preventScroll: true });
+  wireAgree(agree, go, dlg.box.querySelector<HTMLElement>("[data-lm-need]")!);
+  const unknown = say("cd-bad", copyHtml("보냈는지 확인하지 못했어요. 같은 것을 다시 사지 말고, 지갑의 거래 내역에서 먼저 확인해 주세요."));
   go.onclick = async () => {
-    if (!agree.checked) return;
+    if (!agree.checked || go.disabled) return;
     // 두 번 눌러 두 번 사지 않게 — 누르는 즉시 막는다.
-    go.disabled = true; stop.disabled = true;
-    setCopyText(say, () => t("보내는 중…"));
+    const hold = (on: boolean) => { go.disabled = stop.disabled = agree.disabled = on; dlg.busy(on); };
+    hold(true);
+    line.className = ""; setCopyText(line, () => t("보내는 중…"));
     try {
-      if (!(await deps.ensureUnlocked(t("살 때 내 몫을 서명하려면 지갑을 열어야 합니다.")))) { go.disabled = false; stop.disabled = false; say.textContent = ""; return; }
+      if (!(await deps.ensureUnlocked(t("살 때 내 몫을 서명하려면 지갑을 열어야 합니다.")))) { hold(false); line.textContent = ""; return; }
       // 11-10 점검 R3: 미리 본 값을 같이 넘긴다 — 러스트가 지금 값과 사토시까지 같을 때만 보낸다.
       const r = await deps.invoke<any>("swap_take_listing", { listing: rawOf(l), broadcast: true, passphrase: null, expect: chk });
       const txid = String(r?.txid ?? "");
-      if (!txid) {
-        step.innerHTML = `<p class="danger">${copyHtml("보냈는지 확인하지 못했어요. 같은 것을 다시 사지 말고, 지갑의 거래 내역에서 먼저 확인해 주세요.")}</p>`;
-        return;
-      }
-      step.innerHTML = `<p class="ok">${copyHtml("보냈어요. 체인에 올라가려면 몇 분 걸려요.")}</p>` +
-        (txid ? `<p class="meta lm-txid">${copyHtml("거래 번호")} <code translate="no">${esc(txid)}</code></p>` : "");
+      if (!txid) { finish(unknown); return; }
+      finish(say("cd-good ok", copyHtml("보냈어요. 확정까지 몇 분 걸려요.")) + `<p class="meta lm-txid">${copyHtml("거래 번호")} <code translate="no">${esc(txid)}</code></p>`);
       onDone();
     } catch (e) {
-      if (isSentUnknown(e)) {
-        // 보냈을 수도 있다 — 다시 사는 단추를 살리지 않는다.
-        step.innerHTML = `<p class="danger">${copyHtml("보냈는지 확인하지 못했어요. 같은 것을 다시 사지 말고, 지갑의 거래 내역에서 먼저 확인해 주세요.")}</p>`;
-        return;
-      }
-      go.disabled = false; stop.disabled = false;
-      say.innerHTML = `<span class="danger">${esc(deps.errText(e))}</span>`;
+      if (isSentUnknown(e)) { finish(unknown); return; }      // 보냈을 수도 있다 — 다시 사는 단추를 살리지 않는다.
+      hold(false);
+      line.className = "cd-bad"; line.textContent = deps.errText(e);
     }
   };
 }
@@ -234,7 +247,7 @@ async function buyFlow(l: ListingView, step: HTMLElement, deps: ListingDeps, onD
 /* ── 내리기: 화면 안에서 한 번 더 묻기(창을 띄우지 않는다) ─────────────── */
 function cancelFlow(l: ListingView, step: HTMLElement, deps: ListingDeps, onDone: () => void) {
   step.innerHTML =
-    `<div class="lm-confirm" role="group"><p>${copyHtml("정말 내릴까요? 내리면 이 제안에 묶어 둔 자산을 내 지갑으로 되돌리는 거래를 보내요. 공개 장부 수수료가 조금 들어요.")}</p>` +
+    `<div class="lm-confirm" role="group"><p>${copyHtml("정말 내릴까요? 내리면 이 제안에 묶어 둔 자산을 내 지갑으로 되돌리는 거래를 보내요. 네트워크 수수료가 조금 들어요.")}</p>` +
     `<div class="row"><button type="button" data-lm-yes="1">${copyHtml("네, 내리기")}</button>` +
     `<button type="button" class="ghost" data-lm-no="1">${copyHtml("그만두기")}</button></div>` +
     `<p class="meta" data-lm-say="1" role="status"></p></div>`;
@@ -263,37 +276,98 @@ function cancelFlow(l: ListingView, step: HTMLElement, deps: ListingDeps, onDone
 
 /* ── 장터 화면 ───────────────────────────────────────────────────── */
 export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
-  let tab: "browse" | "mine" = "browse";
+  let tab: "browse" | "bought" | "mine" = "browse";
   let cat = "";
+  let genre: MusicGenre | null = null;
+  let musicView: "new" | "chart" = "new";
   let seq = 0;
   const tabs = page.querySelector<HTMLElement>("#lm-tabs")!;
   const chips = page.querySelector<HTMLElement>("#lm-chips")!;
+  const music = page.querySelector<HTMLElement>("#lm-music")!;
+  const chart = page.querySelector<HTMLElement>("#lm-chart")!;
   const list = page.querySelector<HTMLUListElement>("#lm-list")!;
   const say = page.querySelector<HTMLElement>("#lm-say")!;
   const refresh = page.querySelector<HTMLButtonElement>("#lm-refresh")!;
 
+  /** 고른 칩이 좁은 화면에서 가장자리에 가리지 않게 가운데로. */
+  const centerOn = (row: HTMLElement | null) => {
+    const b = row?.querySelector<HTMLElement>("[aria-pressed='true']");
+    if (row && b && row.scrollWidth > row.clientWidth) row.scrollLeft += b.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - b.offsetWidth) / 2;
+  };
+  const used = page.querySelector<HTMLElement>("#um-box");
   const paintTabs = () => {
-    tabs.innerHTML = ([["browse", "둘러보기"], ["mine", "내 판매 글"]] as const)
+    if (used) used.hidden = !(tab === "browse" && (cat === "" || cat === USED));
+    tabs.innerHTML = ([["browse", "둘러보기"], ...(deps.canBuy ? [["bought", "산 파일"] as const] : []), ["mine", "내 판매 글"]] as const)
       .map(([id, ko]) => `<button type="button" data-lm-tab="${id}" aria-pressed="${tab === id}">${copyHtml(ko)}</button>`).join("");
     tabs.querySelectorAll<HTMLElement>("[data-lm-tab]").forEach((b) => {
-      b.onclick = () => { tab = b.dataset.lmTab === "mine" ? "mine" : "browse"; void paint(); };
+      b.onclick = () => { const v = b.dataset.lmTab; tab = v === "mine" || v === "bought" ? v : "browse"; void paint(); };
     });
     chips.hidden = tab !== "browse";
-    chips.innerHTML = [["", "전체"] as const, ...LISTING_CATEGORIES]
+    chips.innerHTML = CHIPS
       .map(([id, ko]) => `<button type="button" data-lm-cat="${id}" aria-pressed="${cat === id}">${copyHtml(ko)}</button>`).join("");
     chips.querySelectorAll<HTMLElement>("[data-lm-cat]").forEach((b) => {
-      b.onclick = () => { cat = String(b.dataset.lmCat || ""); void paint(); };
+      b.onclick = () => { cat = String(b.dataset.lmCat || ""); genre = null; musicView = "new"; void paint(); };
     });
+    centerOn(chips);
   };
 
   // 11-10 「빠른가?」: 칸·종류를 누를 때마다 릴레이+체인 확인을 처음부터 다시 했다(한 번에 수 초).
   //   같은 칸은 1분 안에는 받아 둔 것을 곧바로 보인다. 사거나 내리면 비운다.
   const cache = new Map<string, { at: number; r: unknown }>();
   const FRESH_MS = 60_000;
+  /** 올려 판 상품을 찾을 종류. 그 밖의 칸(게임·티켓 …)에는 없다. */
+  const shelfKind = (): "all" | ProductCard["kind"] | null => (tab !== "browse" || !deps.canBuy ? null : cat === "" ? "all" : cat === "music" || cat === "book" || cat === FILES ? (cat as ProductCard["kind"]) : null);
+  /** 올려 판 상품 단추: 「구매」 = 확인 창 바로 · 「자세히」·표지 = 상품 모습부터. 사는 화면은 누를 때 내려받는다. */
+  const buyDeps = () => ({ invoke: deps.invoke, ensureUnlocked: deps.ensureUnlocked, errText: deps.errText, goBought: () => { tab = "bought"; void paint(); tabs.scrollIntoView({ block: "start" }); } });
+  const wireProducts = (host: HTMLElement) => {
+    const open = (b: HTMLElement, id: string, step: "look" | "buy") => void import("./product-buy-ui").then((m) => m.openProduct(id, buyDeps(), { step, back: b }));
+    host.querySelectorAll<HTMLElement>("[data-lm-prodbuy]").forEach((b) => { b.onclick = () => open(b, String(b.dataset.lmProdbuy), "buy"); });
+    host.querySelectorAll<HTMLElement>("[data-lm-look]").forEach((b) => { b.onclick = () => { const id = String(b.dataset.lmLook); if (!(host === chart && pickSide(id))) open(b, id, "look"); }; });
+    if (host.querySelector("[data-pb-cover], [data-pb-hear]")) void import("./product-buy-ui").then((m) => { m.watchCovers(host, deps.invoke); m.wireHear(host, deps.invoke); });
+  };
+  /** 순위 옆 칸(넓은 창에서만) — 고른 것을 창 없이 그 자리에서. 올려 판 상품 = 상세, 맞교환 글 = 그 카드. 옆 칸이 안 보이는 폭이면 false. */
+  const pickSide = (row: string, l?: ListingView): boolean => {
+    const side = chart.querySelector<HTMLElement>("#lm-side");
+    if (!side || getComputedStyle(side).display === "none") return false;
+    chart.querySelectorAll<HTMLElement>(".lm-song").forEach((li) => { const on = li.dataset.lmRow === row; li.classList.toggle("lm-picked", on); li.querySelector(".lm-see")?.toggleAttribute("aria-current", on); });
+    if (!l) { void import("./product-buy-ui").then((m) => m.paintSide(side, row, buyDeps())); return true; }
+    if (side.dataset.at === row) return true;
+    side.dataset.at = row; side.innerHTML = `<ul class="lm-list lm-one">${cardHtml(l, deps, "browse", "side")}</ul>`; wirePics(side);
+    const b = side.querySelector<HTMLElement>("[data-lm-buy]"), step = side.querySelector<HTMLElement>("[data-lm-step]");
+    if (b && step) b.onclick = () => void buyFlow(l, step, deps, () => { cache.clear(); }, b);
+    return true;
+  };
+  let fresh = false;
+  const shelfSay = document.createElement("p"); shelfSay.className = "lm-shelf-say"; shelfSay.hidden = true; list.after(shelfSay);
+  /** 올려 판 상품 안내 — 카드마다 되풀이하지 않고 목록 위에 한 번만. */
+  const when = document.createElement("p"); when.className = "lm-when"; when.hidden = true; chart.before(when); setCopyText(when, () => t("노래·책·파일은 판매자 컴퓨터가 켜져 있을 때 받아요"));
+
   async function paint() {
     const my = ++seq;
     paintTabs();
-    list.innerHTML = "";
+    list.innerHTML = ""; list.hidden = false;
+    shelfSay.hidden = true; shelfSay.innerHTML = ""; when.hidden = true;
+    const want = shelfKind(), again = fresh; fresh = false;
+    if (tab === "bought") {
+      say.classList.remove("lm-noused");
+      music.hidden = chart.hidden = true; music.innerHTML = chart.innerHTML = "";
+      say.classList.remove("tr-empty"); setCopyText(say, () => t("산 파일을 확인하는 중…"));
+      try {
+        const n = await (await import("./product-buy-ui")).paintBought(list, buyDeps());
+        if (my !== seq) return;
+        say.classList.toggle("tr-empty", !n);
+        if (n) say.textContent = ""; else setCopyText(say, () => t("아직 산 파일이 없어요."));
+      } catch (e) { if (my === seq) say.innerHTML = `<span class="danger">${copyHtml("산 파일을 읽지 못했어요.")} ${esc(deps.errText(e))}</span>`; }
+      return;
+    }
+    if (tab === "browse" && cat === USED) {
+      music.hidden = chart.hidden = list.hidden = true; music.innerHTML = chart.innerHTML = ""; chips.hidden = false;
+      say.classList.add("tr-empty", "lm-noused"); setCopyText(say, () => t("이 종류에는 아직 없어요."));   // 물건이 있으면 CSS 가 감춘다
+      return;
+    }
+    say.classList.remove("lm-noused");
+    const shelf: Promise<ProductShelf | null> = want ? import("./product-announce").then((m) => m.loadShelf(deps.invoke, again)).catch(() => null) : Promise.resolve(null);
+    music.hidden = chart.hidden = true; music.innerHTML = chart.innerHTML = "";
     setCopyText(say, () => t("장터 가져오는 중…"));
     let items: ListingView[];
     try {
@@ -304,7 +378,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
       else {
         r = tab === "mine"
           ? await deps.invoke<unknown>("market_my_listings")
-          : await deps.invoke<unknown>("market_browse", { category: cat || null, limit: 30 });
+          : cat === FILES ? [] : await deps.invoke<unknown>("market_browse", { category: cat || null, limit: 30 });
         cache.set(key, { at: Date.now(), r });
       }
       items = listOf(r);
@@ -316,26 +390,50 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
     if (my !== seq) return;
     // 러스트가 종류로 거르지 않아도 화면이 한 번 더 거른다.
     if (tab === "browse" && cat) items = items.filter((l) => l.category === cat);
-    // 12-02 v2: 둘러보기에 아무것도 없으면 종류 칩·설명을 접고 한 줄만.
-    const lede = page.querySelector<HTMLElement>("#lm-lede");
-    const bare = !items.length && tab === "browse" && !cat;
-    chips.hidden = bare; if (lede) lede.hidden = bare;
+    // 올려 판 상품은 늦게 와도 목록을 기다리게 하지 않는다. 맞교환 글이 하나도 없을 때만 기다렸다가 빈 칸인지 정한다.
+    const cardsOf = (s: ProductShelf | null) => (s?.cards ?? []).filter((c) => want === "all" || c.kind === want);
+    let prods: ProductCard[] = [];
+    // 「전체」는 잠깐(0.8초) 같이 기다린다 — 표지·미리듣기가 있는 상품이 맞교환 글 뒤로 밀려 첫 화면에서 안 보이지 않게. 늦으면 기다리지 않고 아래에 붙인다.
+    if (!items.length && want) { prods = cardsOf(await shelf); if (my !== seq) return; }
+    else if (want === "all" && tab === "browse") { prods = cardsOf(await Promise.race([shelf, new Promise<null>((r) => setTimeout(() => r(null), 800))])); if (my !== seq) return; }
+    let early = prods.length > 0 && want === "all";
+    void shelf.then((s) => {
+      if (my !== seq || !want || (s && !s.unread)) return;
+      shelfSay.hidden = false;
+      shelfSay.innerHTML = `${copyHtml("올려 판 노래·책·파일 일부를 지금은 못 읽었어요.")} <button type="button" class="ghost" data-lm-again="1">${copyHtml("다시 읽기")}</button>`;
+      shelfSay.querySelector<HTMLElement>("[data-lm-again]")!.onclick = () => { fresh = true; void paint(); };
+    });
+    // 12-02 v2: 둘러보기에 아무것도 없으면 종류 칩을 접고 한 줄만.
+    const bare = !items.length && !prods.length && tab === "browse" && !cat;
+    chips.hidden = bare;
     // 12-02 v4: 빈 상태는 카드 한 장(게임·열린 장터와 같은 모양).
-    say.classList.toggle("tr-empty", !items.length);
-    if (!items.length) {
-      setCopyText(say, () => t(tab === "mine" ? "아직 올린 판매 글이 없어요." : cat ? "이 종류에는 아직 없어요." : "아직 올라온 맞교환 제안이 없어요."));
+    const none = !items.length && !prods.length;
+    say.classList.toggle("tr-empty", none);
+    if (none) {
+      setCopyText(say, () => t(tab === "mine" ? "아직 올린 판매 글이 없어요." : cat === "game" ? "바로 해 보는 게임은 이 화면 위쪽에 있어요." : cat ? "이 종류에는 아직 없어요." : "아직 파는 것이 없어요."));
       return;
     }
     say.textContent = "";
     // 살 수 있는 것이 위, 살 수 없는 것은 아래(회색).
     if (tab === "browse") items = [...items].sort((a, b) => Number(b.check.ok) - Number(a.check.ok) || b.publishedAt - a.publishedAt);
-    list.innerHTML = items.map((l, i) => cardHtml(l, deps, tab, String(i))).join("");
+    list.innerHTML = items.map((l, i) => cardHtml(l, deps, tab === "mine" ? "mine" : "browse", String(i))).join("");
     wirePics(list);
+    const redraw: { music?: (p: ProductCard[]) => void } = {};
+    const addProducts = (cards: ProductCard[]) => {
+      if (!cards.length) return;
+      prods = cards; when.hidden = false;
+      // 살 수 있는 글 뒤, 살 수 없는 글 앞 — 누르려던 카드가 밀리지 않게 앞에는 끼워 넣지 않는다.
+      const html = cards.map(productCardHtml).join(""), off = list.querySelector(".lm-off");
+      if (early) { list.insertAdjacentHTML("afterbegin", html); early = false; } else if (off) off.insertAdjacentHTML("beforebegin", html); else list.insertAdjacentHTML("beforeend", html);
+      wireProducts(list); redraw.music?.(cards);
+    };
+    if (prods.length) addProducts(prods);
+    else if (want) void shelf.then((s) => { if (my === seq) addProducts(cardsOf(s)); });
     list.querySelectorAll<HTMLElement>("[data-lm-buy]").forEach((b) => {
       b.onclick = () => {
         const k = String(b.dataset.lmBuy);
         const step = list.querySelector<HTMLElement>(`[data-lm-step="${k}"]`);
-        if (step) void buyFlow(items[Number(k)], step, deps, () => { cache.clear(); /* 목록은 그대로 둔다 — 거래 번호가 사라지지 않게 */ });
+        if (step) void buyFlow(items[Number(k)], step, deps, () => { cache.clear(); /* 목록은 그대로 둔다 — 거래 번호가 사라지지 않게 */ }, b);
       };
     });
     list.querySelectorAll<HTMLElement>("[data-lm-cancel]").forEach((b) => {
@@ -345,11 +443,51 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
         if (step) cancelFlow(items[Number(k)], step, deps, () => { cache.clear(); b.remove(); });
       };
     });
+    if (want && want !== "all") void paintMusic(items, my, want, shelf, () => prods, redraw);
   }
 
-  refresh.onclick = () => { cache.clear(); void paint(); }; // 「새로 읽기」는 늘 처음부터
+  /** 12-17 「노래」·「책」·「파일」 칸 — 최신(노래는 장르로 거르기) / 주간 많이 산 것. 카드는 다시 그리지 않고 가리기만 한다(사던 중인 확인 칸이 사라지지 않게). 순위는 눌렀을 때만 센다. */
+  async function paintMusic(items: ListingView[], my: number, kind: ProductCard["kind"], shelf: Promise<ProductShelf | null>, prods: () => ProductCard[], redraw: { music?: (p: ProductCard[]) => void }) {
+    const m = await import("./market-music");
+    if (my !== seq) return;
+    const cardOf = (i: number) => list.querySelector<HTMLElement>(`[data-lm-key="${i}"]`);
+    let drawn = 0;
+    const draw = async () => {
+      const mine = ++drawn, g = genre;
+      music.innerHTML = m.viewTabsHtml(musicView, kind) + (kind === "music" ? m.genreChipsHtml(m.itemGenres([...items, ...prods()]), g) : "");
+      music.hidden = false;
+      music.querySelectorAll<HTMLElement>("[data-lm-view]").forEach((b) => { b.onclick = () => { musicView = b.dataset.lmView === "chart" ? "chart" : "new"; void draw(); music.querySelector<HTMLElement>(`[data-lm-view="${musicView}"]`)?.focus(); }; });
+      music.querySelectorAll<HTMLElement>("[data-lm-genre]").forEach((b) => { b.onclick = () => { const v = b.dataset.lmGenre; genre = isMusicGenre(v) ? v : null; void draw(); music.querySelector<HTMLElement>(`[data-lm-genre="${genre ?? ""}"]`)?.focus({ preventScroll: true }); }; });
+      centerOn(music.querySelector(".lm-genres"));
+      items.forEach((l, i) => { const c = cardOf(i); if (c) c.hidden = !!g && m.genreOfItem(l) !== g; });
+      list.querySelectorAll<HTMLElement>(".lm-prod").forEach((c) => { c.hidden = !!g && c.dataset.lmG !== g; });
+      const ranking = musicView === "chart";
+      list.hidden = ranking; chart.hidden = !ranking;
+      if (!ranking) return;
+      chart.innerHTML = `<p class="meta">${copyHtml("세는 중…")}</p>`;
+      const view = await m.loadCharts(deps.invoke, () => shelf).then((v) => m.viewFor(v[kind], kind === "music" ? items : [], g), () => m.onlyNew(items, m.chartWeekOf(Date.now()), g));
+      if (my !== seq || mine !== drawn) return;
+      chart.innerHTML = m.chartHtml(view, items, g, prods(), kind);
+      wireProducts(chart);
+      const first = chart.querySelector<HTMLElement>("[data-lm-row]:not([data-lm-row=''])"), row = String(first?.dataset.lmRow ?? "");
+      if (first) pickSide(row, row.startsWith("s:") ? items[Number(row.slice(2))] : undefined);
+      chart.querySelectorAll<HTMLElement>("[data-lm-see]").forEach((b) => {
+        b.onclick = () => {
+          const i = Number(b.dataset.lmSee);
+          if (pickSide(`s:${i}`, items[i])) return;
+          musicView = "new"; genre = null; void draw();
+          const c = cardOf(i);
+          if (c) { c.tabIndex = -1; c.scrollIntoView({ block: "center" }); c.focus({ preventScroll: true }); }
+        };
+      });
+    };
+    redraw.music = () => { if (my === seq) void draw(); };
+    void draw();
+  }
+
+  refresh.onclick = () => { cache.clear(); fresh = true; void paint(); }; // 「새로 읽기」는 늘 처음부터
   return {
-    enter(open?: "browse" | "mine") { if (open) tab = open; void paint(); },
+    enter(open?: "browse" | "bought" | "mine") { if (open) tab = open; void paint(); },
   };
 }
 
@@ -364,6 +502,7 @@ export function mountPublishForm(host: HTMLElement, offer: { hex: string; asset:
     `<label>${copyHtml("제목")}<input id="lm-pub-title" maxlength="100" autocomplete="off" placeholder="${esc(t("예: 1집 한정판"))}" /></label>` +
     `<label>${copyHtml("설명")}<textarea id="lm-pub-summary" rows="3" maxlength="300" placeholder="${esc(t("어떤 것인지 짧게 적어 주세요"))}"></textarea></label>` +
     `<label>${copyHtml("종류")}<select id="lm-pub-cat">${catOptions}</select></label>` +
+    `<label id="lm-pub-genre-row">${copyHtml("장르(선택)")}<select id="lm-pub-genre"><option value="">${copyHtml("고르지 않음")}</option>${MUSIC_GENRES.map((g) => `<option value="${g}">${copyHtml(MUSIC_GENRE_LABELS[g])}</option>`).join("")}</select></label>` +
     `<label>${copyHtml("그림 주소 (없어도 돼요)")}<input id="lm-pub-image" maxlength="500" spellcheck="false" autocomplete="off" placeholder="ipfs://… · https://…" /></label>` +
     `<div class="row"><button type="button" class="ghost" id="lm-pub-preview">${copyHtml("미리 보기")}</button></div>` +
     `<p class="meta" id="lm-pub-say" role="status"></p>` +
@@ -372,7 +511,10 @@ export function mountPublishForm(host: HTMLElement, offer: { hex: string; asset:
     `</div>`;
   const $ = <T extends HTMLElement>(id: string) => host.querySelector<T>("#" + id)!;
   const form = $("lm-pub-form"), check = $("lm-pub-check"), say = $("lm-pub-say");
+  const catSel = $<HTMLSelectElement>("lm-pub-cat"), genreSel = $<HTMLSelectElement>("lm-pub-genre");
+  catSel.onchange = () => { $("lm-pub-genre-row").hidden = catSel.value !== "music"; };
   const field = () => ({
+    genre: catSel.value === "music" && isMusicGenre(genreSel.value) ? genreSel.value : null,
     title: $<HTMLInputElement>("lm-pub-title").value.trim(),
     summary: $<HTMLTextAreaElement>("lm-pub-summary").value.trim(),
     category: $<HTMLSelectElement>("lm-pub-cat").value || "other",
@@ -388,6 +530,7 @@ export function mountPublishForm(host: HTMLElement, offer: { hex: string; asset:
       d: "", pubkey: "", eventId: "", title: f.title, summary: f.summary, category: f.category, asset: offer.asset,
       amount: offer.amount, priceRvn: offer.price, pay: null, outpoint: { txid: "", vout: 0 }, swap: null,
       image: f.image, publishedAt: 0, status: "", mine: true, check: { ok: true, reason: "" },
+      ...(f.genre ? { genre: f.genre } : {}),
     };
     form.hidden = true;
     check.hidden = false;
@@ -406,7 +549,7 @@ export function mountPublishForm(host: HTMLElement, offer: { hex: string; asset:
       setCopyText(gosay, () => t("장터에 올리는 중…"));
       try {
         await deps.invoke<any>("market_publish_listing", {
-          offerHex: offer.hex, title: f.title, summary: f.summary, category: f.category, image: f.image || null,
+          offerHex: offer.hex, title: f.title, summary: f.summary, category: f.category, image: f.image || null, genre: f.genre,
         });
         check.innerHTML = `<p class="ok">${copyHtml("장터에 올렸어요.")}</p>` +
           `<div class="row"><button type="button" class="ghost" id="lm-pub-see">${copyHtml("장터에서 보기")}</button></div>`;

@@ -3042,7 +3042,7 @@
     <nav>
       <div class="brand" data-tauri-drag-region>
         <!-- 11-17 단순화 2판: 왼쪽 맨 위 이름 「레이븐볼트」(시안 9-데스크탑). 판 번호·새 버전 단추는 그 아래 작게. -->
-        <b class="v2-brand" translate="no">레이븐볼트</b>
+        <b class="v2-brand">레이븐볼트</b>
         <div>
           <!-- 🔴 판 번호 **자체가 단추**다. 예전에는 새 버전이 있을 때만
                아래 알림이 나타나서, 없을 때는 확인할 길이 아예 없었다.
@@ -3071,9 +3071,9 @@
       <!-- 🔴 첫 자리는 라비다. 여태 첫 화면이 지갑이었는데, 켜자마자
            주소·잔액·보내기 같은 것부터 보였다. 사장이 아침에 하는 일은
            그게 아니다. 물어보고 시키는 것이 먼저다. -->
-      <!-- 12-02 레일 5칸(대화 · 장터 · 내 지갑 · 내 가게 · 라비) — 순서는 CSS order(responsive.css 맨 끝). 노드·설정·게임·판매 대금은 「더 보기」 안.
+      <!-- 12-17 레일 5칸(이야기 · 라비 · 내 지갑 · 장터 · 내 가게 — 폰과 같은 차례) — 순서는 CSS order(starlight.css). 노드·설정·게임·판매 대금은 「더 보기」 안.
            「지갑」이 두 번 보이던 것(home · wallet)은 「내 지갑」 하나로 — 잔액·자산·영수증은 내 지갑 화면 위 탭(.rv-wtabs). -->
-      <a data-page="home" class="on" aria-label="내 지갑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 11l8-6.5 8 6.5V20H4z"/></svg><span>내 지갑</span></a>
+      <a data-page="home" class="on" aria-label="내 지갑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M16 14.5h2"/></svg><span>내 지갑</span></a>
       <a data-page="ravi" aria-label="라비">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -3091,7 +3091,7 @@
       <!-- 🔴 「이야기」를 「출입·회원」 위에 둔다. 매일 여는 것이 위다.
            그리고 이건 **RVN 없이도 되는 유일한 칸**이라, 레이븐을 아직 안
            쓰는 사람이 이 프로그램을 켜 둘 이유가 여기서 생긴다. -->
-      <a data-page="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-2.6-.4L3 21l1.6-4.6A8.2 8.2 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg><span>대화</span><!--
+      <a data-page="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-2.6-.4L3 21l1.6-4.6A8.2 8.2 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg><span>이야기</span><!--
         🔴 소리만으로는 못 잡는다. 자리를 비운 사이에 온 글은 소리가 이미
            지나갔고, 그러면 「왔었는지」를 알 길이 없다. 숫자는 **지나간 소리를
            대신 들고 있는 자리**다. 이야기 화면을 열면 내려간다.
@@ -3848,17 +3848,19 @@
         <!-- 11-16 대표 「레이븐볼트 데스크탑도 상품 살 수 있어야지」 — 마주 공동구매. 판매 중 상품이 있을 때만 보인다. 그리는 곳은 src/maju-market.ts. -->
         <div class="mj" id="mj-host" hidden></div>
         <div class="ar" id="ar-host"></div>
-        <!-- 12-07 중고(src/used-market.ts) — 폰·웹 지갑이 올린 중고 글을 보기만 한다(서명·결제 없음). 누르면 그 글의 공개 주소가 기본 브라우저에서 열린다. -->
-        <div class="um" id="um-host"></div>
         <!-- 12-02 v3: 「새로 읽기」는 탭 칩과 섞이지 않게 머리 오른쪽 아이콘 단추(44px). -->
-        <div class="lm-head"><h3 class="ar-swap-head">맞교환 제안</h3><button type="button" class="ghost lm-iconbtn" id="lm-refresh" aria-label="새로 읽기" title="새로 읽기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button></div>
-        <p class="lede" id="lm-lede">다른 사람이 올린 맞교환 제안이에요. 돈과 자산이 한 거래 안에서 동시에 오가서, 누구도 먼저 보내지 않아요.</p>
+        <div class="lm-head"><h3 class="ar-swap-head">노래·책·파일·작품</h3><button type="button" class="ghost lm-iconbtn" id="lm-refresh" aria-label="새로 읽기" title="새로 읽기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button></div>
         <div class="lm-bar">
           <div class="lm-tabs" id="lm-tabs" role="group" aria-label="장터"></div>
         </div>
         <div class="lm-chips" id="lm-chips" role="group" aria-label="종류"></div>
+        <!-- 12-17 「노래」 칸에서만: 최신 / 주간 많이 산 곡 · 장르 (src/market-music.ts) -->
+        <div id="lm-music" hidden></div>
+        <div id="lm-chart" aria-live="polite" hidden></div>
         <p class="meta" id="lm-say" role="status"></p>
         <ul class="lm-list" id="lm-list"></ul>
+        <!-- 12-07 중고(src/used-market.ts) — 폰·웹 지갑이 올린 중고 글을 보기만 한다(서명·결제 없음). 누르면 그 글의 공개 주소가 기본 브라우저에서 열린다. -->
+        <div id="um-box"><div class="um" id="um-host"></div></div>
       </section>
 
       <section class="page" id="page-assets">
@@ -4136,6 +4138,7 @@
                   <button type="button" class="linkbtn" id="v2-first-file">백업 파일로</button></span></p>
                 <!-- 12-11 페이블: 모드는 안 고른다(다 켠다) — 무엇이 켜지는지 한 줄로 말한다. 바깥 연결은 cloudflared 터널로 8790(릴레이 포함)을 인터넷에 연다(tunnel.rs·server.rs relay_only_blocks). -->
                 <p class="meta v2-first-note" id="v2-first-note">대화·가게·파일 보관도 함께 켜지고, 다른 사람의 대화를 이어 주는 작은 우체국 역할도 해요. 원하시면 설정에서 지갑만 쓰도록 바꿀 수 있어요.</p>
+                <p class="meta v2-first-note" id="v2-first-win" hidden>윈도우가 「레이븐볼트 노드」나 「레이븐볼트 파일 보관」을 허용할지 물을 수 있어요. 둘 다 이 앱이 켜는 프로그램이에요. 허용하지 않아도 지갑은 쓸 수 있어요.</p>
                 <p class="meta" id="v2-first-say" role="status"></p>
               </div>
               <!-- 11-30 대표 「지갑·모바일 연결은 지갑 탭에 나오는 게 좋지 않을까」 — 보관함 아래 「더 가기」 작은 글자에서 내 돈 카드 바로 아래 한 줄로. -->
@@ -4261,9 +4264,9 @@
         <h1>내 상품 올리기</h1>
         <!-- 12-14 데스크탑 곡 팔기 입구(src/song-sell.ts) — 스위치(src/song-sell-flag.ts)가 꺼져 있으면 숨김. 옛 발행 잠금과 별개. -->
         <div class="card ss-entry" id="ss-entry" hidden>
-          <h2>곡 올려 팔기</h2>
-          <p class="meta">곡 파일을 여기에 놓아 주세요. 이 컴퓨터가 잠그고 서명해서 장터에 올려요.</p>
-          <button type="button" id="ss-open">곡 올려 팔기</button>
+          <h2>노래·책·파일 올려 팔기</h2>
+          <p class="meta">이 컴퓨터가 파일을 잠그고 서명해서 장터에 올려요. 산 사람만 열 수 있어요. 게임은 장터 「게임 올리기」에서 올려요.</p>
+          <button type="button" id="ss-open">올려 팔기</button>
         </div>
         <p class="meta" id="cw-test-note" role="note"></p>
         <ol class="cw-steps" id="cw-steps" aria-label="올리기 단계"></ol>
@@ -4455,10 +4458,10 @@
         <div class="card" id="ad-card">
           <h2>자고 있어도 팔기</h2>
           <label class="check"><input type="checkbox" id="ad-on" /> 자고 있어도 팔기 — 결제가 확인되면 열람 키를 저절로 보내요</label>
-          <p class="meta" id="ad-status" role="status">판매 창구 꺼짐</p>
+          <p class="meta" id="ad-status" role="status">파일 보내기 꺼짐</p>
           <p id="ad-summary" role="status"></p>
           <p class="creator-note" id="ad-disk" role="note" hidden>이 컴퓨터의 남은 공간이 10GB 아래예요. 공간을 비워 주세요. 판매 파일은 지우지 않아요.</p>
-          <p class="creator-note" id="ad-locked" role="note" hidden>앱이 잠겨 있어(대기화면·매장용) 판매 창구가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.</p>
+          <p class="creator-note" id="ad-locked" role="note" hidden>앱이 잠겨 있어(대기화면·매장용) 파일 보내기가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.</p>
           <p class="creator-note" role="note">켜 두면 이 컴퓨터가 결제를 확인하고 구매자에게 열람 키를 저절로 보내요. 돈은 구매자 → 내 지갑으로 곧장 오고, 이 컴퓨터는 돈을 보내지 않아요.</p>
           <p class="meta">10,000 RVN 이하는 1확인, 그보다 크면 6확인 뒤에 보내요. 이용료(1%) 출력이 함께 있는 결제(레이븐볼트 지갑 결제)만 저절로 보내요.</p>
           <p class="meta" id="ad-relay">인터넷 손님과는 공개 릴레이로만 주고받아요 — 이 컴퓨터는 바깥에서 들어오는 문을 열지 않아요. 곡 링크로 산 결제는 곡마다 다른 받는 주소로 알아보고, 폰에서 올린 곡은 폰이 맡기면 함께 팔아요.</p>
@@ -4602,9 +4605,9 @@
           <ul id="mk-purchases" class="mk-plain"></ul>
         </div>
         <div class="card" id="lk-buyer" hidden>
-          <h2>구매한 파일 열기 (암호화된 상품)</h2>
+          <h2>산 파일 열기</h2>
           <p class="creator-note" role="note" id="lk-b-note">구매하면 열람 키가 전달됩니다. 파일 공유는 기술로 막을 수 없습니다. 판매자 컴퓨터가 켜져 있을 때 열람 허가가 오기 때문에 바로 열리지 않을 수 있어요.</p>
-          <p id="lk-b-title"></p>
+          <p id="lk-b-title" translate="no"></p>
           <p class="meta" id="lk-b-state" role="status"></p>
           <div id="lk-b-request-box" hidden>
             <button type="button" id="lk-b-make">열람 요청 만들기</button>
@@ -4619,6 +4622,11 @@
             <div id="lk-b-media"></div>
           </div>
           <p id="lk-b-say" role="status"></p>
+          <details class="lk-b-more"><summary>자세히</summary>
+            <p>잠긴 파일을 이 컴퓨터에서 풀어요.</p>
+            <p><span>자산 이름</span> <code id="lk-b-asset" translate="no"></code></p>
+            <p><span>거래 번호</span> <code id="lk-b-txid" translate="no"></code></p>
+          </details>
           <button type="button" class="ghost" id="lk-b-close">닫기</button>
         </div>
       </section>
@@ -5766,6 +5774,7 @@
               <li><button type="button" class="sx-it" data-sx-go="backup" aria-current="false"><span class="sx-ic sx-ic-ok" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></span><span class="sx-lab">백업과 복구</span><span class="sx-badge" id="sx-badge-backup" hidden></span></button></li>
               <li><button type="button" class="sx-it" data-sx-go="identity" aria-current="false"><span class="sx-ic sx-ic-navy" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 16-5 16 0"/></svg></span><span class="sx-lab">내 이름과 열쇠</span></button></li>
               <li class="sx-sep" role="separator"></li>
+              <li><button type="button" class="sx-it" data-sx-go="mining" aria-current="false"><span class="sx-ic sx-ic-dark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20L14 10"/><path d="M8 5c5-1.5 9.5 3 11 11-2.5-4-6-7.500-11-11z"/></svg></span><span class="sx-lab">채굴</span></button></li>
               <li><button type="button" class="sx-it" data-sx-go="shop" aria-current="false"><span class="sx-ic sx-ic-cta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9l1.6-4.2h12.8L20 9M4.5 9h15v10.5h-15z"/></svg></span><span class="sx-lab">가게</span></button></li>
               <li><button type="button" class="sx-it" data-sx-go="ravi" aria-current="false"><span class="sx-ic sx-ic-ravi" aria-hidden="true"><img src="/ravi/face.webp" alt="" /></span><span class="sx-lab">라비와 AI</span></button></li>
               <li><button type="button" class="sx-it" data-sx-go="about" aria-current="false"><span class="sx-ic sx-ic-gray" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></span><span class="sx-lab">정보와 개발비</span></button></li>
@@ -6221,6 +6230,7 @@
               <!-- 정보 · 오픈소스 고지. 레이븐코인 코어 v4.8.0 의 COPYING(MIT) 문구를 그대로 싣는다 — 번역하지 않는다. -->
               <div class="card" id="about-notice"><h2>정보 · 오픈소스 고지</h2>
                 <p>이 프로그램은 노드로 레이븐코인 코어(Ravencoin Core) v4.8.0 을 함께 씁니다. 레이븐코인 코어는 MIT 라이선스의 오픈소스입니다. 아래는 그 저작권 고지와 허가 문구 원문입니다.</p>
+                <p>파일 보관에는 Kubo(IPFS) v0.43.0 을 함께 씁니다. Kubo 는 MIT·Apache 2.0 라이선스의 오픈소스입니다. 윈도우판에서는 두 프로그램의 파일 설명(화면에 보이는 이름)만 레이븐볼트 이름으로 바꿨습니다.</p>
                 <p id="about-supertonic" translate="no">라비 목소리 / Ravi voice: Supertonic 3 (Supertone Inc., 2026) — OpenRAIL-M license. https://huggingface.co/supertone-oss-archive/supertonic-3 · onnxruntime-web (Microsoft, MIT). 이 목소리는 AI 가 만든 음성입니다. / This voice is AI-generated speech. 라이선스 전문은 설치 폴더의 ravi-voice/LICENSE 파일에 들어 있습니다. / The full license text is in ravi-voice/LICENSE in the install folder.</p>
                 <p id="about-ravi-ko" translate="no">라비 한국어 목소리(작은 모델 ko-v2) / Ravi Korean voice (small model ko-v2): PLAY X 가 직접 학습한 Piper(VITS) 모델 — 기반 체크포인트 데이터 LibriTTS-R (CC BY 4.0), 학습용 음성은 Qwen3-TTS (Alibaba Qwen, Apache-2.0) 로 만들었습니다. / Trained by PLAY X on a Piper (VITS) base whose data is LibriTTS-R (CC BY 4.0); training speech was generated with Qwen3-TTS (Apache-2.0). 이 목소리도 AI 가 만든 음성입니다. / This voice is AI-generated speech.</p>
                 <details id="about-supertonic-license"><summary>Supertonic 3 — OpenRAIL-M License</summary><pre id="about-supertonic-license-text" class="sx-license" translate="no">(불러오는 중 / loading…)</pre></details>
@@ -6251,12 +6261,68 @@ THE SOFTWARE.</pre></details>
               </div>
             </section>
 
+            <!-- ── 채굴 ── 12-16 「고급」 속 접힌 칸에서 꺼냈다. 레이븐코인은 캐는 코인이다(대표). -->
+            <section class="sx-sec" data-sx-pane="mining" aria-labelledby="sx-h-mining">
+              <h2 class="sx-ptitle" id="sx-h-mining">채굴</h2>
+              <div class="card" id="mine-net-box">
+                <p class="meta">레이븐코인(RVN)은 그래픽카드로 캐는 코인이에요. 캔 RVN은 이 지갑으로 들어와요.</p>
+                <div id="mn-detect"></div>
+                <div id="mn-ready"></div>
+                <div id="mn-calc"></div>
+                <div class="row sx-acts" id="mn-acts">
+                  <button id="mn-run" class="sx-primary">채굴 켜기</button>
+                  <button class="ghost" id="mn-halt">채굴 끄기</button>
+                  <span class="meta" id="mn-runnote" aria-live="polite"></span>
+                </div>
+                <div class="meta" id="mn-runstate"></div>
+                <div class="row sx-acts">
+                  <button class="ghost" id="mn-income">들어온 RVN 보기</button>
+                  <span class="meta" id="mn-incomenote"></span>
+                </div>
+                <div id="mn-incomebox"></div>
+                <details id="mn-tune" class="sx-sub">
+                  <summary>직접 맞추기 — 안 만져도 돼요</summary>
+                  <div class="meta" id="mn-more" translate="no"></div>
+                  <div class="meta" id="mn-net"></div>
+                  <div class="row">
+                    <div class="sx-grow"><label>캘 기계의 그래픽카드<select id="mn-gpu"></select></label></div>
+                    <div class="sx-grow"><label>전기요금 (원/kWh)<input id="mn-kwh" type="number" value="150" /></label></div>
+                  </div>
+                  <div class="row" id="mn-custom" style="display:none">
+                    <div class="sx-grow"><label>해시레이트 (MH/s)<input id="mn-mh" type="number" value="30" /></label></div>
+                    <div class="sx-grow"><label>소비전력 (W)<input id="mn-watts" type="number" value="150" /></label></div>
+                  </div>
+                  <label class="sx-field">GPU를 몇 %로 쓸까요
+                    <input id="mn-power" type="range" min="50" max="100" step="5" value="70" />
+                  </label>
+                  <div id="mn-powernote" class="meta"></div>
+                  <div class="row">
+                    <div class="sx-grow"><label>풀<select id="mn-pool"></select></label></div>
+                    <div class="sx-grow"><label>장비 이름<input id="mn-worker" placeholder="rig1" /></label></div>
+                  </div>
+                  <div class="row">
+                    <div class="sx-grow"><label>채굴기 파일 자리<input id="mn-bin" placeholder="비워 두면 저절로 찾아요" autocomplete="off" spellcheck="false" /></label></div>
+                  </div>
+                </details>
+
+                <details id="mn-other" class="sx-sub">
+                  <summary>다른 기계에서 캐서 이 지갑으로 받기</summary>
+                  <div class="row sx-acts">
+                    <button class="ghost" id="mn-addr">받을 주소 보기</button>
+                    <span class="meta" id="mine-note"></span>
+                  </div>
+                  <div id="mn-setup"></div>
+                  <div id="mn-miners"></div>
+                </details>
+              </div>
+            </section>
+
             <!-- ── 고급 ── 대부분은 만질 필요가 없다. 쉬운 설정이 대신 정해 둔다. -->
             <section class="sx-sec" data-sx-pane="advanced" aria-labelledby="sx-h-advanced">
               <h2 class="sx-ptitle" id="sx-h-advanced">고급</h2>
               <p class="sx-lede">대부분은 만질 필요가 없어요. 쉬운 설정이 대신 정해 둬요.</p>
               <details class="advanced">
-                <summary>고급 — 채굴 · AI 키 · 세부 설정</summary>
+                <summary>고급 — AI 키 · 세부 설정</summary>
 
                 <div class="card">
                   <h3>AI 도우미</h3>
@@ -6305,59 +6371,6 @@ THE SOFTWARE.</pre></details>
                       <span class="meta" id="ord-note"></span>
                     </div>
                   </details>
-                </div>
-
-                <div class="card" id="mine-net-box">
-                  <h3>채굴</h3>
-                  <p class="meta">
-                    이 컴퓨터로 캐지 않습니다. <b>따로 있는 GPU 기계</b>가 캐고 수익만 이 지갑으로 옵니다.
-                  </p>
-                  <div id="mn-detect"></div>
-                  <div class="row">
-                    <div class="sx-grow"><label>캘 기계의 그래픽카드<select id="mn-gpu"></select></label></div>
-                    <div class="sx-grow"><label>전기요금 (원/kWh)<input id="mn-kwh" type="number" value="150" /></label></div>
-                  </div>
-                  <div class="row" id="mn-custom" style="display:none">
-                    <div class="sx-grow"><label>해시레이트 (MH/s)<input id="mn-mh" type="number" value="30" /></label></div>
-                    <div class="sx-grow"><label>소비전력 (W)<input id="mn-watts" type="number" value="150" /></label></div>
-                  </div>
-                  <div id="mn-calc"></div>
-                  <label class="sx-field">GPU를 몇 %로 쓸까요
-                    <input id="mn-power" type="range" min="50" max="100" step="5" value="70" />
-                  </label>
-                  <div id="mn-powernote" class="meta"></div>
-                  <div class="row">
-                    <div class="sx-grow"><label>풀<select id="mn-pool"></select></label></div>
-                    <div class="sx-grow"><label>장비 이름<input id="mn-worker" placeholder="rig1" /></label></div>
-                  </div>
-                  <div class="row sx-acts">
-                    <button class="ghost" id="mn-addr">받을 주소 만들기</button>
-                    <button class="ghost" id="mn-income">들어온 수익</button>
-                    <span class="meta" id="mine-note"></span>
-                    <span class="meta" id="mn-incomenote"></span>
-                  </div>
-                  <div id="mn-setup"></div>
-                  <div id="mn-incomebox"></div>
-
-                  <!-- 이 컴퓨터로 캐는 경우 — 무엇을 얻고 무엇을 잃는지 화면이 말한다. -->
-                  <h3 class="sx-h3gap">이 컴퓨터로도 캐기</h3>
-                  <p class="meta">
-                    계산대 컴퓨터로는 <b>전기값이 더 나갈 수 있습니다.</b> 그래도 소량이나마
-                    레이븐에 기여하고 싶을 때 켜세요. 채굴기는 우리가 넣어 두지 않았습니다 —
-                    백신이 채굴기를 악성코드로 잡는 일이 흔해서, 넣으면 앱 전체가 격리됩니다.
-                    아래에서 받아 <b>다운로드 폴더</b>에 두시면 찾아서 씁니다.
-                  </p>
-                  <div id="mn-miners"></div>
-                  <div class="row">
-                    <div class="sx-grow"><label>채굴기 실행 파일 이름<input id="mn-bin" placeholder="kawpowminer" autocomplete="off" spellcheck="false" /></label></div>
-                  </div>
-                  <div class="row sx-acts">
-                    <button id="mn-run">채굴 켜기</button>
-                    <button class="ghost" id="mn-halt">끄기</button>
-                    <span class="meta" id="mn-runnote"></span>
-                  </div>
-                  <div class="meta" id="mn-runstate"></div>
-                  <div class="meta" id="mn-net"></div>
                 </div>
 
                 <div class="card">

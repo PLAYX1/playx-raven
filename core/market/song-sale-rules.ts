@@ -8,7 +8,7 @@
  *     수량형 곡 표(번호표)는 덤이다 — 표를 주고받는 것(교환)에는 이용료를 붙이지 않는다(대체 가능 토큰 교환 수수료 = 가상자산사업자 위험).
  *     그래서 곡 결제 요청에는 자산 칸(asset)을 넣지 않는다(넣으면 수량형 0% 규칙이 걸린다 — btc-pay rvnPaySplit).
  *   · 전달: 값이 10,000 RVN 이하면 1확인, 넘으면 6확인(FINAL).
- *   · 전곡 무료 듣기는 두 곡만(Holy Night Party · 바로 서). 나머지는 30~60초 미리듣기.
+ *   · 전곡 무료 듣기는 Holy Night Party 한 곡(12-13 「바로 서」는 플네시모 곡이라 레이븐볼트에서 뺌). 나머지는 30~60초 미리듣기.
  *   · 화면 말: 「미리듣기」「산 곡 듣기」. 「스트리밍」은 쓰지 않는다. 곡 만든 도구 이름(외부 AI 음악 서비스)은 어디에도 쓰지 않는다.
  */
 import { checkLinkDeliver, type LinkDeliver } from '../creator/auto-deliver-link';
@@ -30,7 +30,7 @@ export const songDeliveryConfirmations = productDeliveryConfirmations;
 
 /* ── 듣기 ─────────────────────────────────────────────────────── */
 /** 전곡을 무료로 들려주는 곡(가수마다 1곡 — 판정 §5). 이 목록 밖의 곡이 전곡을 싣으면 목록 검사가 거절한다. */
-export const FREE_FULL_SONG_SLUGS: readonly string[] = Object.freeze(['holy-night-party', 'baro-seo']);
+export const FREE_FULL_SONG_SLUGS: readonly string[] = Object.freeze(['holy-night-party']);
 export const PREVIEW_MIN_SECONDS = 30;
 export const PREVIEW_MAX_SECONDS = 60;
 export type SongListening = { mode: 'full'; seconds: number } | { mode: 'preview'; seconds: number } | { mode: 'none' };
@@ -61,6 +61,8 @@ export type SongEntry = {
   priceRvn: number;
   /** 대표(운영자)가 만든 곡이면 true — 카드·페이지에 「운영자가 만든 곡」. */
   byOperator: boolean;
+  /** 장르(선택, 12-17 — core/creator/music-genre 의 id). 없거나 모르는 값이면 화면은 「기타」로 본다 — 장르 때문에 목록 전체를 거절하지 않는다. */
+  genre?: string;
   /** 덤으로 함께 가는 곡 표(수량형 자산). 없으면 null. 결제 요청에는 싣지 않는다. */
   asset: string | null;
   /** 이 곡 값을 받는 판매자 주소 — 곡마다 다른 주소(데스크탑이 받은 주소로 어느 곡인지 안다). 대표가 채우기 전에는 null(= 사기 단추 없음). */

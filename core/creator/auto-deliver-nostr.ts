@@ -128,7 +128,7 @@ export const BUYER_STAGE_TEXT: Record<BuyerStage, string> = {
   confirming: '결제 확인 중 · 1분 정도',
   'seller-offline': '판매자 창구가 잠시 꺼져 있어요 — 켜지면 자동으로 받아요',
   delivered: '전달 받음',
-  refused: '판매자 창구가 이 결제로는 열쇠를 줄 수 없대요',
+  refused: '판매자 창구가 이 결제로는 파일을 줄 수 없대요',
 };
 export type DeliverRelay = {
   query(filters: TalkFilter[]): Promise<{ events: NostrEvent[] }>;
@@ -150,8 +150,10 @@ export type BuyerDeps = {
   resendMs?: number;
   /** 이 시간이 지나면 기다림을 멈춘다(오류 'deliver-timeout') — 다음에 다시 부르면 이어서 받는다. 없으면 끝까지 기다린다. */
   timeoutMs?: number;
+  /** 이 시각(초)까지의 거절 글은 못 본 것으로 친다 — 거절된 뒤 사람이 「다시 요청하기」를 눌렀을 때 새 답만 기다린다. */
+  ignoreRefusedUntil?: number;
 };
-export class DeliverRefused extends Error { constructor(readonly code: string) { super('deliver-refused:' + code); this.name = 'DeliverRefused'; } }
+export class DeliverRefused extends Error { constructor(readonly code: string, /** 판매자가 거절한 시각(초). */ readonly at = 0) { super('deliver-refused:' + code); this.name = 'DeliverRefused'; } }
 
 /** 릴레이들의 답에서 가장 새 상태 하나(전달됨이 있으면 그것). */
 export function pickDeliverStatus(order: Pick<BuyerOrder, 'orderSecret' | 'sellerPub' | 'txid' | 'lockPub'>, events: readonly unknown[]): DeliverStatus | null {
@@ -179,7 +181,7 @@ export async function requestAndAwaitGrant(order: BuyerOrder, d: BuyerDeps): Pro
   let last = '';
   const say = (s: BuyerState) => { const k = JSON.stringify(s); if (k !== last) { last = k; d.onState?.(s); } };
   const look = async (): Promise<DeliverStatus | null> => {
-    try { return pickDeliverStatus(order, (await d.relay.query([deliverStatusFilter(order.sellerPub, order.txid, order.lockPub)])).events); } catch { return null; }
+    try { const s = pickDeliverStatus(order, (await d.relay.query([deliverStatusFilter(order.sellerPub, order.txid, order.lockPub)])).events); return s?.s === 'refused' && d.ignoreRefusedUntil !== undefined && s.at <= d.ignoreRefusedUntil ? null : s; } catch { return null; }
   };
   const lan = async (): Promise<string | null> => {
     if (!order.lanOrigin || !d.fetch) return null;
@@ -199,7 +201,7 @@ export async function requestAndAwaitGrant(order: BuyerOrder, d: BuyerDeps): Pro
   const settle = (s: DeliverStatus | null): { grant: string } | null => {
     if (!s) return null;
     if (s.s === 'delivered') { say({ stage: 'delivered' }); return { grant: s.grant }; }
-    if (s.s === 'refused') { say({ stage: 'refused', code: s.code }); throw new DeliverRefused(s.code); }
+    if (s.s === 'refused') { say({ stage: 'refused', code: s.code }); throw new DeliverRefused(s.code, s.at); }
     say({ stage: 'confirming', conf: s.conf, need: s.need });
     return null;
   };

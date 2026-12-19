@@ -36,12 +36,14 @@ for (const [source, values] of Object.entries(DEVICE_COPY)) {
 /* ── 연결 자리(포트) ───────────────────────────────────────── */
 
 /** 가게 키로 서명할 수 있는 문서 종류(Rust storesign::DocKind — 도메인은 Rust 가 정한다). */
-export type SignedDocKind = "device-cert" | "device-revoke" | "product" | "store";
+export type SignedDocKind = "device-cert" | "device-revoke" | "product" | "store" | "product-announce";
 /**
  * 문서 하나에만 쓰는 서명 콜백을 만든다. 11-11: 「아무 32바이트」 서명(store_sign_digest)을 없앴다 — Rust 가 본문으로 다이제스트를
  * 다시 만들고 확인 창에 본문의 실제 값을 보인다. 코어가 넘기는 다이제스트가 Rust 것과 다르면 서명을 쓰지 않는다.
  */
-export type DocSigner = (kind: SignedDocKind, body: object) => SignDigest;
+/** 상품 도장을 찍을 때 **같은 확인 한 번으로** 장터 목록 알림에도 서명받기(Rust 가 본문에서 상품 번호를 다시 만든다). */
+export type AlsoAnnounce = { author: string; got(r: { sig: string; digest: string }): void };
+export type DocSigner = (kind: SignedDocKind, body: object, also?: AlsoAnnounce) => SignDigest;
 /** 가게 키 서명 자리. info() 가 null 이면 「가게 키 연결 전」 — 발급·끊기는 닫힌다. */
 export type StoreKeyPort = {
   /** storeId 가 null 이면 「가게 키는 있으나 가게 문서(번호)가 없다」 — 키 지문은 보이고 발급·끊기는 닫힌다. */
@@ -71,14 +73,15 @@ export function tauriStoreKey(invoke: Invoke0, storeId: () => Promise<string | n
       const id = await storeId().catch(() => null);
       return { storeId: id && SHA_HEX.test(id) ? id : null, storeKey: r.store_key };
     },
-    signerFor: (kind, body) => async digest => {
+    signerFor: (kind, body, also) => async digest => {
       if (!(digest instanceof Uint8Array) || digest.length !== 32) throw new Error("store-sign-digest");
       const hex = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
-      const r = await invoke<{ sig?: string; digest?: string }>("store_sign_doc", { kind, body });
+      const r = await invoke<{ sig?: string; digest?: string; announce?: { sig?: unknown; digest?: unknown } }>("store_sign_doc", { kind, body, ...(also ? { announce: also.author } : {}) });
       // 오류 문구는 Rust 의 고정 문장뿐이지만 화면 코드에는 옮기지 않는다(코드만).
       if (!r || typeof r.sig !== "string" || !/^[0-9a-f]{128}$/.test(r.sig)) throw new Error("store-sign-reply");
       // Rust 가 본문으로 만든 다이제스트 = 코어가 서명하려는 다이제스트. 다르면(본문·도메인 어긋남) 그 서명은 쓰지 않는다.
       if (r.digest !== hex) throw new Error("store-sign-mismatch");
+      if (also && typeof r.announce?.sig === "string" && typeof r.announce.digest === "string") also.got({ sig: r.announce.sig, digest: r.announce.digest });
       return unhex(r.sig);
     },
   };

@@ -9,7 +9,7 @@ import {
   applyAutoStep, autoSummary, deliveryConfirmations, AUTO_RETRY_BASE_MS, AUTO_RETRY_MAX_MS, enqueueAutoRequest, ledgerOfQueue, OWNER_FEE_BPS,
   type AutoOrder, type AutoQueue, type AutoStep, type AutoSummary,
 } from '../core/creator/auto-deliver';
-import { isProductAsset, productIdOfAsset, type DeskProduct } from '../core/creator/auto-deliver-product';
+import { isProductAsset, productIdOfAsset, readDeskProducts, type DeskProduct } from '../core/creator/auto-deliver-product';
 import { checkProductLockRequest, decodeProductLockRequest, type VerifiedProductLock } from '../core/creator/product-lock';
 
 /** 결제가 확인된 주문을 다시 보는 간격(열쇠 없이 본 결과는 크게 안 바뀐다 — 내가 보낼 때 다시 판정한다). */
@@ -24,6 +24,20 @@ export function deskProductIds(list: readonly DeskProduct[] | undefined, verifie
   const out = new Set<string>();
   for (const p of list ?? []) if (p?.linkId === 'desk' && verified.has(p.productId)) out.add(p.productId);
   return out;
+}
+
+/** Rust 가 같이 두는 옛 판 글(auto_deliver.rs `older`). */
+type WithOlder = DeskProduct & { older?: string[] };
+export type ProductOf = (request: string) => VerifiedProductLock | undefined;
+/**
+ * 주문마다 **그 주문이 가리키는 판**(order.docHash)의 문서를 고른다 — 판매자가 내리거나 고친 뒤에도 옛 판으로 산 사람에게 내준다.
+ * 맞는 판이 없으면 지금 판(core 가 「다른 판」으로 거절한다). 서명·상품 번호는 판마다 core readDeskProducts 가 확인한다.
+ */
+export function orderProduct(list: readonly WithOlder[] | undefined, tip: ReadonlyMap<string, VerifiedProductLock>): ProductOf {
+  const all = new Map<string, VerifiedProductLock>();
+  for (const p of list ?? []) for (const doc of Array.isArray(p.older) ? p.older : []) { const v = readDeskProducts([{ productId: p.productId, doc }]).get(p.productId); if (v) all.set(`${v.productId}:${v.docHash}`, v); }
+  for (const v of tip.values()) all.set(`${v.productId}:${v.docHash}`, v);
+  return request => { const d = decodeProductLockRequest(request); return d ? all.get(`${d.productId}:${d.order.docHash}`) ?? tip.get(d.productId) : undefined; };
 }
 
 export type Probe = AutoStep | { kind: 'paid'; need: number; tx: LockTx | null; meta: { title?: string; priceAtoms?: string; sellerAtoms?: string } };
@@ -46,8 +60,32 @@ export function probeProductOrder(o: Pick<AutoOrder, 'request'>, product: Verifi
   return { kind: 'refuse', code: v.code };
 }
 
+/** 「조회됐는데 거래가 없던」 시간 — missMs = 지금까지 센 시간, missAt = 이어서 셀 시각(조회에 실패한 뒤에는 없음). 대기열 글에 같이 남는다. */
+type MissClock = AutoOrder & { missMs?: number; missAt?: number | null };
+/**
+ * 12-17 3차(아스트라 B): 거래가 안 보여 거절하는 7일(core)은 **노드가 제대로 답한 시간만** 센다.
+ * 노드가 꺼졌거나 따라잡는 중이라 못 읽은 시간까지 세면, 정상 결제가 거절된다. 규칙은 core 그대로 쓰고 기준 시각만 맞춰 준다.
+ */
+export function withMissClock(q: AutoQueue, id: string, step: Probe, nowMs: number, apply: (q: AutoQueue) => AutoQueue): AutoQueue {
+  const o: MissClock | undefined = q.orders.find(x => x.id === id);
+  if (!o || o.state !== 'waiting') return apply(q);
+  const edit = (from: AutoQueue, f: (x: MissClock) => MissClock): AutoQueue => ({ ...from, orders: from.orders.map(x => x.id === id ? f(x) : x) });
+  const missing = step.kind === 'judged' && !step.verdict.ok && step.verdict.code === 'tx-missing';
+  if (!missing) {
+    const blind = step.kind === 'fault';
+    return edit(apply(q), x => { const { missMs, missAt: _, ...rest } = x; return blind && x.state === 'waiting' ? { ...rest, ...(missMs ? { missMs } : {}), missAt: null } : rest; });
+  }
+  const since = o.missAt === undefined ? (o.code === 'node' ? null : o.received) : o.missAt;
+  const missMs = (o.missMs ?? 0) + (since === null ? 0 : Math.max(0, nowMs - since));
+  return edit(apply(edit(q, x => ({ ...x, received: nowMs - missMs }))), x => {
+    const { missMs: _m, missAt: _a, ...rest } = x;
+    return x.state === 'waiting' ? { ...rest, received: o.received, missMs, missAt: nowMs } : { ...rest, received: o.received };
+  });
+}
+
 /** 본 결과를 대기열에 적는다. paid 는 기다림 그대로(code 'paid') — 보내는 것은 사람(또는 켜진 자동 보내기)이 열쇠로 다시 판정할 때만. */
-export function applyProbe(q: AutoQueue, id: string, r: Probe, nowMs: number): AutoQueue {
+export const applyProbe = (q: AutoQueue, id: string, r: Probe, nowMs: number): AutoQueue => withMissClock(q, id, r, nowMs, x => probed(x, id, r, nowMs));
+function probed(q: AutoQueue, id: string, r: Probe, nowMs: number): AutoQueue {
   const o = q.orders.find(x => x.id === id);
   if (!o || o.state !== 'waiting') return q;
   // 12-14 7차(아스트라 P1-2): 결제가 한 번 보인 주문(paid · 확인 수 기다림)은 조회 실패·거래 안 보임으로 「결제 전」이 되지 않는다 —
@@ -68,12 +106,12 @@ export function applyProbe(q: AutoQueue, id: string, r: Probe, nowMs: number): A
  * 대기열이 가득 찼을 때(기다림 500) 새 요청을 받기 전에: 열쇠·거래 없이 바로 알 수 있는 쓰레기를 먼저 「못 줌」으로 뺀다
  * (내 상품이 아님 · 서명·모양이 틀림). 진짜 구매 요청은 건드리지 않는다.
  */
-export function evictJunk(q: AutoQueue, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number): AutoQueue {
+export function evictJunk(q: AutoQueue, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number, of: ProductOf = orderProduct([], products)): AutoQueue {
   let out = q;
   for (const o of q.orders) {
     if (o.state !== 'waiting' || !isProductAsset(o.asset)) continue;
     const pid = productIdOfAsset(o.asset);
-    const product = products.get(pid);
+    const product = products.has(pid) ? of(o.request) : undefined;
     if (!product) { out = applyAutoStep(out, o.id, { kind: 'refuse', code: 'not-mine' }, nowMs); continue; }
     if (!desk.has(pid) || o.code) continue;   // 이미 본 주문 · 폰 상품은 그대로
     const r = probeProductOrder(o, product, null, ledgerOfQueue(out), Math.floor(nowMs / 1000));
@@ -94,10 +132,10 @@ export function evictOldestUnseen(q: AutoQueue, desk: ReadonlySet<string>, nowMs
 }
 
 /** 받은 함 글 하나를 대기열에 넣는다. 가득 찼으면 쓰레기 → 거래가 안 보인 가장 오래된 주문 순으로 비우고 다시. 그래도 가득이면 null(받은 함에 그대로 둔다 — 잃지 않는다). */
-export function enqueueKeeping(q: AutoQueue, text: string, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number): AutoQueue | null {
+export function enqueueKeeping(q: AutoQueue, text: string, products: ReadonlyMap<string, VerifiedProductLock>, desk: ReadonlySet<string>, nowMs: number, of: ProductOf = orderProduct([], products)): AutoQueue | null {
   let r = enqueueAutoRequest(q, text, nowMs);
   if (r.id) return r.queue;
-  let cleared = evictJunk(q, products, desk, nowMs);
+  let cleared = evictJunk(q, products, desk, nowMs, of);
   r = enqueueAutoRequest(cleared, text, nowMs);
   if (r.id) return r.queue;
   cleared = evictOldestUnseen(cleared, desk, nowMs);

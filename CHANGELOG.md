@@ -1,5 +1,37 @@
 # 변경 기록
 
+## 0.9.85
+
+### 한국어
+
+- 노래·책·파일을 올려 팔 수 있어요. 파일은 잠가서 올리고, 결제가 확인되면 산 사람에게 여는 정보를 보내요. 「자동으로」와 「직접 보내기」 가운데 고를 수 있어요. 이 컴퓨터가 켜져 있을 때 보내요.
+- 장터에서 노래·책·파일을 RVN 으로 사고 받을 수 있어요. 사기 전에 표지·미리듣기·맛보기를 보고, 값·이용료·네트워크 수수료를 확인한 뒤 눌러요. 파일을 먼저 받아 확인한 다음에 결제하고, 산 것은 「산 파일」에 모여요.
+- 노래·책·파일마다 지난주에 많이 산 것 순위가 있어요. 노래는 장르로도 골라 봐요.
+- 게임 안에서 파는 물건을 RVN 으로 살 수 있어요. 판매자가 서명한 값표의 값으로만 결제하고, 결제가 전해졌는지 모르면 다시 내지 않고 먼저 찾아봐요.
+- 채굴 설정이 쉬워졌어요. 그래픽카드와 채굴기에 맞춰 앱이 설정하고 「채굴 켜기」만 누르면 돼요. 전기값이 더 드는 날은 먼저 알려 줘요. 윈도우 NVIDIA 컴퓨터 한 대에서 켜고 끄는 것을 확인했고, AMD 카드는 아직 시험 전이에요.
+- 고친 것: 앱을 다시 켰을 때 노드 화면이 비어 보이던 것, 설치 직후 파일 보관이 켜지지 않던 것, 한 판 결제가 한 번 실패하면 계속 막히던 것, 첫 판 무료 게임이 값을 묻던 것, 앱 이름이 바뀐 뒤 자동 시작이 되지 않던 것.
+- 화면이 별빛 모습으로 바뀌었어요. 밝은 화면은 종이 빛, 어두운 화면은 밤하늘 빛이고, 금색은 「보내기」에만 써요.
+- 이야기 목록과 라비 창 위에 날씨·계절 하늘이 보여요. 크리스마스 같은 날에는 라비도 차려입어요. 설정의 「날씨와 특별한 날」에서 바꾸거나 끌 수 있어요.
+- 왼쪽 메뉴 차례를 이야기 · 라비 · 내 지갑 · 장터 · 내 가게로 바꿨어요. 「대화」는 「이야기」가 됐어요.
+- 상품이 보이는 곳에 판매 당사자 안내와 운영자 정보를 적었고, 코인을 사고파는 상품은 올릴 수 없어요.
+- 컴퓨터에 옛 레이븐 코어(4.8.0보다 낮은 판)가 깔려 있으면 그것 대신 함께 든 새 노드를 켜요. 처음 바꾸기 전에 지갑 사본을 한 번 남기고, 깔린 프로그램과 지갑 파일은 지우지 않아요.
+- 윈도우 허용 창에 「레이븐볼트 노드」, 「레이븐볼트 파일 보관」으로 보이고, 창이 뜨기 전에 앱이 먼저 알려 줘요. 「방화벽 열기」가 듣지 않던 문제도 고쳤어요.
+
+### English
+
+- Sell songs, books and files. Files are uploaded locked, and the buyer gets what they need to open them once payment is confirmed. Choose automatic or manual sending; this computer needs to be on to send.
+- Buy songs, books and files with RVN in the Market. See the cover, preview and sample first, then check the price, service fee and network fee before you confirm. The file is downloaded and checked before you pay, and everything you buy is kept under "Purchased files".
+- Weekly rankings show what people bought most last week, for songs, books and files. Songs can also be browsed by genre.
+- Buy items inside games with RVN. Only prices signed by the seller are used, and if a payment's result is unknown the app looks for it first instead of paying again.
+- Mining is easier to set up: the app matches your graphics card and miner, and you just tap "Start mining". It tells you first on days when electricity costs more. Starting and stopping was checked on one Windows PC with an NVIDIA card; AMD cards have not been tested yet.
+- Fixed: the node screen looking empty after reopening the app, file storage not starting right after install, a failed game payment blocking later ones, free first plays asking for payment, and auto-start not working after the app's name changed.
+- The app has a new starlight look: paper tones in light mode, night-sky tones in dark mode, and gold only on "Send".
+- A weather and season sky appears above your chats and Ravi, who dresses up on days like Christmas. Change or turn it off in Settings.
+- The left menu now runs Chats, Ravi, My wallet, Market, My shop.
+- Product screens now show who the seller is and the operator's details, and listings that trade coins are not allowed.
+- If an old Raven Core (below 4.8.0) is installed, the app now runs its bundled newer node instead. It keeps one copy of your wallet file before switching, and your installed program and wallet file are not deleted.
+- Windows permission prompts now show "RavenVault Node" and "RavenVault Files", and the app explains them beforehand. "Open firewall" now works as intended.
+
 ## 0.9.84
 
 - 새 컴퓨터에서 처음 켤 때 노드가 켜지지 않고 기다리기만 하던 문제를 고쳤어요. 첫 화면에서 「새 지갑 만들기」를 누르면 노드와 우체국이 함께 켜지고, 무엇이 켜지는지 한 줄로 알려 줘요.

@@ -288,6 +288,7 @@ pub(crate) trait Node {
 pub(crate) struct AppNode;
 impl Node for AppNode {
     async fn call(&self, method: &str, params: Value) -> Result<Value, RpcFailure> {
+        if method == "getblockchaininfo" { return crate::raven::chain_info_real().await; }
         crate::raven::call_rpc_detailed(method, params).await
     }
     async fn secret(&self, method: &str, params: Value) -> Result<Value, String> {
@@ -604,26 +605,47 @@ fn find_send(list: &Value, to: &str, it: &Item, since: u64, used: &[String]) -> 
     })
 }
 
+/// 거래 목록을 끝까지 넘겨 읽는다 → (줄들, 빠짐없이 읽었나). 첫 쪽도 못 읽으면 오류.
+async fn all_sends(node: &impl Node) -> Result<(Value, bool), String> {
+    let mut out: Vec<Value> = Vec::new();
+    for page in 0..200u64 {
+        match node.call("listtransactions", json!(["*", 500, page * 500, true])).await {
+            Ok(Value::Array(l)) => { let last = l.len() < 500; out.extend(l); if last { return Ok((Value::Array(out), true)); } }
+            _ if page == 0 => return Err(NODE_SAY.into()),
+            _ => break,
+        }
+    }
+    Ok((Value::Array(out), false))
+}
+/// 지금 열린 지갑이 이사를 시작한 그 옛 지갑인가 — 첫 보내기 전에 적어 둔 옛 주소(`rvn_addrs`)의 주인인지로 본다.
+/// (`getwalletinfo` 의 hdseedid 는 12단어 지갑이면 모두 같은 값이라 쓰지 않는다.) 하나라도 모르면 아니다.
+async fn same_wallet(st: &MoveState, node: &impl Node) -> bool {
+    let Some(a) = st.rvn_addrs.first() else { return false };
+    node.call("validateaddress", json!([a])).await.is_ok_and(|v| v["ismine"] == true)
+}
+
 /// 자산 보내기 찾기: 자산 보내기는 수수료 RVN 의 거스름을 지갑에 남긴다. 아직 안 쓴 동전(대기열 포함)의 거래마다
 /// `gettransaction.asset_details` 에 「이 자산 → 새 주소 · 보냄」이 있는지 본다. 못 찾으면 None.
-async fn find_asset_send(node: &impl Node, to: &str, name: &str, used: &[String]) -> Option<String> {
-    let u = node.call("listunspent", json!([0])).await.ok()?;
+/// 둘째 값 = 빠짐없이 봤나(동전이 400개를 넘거나 하나라도 못 읽으면 거짓).
+async fn find_asset_send(node: &impl Node, to: &str, name: &str, used: &[String]) -> (Option<String>, bool) {
+    let Some(u) = node.call("listunspent", json!([0])).await.ok().and_then(|v| v.as_array().cloned()) else { return (None, false) };
+    let mut whole = u.len() <= 400;
     let mut seen: Vec<String> = Vec::new();
-    for e in u.as_array()?.iter().take(400) {
+    for e in u.iter().take(400) {
         let Some(t) = e["txid"].as_str().filter(|t| btc::hex64(t)) else { continue };
         if seen.iter().any(|s| s == t) || used.iter().any(|u| u.eq_ignore_ascii_case(t)) {
             continue;
         }
         seen.push(t.to_string());
-        let Ok(g) = node.call("gettransaction", json!([t])).await else { continue };
+        let Ok(g) = node.call("gettransaction", json!([t])).await else { whole = false; continue };
         let hit = g["asset_details"].as_array().is_some_and(|a| {
             a.iter().any(|d| d["asset_name"] == name && d["destination"] == to && d["category"] == "send")
         });
         if hit {
-            return Some(t.to_ascii_lowercase());
+            return (Some(t.to_ascii_lowercase()), whole);
         }
     }
-    None
+    (None, whole)
 }
 
 /// 결과를 모르는 노드 보내기를 사실로만 닫는다. 돌려주는 상태: sent · todo · unsure.
@@ -648,10 +670,10 @@ async fn resolve_node_item(dir: &Path, st: &MoveState, it: &mut Item, node: &imp
         return Ok(());
     };
     let born = now().saturating_sub(age.as_secs());
-    let list = node.call("listtransactions", json!(["*", 500, 0, true])).await.map_err(|_| NODE_SAY.to_string())?;
+    let (list, listed) = all_sends(node).await?;
     // 다른 칸이 이미 영수증으로 가진 거래는 이 칸의 것이 아니다(두 번째 RVN 칸이 첫 번째 거래를 집지 않게).
     let used: Vec<String> = st.items.iter().filter(|o| o.key != it.key).filter_map(|o| o.txid.clone()).collect();
-    let found = if it.kind == "asset" { find_asset_send(node, &st.new_rvn, &it.name, &used).await } else { find_send(&list, &st.new_rvn, it, born, &used) };
+    let (found, whole) = if it.kind == "asset" { find_asset_send(node, &st.new_rvn, &it.name, &used).await } else { (find_send(&list, &st.new_rvn, it, born, &used), listed) };
     if let Some(txid) = found {
         guard::settle_pending(dir, &lane, &st.id, &intent, Some(&txid)).map_err(|_| UNSURE_SAY.to_string())?;
         it.state = "sent".into();
@@ -675,6 +697,12 @@ async fn resolve_node_item(dir: &Path, st: &MoveState, it: &mut Item, node: &imp
         b >= it.sats
     };
     let mark = dir.join(format!("{lane}.notfound"));
+    // 🔴 「목록에 없다」는 보낸 그 지갑을, 장부 끝까지 따라온 노드에서, 빠짐없이 봤을 때만 뜻이 있다. 아니면 모름을 지킨다.
+    if !whole || !same_wallet(st, node).await || !node_synced(node).await? {
+        let _ = std::fs::remove_file(&mark);
+        it.state = "unsure".into();
+        return Ok(());
+    }
     let first = std::fs::read_to_string(&mark).ok().and_then(|t| t.trim().parse::<u64>().ok()).filter(|t| *t >= born);
     match crate::pay_qr::missing_decision(age.as_secs(), first, now(), false) {
         crate::pay_qr::Missing::Unsent if still => {

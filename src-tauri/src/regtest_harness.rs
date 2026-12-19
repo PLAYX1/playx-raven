@@ -22,7 +22,7 @@ pub async fn swap_take(hex: String, broadcast: bool, passphrase: Option<String>)
     crate::swap::swap_take(hex, broadcast, passphrase, None).await
 }
 pub async fn market_publish_listing(offer_hex: String, title: String, summary: String, category: String) -> Result<Value, String> {
-    crate::market_listing::market_publish_listing(offer_hex, title, summary, category, None).await
+    crate::market_listing::market_publish_listing(offer_hex, title, summary, category, None, None).await
 }
 pub async fn market_browse(category: Option<String>) -> Result<Value, String> {
     crate::market_listing::market_browse(category, None).await
@@ -188,3 +188,146 @@ pub async fn keeper_designate(files: serde_json::Value, mine: serde_json::Value)
     crate::keepers::keeper_designation_publish(files.as_array().cloned().unwrap_or_default(), mine.as_array().cloned().unwrap_or_default()).await
 }
 pub fn keeper_served() -> Vec<String> { crate::arcade_gw::served_files() }
+
+// ── 12-17 장터 상품 팔고 사기: 화면 코드(실제 TS)를 node 로 돌리고, 그 invoke 를 앱 명령 그대로에 잇는 다리 ──────────────
+// 부르는 쪽(파는 사람/사는 사람)마다 앱 자료 폴더가 다르다. 한 번에 하나씩만 돈다(PLAYX_RAVEN_HOME 을 바꾸므로).
+// 여기서 앱과 다른 것 셋: ① 가게 서명 확인 창은 늘 「확인」 ② 높이는 이용료 일정이 시작된 뒤로 옮김 ③ regtest 주소 글자 ↔ 문서의 메인넷 글자(같은 hash160).
+async fn product_cmd(cmd: &str, a: &Value) -> Result<Value, String> {
+    let s = |k: &str| a[k].as_str().unwrap_or("").to_string();
+    let main = |x: &str| crate::electrum::base58check(x).map(|raw| crate::words::base58check(0x3c, &raw[1..])).unwrap_or_else(|_| x.to_string());
+    match cmd {
+        "store_key_info" => crate::storesign::store_key_info().await,
+        "store_sign_doc" => {
+            let (mut w, mut p) = crate::identity::words_async().await.map_err(crate::identity::SeedFailure::public_error)?;
+            let me = crate::product_announce::my_author();
+            let r = crate::storesign::sign_doc_flow_as(false, &s("kind"), &a["body"], a["announce"].as_str(), me.as_deref(), |_| true, || Ok((w.clone(), p.clone())));
+            crate::words::wipe(&mut w); crate::words::wipe(&mut p);
+            r
+        }
+        "work_pay_address" => { let mut r = crate::song_payto::work_pay_address(s("kind"), s("key")).await?; r["address"] = main(r["address"].as_str().unwrap_or("")).into(); Ok(r) }
+        "market_chain_tip" => { let h = call_height().await?; Ok(serde_json::json!({ "height": h + 10_000_000, "synced": true })) }
+        "song_sell_door" => crate::song_sell::song_sell_door().map(Value::from),
+        "song_sell_register" => crate::song_sell::song_sell_register(s("productId"), s("doc")),
+        "song_sell_publish" => crate::song_sell::song_sell_publish(a["doc"].clone()).await,
+        "song_sell_readback" => crate::song_sell::song_sell_readback(s("hash")).await,
+        "product_announce_me" => Ok(crate::product_announce::product_announce_me()),
+        "product_announce_products" => Ok(crate::product_announce::product_announce_products()),
+        "product_announce_publish" => crate::product_announce::product_announce_publish(a["tags"].clone(), a["after"].as_i64()).await,
+        "product_announce_list" => crate::product_announce::product_announce_list().await,
+        "product_announce_doc" => crate::product_announce::product_announce_doc(s("productId")).await,
+        "product_public_file" => crate::product_buy::product_public_file(s("productId"), s("what"), a["index"].as_u64().map(|n| n as usize)).await,
+        "auto_deliver_state" => crate::auto_deliver::auto_deliver_state(),
+        "auto_deliver_set" => crate::auto_deliver::auto_deliver_set(a["on"] == true).map(Value::from),
+        "auto_deliver_store" => crate::auto_deliver::auto_deliver_store(s("queue")).map(|_| Value::Null),
+        "auto_deliver_inbox_drop" => crate::auto_deliver::auto_deliver_inbox_drop(serde_json::from_value(a["ids"].clone()).unwrap_or_default()).map(Value::from),
+        "auto_deliver_note" => crate::auto_deliver::auto_deliver_note(a["line"].clone()).map(|_| Value::Null),
+        "lock_tx_info" => { let mut t = crate::lockkey::lock_tx_info(s("txid")).await?; if t.is_null() { return Ok(t); } let l: Vec<Value> = t["inputAddresses"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(|x| main(x).into()).collect(); t["inputAddresses"] = l.into(); Ok(t) }
+        "lock_secret_get" => crate::lockkey::lock_secret_get(s("name")),
+        "lock_secret_put" => crate::lockkey::lock_secret_put(s("name"), s("hex")),
+        "product_buy_prepare" => crate::product_buy::product_buy_prepare(s("productId"), a["order"].clone()).await,
+        "product_buy_cancel" => { crate::product_buy::product_buy_cancel(); Ok(Value::Null) }
+        "product_buy_sign" => crate::product_buy::product_buy_sign(s("id"), s("totalAtoms"), s("lockPub"), a["at"].as_i64().unwrap_or(0), a["passphrase"].as_str().map(str::to_string)).await,
+        "product_buy_send" => crate::product_buy::product_buy_send(s("orderHash")).await,
+        "product_buy_resend" => crate::product_buy::product_buy_resend(s("orderHash")).await,
+        "product_buy_ledger" => crate::product_buy::product_buy_ledger().await,
+        "product_buy_confirmations" => crate::product_buy::product_buy_confirmations(s("txid")).await.map(Value::from),
+        "product_buy_kept_doc" => crate::product_buy::product_buy_kept_doc(s("productId")),
+        "product_buy_done" => crate::product_buy::product_buy_done(s("orderHash")).await.map(|_| Value::Null),
+        "product_orders_read" => crate::product_buy::product_orders_read().map(|t| t.map_or(Value::Null, Value::from)),
+        "product_order_put" => crate::product_buy::product_order_put(a["order"].clone(), a["create"] == true).await.map(|_| Value::Null),
+        "product_order_drop" => crate::product_buy::product_order_drop(s("id"), a["txid"].as_str().map(str::to_string), a["signed"].as_str().map(str::to_string)).await.map(|_| Value::Null),
+        "product_order_sign" => crate::product_buy::product_order_sign(s("id"), s("by"), a["signed"].clone()).await.map(|_| Value::Null),
+        "product_order_claim" => crate::product_buy::product_order_claim(a["order"].clone()).await.map(Value::from),
+        "product_file_held" => crate::product_buy::product_file_held(s("productId"), a["offset"].as_u64().unwrap_or(0), a["length"].as_u64().unwrap_or(0)).map(Value::from),
+        "product_key_probe" => Ok(crate::product_buy::product_key_probe().into()),
+        "product_door_query" => crate::product_buy::product_door_query(a["filter"].clone()).await,
+        "product_door_publish" => crate::product_buy::product_door_publish(a["event"].clone()).await.map(Value::from),
+        "product_file_keep" => crate::product_buy::product_file_keep(s("productId")).await.map(|_| Value::Null),
+        "product_file_probe" => crate::product_buy::product_file_probe(s("productId"), s("url"), a["start"].as_u64(), a["end"].as_u64()).await,
+        "product_file_get" => crate::product_buy::product_file_get(s("orderHash")).await,
+        "product_file_read" => crate::product_buy::product_file_read(s("orderHash"), a["offset"].as_u64().unwrap_or(0), a["length"].as_u64().unwrap_or(0)).map(Value::from),
+        "harness_door_tick" => crate::auto_deliver_door::tick().await,
+        "harness_rpc" => crate::raven::call_rpc(a["method"].as_str().unwrap_or(""), a["params"].clone()).await,
+        // 게임 결제와 상품 구매가 같은 동전을 두고 겨룰 때(시험): 앱이 쓰는 준비·보내기 함수 그대로.
+        "harness_arcade_quote" => crate::arcade_money::quote(&serde_json::from_value(a["bill"].clone()).map_err(|e| e.to_string())?).await,
+        "harness_arcade_pay" => crate::arcade_money::pay(&s("token"), None).await,
+        "harness_restart" => { crate::product_buy::forget_memory(); Ok(Value::Null) }
+        _ => Err(format!("다리에 없는 명령 {cmd}")),
+    }
+}
+async fn call_height() -> Result<i64, String> { crate::raven::call_rpc("getblockcount", serde_json::json!([])).await?.as_i64().ok_or_else(|| "height".into()) }
+
+/// POST /<actor> {cmd, args} → {ok} | {err}. homes[actor] = 그 사람의 앱 자료 폴더. 돌려주는 값은 `http://127.0.0.1:…`.
+pub async fn start_bridge(homes: Vec<(String, std::path::PathBuf)>) -> String {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let homes = std::sync::Arc::new(homes);
+    let app = axum::Router::new().route("/{actor}", axum::routing::post(move |axum::extract::Path(actor): axum::extract::Path<String>, axum::Json(b): axum::Json<Value>| {
+        let homes = homes.clone();
+        async move {
+            let _g = ONE.lock().await;
+            let Some((_, home)) = homes.iter().find(|(n, _)| *n == actor) else { return axum::Json(serde_json::json!({ "err": "누구" })) };
+            std::env::set_var("PLAYX_RAVEN_HOME", home);
+            axum::Json(match product_cmd(b["cmd"].as_str().unwrap_or(""), &b["args"]).await { Ok(v) => serde_json::json!({ "ok": v }), Err(e) => serde_json::json!({ "err": e }) })
+        }
+    })).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bridge bind");
+    let addr = l.local_addr().expect("bridge addr");
+    tokio::spawn(async move { let _ = axum::serve(l, app).await; });
+    format!("http://{addr}")
+}
+
+/// 공개 릴레이 흉내(서명이 맞는 글은 종류를 안 가리고 받는다 — 앱 안 릴레이는 남의 겉봉 1059 를 받지 않아 창구 요청을 못 나른다). 메모리만.
+pub async fn start_public_relay() -> String {
+    use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+    static ALL: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(vec![]);
+    fn hit(f: &Value, e: &Value) -> bool {
+        let has = |l: &Value, v: &Value| l.as_array().is_some_and(|l| l.contains(v));
+        f.as_object().is_some_and(|f| f.iter().all(|(k, v)| match k.as_str() {
+            "kinds" => has(v, &e["kind"]), "authors" => has(v, &e["pubkey"]), "ids" => has(v, &e["id"]),
+            "since" => e["created_at"].as_i64() >= v.as_i64(), "until" => e["created_at"].as_i64() <= v.as_i64(), "limit" => true,
+            t if t.starts_with('#') => e["tags"].as_array().is_some_and(|l| l.iter().any(|x| x[0] == t[1..] && has(v, &x[1]))),
+            _ => false,
+        }))
+    }
+    async fn serve(mut ws: WebSocket) {
+        while let Some(Ok(m)) = ws.recv().await {
+            let Message::Text(t) = m else { continue };
+            let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
+            let mut out = vec![];
+            match v[0].as_str() {
+                Some("EVENT") => {
+                    let ok = crate::relay::verify(&v[1]);
+                    if ok { let mut l = ALL.lock().unwrap(); if !l.iter().any(|e| e["id"] == v[1]["id"]) { l.push(v[1].clone()); } }
+                    out.push(serde_json::json!(["OK", v[1]["id"], ok, ""]));
+                }
+                Some("REQ") => {
+                    let mut l: Vec<Value> = { let l = ALL.lock().unwrap(); l.iter().filter(|e| v.as_array().is_some_and(|a| a[2..].iter().any(|f| hit(f, e)))).cloned().collect() };
+                    l.sort_by_key(|e| -e["created_at"].as_i64().unwrap_or(0));
+                    out.extend(l.into_iter().map(|e| serde_json::json!(["EVENT", v[1], e])));
+                    out.push(serde_json::json!(["EOSE", v[1]]));
+                }
+                _ => {}
+            }
+            for o in out { if ws.send(Message::Text(o.to_string().into())).await.is_err() { return; } }
+        }
+    }
+    let app = axum::Router::new().route("/", axum::routing::get(|ws: WebSocketUpgrade| async { ws.on_upgrade(serve) }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("relay bind");
+    let addr = l.local_addr().expect("relay addr");
+    tokio::spawn(async move { let _ = axum::serve(l, app).await; });
+    format!("ws://{addr}/")
+}
+
+// ── 12-17 오락실 돈: 문서 서명 확인은 단위 시험이 하고, 여기서는 앱이 쓰는 준비·보내기 함수를 그대로 부른다 ──
+pub use crate::arcade_money::Bill as ArcadeBill;
+pub async fn arcade_quote(b: &ArcadeBill) -> Result<Value, String> { crate::arcade_money::quote(b).await }
+pub async fn arcade_pay(token: &str, passphrase: Option<String>) -> Result<Value, String> { crate::arcade_money::pay(token, passphrase).await }
+pub fn arcade_give(b: &ArcadeBill, txid: &str) -> Result<String, String> { crate::arcade_money::give(&crate::arcade_money::dir(), &b.key, txid) }
+pub fn arcade_sent(b: &ArcadeBill, txid: &str) -> Result<(), String> { crate::arcade_money::sent(&crate::arcade_money::dir(), &b.key, txid) }
+pub fn arcade_ack(b: &ArcadeBill, txid: &str) -> Result<(), String> { crate::arcade_money::ack(&crate::arcade_money::dir(), &b.key, txid, "got") }
+pub async fn arcade_set_aside(b: &ArcadeBill) -> Result<(), String> { crate::arcade_money::set_aside(b).await }
+pub async fn arcade_owned(key: &str, items: &[&str]) -> Value { crate::arcade_money::owned(key, &items.iter().map(|s| s.to_string()).collect::<Vec<_>>()).await }
+pub fn arcade_lane(b: &ArcadeBill) -> String { b.lane() }
+pub fn app_lock_cycle() { crate::app_lock::lock_cycle_for_harness() }
+pub async fn pay_qr_check(pay_to: &str, price: u64, pay_ref: &str, asset: &str) -> Result<Value, String> { crate::pay_qr::pay_qr_rvn_check(pay_to.into(), price.to_string(), pay_ref.into(), Some(asset.into())).await }
+pub async fn pay_qr(pay_to: &str, price: u64, pay_ref: &str, asset: &str) -> Result<Value, String> { crate::pay_qr::pay_qr_rvn(pay_to.into(), price.to_string(), pay_ref.into(), Some(asset.into()), None).await }

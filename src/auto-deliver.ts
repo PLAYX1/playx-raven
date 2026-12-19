@@ -1,6 +1,6 @@
 import { decodeLockRequest, processLockRequest, type LockTx, type Rng } from '../core/creator/lock';
 import { DESK_QUEUE_EVENT, withDeskQueue } from './desk-queue-lock';
-import { applyProbe, deskProductIds, enqueueKeeping, manualSummary, probeProductOrder, PROBE_PER_TICK, PROBE_RECHECK } from './desk-probe';
+import { applyProbe, deskProductIds, enqueueKeeping, manualSummary, orderProduct, probeProductOrder, type ProductOf, PROBE_PER_TICK, PROBE_RECHECK, withMissClock } from './desk-probe';
 import { decodeProductLockRequest } from '../core/creator/product-lock';
 import { lockCipherSize, verifyManifest, type CreatorManifest } from '../core/creator/manifest';
 import { OPEN_MARKET_GAME_INDEX } from '../core/creator/open-market';
@@ -66,11 +66,11 @@ export const AUTO_COPY = {
   what: '켜 두면 이 컴퓨터가 결제를 확인하고 구매자에게 열람 키를 저절로 보내요. 돈은 구매자 → 내 지갑으로 곧장 오고, 이 컴퓨터는 돈을 보내지 않아요.',
   rules: '10,000 RVN 이하는 1확인, 그보다 크면 6확인 뒤에 보내요. 이용료(1%) 출력이 함께 있는 결제(레이븐볼트 지갑 결제)만 저절로 보내요.',
   needOn: '이 컴퓨터가 켜져 있고 레이븐볼트가 열려 있어야 해요(창은 닫아도 돼요). 컴퓨터가 꺼져 있으면 구매자는 켤 때까지 기다려요. 켜 둔 동안은 컴퓨터가 잠들지 않게 붙잡아요(화면은 꺼져도 돼요).',
-  locked: '앱이 잠겨 있어(대기화면·매장용) 판매 창구가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.',
+  locked: '앱이 잠겨 있어(대기화면·매장용) 파일 보내기가 쉬는 중이에요. 받은 요청은 모아 뒀다가 잠금을 풀면 이어서 보내요.',
   review: '암호 조합(RV-LOCK v1): 독립 검수 전',
   limits: '열쇠를 받은 사람이 파일을 남에게 주는 것은 기술로 막을 수 없어요. 한 번 보낸 열쇠는 거둘 수 없어요.',
   login: '컴퓨터를 켜면 레이븐볼트도 켜기',
-  off: '판매 창구 꺼짐',
+  off: '파일 보내기 꺼짐',
   relay: '인터넷 손님과는 공개 릴레이로만 주고받아요 — 이 컴퓨터는 바깥에서 들어오는 문을 열지 않아요. 곡 링크로 산 결제는 곡마다 다른 받는 주소로 알아보고, 폰에서 올린 곡은 폰이 맡기면 함께 팔아요.',
 } as const;
 
@@ -80,14 +80,14 @@ export type AutoStatus = {
 };
 
 const minutesAgo = (ms: number) => Math.max(0, Math.round(ms / 60_000));
-/** 「판매 창구 켜짐 · 마지막 확인 1분 전」 */
+/** 「파일 보내기 켜짐 · 마지막 확인 1분 전」 */
 /** 사전 틀 + 값(번역은 i18n tf 가 한다 — 값이 섞인 문장도 네 나라 말로). */
 export function statusParts(s: Pick<AutoStatus, 'on' | 'locked' | 'lastCheck'>, now: number): [string, ...number[]] {
   if (!s.on) return [AUTO_COPY.off];
-  if (s.locked) return ['판매 창구 쉬는 중(앱 잠김)'];
-  if (!s.lastCheck) return ['판매 창구 켜짐 · 아직 확인 전'];
+  if (s.locked) return ['파일 보내기 쉬는 중(앱 잠김)'];
+  if (!s.lastCheck) return ['파일 보내기 켜짐 · 아직 확인 전'];
   const m = minutesAgo(now - s.lastCheck);
-  return m < 1 ? ['판매 창구 켜짐 · 마지막 확인 방금'] : m < 60 ? ['판매 창구 켜짐 · 마지막 확인 {0}분 전', m] : ['판매 창구 켜짐 · 마지막 확인 {0}시간 전', Math.round(m / 60)];
+  return m < 1 ? ['파일 보내기 켜짐 · 마지막 확인 방금'] : m < 60 ? ['파일 보내기 켜짐 · 마지막 확인 {0}분 전', m] : ['파일 보내기 켜짐 · 마지막 확인 {0}시간 전', Math.round(m / 60)];
 }
 export function statusLine(s: Pick<AutoStatus, 'on' | 'locked' | 'lastCheck'>, now: number): string {
   const [k, ...v] = statusParts(s, now);
@@ -111,13 +111,13 @@ export function invokeStore(invoke: Invoke): AutoStore {
   };
 }
 
-/** 노드 답(lock_tx_info)을 core LockTx 로. 못 읽으면 null(거래 없음과 같게 — 기다림으로 다시 본다). */
+/** 노드 답(lock_tx_info)을 core LockTx 로. null = 다 따라잡은 노드가 「그런 거래가 없다」고 답함. 그 밖의 실패(꺼짐·따라잡는 중·읽기 오류)는 던진다 — 거래 없음과 다르다. */
 export function invokeTxInfo(invoke: Invoke) {
   return async (txid: string): Promise<LockTx | null> => {
-    try {
-      const r = await invoke<{ txid: string; confirmations: number; blockHeight: number | null; inputAddresses: string[]; outputs: Array<{ atoms: string; scriptHex: string }> }>('lock_tx_info', { txid });
-      return r?.txid === txid ? { txid, confirmations: Number(r.confirmations) || 0, blockHeight: r.blockHeight ?? null, inputAddresses: r.inputAddresses ?? [], outputs: r.outputs ?? [] } : null;
-    } catch (e) { if (isLockErr(e)) throw e; return null; }
+    const r = await invoke<{ txid: string; confirmations: number; blockHeight: number | null; inputAddresses: string[]; outputs: Array<{ atoms: string; scriptHex: string }> } | null>('lock_tx_info', { txid });
+    if (r === null) return null;
+    if (r?.txid !== txid) throw new Error('거래를 읽지 못했어요.');
+    return { txid, confirmations: Number(r.confirmations) || 0, blockHeight: r.blockHeight ?? null, inputAddresses: r.inputAddresses ?? [], outputs: r.outputs ?? [] };
   };
 }
 
@@ -173,12 +173,14 @@ export function autoDeliverEngine(d: AutoDeps) {
     return same === 1;
   }
   let products = new Map<string, VerifiedProductLock>();
+  /** 주문이 가리키는 판의 문서(내린 상품·고친 상품도 산 때의 문서로 판정한다). */
+  let productOf: ProductOf = () => undefined;
   // 12-06 「보관 + 자동 전달」로 건네받은 다른 내 컴퓨터의 곡(같은 지갑 · 같은 창구 열쇠) — 판정에만 더한다(내주는 파일 목록에는 넣지 않는다).
   let handed: MineItem[] = [];
   const allMine = (): MineItem[] => [...d.mine(), ...handed.filter(h => !d.mine().some(m => m.asset === h.asset))];
   /** 폰이 맡긴 상품 문서 곡(RVPQ1): 서명된 상품 문서 · 이용료 1% · 확인 수 1/6(core judgeProductAuto). */
   async function judgeProduct(o: AutoOrder, q: AutoQueue): Promise<AutoStep> {
-    const product = products.get(productIdOfAsset(o.asset));
+    const product = productOf(o.request);
     if (!product) return { kind: 'refuse', code: 'not-mine' };
     let key: Uint8Array | null;
     try { key = await productKey(o.asset); } catch (e) { if (isLockErr(e)) { locked = true; return { kind: 'fault', code: 'app-locked' }; } return { kind: 'fault', code: 'key-read' }; }
@@ -256,7 +258,7 @@ export function autoDeliverEngine(d: AutoDeps) {
         moved.push(it.id); dirty = true; continue;
       }
       if (!desk.has(pd.productId)) continue;                                             // 폰이 맡긴 상품은 켜지면 본다
-      const next = enqueueKeeping(q, it.text, products, desk, now());
+      const next = enqueueKeeping(q, it.text, products, desk, now(), productOf);
       if (next) { q = next; moved.push(it.id); dirty = true; }                           // 가득이면 받은 함에 남긴다(잃지 않는다)
     }
     // 열쇠 없이 보기(한 바퀴 최대 PROBE_PER_TICK) — 쓰레기는 빠지고 진짜 결제는 「결제 확인됨」.
@@ -271,7 +273,7 @@ export function autoDeliverEngine(d: AutoDeps) {
     for (const o of plan) {
       if (probes >= PROBE_PER_TICK) break;
       if (!isProductAsset(o.asset) || !desk.has(productIdOfAsset(o.asset))) continue;
-      const product = products.get(productIdOfAsset(o.asset));
+      const product = productOf(o.request);
       if (!product) continue;
       probes++;
       let tx: LockTx | null = null, nodeErr = false;
@@ -306,6 +308,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       try { st = await store.load(); } catch (e) { locked = isLockErr(e); view = { ...view, locked }; return { ran: false, delivered: 0, refused: 0, waiting: view.waiting }; }
       locked = false;
       products = readDeskProducts(st.products ?? []);
+      productOf = orderProduct(st.products, products);
       handed = st.handedMine ?? [];
       let q = readAutoQueue(st.queue);
       // 12-14 5차(페이블 P1-a): 꺼져 있고 이 컴퓨터에서 올린 곡(linkId "desk")이 없으면 — 3차 이전과 똑같이 아무것도 하지 않는다.
@@ -329,7 +332,7 @@ export function autoDeliverEngine(d: AutoDeps) {
       for (const o of dueAutoOrders(q, now())) {
         let step: AutoStep;
         try { step = await judge(o, q); } catch { step = { kind: 'fault', code: 'internal' }; }
-        q = applyAutoStep(q, o.id, step, now());
+        q = withMissClock(q, o.id, step, now(), x => applyAutoStep(x, o.id, step, now()));
         await store.save(q);   // 주문마다 저장 — 중간에 꺼져도 열쇠 글은 이미 적힌 것만 나간다
         const after = q.orders.find(x => x.id === o.id);
         if (after?.state === 'delivered') { delivered++; await store.note({ kind: 'delivered', order: o.id.slice(0, 16), asset: o.asset, conf: after.conf, need: after.need }); }

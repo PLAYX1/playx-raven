@@ -194,10 +194,147 @@ pub async fn call_rpc(method: &str, params: Value) -> Result<Value, String> {
     call_rpc_detailed(method, params).await.map_err(|error| error.message)
 }
 
+/// 적어 둔 답을 쓰지 않는 장부 상태. 지갑을 통째로 옮기기 전처럼 「정말 다 따라잡았나」가 걸린 곳만 쓴다(느릴 수 있다).
+pub(crate) async fn chain_info_real() -> Result<Value, RpcFailure> { call_rpc_inner(CHAIN_INFO, json!([]), None).await }
+
 /// Preserve numeric RPC error codes for public chain adapters without exposing
 /// node credentials, configuration paths, or raw RPC errors to browsers.
 pub(crate) async fn call_rpc_detailed(method: &str, params: Value) -> Result<Value, RpcFailure> {
+    if method == CHAIN_INFO { return chain_info(None).await; }
     call_rpc_inner(method, params, None).await
+}
+
+/* ── 무거운 장부 질문 하나를 아껴 묻기 (12-18 키오스크 실측) ─────────────────────
+ *
+ * 🔴 장부를 다 받은 N100 컴퓨터에서 `getblockchaininfo` 는 **매번 7~10초** 걸렸다(노드가 그 동안 cs_main 을 쥔다).
+ *    화면은 3초만 기다리므로 늘 「노드가 바빠요」였고, 끊긴 부름도 노드 안에서는 끝까지 돌아 다음 질문(높이·잔액·입금)까지 밀렸다.
+ *    나머지 질문은 전부 0.1초였다. 그래서:
+ *      ① 진짜 부름은 한 번에 하나만. 기다리던 쪽이 떠나도 끝까지 받아 적어 둔다.
+ *      ② 적어 둔 답이 있으면 가벼운 질문(getbestblockhash · getblockheader)으로 지금 높이를 맞춰 준다.
+ *    가벼운 질문이 먼저 나가므로 꺼짐(CODE_DOWN)·켜지는 중(-28)은 예전처럼 그대로 오류로 보인다.
+ */
+const CHAIN_INFO: &str = "getblockchaininfo";
+/// 다 따라잡은 답을 이만큼까지만 고쳐 쓴다. 넘으면 진짜로 다시 묻는다.
+const INFO_SYNCED_SECS: u64 = 600;
+/// 끝 블록이 이보다 오래됐으면 「다 따라잡음」을 믿지 않고 다시 묻는다(컴퓨터가 잠들었다 깼을 때).
+const INFO_TIP_FRESH_SECS: i64 = 1800;
+/// 느린 컴퓨터에서 진짜 부름 사이를 띄우는 길이(걸린 시간의 5배 · 최대 40초). 빠른 컴퓨터는 거의 0.
+fn info_hold(took: std::time::Duration) -> std::time::Duration { (took * 5).min(std::time::Duration::from_secs(40)) }
+
+#[derive(Clone)]
+struct InfoSeen { at: std::time::Instant, took: std::time::Duration, v: Value }
+static INFO_SEEN: std::sync::Mutex<Option<InfoSeen>> = std::sync::Mutex::new(None);
+static INFO_FLIGHT: std::sync::OnceLock<std::sync::Arc<tokio::sync::Mutex<()>>> = std::sync::OnceLock::new();
+
+fn info_synced(v: &Value) -> bool {
+    let n = |k: &str| v.get(k).and_then(Value::as_u64);
+    matches!((n("blocks"), n("headers")), (Some(b), Some(h)) if b > 0 && b + 1 >= h)
+        && v.get("initialblockdownload").and_then(Value::as_bool) != Some(true)
+}
+
+/// 적어 둔 답을 끝 블록 머리글에 맞춘다. 써도 되는 답이 아니면 None(= 진짜로 묻는다).
+fn info_patched(seen: &Value, age: std::time::Duration, took: std::time::Duration, hash: &str, header: &Value, now: i64) -> Option<Value> {
+    let height = header.get("height").and_then(Value::as_u64)?;
+    let time = header.get("time").and_then(Value::as_i64)?;
+    if header.get("hash").and_then(Value::as_str) != Some(hash) { return None; }
+    let (blocks, headers) = (seen.get("blocks").and_then(Value::as_u64)?, seen.get("headers").and_then(Value::as_u64)?);
+    if height < blocks { return None; } // 되돌려짐(재조직)·다른 장부
+    let calm = info_synced(seen) && age.as_secs() < INFO_SYNCED_SECS && now - time < INFO_TIP_FRESH_SECS;
+    if !calm && age >= info_hold(took) { return None; }
+    let mut v = seen.clone();
+    v["blocks"] = json!(height);
+    v["headers"] = json!(headers.max(height));
+    v["bestblockhash"] = json!(hash);
+    for k in ["difficulty", "mediantime", "chainwork"] {
+        if let Some(x) = header.get(k) { v[k] = x.clone(); }
+    }
+    Some(v)
+}
+
+async fn chain_info(quick: Option<std::time::Duration>) -> Result<Value, RpcFailure> {
+    let seen = || INFO_SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(v) = chain_info_light(seen(), quick).await? { return Ok(v); }
+    let flight = INFO_FLIGHT.get_or_init(Default::default).clone();
+    // 기다리는 쪽이 떠나도(짧은 부름) 이 일은 끝까지 가서 답을 적어 둔다 — 다음 질문이 그것을 쓴다.
+    let asked = std::time::Instant::now();
+    let task = tokio::spawn(async move {
+        let _one = flight.lock_owned().await;
+        // 줄 선 사이에 앞사람이 받아 왔으면 그것을 쓴다.
+        let got = INFO_SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(s) = got { if s.at >= asked { return Ok(s.v); } }
+        let t = std::time::Instant::now();
+        let v = call_rpc_inner(CHAIN_INFO, json!([]), None).await?;
+        *INFO_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(InfoSeen { at: std::time::Instant::now(), took: t.elapsed(), v: v.clone() });
+        Ok::<Value, RpcFailure>(v)
+    });
+    let done = match quick {
+        Some(ms) => match tokio::time::timeout(ms, task).await {
+            Ok(r) => r,
+            Err(_) => return Err(RpcFailure { code: Some(CODE_BUSY), message: BUSY_SAY.into() }),
+        },
+        None => task.await,
+    };
+    done.map_err(|_| RpcFailure::from("노드 상태를 읽다가 멈췄어요."))?
+}
+
+/// 적어 둔 답 + 가벼운 질문 둘. 적어 둔 답이 없거나 낡았으면 Ok(None). 노드가 꺼졌거나 켜지는 중이면 그 오류 그대로.
+async fn chain_info_light(seen: Option<InfoSeen>, quick: Option<std::time::Duration>) -> Result<Option<Value>, RpcFailure> {
+    let Some(s) = seen else { return Ok(None) };
+    let r = chain_info_light_inner(&s, quick).await;
+    // 꺼짐·켜지는 중을 봤다 = 다른 장부로 다시 켜졌을 수 있다. 적어 둔 답을 버린다(바쁨은 그대로 둔다).
+    if let Err(e) = &r { if e.code != Some(CODE_BUSY) { *INFO_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None; } }
+    r
+}
+
+async fn chain_info_light_inner(s: &InfoSeen, quick: Option<std::time::Duration>) -> Result<Option<Value>, RpcFailure> {
+    let best = call_rpc_inner("getbestblockhash", json!([]), quick).await?;
+    let Some(hash) = best.as_str() else { return Ok(None) };
+    let header = call_rpc_inner("getblockheader", json!([hash]), quick).await?;
+    // 같은 장부인가: 적어 둔 끝 블록이 지금 장부의 줄기에 있어야 한다(없거나 곁가지면 진짜로 다시 묻는다).
+    let old = s.v.get("bestblockhash").and_then(Value::as_str).unwrap_or("");
+    if old != hash {
+        match call_rpc_inner("getblockheader", json!([old]), quick).await {
+            Ok(h) if h.get("confirmations").and_then(Value::as_i64).unwrap_or(-1) > 0 => {}
+            Ok(_) => return Ok(None),
+            Err(e) if e.code == Some(CODE_BUSY) => return Err(e),
+            Err(_) => return Ok(None),
+        }
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    Ok(info_patched(&s.v, s.at.elapsed(), s.took, hash, &header, now))
+}
+
+#[cfg(test)]
+mod chain_info_tests {
+    use super::*;
+    use std::time::Duration;
+    fn seen(b: u64, h: u64) -> Value { json!({"chain":"main","blocks":b,"headers":h,"bestblockhash":"aa","difficulty":1.0,"mediantime":1,"chainwork":"01","initialblockdownload":false}) }
+    fn head(h: u64, t: i64) -> Value { json!({"hash":"bb","height":h,"time":t,"mediantime":t-300,"difficulty":2.0,"chainwork":"02"}) }
+    const SLOW: Duration = Duration::from_secs(7);
+    const FAST: Duration = Duration::from_millis(5);
+    #[test]
+    fn 다_따라잡은_답은_새_끝_블록에_맞춰_쓴다() {
+        let v = info_patched(&seen(100, 100), Duration::from_secs(300), FAST, "bb", &head(105, 9_990), 10_000).unwrap();
+        assert_eq!((v["blocks"].as_u64(), v["headers"].as_u64()), (Some(105), Some(105)));
+        assert_eq!((v["bestblockhash"].as_str(), v["chain"].as_str(), v["mediantime"].as_i64()), (Some("bb"), Some("main"), Some(9_690)));
+        assert_eq!(crate::market::tip_from(&v)["synced"], true);
+    }
+    #[test]
+    fn 오래된_끝_블록이나_오래된_답이면_진짜로_다시_묻는다() {
+        assert!(info_patched(&seen(100, 100), Duration::from_secs(60), FAST, "bb", &head(100, 1_000), 10_000).is_none(), "잠들었다 깬 컴퓨터");
+        assert!(info_patched(&seen(100, 100), Duration::from_secs(601), FAST, "bb", &head(105, 9_990), 10_000).is_none());
+        assert!(info_patched(&seen(100, 100), Duration::from_secs(1), SLOW, "bb", &head(99, 9_990), 10_000).is_none(), "되돌려짐");
+        assert!(info_patched(&seen(100, 100), Duration::from_secs(1), SLOW, "cc", &head(105, 9_990), 10_000).is_none(), "다른 머리글");
+        assert!(info_patched(&seen(100, 100), Duration::from_secs(1), SLOW, "bb", &json!({}), 10_000).is_none());
+    }
+    #[test]
+    fn 따라잡는_중에는_따라잡았다고_말하지_않고_빠른_컴퓨터는_늘_진짜로_묻는다() {
+        let v = info_patched(&seen(100, 5_000), Duration::from_secs(10), SLOW, "bb", &head(180, 9_990), 10_000).unwrap();
+        assert_eq!((v["blocks"].as_u64(), v["headers"].as_u64()), (Some(180), Some(5_000)));
+        assert_eq!(crate::market::tip_from(&v)["synced"], false);
+        assert!(info_patched(&seen(100, 5_000), Duration::from_secs(1), FAST, "bb", &head(180, 9_990), 10_000).is_none());
+        assert!(info_patched(&seen(100, 5_000), Duration::from_secs(41), SLOW, "bb", &head(180, 9_990), 10_000).is_none());
+    }
 }
 
 /// 화면이 **상태만** 물을 때 쓰는 짧은 부름(11-12).
@@ -211,6 +348,7 @@ pub(crate) async fn call_rpc_detailed(method: &str, params: Value) -> Result<Val
 ///    ⚠️ 윈도우는 닫힌 포트에 붙을 때 거부를 받기까지 약 2초가 걸린다 — 그래서 `ms` 는 3초보다 짧게 잡지 않는다.
 ///    보내는 부름(`SEND_METHODS`)은 여기로 오면 안 되고, 와도 짧게 끊지 않는다.
 pub(crate) async fn call_rpc_quick(method: &str, params: Value, ms: u64) -> Result<Value, RpcFailure> {
+    if method == CHAIN_INFO { return chain_info(Some(std::time::Duration::from_millis(ms))).await; }
     call_rpc_inner(method, params, Some(std::time::Duration::from_millis(ms))).await
 }
 
@@ -286,7 +424,9 @@ async fn call_rpc_inner(method: &str, params: Value, quick: Option<std::time::Du
             }
             // 닿지도 못했으면(연결 거부) 안 보낸 것이 확실하다. 그 밖에 보내는 부름이
             // 도중에 끊기면 노드가 받았는지 모른다.
-            RpcFailure::from(if send && !e.is_connect() {
+            // 그때만 번호(CODE_DOWN)를 붙인다 — 지급 기록을 지워도 되는 근거(arcade_items::surely_unsent).
+            let code = (send && e.is_connect()).then_some(CODE_DOWN);
+            let message = if send && !e.is_connect() {
                 sent_unknown_message(method, secs)
             } else if e.is_timeout() {
                 // 타임아웃이 없던 시절, 노드가 한 번 늦으면 화면이 "확인 중…"에서
@@ -294,7 +434,8 @@ async fn call_rpc_inner(method: &str, params: Value, quick: Option<std::time::Du
                 format!("노드가 {RPC_TIMEOUT_SECS}초 안에 답하지 않았습니다 ({method}). 따라잡는 중이거나 바쁠 수 있습니다.")
             } else {
                 format!("노드에 닿지 못했습니다 ({}): {e}", rpc_url())
-            })
+            };
+            RpcFailure { code, message }
         })?;
 
     // 인증에서 막힌 답(401·403)은 노드가 부름을 읽지도 않은 것이다 — 모름이 아니다.

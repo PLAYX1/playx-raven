@@ -48,5 +48,5 @@ export const SHARE_TEXT_KO = Object.freeze({
   creatorSelfNote: '구매자가 자기 주소를 넣으면 그만큼 할인과 같습니다',
   omitted: '공유 몫 생략됨',
   selfReferral: '공유자 주소가 구매자 주소와 같아 공유 몫을 제작자에게 합쳤습니다',
-  refundNotice: '이미 나간 플랫폼 수수료와 공유 몫은 되돌려지지 않습니다. 환불은 판매자가 자기가 받은 몫에서 합니다',
+  refundNotice: '상품값에 포함된 중개·소개 몫은 되돌려지지 않으며, 환불은 판매자가 받은 금액에서 진행해요',
 });

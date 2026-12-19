@@ -30,10 +30,12 @@ pub const fn lock_cipher_size(plain: u64) -> u64 {
     let n = if plain == 0 { 1 } else { (plain + LOCK_CHUNK_BYTES - 1) / LOCK_CHUNK_BYTES };
     plain + LOCK_CHUNK_OVERHEAD * n
 }
-/// 무손실(WAV·FLAC) 80MB 원본을 잠근 크기까지(core/creator/upload-limits losslessBytes).
+/// 무손실(WAV·FLAC) 80MB 원본을 잠근 크기까지(core/creator/upload-limits losslessBytes). 책·디지털 파일도 같은 80MB(core/creator/product-file FILE_PRODUCT_MAX_BYTES).
 pub const MAX_SONG_CIPHER: u64 = lock_cipher_size(80 * MIB);
 pub const MAX_COVER: u64 = MIB;
 pub const MAX_LOOP: u64 = 8 * MIB;
+/// 12-17 미리듣기 조각(모노 22.05kHz 16bit WAV 최대 30초 ≈ 1.3MB). 잠그지 않는 공개 파일.
+pub const MAX_PREVIEW: u64 = 2 * MIB;
 pub const MAX_LYRICS: u64 = 256 * 1024;
 pub const CHUNK_BYTES: usize = 32 * 1024; // base64 + JSON 이 봉함 평문 한도(shopseal MAX_PLAIN 64 KiB) 안에
 pub const SESSION_TTL_SECS: u64 = 30 * 60;
@@ -42,10 +44,10 @@ pub const MIN_FREE_BYTES: u64 = 10 * GIB;
 const MAX_JOBS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Kind { SongCipher, Cover, Loop, Lyrics }
+pub enum Kind { SongCipher, Cover, Loop, Lyrics, Preview }
 impl Kind {
-    fn name(self) -> &'static str { match self { Kind::SongCipher => "song-cipher", Kind::Cover => "cover", Kind::Loop => "loop", Kind::Lyrics => "lyrics" } }
-    fn max(self) -> u64 { match self { Kind::SongCipher => MAX_SONG_CIPHER, Kind::Cover => MAX_COVER, Kind::Loop => MAX_LOOP, Kind::Lyrics => MAX_LYRICS } }
+    fn name(self) -> &'static str { match self { Kind::SongCipher => "song-cipher", Kind::Cover => "cover", Kind::Loop => "loop", Kind::Lyrics => "lyrics", Kind::Preview => "preview" } }
+    fn max(self) -> u64 { match self { Kind::SongCipher => MAX_SONG_CIPHER, Kind::Cover => MAX_COVER, Kind::Loop => MAX_LOOP, Kind::Lyrics => MAX_LYRICS, Kind::Preview => MAX_PREVIEW } }
 }
 
 /// 폰이 말한 종류·mime → 받을 갈래. 모르는 것은 None.
@@ -54,6 +56,7 @@ pub fn kind_of(kind: &str, mime: &str) -> Option<Kind> {
         ("song-cipher", _) => Some(Kind::SongCipher),
         ("public", "image/jpeg" | "image/png" | "image/webp") => Some(Kind::Cover),
         ("public", "video/mp4" | "video/webm") => Some(Kind::Loop),
+        ("public", "audio/wav") => Some(Kind::Preview),
         ("public", "text/plain" | "application/lrc" | "text/lrc") => Some(Kind::Lyrics),
         _ => None,
     }
@@ -66,12 +69,15 @@ pub fn lock_size_ok(size: u64) -> bool {
     size > LOCK_CHUNK_OVERHEAD * n && lock_cipher_size(size - LOCK_CHUNK_OVERHEAD * n) == size
 }
 
-/// 평문 소리·영상 파일 머리(4바이트 이상 마법 글자). 잠근 파일은 맨 앞이 무작위 nonce(24바이트)라 우연히 맞을 일이 거의 없다(≈ 2⁻³²).
+/// 평문 파일 머리(소리·영상·문서·압축·사진 — 4바이트 이상 마법 글자). 잠근 파일은 맨 앞이 무작위 nonce(24바이트)라 우연히 맞을 일이 거의 없다(≈ 2⁻³²).
 pub fn looks_plain_media(head: &[u8]) -> bool {
     let at = |i: usize, m: &[u8]| head.len() >= i + m.len() && &head[i..i + m.len()] == m;
     (at(0, b"ID3") && head.len() >= 4 && (2..=4).contains(&head[3]))
         || at(0, b"fLaC") || at(0, b"RIFF") || at(0, b"OggS") || at(0, b"FORM") || at(4, b"ftyp")
         || at(0, &[0x1a, 0x45, 0xdf, 0xa3])
+        // 12-17 책·디지털 파일도 같은 자리에 맡긴다 — 팔 수 있는 형식(core/creator/product-file.ts 표)의 평문 머리도 같은 이유로 거른다.
+        || at(0, b"%PDF") || at(0, b"PK\x03\x04") || at(0, b"PK\x05\x06") || at(0, &[0x89, b'P', b'N', b'G']) || at(0, b"GIF8")
+        || (at(0, &[0xff, 0xd8, 0xff]) && head.len() >= 4 && head[3] >= 0xc0)
 }
 
 /// 공개 곁들이의 머리 모양(표지 jpeg·png·webp · 영상 mp4·webm · 가사 UTF-8 글).
@@ -83,9 +89,39 @@ pub fn public_ok(kind: Kind, mime: &str, bytes_head: &[u8], whole: Option<&[u8]>
         (Kind::Cover, "image/webp") => at(0, b"RIFF") && at(8, b"WEBP"),
         (Kind::Loop, "video/mp4") => at(4, b"ftyp"),
         (Kind::Loop, "video/webm") => at(0, &[0x1a, 0x45, 0xdf, 0xa3]),
+        (Kind::Preview, "audio/wav") => at(0, b"RIFF") && at(8, b"WAVE"),
         (Kind::Lyrics, _) => whole.is_some_and(|b| std::str::from_utf8(b).is_ok() && !b.contains(&0)),
         _ => false,
     }
+}
+
+/// 이 파일이 **이 열쇠로 잠근 암호문**인가 — 조각마다 인증을 확인하고(XChaCha20-Poly1305 · 조각 번호와 파일 정보가 함께 묶여 있다) 푼 내용의 크기와 sha256 까지 맞춰 본다.
+/// 형식은 core/creator/lock.ts RV-LOCK v1 그대로(새 암호 아님 · scripts/fixtures/lock-cipher.json 이 core 가 만든 같은 파일을 푼다). 푼 내용은 남기지 않는다.
+/// 머리 글자만 보던 예전 검사는 모르는 모양의 원본을 놓칠 수 있었다 — 이 확인을 지난 파일만 파일창고에 올린다(데스크탑에서 만든 상품).
+pub fn sealed_with(file: &Path, key: &[u8; 32], asset: &str, path: &str, plain_size: u64, plain_sha256: &str) -> bool {
+    use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
+    if plain_size == 0 || !is_hex64(plain_sha256) || std::fs::metadata(file).map(|m| m.len()).ok() != Some(lock_cipher_size(plain_size)) { return false; }
+    let mut fk = [0u8; 32];
+    if hkdf::Hkdf::<Sha256>::new(Some(b"RV-LOCK-V1"), key).expand(format!("rv-lock-file-v1\n{asset}\n{path}").as_bytes(), &mut fk).is_err() { return false; }
+    let cipher = XChaCha20Poly1305::new((&fk).into());
+    fk.fill(0);
+    let Ok(mut f) = std::fs::File::open(file) else { return false };
+    let mut h = Sha256::new();
+    for i in 0..plain_size.div_ceil(LOCK_CHUNK_BYTES) {
+        let n = LOCK_CHUNK_BYTES.min(plain_size - i * LOCK_CHUNK_BYTES) + LOCK_CHUNK_OVERHEAD;
+        let mut b = vec![0u8; n as usize];
+        if f.read_exact(&mut b).is_err() { return false; }
+        let Ok(aad) = crate::lan_proof::canonical_string(&json!(["rv-lock-chunk-v1", asset, path, i, plain_size, plain_sha256])) else { return false };
+        let Ok(mut plain) = cipher.decrypt(XNonce::from_slice(&b[..24]), Payload { msg: &b[24..], aad: aad.as_bytes() }) else { return false };
+        h.update(&plain);
+        plain.fill(0);
+    }
+    hex(&h.finalize()) == plain_sha256
+}
+/// 확인에서 떨어진 파일: 받은 것을 지우고 일감을 실패로 적는다.
+pub fn refuse(r: &Ready, why: &str) {
+    let _ = std::fs::remove_file(&r.file);
+    put_job(Job { id: r.id.clone(), status: "failed".into(), cid: String::new(), urls: vec![], message: why.into(), at: now() });
 }
 
 #[derive(Clone, Debug)]
@@ -167,9 +203,9 @@ fn start(base: &Path, body: &Value, free: FreeFn) -> (u16, Value) {
     let (size, sha) = (body["size"].as_u64().unwrap_or(0), body["sha256"].as_str().unwrap_or(""));
     if !is_hex64(sha) { return err("bad-file", "파일 정보가 올바르지 않아요."); }
     if size == 0 || size > kind.max() {
-        return err("too-large", match kind { Kind::SongCipher => "곡 파일이 너무 커요(무손실 80MB 까지).", Kind::Cover => "표지 사진은 1MB 까지예요.", Kind::Loop => "표지 영상은 8MB 까지예요.", Kind::Lyrics => "가사가 너무 길어요." });
+        return err("too-large", match kind { Kind::SongCipher => "파일이 너무 커요(80MB 까지).", Kind::Cover => "표지 사진은 1MB 까지예요.", Kind::Loop => "표지 영상은 8MB 까지예요.", Kind::Lyrics => "가사가 너무 길어요.", Kind::Preview => "미리듣기는 2MB 까지예요." });
     }
-    if kind == Kind::SongCipher && !lock_size_ok(size) { return err("not-locked", "잠근 곡만 받아요. 폰에서 잠근 뒤 다시 보내 주세요."); }
+    if kind == Kind::SongCipher && !lock_size_ok(size) { return err("not-locked", "잠근 파일만 받아요. 잠근 뒤 다시 보내 주세요."); }
     let used = used_bytes(base);
     if used.saturating_add(size) > QUOTA_BYTES { return (507, json!({ "code": "quota", "error": "나눔 자리(20GB)가 다 찼어요." })); }
     let _ = std::fs::create_dir_all(base);
@@ -196,7 +232,7 @@ fn chunk(body: &Value) -> (u16, Value) {
     if body["offset"].as_u64() != Some(s.got) { return (409, json!({ "code": "offset", "error": "조각 순서가 맞지 않아요.", "expect": s.got })); }
     if s.got + bytes.len() as u64 > s.size { return err("too-large", "선언한 크기보다 커요."); }
     // 잠근 곡은 첫 조각에서 평문 머리를 바로 거른다(다 받고 나서 버리지 않게).
-    if s.got == 0 && s.kind == Kind::SongCipher && looks_plain_media(&bytes) { return err("not-locked", "잠근 곡만 받아요. 폰에서 잠근 뒤 다시 보내 주세요."); }
+    if s.got == 0 && s.kind == Kind::SongCipher && looks_plain_media(&bytes) { return err("not-locked", "잠근 파일만 받아요. 잠근 뒤 다시 보내 주세요."); }
     let opened = if s.got == 0 { std::fs::OpenOptions::new().write(true).create_new(true).open(&s.file) } else { std::fs::OpenOptions::new().append(true).open(&s.file) };
     let Ok(mut fh) = opened else { return (500, json!({ "code": "disk", "error": "이 컴퓨터에 쓰지 못했어요." })) };
     if fh.write_all(&bytes).is_err() { return (500, json!({ "code": "disk", "error": "이 컴퓨터에 쓰지 못했어요." })); }
@@ -280,8 +316,8 @@ pub fn complete(base: &Path, r: &Ready, added: Result<String, String>, urls: Vec
                 if std::fs::write(&tmp, serde_json::to_vec_pretty(&list).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, index_path(base)); }
             }
             crate::arcade_gw::set_stored_files(&index_cids(&list));
-            // 공개 곁들이는 CID 만 쓴다(상품 문서 칸) — 주소는 곡에만 돌려준다.
-            let urls = if r.kind == Kind::SongCipher { urls } else { vec![] };
+            // 그림·영상·가사는 CID 만 쓴다(상품 문서 칸) — 주소는 문서에 주소를 적는 곡과 미리듣기에만 돌려준다.
+            let urls = if matches!(r.kind, Kind::SongCipher | Kind::Preview) { urls } else { vec![] };
             put_job(Job { id: r.id.clone(), status: "done".into(), cid, urls, message: String::new(), at: now() });
         }
         Ok(_) => put_job(Job { id: r.id.clone(), status: "failed".into(), cid: String::new(), urls: vec![], message: "파일창고가 이상한 해시를 돌려줬어요.".into(), at: now() }),
@@ -306,12 +342,12 @@ pub fn indexed_in(base: &Path, cid: &str) -> Option<(u64, String)> {
     read_index(base).into_iter().find(|v| v["cid"].as_str() == Some(cid)).and_then(|v| Some((v["size"].as_u64()?, v["sha256"].as_str()?.to_string())))
 }
 
-/// 파일창고에 올리기 — CIDv1 · raw-leaves · pin. 답(줄마다 JSON)의 마지막 Hash.
-async fn ipfs_add(file: &Path) -> Result<String, String> {
+/// 파일창고에 올리기 — CIDv1 · raw-leaves · pin. 그림은 1MiB 까지 블록 하나로 담는다(문서에 주소 칸이 없어 지문에서 나온 CID 로 찾는다). 답(줄마다 JSON)의 마지막 Hash.
+async fn ipfs_add(file: &Path, kind: Kind) -> Result<String, String> {
     let bytes = tokio::fs::read(file).await.map_err(|_| "받은 파일을 읽지 못했어요.".to_string())?;
     let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(bytes).file_name("f"));
     let r = reqwest::Client::new()
-        .post(format!("{}/add?pin=true&cid-version=1&raw-leaves=true&quieter=true", crate::ports::IPFS_API))
+        .post(format!("{}/add?pin=true&cid-version=1&raw-leaves=true&quieter=true{}", crate::ports::IPFS_API, if kind == Kind::Cover { "&chunker=size-1048576" } else { "" }))
         .multipart(form).timeout(std::time::Duration::from_secs(600)).send().await
         .map_err(|_| "이 컴퓨터 파일창고(IPFS)가 꺼져 있어요.".to_string())?;
     if !r.status().is_success() { return Err(format!("파일창고가 거부했어요({}).", r.status().as_u16())); }
@@ -324,11 +360,31 @@ pub fn added_cid(body: &str) -> Option<String> {
     body.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v["Hash"].as_str().map(str::to_string)).last()
 }
 
+/// 맡아 둔 잠근 파일을 파일창고에서 꺼내 임시 파일로(확인용 · 바깥에서 찾지 않는다 offline). 못 꺼내면 None.
+pub(crate) async fn take_out(base: &Path, cid: &str) -> Option<PathBuf> {
+    let (size, _) = indexed_in(base, cid).filter(|(n, _)| *n <= MAX_SONG_CIPHER)?;
+    let r = reqwest::Client::new().post(format!("{}/cat?arg={cid}&offline=true&length={}", crate::ports::IPFS_API, size + 1))
+        .timeout(std::time::Duration::from_secs(120)).send().await.ok().filter(|r| r.status().is_success())?;
+    let bytes = r.bytes().await.ok()?;
+    let dir = base.join("in");
+    tokio::fs::create_dir_all(&dir).await.ok()?;
+    let file = dir.join(new_id());
+    tokio::fs::write(&file, &bytes).await.ok()?;
+    Some(file)
+}
+pub(crate) async fn unpin(cid: &str) {
+    let _ = reqwest::Client::new().post(format!("{}/pin/rm?arg={cid}", crate::ports::IPFS_API)).timeout(std::time::Duration::from_secs(30)).send().await;
+}
+
 /// finish 뒤(뒤에서): 올리기 → 바깥 주소 확인 → 결과 적기.
 pub async fn run(r: Ready) {
-    let added = ipfs_add(&r.file).await;
+    if r.kind == Kind::SongCipher {
+        let x = r.clone();
+        if !tokio::task::spawn_blocking(move || crate::auto_deliver::arrival_ok(&x.sha256, &x.file)).await.unwrap_or(false) { refuse(&r, crate::song_sell::ERR_NOT_SEALED); return; }
+    }
+    let added = ipfs_add(&r.file, r.kind).await;
     let urls = match (&added, r.kind) {
-        (Ok(cid), Kind::SongCipher) => {
+        (Ok(cid), Kind::SongCipher | Kind::Preview) => {
             // 먼저 내주기 목록에 올려야 바깥 주소 확인(Range 206)이 통과한다.
             let mut cur: HashSet<String> = index_cids(&read_index(&base_dir()));
             cur.insert(cid.clone());
@@ -393,10 +449,49 @@ mod tests {
     }
 
     #[test]
+    fn 이_열쇠로_잠근_파일만_통과한다() {
+        use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
+        let d = tmp();
+        let put = |n: &str, b: &[u8]| { let p = d.path().join(n); std::fs::write(&p, b).unwrap(); p };
+        // core sealLockedFile 이 만든 파일(scripts/song-sell.test.mjs 가 같은 자료를 다시 만들어 맞춰 본다).
+        let f: Value = serde_json::from_str(include_str!("../../scripts/fixtures/lock-cipher.json")).unwrap();
+        let s = |k: &str| f[k].as_str().unwrap();
+        let key: [u8; 32] = ::hex::decode(s("key")).unwrap().try_into().unwrap();
+        let cipher = base64::engine::general_purpose::STANDARD.decode(s("cipher")).unwrap();
+        let (size, sha_p) = (f["plainSize"].as_u64().unwrap(), s("plainSha256"));
+        let good = put("good", &cipher);
+        assert!(sealed_with(&good, &key, s("asset"), s("path"), size, sha_p));
+        assert!(!sealed_with(&good, &[9; 32], s("asset"), s("path"), size, sha_p), "다른 열쇠");
+        assert!(!sealed_with(&good, &key, "RVP1:x", s("path"), size, sha_p), "다른 상품");
+        assert!(!sealed_with(&good, &key, s("asset"), s("path"), size, &"0".repeat(64)), "다른 원본");
+        let mut bad = cipher.clone(); bad[40] ^= 1;
+        assert!(!sealed_with(&put("bad", &bad), &key, s("asset"), s("path"), size, sha_p), "한 글자 바뀜");
+        // 원본이 잠근 크기로 들어와도(머리를 모르는 형식) 통과하지 못한다 — 예전 검사는 통과시켰다.
+        let plain = vec![b'x'; lock_cipher_size(100) as usize];
+        assert!(lock_size_ok(plain.len() as u64) && !looks_plain_media(&plain));
+        assert!(!sealed_with(&put("plain", &plain), &key, s("asset"), s("path"), 100, &sha(&plain)));
+        // 조각 두 개: 앞뒤를 바꾸면 조각 번호가 맞지 않는다.
+        let body: Vec<u8> = (0..LOCK_CHUNK_BYTES as usize * 2).map(|i| (i % 251) as u8).collect();
+        let mut fk = [0u8; 32];
+        hkdf::Hkdf::<Sha256>::new(Some(b"RV-LOCK-V1"), &key).expand(b"rv-lock-file-v1\nA\nfile.zip", &mut fk).unwrap();
+        let parts: Vec<Vec<u8>> = body.chunks(LOCK_CHUNK_BYTES as usize).enumerate().map(|(i, c)| {
+            let aad = crate::lan_proof::canonical_string(&json!(["rv-lock-chunk-v1", "A", "file.zip", i, body.len(), sha(&body)])).unwrap();
+            let nonce = [i as u8 + 1; 24];
+            let mut o = nonce.to_vec();
+            o.extend(XChaCha20Poly1305::new((&fk).into()).encrypt(XNonce::from_slice(&nonce), Payload { msg: c, aad: aad.as_bytes() }).unwrap());
+            o
+        }).collect();
+        assert!(sealed_with(&put("two", &parts.concat()), &key, "A", "file.zip", body.len() as u64, &sha(&body)));
+        assert!(!sealed_with(&put("swap", &[parts[1].clone(), parts[0].clone()].concat()), &key, "A", "file.zip", body.len() as u64, &sha(&body)));
+    }
+
+    #[test]
     fn 평문_소리_머리는_거른다() {
         for head in [&b"ID3\x04\0\0\0\0"[..], b"fLaC\0\0\0\x22", b"RIFF\0\0\0\0WAVE", b"OggS\0\x02", b"\0\0\0\x20ftypM4A ", b"FORM\0\0\0\0AIFF", &[0x1a, 0x45, 0xdf, 0xa3, 1]] {
             assert!(looks_plain_media(head), "{head:?}");
         }
+        // 12-17 책·디지털 파일: 팔 수 있는 형식의 평문 머리
+        for head in [&b"%PDF-1.7\n"[..], b"PK\x03\x04\x14\0", b"\x89PNG\r\n\x1a\n", b"GIF89a", b"\xff\xd8\xff\xe0\0\x10JFIF"] { assert!(looks_plain_media(head), "{head:?}"); }
         assert!(!looks_plain_media(&fake_cipher(10)[..16]));
         assert!(!looks_plain_media(b"ID3\x09"), "ID3 판 번호가 이상하면 평문으로 보지 않는다");
     }
@@ -469,6 +564,11 @@ mod tests {
         let mut mp4 = b"\0\0\0\x18ftypisom".to_vec();
         mp4.extend(vec![2u8; 2000]);
         assert_eq!(send_all(d.path(), "public", "video/mp4", &mp4).unwrap().kind, Kind::Loop);
+        let mut wav = b"RIFF\x24\0\0\0WAVEfmt ".to_vec();
+        wav.extend(vec![3u8; 2000]);
+        assert_eq!(send_all(d.path(), "public", "audio/wav", &wav).unwrap().kind, Kind::Preview);
+        assert_eq!(send_all(d.path(), "public", "audio/wav", &vec![0u8; MAX_PREVIEW as usize + 1]).unwrap_err()["code"], "too-large");
+        assert!(send_all(d.path(), "public", "audio/wav", &wav[4..]).is_err(), "머리가 다르면 거절");
         assert_eq!(send_all(d.path(), "public", "text/plain", "[00:01.00]안녕\n".as_bytes()).unwrap().kind, Kind::Lyrics);
         // 이름만 바꾼 것: png 라면서 실행 파일 머리 · 가사라면서 이진
         let mut exe = b"MZ\x90\0".to_vec();

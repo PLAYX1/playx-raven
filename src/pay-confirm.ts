@@ -35,7 +35,7 @@ export type PaySheet = {
   ok?: string;
   /** 받는 가게 이름(있으면 주소 위에). */
   payToName?: string;
-  /** 인증 가게(체인 확인 판매자)면 이름 옆 배지. */
+  /** 확인 판매자(공개 장부에 가게 이름을 등록)면 이름 옆 배지. */
   payToVerified?: boolean;
   /** 받을 것 수량. 기본 1(「1개」로 붙는다). null 이면 붙이지 않는다(게임 한 판처럼 개수가 아닌 것). 이름에 「×」가 있으면 이미 적힌 것. */
   qty?: number | null;
@@ -43,6 +43,18 @@ export type PaySheet = {
   coin?: "RVN" | "BTC";
   /** 아래 안내 한 줄(기본 「판매자에게 바로 가요…」). */
   note?: string;
+  /** 12-17 안내 한 줄 더(기본 안내 아래). */
+  extraNote?: string;
+  /** 12-17 내기 전에 꼭 볼 주의 한 줄(붉은 글). */
+  alert?: string;
+  /** 12-17 어디에서 사는 것인가(게임 이름) — 「받을 것」 위 한 줄. 판매자 글이라 번역하지 않는다. */
+  from?: string;
+  /** 12-17 창이 뜬 뒤 이 시간(밀리초) 동안 보내기 단추를 잠근다 — 게임을 빠르게 누르던 손이 그대로 결제를 누르지 않게. */
+  armMs?: number;
+  /** 12-17 오락실 모양: 물건 이름과 값을 가장 크게 · 값·네트워크 수수료·합계는 정확한 숫자(「약」 없음) · 주소는 줄여 보이고 눌러 펼친다. */
+  hero?: boolean;
+  /** hero 의 그림(서명된 게임 파일의 주소). 못 받으면 그림만 사라진다. */
+  image?: string | null;
 };
 
 const atoms = (v: string | number | bigint | null | undefined): bigint | null => {
@@ -62,16 +74,15 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 const RVN_ADDRESS = /^[Rr][1-9A-HJ-NP-Za-km-z]{25,34}$/;
 
 let opened: Promise<boolean> | null = null;
-
 /** 판매자에게 가는 몫 — 이용료가 값 안이면 값 − 이용료, 아니면 값 그대로(낙찰자가 1% 를 더 낸다). */
 export function sellerShare(s: Pick<PaySheet, "priceAtoms" | "feeAtoms" | "feeIncluded">): bigint {
   const p = atoms(s.priceAtoms) ?? 0n, f = atoms(s.feeAtoms) ?? 0n;
   return s.feeIncluded ? (p > f ? p - f : 0n) : p;
 }
 
-/** 보내도 되면 true. 받는 곳이 RVN 주소 모양이 아니거나 금액이 이상하면 창 대신 false(보내지 않는다). */
+/** 보내도 되면 true. 🔴 창이 열려 있는 동안 온 요청은 같은 물건이라도 모두 false — 누름 한 번은 결제 하나에만 쓰인다. 받는 곳이 RVN 주소 모양이 아니거나 금액이 이상하면 창 대신 false(보내지 않는다). */
 export function confirmPayment(s: PaySheet): Promise<boolean> {
-  if (opened) return opened;
+  if (opened) return Promise.resolve(false);
   const price = atoms(s.priceAtoms), fee = atoms(s.feeAtoms) ?? 0n, net = atoms(s.networkFeeAtoms);
   const btc = s.coin === "BTC";
   const addrOk = btc ? checkBtcAddress(String(s.payTo || "")).ok : RVN_ADDRESS.test(String(s.payTo || "").trim());
@@ -88,26 +99,52 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     //   경매·맞교환(값에 1% 더함) → 이용료 줄을 따로 두고 「낙찰자가 1%를 더 내요」.
     const name = String(s.payToName || "").trim();
     const qty = s.qty === null || /×/.test(s.receive) ? "" : tf("{0}개", String(s.qty ?? 1));
-    const priceNote = fee > 0n && s.feeIncluded ? tf("이용료 1%({0}) 포함 · 판매자 {1}", rvnText(fee), rvnText(sellerShare(s))) : "";
+    // 아주 작은 값은 이용료가 최소 금액이라 1% 보다 크다 — 그때는 1% 라고 쓰지 않는다.
+    const one = fee <= (price + 99n) / 100n;
+    const priceNote = fee > 0n && s.feeIncluded ? tf(one ? "이용료 1%({0}) 포함 · 판매자 {1}" : "이용료 {0} 포함 · 판매자 {1}", rvnText(fee), rvnText(sellerShare(s))) : "";
     const approx = net === null ? rvnText(total) : btc ? rvnText(total + net) : tf("약 {0}", fmtSats(total + net, { maxFraction: 3 }));
     const grand = net === null ? tf("{0} + 네트워크 수수료", rvnText(total)) : approx;
     const verb = s.ok === "결제하기" ? "{0} 결제하기" : s.ok === "넣기" ? "{0} 넣기" : s.ok === "내기" ? "{0} 내기" : "{0} 보내기";
-    wrap.innerHTML =
+    const addr = String(s.payTo).trim();
+    const shop = (cls: string) => name || s.payToVerified ? `<${cls === "pc-shop" ? "b" : "span"} class="${cls}"><span translate="no">${esc(name || t("확인 판매자"))}</span>${name && s.payToVerified ? ` <em class="pc-badge">${esc(t("확인 판매자"))}</em>` : ""}</${cls === "pc-shop" ? "b" : "span"}>` : "";
+    const sum = net === null ? grand : rvnText(total + net);
+    if (s.hero) wrap.innerHTML =
+      `<div class="askbox pc-box pc-herobox" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
+      `<p class="pc-kind" id="pc-title">${esc(t(s.title || "결제 확인"))}</p>` +
+      `<div class="pc-hero">${s.image ? `<img src="${esc(s.image)}" alt="">` : ""}<div><b class="pc-name" translate="no">${esc(s.receive)}</b>` +
+      `<p class="pc-from">${s.from ? `<span translate="no">${esc(s.from)}</span> · ` : ""}${shop("pc-who")}</p></div></div>` +
+      row("값", esc(rvnText(price)), priceNote) +
+      row("네트워크 수수료", net === null ? esc(t("노드가 정해요(아주 조금)")) : esc(rvnText(net))) +
+      `<div class="pc-row pc-grand"><span>${esc(t("모두 내는 금액"))}</span><b>${esc(sum)}</b></div>` +
+      `<details class="pc-addr"><summary><span>${esc(t("받는 주소"))}</span><code translate="no">${esc(`${addr.slice(0, 6)}…${addr.slice(-6)}`)}</code><em>${esc(t("펼쳐 보기"))}</em></summary>` +
+      `<code translate="no">${esc(addr)}</code></details>` +
+      `<p class="pc-note">${esc(t(s.note || "판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}${s.extraNote ? ` ${esc(t(s.extraNote))}` : ""}</p>` +
+      (s.alert ? `<p class="pc-warn" data-pc-alert>${esc(t(s.alert))}</p>` : "") +
+      `<p class="pc-warn">${esc(t("보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
+      `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +
+      `<button type="button" data-pc-go>${esc(tf("{0} 내기", sum))}</button></div></div>`;
+    else wrap.innerHTML =
       `<div class="askbox pc-box" role="alertdialog" aria-modal="true" aria-labelledby="pc-title">` +
       `<h3 id="pc-title">${esc(t(s.title || "결제 확인"))}</h3>` +
       // v4: 「CAFE#TICKET01 · 1개」 한 줄 — 「· 1개」가 홀로 다음 줄로 떨어지지 않게 붙임 빈칸(NBSP)으로 묶는다.
+      (s.from ? row("게임 이름", `<span translate="no">${esc(s.from)}</span>`) : "") +
       (btc ? "" : row("받을 것", `<span class="pc-recv">${esc(s.receive)}${qty ? `<span class="pc-qty">\u00a0·\u00a0${esc(qty).replace(/ /g, "\u00a0")}</span>` : ""}</span>`)) +
       row(btc ? "보낼 금액" : "값", esc(rvnText(price)), priceNote) +
       (fee > 0n && !s.feeIncluded ? row("1% 이용료", esc(rvnText(fee)), t("낙찰자가 1%를 더 내요")) : "") +
       row("네트워크 수수료", net === null ? esc(t("노드가 정해요(아주 조금)")) : esc(rvnText(net))) +
       `<div class="pc-row pc-to"><span>${esc(t("받는 곳"))}</span><div>` +
-      (name || s.payToVerified ? `<b class="pc-shop" translate="no">${esc(name || t("인증 가게"))}${name && s.payToVerified ? ` <em class="pc-badge">${esc(t("인증 가게"))}</em>` : ""}</b>` : "") +
-      `<code translate="no">${esc(String(s.payTo).trim())}</code></div></div>` +
+      shop("pc-shop") +
+      `<code translate="no">${esc(addr)}</code></div></div>` +
       `<div class="pc-row pc-grand"><span>${esc(t(s.ok === "내기" ? "모두 내는 금액" : "모두 보낼 금액"))}</span><b>${esc(grand)}</b></div>` +
       `<p class="pc-note">${esc(t(s.note || "판매자에게 바로 가요. 레이븐볼트는 돈을 맡지 않아요."))}</p>` +
+      (s.extraNote ? `<p class="pc-note">${esc(t(s.extraNote))}</p>` : "") +
+      (s.alert ? `<p class="pc-warn" data-pc-alert>${esc(t(s.alert))}</p>` : "") +
       `<p class="pc-warn">${esc(t(btc ? "보낸 BTC는 누구도 되돌릴 수 없어요." : "보낸 RVN은 누구도 되돌릴 수 없어요."))}</p>` +
       `<div class="askrow"><button type="button" class="ghost" data-pc-stop>${esc(t("그만두기"))}</button>` +
       `<button type="button" data-pc-go>${esc(tf(verb, approx))}</button></div></div>`;
+    const img = wrap.querySelector<HTMLImageElement>(".pc-hero img");
+    if (img) img.onerror = () => img.remove();
+    const more = wrap.querySelector<HTMLElement>(".pc-addr summary");
     const go = wrap.querySelector<HTMLButtonElement>("[data-pc-go]")!, stop = wrap.querySelector<HTMLButtonElement>("[data-pc-stop]")!;
     const prev = document.activeElement as HTMLElement | null;
     const done = (yes: boolean) => {
@@ -118,11 +155,19 @@ export function confirmPayment(s: PaySheet): Promise<boolean> {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
-      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(document.activeElement === go); }
-      else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === stop ? go : stop).focus(); }
+      else if (e.key === "Enter") {
+        e.preventDefault(); e.stopPropagation();
+        if (more && document.activeElement === more) more.click(); else done(document.activeElement === go && !go.disabled);
+      } else if (e.key === "Tab") {
+        // 창 안에서만 돈다: 주소 펼치기(있으면) → 그만두기 → 내기.
+        e.preventDefault();
+        const order = [more, stop, go].filter((x): x is HTMLElement => !!x), i = order.indexOf(document.activeElement as HTMLElement);
+        order[(i + (e.shiftKey ? order.length - 1 : 1) + order.length) % order.length].focus();
+      }
     };
     go.onclick = () => done(true);
     stop.onclick = () => done(false);
+    if (s.armMs) { go.disabled = true; setTimeout(() => { go.disabled = false; }, s.armMs); }
     wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) done(false); });
     window.addEventListener("keydown", onKey, true);
     document.body.append(wrap);

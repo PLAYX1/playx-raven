@@ -94,7 +94,7 @@ async function openMarket({ width, theme = 'light', sources, scan = UP_SCAN }) {
   });
   await page.evaluateOnNewDocument(installFixture, { theme, sales: true, seller: true });
   await page.exposeFunction('__signTest', message => A.signMessageWithKeyForTest(message, UP_KEY));
-  await page.evaluateOnNewDocument((src, scan, upSeller) => {
+  await page.evaluateOnNewDocument((src, scan, upSeller, payToAddr) => {
     const inner = window.__TAURI_INTERNALS__.invoke;
     const pays = window.__arcadePays = [];
     const up = window.__upCalls = [];
@@ -113,13 +113,16 @@ async function openMarket({ width, theme = 'light', sources, scan = UP_SCAN }) {
       if (command === 'arcade_catalog_sources') return structuredClone(src);
       if (command === 'arcade_entry_reachable') return true;
       if (command === 'market_browse') return [];
-      if (command === 'arcade_pay') { pays.push(args); return { txid: 'ab'.repeat(32) }; }
-      if (command === 'arcade_ack') return null;
+      // 가짜 러스트: 준비 → 준비 번호로 보내기
+      if (command === 'arcade_quote') { window.__quoted = args; return { state: 'ready', token: 't1', again: false, title: 'Star Run', payTo: payToAddr, price: '100000000', seller: '99000000', fee: '1000000', net: '260000', total: '100260000' }; }
+      if (command === 'arcade_pay') { pays.push(args); return { txid: 'ab'.repeat(32), total: '100260000', again: false }; }
+      if (command === 'arcade_give') return 'c'.repeat(32);
+      if (command === 'arcade_ack' || command === 'arcade_sent') return null;
       return inner(command, args);
     };
     window.__TAURI_INTERNALS__.invoke = extra;
     window.__TAURI__.core.invoke = extra;
-  }, sources, scan, UP_SELLER);
+  }, sources, scan, UP_SELLER, seller);
   await page.goto(origin + '/', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.querySelector('#page-home.on') && !document.documentElement.hasAttribute('data-ravi-arriving'), { timeout: 20000 });
   await page.evaluate(() => { document.querySelector('nav')?.classList.add('more-open'); document.querySelector('nav a[data-page="trade"]').click(); });
@@ -156,11 +159,12 @@ for (const width of [1120, 1440]) {
     for (const theme of ['light', 'dark']) {
       const page = await openMarket({ width, theme, sources: FULL });
       assert.equal(await page.$$eval('#ar-host .ar-row .ar-card', l => l.length), 3);
-      // 값이 카드에서 가장 큰 글
+      // 게임 제목이 카드에서 가장 큰 글, 값은 단위와 함께
       const sizes = await page.$eval('#ar-host .ar-card', c => [...c.querySelectorAll('.ar-cbody > span')].map(s => parseFloat(getComputedStyle(s).fontSize)));
-      assert.equal(Math.max(...sizes), sizes[0], `값 글자 크기 ${sizes}`);
+      assert.equal(Math.max(...sizes), sizes[0], `제목 글자 크기 ${sizes}`);
+      assert.match((await page.$eval('#ar-host .ar-row', e => e.textContent)).replace(/\u00a0/g, ' '), /한 판 1 RVN/);
       assert.match(await page.$eval('#ar-host .ar-row', e => e.textContent), /확인 판매자/);
-      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 4, '전체 + 장르 3');
+      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 0, '게임이 여섯 이하면 첫 화면에는 장르 칩이 없다(아래 종류 칩과 겹친다)');
       assert.deepEqual(await noWrapButtons(page), []);
       assert.ok(await overflowX(page) <= 1);
       await shot(page, `arcade-row-${width}-${theme}.png`);
@@ -168,14 +172,15 @@ for (const width of [1120, 1440]) {
 
       await page.click('#ar-host [data-ar-more]');
       await page.waitForSelector('#ar-host [data-ar-all] .ar-grid');
+      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 4, '「더 보기」에는 전체 + 장르 3');
       assert.equal(await page.$eval('#page-trade', p => getComputedStyle(p.querySelector('.lm-bar')).display), 'none', '목록을 보는 동안 맞교환 줄은 접는다');
       await shot(page, `arcade-all-${width}.png`);
 
       await page.click('#ar-host [data-ar-open$="/star-run"]');
       await page.waitForSelector('#ar-host [data-ar-play]');
-      // 게임 페이지에서도 값이 가장 큰 글(제목보다 크다)
+      // 게임 페이지에서도 제목이 값보다 크다
       const [big, h] = await page.$eval('#ar-host .ar-page', e => [parseFloat(getComputedStyle(e.querySelector('.ar-big')).fontSize), parseFloat(getComputedStyle(e.querySelector('h3')).fontSize)]);
-      assert.ok(big >= 28 && big > h, `값 ${big}px · 제목 ${h}px`);
+      assert.ok(h >= 28 && h > big && big >= 18, `값 ${big}px · 제목 ${h}px`);
       assert.deepEqual(await noWrapButtons(page), []);
       await shot(page, `arcade-game-${width}.png`);
       await page.click('#ar-host [data-ar-play]');
@@ -186,19 +191,20 @@ for (const width of [1120, 1440]) {
       // 게임이 「한 판 넣기」를 묻는다 → 12-02 공통 결제 확인 시트(src/pay-confirm.ts · 아직 보내지 않음)
       await page.waitForSelector('.pc-wrap [data-pc-go]', { timeout: 8000 });
       const coin = (await page.$eval('.pc-wrap', e => e.innerText)).replace(/\u00a0/g, ' ');
-      assert.match(coin, /한 판 넣기/); assert.match(coin, /1 RVN/); assert.match(coin, /이용료 1%\(0\.01 RVN\) 포함 · 판매자 0\.99 RVN/); assert.doesNotMatch(coin, /판매자에게 가는 몫/); assert.ok(coin.includes(seller)); assert.match(coin, /되돌릴 수 없어요/);
+      assert.match(coin, /한 판 넣기/); assert.match(coin, /1 RVN/); assert.match(coin, /이용료 1%\(0\.01 RVN\) 포함 · 판매자 0\.99 RVN/); assert.doesNotMatch(coin, /판매자에게 가는 몫/); assert.match(coin, /모두 내는 금액\s+1\.0026 RVN/); assert.ok(coin.includes(`${seller.slice(0, 6)}…${seller.slice(-6)}`)); assert.match(coin, /되돌릴 수 없어요/);
       assert.deepEqual(await page.evaluate(() => window.__arcadePays), [], '묻기만 하고 보내지 않았다');
       // 창 자신(게임 iframe 아님)이 보낸 ask 는 무시된다
       await page.evaluate(() => window.postMessage({ type: 'rv-arcade', v: 1, ask: 'credit' }, '*'));
       assert.deepEqual(await noWrapButtons(page), []);
       await page.$eval('#ar-host [data-ar-stage]', e => e.scrollIntoView());
       await shot(page, `arcade-coin-${width}.png`);
+      await page.waitForFunction(() => !document.querySelector('.pc-wrap [data-pc-go]').disabled);
       await page.click('.pc-wrap [data-pc-go]');
       const gameFrame = await (await page.$('#ar-host iframe.ar-frame')).contentFrame();
       await gameFrame.waitForFunction(() => /^PLAYING /.test(document.getElementById('s').textContent), { timeout: 8000 });
       let pays = await page.evaluate(() => window.__arcadePays);
       assert.equal(pays.length, 1);
-      assert.deepEqual([pays[0].payTo, pays[0].sellerAtoms, pays[0].feeAtoms, pays[0].priceAtoms], [seller, 99_000_000, 1_000_000, 100_000_000]);
+      assert.deepEqual(pays[0], { token: 't1', passphrase: null }, '준비 번호만 보낸다'); assert.deepEqual(await page.evaluate(() => [window.__quoted.docCid, window.__quoted.itemId]), [cidOf(1), null]);
       await page.$eval('#ar-host [data-ar-stage]', e => e.scrollIntoView());
       await shot(page, `arcade-playing-${width}.png`);
       // 한 판 끝 → 「한 판 더」 ask → 다시 사람에게 묻는다(자동 결제 없음). 그만두면 게임에 declined.
@@ -309,7 +315,7 @@ for (const width of [1120, 1440]) {
       await shot(page, `desktop-open-all-${width}-${theme}.png`);
       await page.click('#ar-host [data-ar-open$="/apple-catch"]');
       await page.waitForSelector('#ar-host [data-ar-play]');
-      assert.match(await page.$eval('#ar-host .ar-page', e => e.textContent), /누구나 0 RVN 으로 올릴 수 있는 일반 판매자 게임이에요/);
+      assert.match(await page.$eval('#ar-host .ar-page', e => e.textContent), /누구나 비용 없이 올릴 수 있는 일반 판매자 게임이에요/);
       await page.click('#ar-host [data-ar-play]');
       await page.waitForSelector('#ar-host .ar-open-notice [data-ar-notice-ok]');
       assert.equal(await page.$('#ar-host iframe.ar-frame'), null, '안내를 확인하기 전에는 게임을 열지 않는다');
@@ -357,7 +363,7 @@ for (const width of [1120, 1440]) {
       await page.click('#ar-host [data-up-review]');
       await page.waitForSelector('#ar-host [data-up-go]');
       const box = await page.$eval('#ar-host .ar-confirm', e => e.textContent);
-      assert.match(box, /일반 판매자/); assert.match(box, /없음 \(0 RVN · 체인 거래 없음\)/); assert.match(box, /켜 두어야/);
+      assert.match(box, /일반 판매자/); assert.match(box, /등록 비용0 RVN/); assert.match(box, /켜 두어야/);
       assert.equal(await page.$eval('#ar-host [data-up-go]', b => b.disabled), true, '「읽었어요」 전에는 잠김');
       assert.deepEqual(await noWrapButtons(page), []);
       assert.ok(await overflowX(page) <= 1);

@@ -12,6 +12,7 @@ async function moduleAt(path) {
   new Function('require', 'exports', 'module', built.outputFiles[0].text)(createRequire(import.meta.url), mod.exports, mod);
   return mod.exports;
 }
+globalThis.navigator ??= { language: 'ko' };
 const ui = await moduleAt('src/lock-ui.ts');
 const core = await moduleAt('scripts/fixtures/lock-entry.ts');
 // 매니페스트 조립은 시험 고정물 legacyManifestForTest(옛 RV. 이름 재현 — 체인에 아무것도 안 함)로 한다. 새 발행(publishContent)은 옛 이름을 막고, 화면의 올리기는 잠겨 있다(src/creator-pause.ts).
@@ -127,7 +128,7 @@ test('문구: 사실만 — 금지어 없음 · 한계(공유는 막을 수 없�
 
 test('러스트: 열쇠·백업·거래 읽기 명령이 등록돼 있고, 잠긴 동안(대기화면·매장용)에는 거부 목록에 있다 · 허용 목록에는 없다', () => {
   const lib = readFileSync('src-tauri/src/lib.rs', 'utf8'), lock = readFileSync('src-tauri/src/app_lock.rs', 'utf8');
-  const cmds = ['lock_secret_put', 'lock_secret_get', 'lock_key_export', 'lock_key_import', 'lock_tx_info', 'lock_cid_range'];
+  const cmds = ['received_file_save', 'lock_secret_put', 'lock_secret_get', 'lock_key_export', 'lock_key_import', 'lock_tx_info', 'lock_cid_range'];
   for (const c of cmds) {
     assert.ok(lib.includes(`lockkey::${c},`), `lib.rs 에 ${c} 가 없다`);
     assert.ok(new RegExp(`"${c}"`).test(lock.slice(lock.indexOf('MUST_DENY'))), `MUST_DENY 에 ${c} 가 없다`);
@@ -136,7 +137,7 @@ test('러스트: 열쇠·백업·거래 읽기 명령이 등록돼 있고, 잠�
   }
   const rs = readFileSync('src-tauri/src/lockkey.rs', 'utf8');
   assert.match(rs, /create_new\(true\)/, '덮어쓰기 없음'); assert.match(rs, /0o600/);
-  assert.ok(!/println!|eprintln!|log::|tracing::/.test(rs.replace(/\/\/.*$/gm, '')), '비밀을 로그로 남기는 호출이 없다');
+  assert.ok(!/println!|eprintln!|\blog::|tracing::/.test(rs.replace(/\/\/.*$/gm, '')), '비밀을 로그로 남기는 호출이 없다');
 });
 
 // §38 상품 문서 새 선택 칸(2026-10-14, 지갑 claude/rv-real-integ 91aef5a): lock · lock.files[].cipher · format · downloadDays · media 객체 항목.
@@ -153,11 +154,14 @@ test('상품 문서 새 선택 칸: 데스크탑에는 상품 문서 파서가 �
     // 상품 문서를 읽거나 검증하는 함수(validate/verify)와 §38 칸은 직접 다루지 않는다.
     // 12-02: storesign.rs(11-11)는 서명 도메인 이름 「RAVENVAULT-PRODUCT-V1」만 쓴다(본문 해시에 서명 · 확인 창에 이름·가격만 보임).
     //   §38 칸(lock·cipher·downloadDays·media 검증)은 다루지 않는다 — 그것만 계속 막는다.
+    // 12-17: 상품 번호(core productIdOf = lock 칸을 뺀 본문 해시)를 다시 만들 때 그 칸을 **빼기만** 한다(product_id_of) — 읽지 않는다.
     // 12-14: storesign.rs 시험 모듈에는 곡 상품 본문 다이제스트 벡터(잠금 칸 포함 JSON 글)가 있다 — 서명 코드(시험 모듈 앞)만 본다.
-    if (f === 'src-tauri/src/storesign.rs') { assert.ok(!/productLockProblem|mediaHashItemProblem|downloadDays|"cipher"|"lock"/.test(t.slice(0, t.indexOf('#[cfg(test)]'))), '가게 서명이 상품 문서 §38 칸을 직접 읽는다'); continue; }
+    if (f === 'src-tauri/src/storesign.rs') { assert.ok(!/productLockProblem|mediaHashItemProblem|downloadDays|"cipher"|"lock"/.test(t.slice(0, t.indexOf('#[cfg(test)]')).replace('o.shift_remove("lock");', '')), '가게 서명이 상품 문서 §38 칸을 직접 읽는다'); continue; }
     // 12-14 데스크탑 곡 팔기: 지갑 core(product-doc·product-lock·product-ext — vendor-sha256 고정)를 그대로 불러 상품 문서를 만들고 확인한다.
     //   §38 칸 시험은 scripts/song-sell.test.mjs(지갑 폰 postSong 과 바이트 대조 · verifyProductDoc/verifyProductLock)에 붙였다. 파서를 새로 쓰지 않는다.
-    if (['src/song-sell-core.ts', 'src/song-sell.ts', 'src-tauri/src/song_sell.rs'].includes(f)) { assert.ok(!/productLockProblem|mediaHashItemProblem/.test(t), `${f} 가 §38 칸을 직접 검사한다 — core 함수만 쓴다`); continue; }
+    if (['src/song-sell-core.ts', 'src/song-sell.ts', 'src-tauri/src/song_sell.rs', 'src/product-announce.ts', 'src/product-buy.ts', 'src/product-buy-ui.ts', 'src/product-look.ts'].includes(f)) { assert.ok(!/productLockProblem|mediaHashItemProblem/.test(t), `${f} 가 §38 칸을 직접 검사한다 — core 함수만 쓴다`); continue; }
+    // 12-17 사고 받기: product_buy.rs 는 서명된 문서에서 받는 곳·값·파일 위치를 읽어 화면 값을 다시 확인한다(화면을 믿지 않으려고) — 모양 검사는 화면 쪽 core 가 하고, 공유 시험 자료는 scripts/product-buy.test.mjs.
+    if (f === 'src-tauri/src/product_buy.rs') { assert.ok(/signed_by\("RAVENVAULT-PRODUCT-V1"/.test(t)); continue; }
     if (f === 'src/bulk-products-ui.ts') { assert.ok(!/validateProductDoc|verifyProductDoc|productLockProblem|mediaHashItemProblem|downloadDays\b(?!\s*:)/.test(t.replace(/draft\.downloadDays|d\.downloadDays/g, '')), '대량 등록 화면이 상품 문서를 직접 읽는다'); continue; }
     assert.ok(!/RAVENVAULT-PRODUCT-V1|product-doc['"]|productLockProblem|mediaHashItemProblem|downloadDays/.test(t), `상품 문서 파서가 생겼다(${f}) — 지갑 원본을 복사하고 §38 선택 칸 시험을 붙여라`);
   }
@@ -175,4 +179,19 @@ test('상품 문서 새 선택 칸: 데스크탑에는 상품 문서 파서가 �
   const productDoc = { v: 1, kind: 'music', seller: '02' + 'ab'.repeat(32), payTo: RECEIVING, title: '노래', price: '100000000', media: [{ sha256: 'ab'.repeat(32) }],
     feeBps: 300, feeSchedule: 'cd'.repeat(32), rev: 0, id: null, prev: null, lock: { downloadDays: 90 }, sig: '' };
   assert.throws(() => core.verifyManifest(productDoc), /manifest-shape: keys/);
+});
+
+test('산 파일 저장 이름: 확장자는 실제 내용으로만 · exe·html·lnk·위장은 .bin · 이름 위장 글자는 뺀다', () => {
+  const b = s => new Uint8Array(Buffer.from(s, 'latin1')), pdf = b('%PDF-1.7 책');
+  const name = (t, p, x, many) => ui.receivedFileName(t, p, x, many).name;
+  assert.equal(name('작은 책', 'file.pdf', pdf), '작은 책.pdf');
+  for (const bad of ['file.exe', 'file.html', 'file.lnk', 'file.svg', 'file', '../../a.sh']) assert.deepEqual(ui.receivedFileName('작은 책', bad, pdf), { name: '작은 책.bin', ext: 'bin' }, bad);
+  assert.equal(name('작은 책', 'file.pdf', b('MZ\x90\0')), '작은 책.bin', '이름은 pdf 인데 실행 파일');
+  assert.equal(name('작은 책', 'file.pdf', b('<html><script>')), '작은 책.bin');
+  assert.equal(name('../..\\x:<y>|?*', 'file.pdf', pdf), 'x y.pdf');
+  assert.equal(name('a\u202Efdp.exe', 'file.pdf', pdf), 'a fdp.exe.pdf', '글 방향을 뒤집는 글자는 남지 않는다');
+  assert.equal(name('CON', 'file.pdf', pdf), '_CON.pdf'); assert.equal(name(' ... ', 'file.pdf', pdf), '산 파일.pdf');
+  assert.equal(name('책', 'one.pdf', pdf, true), '책 - one.pdf');
+  assert.ok(Array.from(name('가'.repeat(500), 'file.pdf', pdf)).length <= 84);
+  assert.equal(ui.openableHere('file.pdf', 'application/pdf'), false); assert.equal(ui.openableHere('file.png', 'image/png'), true); assert.equal(ui.openableHere('file.html', 'text/html'), false);
 });

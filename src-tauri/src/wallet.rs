@@ -79,7 +79,10 @@ pub async fn encrypt_wallet(passphrase: String, confirm: String) -> Result<Value
 
     match call_rpc("encryptwallet", json!([passphrase])).await {
         // 답이 오면 확실히 성공이다.
-        Ok(_) => Ok(json!({ "encrypted": true, "node_stopped": true, "sure": true })),
+        Ok(_) => {
+            crate::nodever::drop_wallet_copy();
+            Ok(json!({ "encrypted": true, "node_stopped": true, "sure": true }))
+        }
         // 노드가 살아 있는 것을 방금 확인했으므로, 여기서 끊긴 것은 노드가
         // 꺼진 것이다 — 다만 **확실하다고는 말하지 않는다.** 다시 켜서
         // 확인하라고 화면이 말한다.
@@ -106,6 +109,7 @@ pub async fn change_passphrase(old: String, new: String, confirm: String) -> Res
                 e
             }
         })?;
+    crate::nodever::drop_wallet_copy();
     Ok(())
 }
 
@@ -123,6 +127,7 @@ pub async fn unlock_for(passphrase: String, seconds: i64) -> Result<(), String> 
     crate::raven::call_rpc_detailed("walletpassphrase", json!([passphrase, seconds]))
         .await
         .map_err(unlock_failure_message)?;
+    crate::nodever::drop_wallet_copy(); // 새 노드가 암호로 열었다 — 암호를 걸 때 답을 못 받은 경우도 여기서 정리된다.
     Ok(())
 }
 

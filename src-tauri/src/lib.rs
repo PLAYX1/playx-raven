@@ -58,6 +58,7 @@ mod pos_pay;
 mod health;
 mod ipfs;
 mod ipfsconf;
+mod miner_kit;
 mod mining;
 mod msg;
 mod pass;
@@ -70,8 +71,12 @@ mod price;
 mod refund;
 mod issue;
 mod market;
+mod market_chart;
 mod market_listing;
 mod used_listing;
+// 시험 기능이 출시 빌드에 섞이면 여기서 멈춘다(가짜 사슬 예외·시험 릴레이·시험 파일 주소가 함께 켜지기 때문).
+#[cfg(all(feature = "regtest-harness", not(debug_assertions)))]
+compile_error!("regtest-harness 는 시험 빌드에서만 켭니다. 출시 빌드에는 넣지 않습니다.");
 /// regtest(가짜 사슬) 통합 시험 전용 입구. 기본 빌드에는 없다 — `tests/market_regtest.rs`.
 #[cfg(feature = "regtest-harness")]
 #[doc(hidden)]
@@ -213,6 +218,9 @@ mod talk_notify;
 mod arcade;
 mod maju;
 // 11-13 「게임 올리기」 — 고른 폴더만 살펴보고 붙잡는다(화면이 경로를 못 준다).
+// 12-17 게임 안 「한 번 사면 계속 열리는 것」(rv-app-item v1) — 값표 · 사기 · 가졌나.
+mod arcade_items;
+mod arcade_money;
 mod arcade_upload;
 mod arcade_preview;
 mod arcade_guard;
@@ -226,6 +234,8 @@ mod arcade_gw;
 // 12-07 폰 「잠근 곡을 내 데스크탑에 두기」(봉함 /api/admin/song-store).
 mod song_store;
 mod song_sell;
+mod product_announce;
+mod product_buy;
 // 12-07 곡 받는 주소 「자동」 — 상품마다 이름표 주소 · 집 곡 주소 표를 서명해 올리기.
 mod song_payto;
 mod arcade_invoice;
@@ -398,8 +408,14 @@ pub fn run() {
             send::send_ack,
             arcade::arcade_catalog_sources,
             arcade::arcade_entry_reachable,
-            arcade::arcade_pay,
-            arcade::arcade_ack,
+            arcade_items::arcade_items_table,
+            arcade_items::arcade_item_owned,
+            arcade_items::arcade_quote,
+            arcade_items::arcade_pay,
+            arcade_items::arcade_give,
+            arcade_items::arcade_sent,
+            arcade_items::arcade_ack,
+            arcade_items::arcade_set_aside,
             maju::maju_call,
             maju::maju_pay,
             maju::maju_ack,
@@ -422,6 +438,7 @@ pub fn run() {
             arcade_upload::arcade_pick_folder,
             arcade_upload::arcade_pin_folder,
             arcade_upload::arcade_picked_write,
+            arcade_upload::arcade_picked_items,
             arcade_upload::arcade_preview_open,
             upload::ipfs_add_file,
             upload::ipfs_add_bundle,
@@ -479,11 +496,41 @@ pub fn run() {
             shopkey::shop_pubkey,
             storesign::store_key_info,
             storesign::store_sign_doc,
+            song_sell::song_sell_door,
             song_sell::song_sell_store,
             song_sell::song_sell_register,
             song_sell::song_sell_publish,
             song_sell::song_sell_readback,
             song_sell::song_sell_unregister,
+            product_announce::product_announce_me,
+            product_announce::product_announce_publish,
+            product_announce::product_announce_list,
+            product_announce::product_announce_mine,
+            product_announce::product_announce_products,
+            product_announce::product_announce_doc,
+            product_buy::product_buy_prepare,
+            product_buy::product_buy_cancel,
+            product_buy::product_buy_sign,
+            product_buy::product_buy_send,
+            product_buy::product_buy_ledger,
+            product_buy::product_buy_resend,
+            product_buy::product_buy_confirmations,
+            product_buy::product_buy_kept_doc,
+            product_buy::product_buy_done,
+            product_buy::product_orders_read,
+            product_buy::product_order_put,
+            product_buy::product_order_sign,
+            product_buy::product_order_drop,
+            product_buy::product_order_claim,
+            product_buy::product_file_held,
+            product_buy::product_key_probe,
+            product_buy::product_door_query,
+            product_buy::product_door_publish,
+            product_buy::product_file_probe,
+            product_buy::product_file_keep,
+            product_buy::product_file_get,
+            product_buy::product_file_read,
+            product_buy::product_public_file,
             chain_store::chain_store_issue,
             chain_store::chain_store_join,
             chain_store::chain_store_status,
@@ -736,6 +783,8 @@ pub fn run() {
             lockkey::lock_secret_put,
             lockkey::lock_secret_get,
             lockkey::lock_key_export,
+            lockkey::received_file_save,
+            lockkey::received_file_reveal,
             lockkey::lock_key_import,
             lockkey::lock_tx_info,
             auto_deliver::auto_deliver_state,
@@ -836,6 +885,7 @@ pub fn run() {
             mining::mining_income,
             mining::miner_command,
             mining::mining_status,
+            mining::miner_plan,
             mining::miner_start,
             mining::miner_stop,
             mining::miner_running,
@@ -999,6 +1049,9 @@ pub fn run() {
             // 0.9.17 릴레이 장터 — 맞교환 반쪽을 kind 30402 글로 올리고 읽는다. 사는 쪽은 체인을 믿는다.
             market_listing::market_publish_listing,
             market_listing::market_browse,
+            market_listing::market_music_listings,
+            market_chart::market_chart_address,
+            market_chart::market_song_catalog,
             // 12-07 장터 「중고」 칸 — 폰·웹 지갑이 올린 중고 글을 읽기만 한다(서명·결제 없음).
             used_listing::used_browse,
             used_listing::used_photo,
