@@ -71,6 +71,15 @@ export function wireHear(host: HTMLElement, invoke: Invoke) {
       if (!url) { no(); return; }
       const audio = heard?.id === id ? heard.audio : new Audio(url);
       heard = { id, audio, btn: b };
+      const time = b.parentElement?.querySelector<HTMLElement>("[data-pb-time]");
+      const bars = b.parentElement?.querySelectorAll("svg > rect");
+      audio.ontimeupdate = time && bars ? () => {
+        const limit = Math.min(30, audio.duration || 30);
+        if (audio.currentTime >= 30) { audio.pause(); audio.currentTime = 0; }
+        const stamp = (s: number) => "0:" + String(Math.floor(s)).padStart(2, "0");
+        time.textContent = stamp(audio.currentTime) + " / " + stamp(limit);
+        bars.forEach((bar, i) => bar.classList.toggle("played", i < bars.length * audio.currentTime / limit));
+      } : null;
       audio.onplay = () => face(true); audio.onpause = audio.onended = () => face(false);
       await playOnly(audio).catch(no);
     };
@@ -208,7 +217,7 @@ export async function paintSide(host: HTMLElement, productId: string, deps: BuyU
   try {
     const info = await productInfo(productId, deps);
     if (host.dataset.at !== productId) return;
-    host.innerHTML = lookHtml(lookOf(info), `<div class="cd-acts"><button type="button" class="cd-go" data-pb-buy>${copyHtml("구매")}</button></div>`);
+    host.innerHTML = lookHtml(lookOf(info), `<div class="cd-acts"><button type="button" class="cd-go" data-pb-buy>${copyHtml("구매하기")}</button></div>`);
     const b = host.querySelector<HTMLElement>("[data-pb-buy]")!; b.onclick = () => void openProduct(productId, deps, { step: "buy", back: b });
     fillProduct(host, info, productId, deps);
   } catch (e) { if (host.dataset.at === productId) { delete host.dataset.at; host.innerHTML = say("meta", esc(problem(deps, e))); } }
@@ -233,7 +242,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
     waiting("상품 정보를 확인하는 중…");
     try {
       const info = await productInfo(productId, deps);
-      if (!draw(lookHtml(lookOf(info), acts(`<button type="button" class="cd-go" data-pb-buy>${copyHtml("구매")}</button>${shut}`)) + x)) return;
+      if (!draw(lookHtml(lookOf(info), acts(`<button type="button" class="cd-go" data-pb-buy>${copyHtml("구매하기")}</button>${shut}`)) + x)) return;
       dlg.box.querySelector<HTMLElement>("[data-pb-buy]")!.onclick = () => void confirm();
       fillProduct(dlg.box, info, productId, deps);
     } catch (e) { fail(e); }

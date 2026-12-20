@@ -11,29 +11,31 @@
 .ar-chips::-webkit-scrollbar { display: none; }
 .ar-chips button { min-height: 40px; margin: 0; padding: 6px 14px; border-radius: 999px; font-size: 15px;
   background: var(--panel); color: var(--text); border: 1px solid var(--line); }
-.ar-chips button[aria-pressed="true"] { border: 2px solid var(--brand); font-weight: 700; background: color-mix(in srgb, var(--brand) 10%, var(--panel)); }
-.ar-row { list-style: none; margin: 0; padding: 0 0 4px; display: grid; gap: 12px; grid-auto-flow: column;
-  grid-auto-columns: minmax(200px, 260px); justify-content: start; overflow-x: auto; }
-/* 11-27 게임이 1개뿐이면 카드가 화면 끝까지 늘어나 112px 띠로 그림이 잘렸다 → 카드 폭은 260px 까지만, 표지는 16:9 그대로. */
-.ar-grid { list-style: none; margin: 6px 0 16px; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.ar-chips button[aria-pressed="true"] { border: 2px solid var(--brand); font-weight: 700; background:var(--brand); color:var(--panel); }
+.ar-row, .ar-grid { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+@media (min-width:820px) { .ar-row, .ar-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (min-width:1100px) { .ar-row, .ar-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+.ar-cardwrap { position: relative; }
+html body main #ar-host .ar-round { position:absolute; bottom:10px; left:10px; width:calc(100% - 20px); margin:0; min-height:44px !important; padding:5px; border-radius:10px; background:var(--brand); color:var(--panel); }
+html body main #ar-host .ar-card { padding:0 0 56px; align-items:stretch; justify-content:flex-start; }
 .ar-row li, .ar-grid li { min-width: 0; }
 .ar-card { display: flex; flex-direction: column; width: 100%; height: 100%; margin: 0; padding: 0; text-align: left; overflow: hidden;
-  border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); white-space: normal; cursor: pointer; }
+  border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); white-space: nowrap; cursor: pointer; }
 .ar-card:hover { border-color: var(--brand); }
 .ar-card:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
 .ar-cover, .ar-hero { display: flex; align-items: center; justify-content: center; width: 100%; height: 112px;
   flex: 0 0 auto;
   background: color-mix(in srgb, var(--tone) 16%, var(--panel)); color: var(--tone); }
-.ar-cover { height: auto; aspect-ratio: 16 / 9; }
+.ar-cover { height: auto; aspect-ratio: 2 / 1; }
 .ar-cover svg { width: 46px; height: 46px; }
 .ar-cover, .ar-hero { overflow: hidden; }
-.ar-cover-img { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
+.ar-cover-img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
 .ar-tone0 { --tone: var(--brand); } .ar-tone1 { --tone: var(--ravi, #e7731f); } .ar-tone2 { --tone: var(--ok); }
 .ar-tone3 { --tone: var(--warn); } .ar-tone4 { --tone: var(--brand-light, var(--brand)); }
 .ar-cbody { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px 12px; min-width: 0; }
 /* 값이 카드에서 가장 큰 글 */
 .ar-price { font-size: 16px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--text); }
-.ar-title { font-size: 20px; line-height: 1.25; font-weight: 800; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ar-title { white-space:normal; overflow-wrap:anywhere; font-size: 20px; line-height: 1.25; font-weight: 800; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ar-shop { font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 14px; font-weight: 700; }
 .ar-ok, .ar-unv { display: inline-flex; align-items: center; gap: 4px; }

@@ -1,6 +1,9 @@
 // 11-12 장터 「바로 해 보는 게임」(src/arcade-market.ts) 문구 — 영·일·중. 열쇠는 한국어 원문 그대로(i18n.ts 규칙).
 // 돈 문구(수수료·되돌릴 수 없음)는 검수 전이라 유럽어 사전에 넣지 않는다(장터 문구와 같은 규칙).
 export const ARCADE_COPY: Record<string, [string, string, string]> = {
+  "레이븐볼트": ["RavenVault", "RavenVault", "RavenVault"],
+  "한 판 하기": ["Play a round", "1回遊ぶ", "玩一局"],
+  "{0}개 모두 보기": ["View all {0}", "全{0}件を見る", "查看全部 {0} 个"],
   // 11-13 오락실 게임 보관(src/arcade-keep.ts) · 「지금 쉬는 중」
   "판매자 컴퓨터가 꺼져 있어서 지금은 할 수 없어요": ["The seller’s computer is off, so this game can’t be played right now", "販売者のパソコンが切れているため、今は遊べません", "卖家的电脑关着，现在无法玩"],
   "지금 쉬는 중": ["Resting now", "いまお休み中", "暂时休息中"],
@@ -44,6 +47,7 @@ export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "장터로": ["Back to market", "マーケットへ", "返回集市"],
   "목록으로": ["Back to list", "一覧へ", "返回列表"],
   "장르": ["Genre", "ジャンル", "类型"],
+  "모든 장르": ["All genres", "全ジャンル", "所有类型"],
   "전체": ["All", "すべて", "全部"],
   "무료": ["Free", "無料", "免费"],
   "한 판": ["per play", "1プレイ", "每局"],

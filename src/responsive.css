@@ -350,10 +350,6 @@ body:has(#page-wallet.on, #page-assets.on) > nav > a[data-page="home"] { backgro
 }
 
 
-/* ── 12-02 v2 장터 첫 화면 — 입구 두 카드는 720 부터 두 칸 · 끝에 「›」 · 칩·작은 단추 44px · 빈 칸은 한 줄 ── */
-#page-trade .tr-cards { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin:8px 0 16px; }
-@media (min-width:720px) { #page-trade .tr-cards { grid-template-columns:repeat(2, minmax(0,1fr)); } }
-html body #page-trade .tr-cards .ar-house { position:relative; max-width:none; width:100%; margin:0; padding-right:44px; }
 #page-trade .lm-chips button, #page-trade .lm-tabs button, #page-trade .ar-chips button, #page-trade .ar-more, #page-trade #lm-refresh { min-height:44px !important; white-space:nowrap; }
 #page-trade [hidden] { display:none !important; }
 #page-trade .ar-empty-line { margin:4px 0 12px; }
@@ -447,8 +443,6 @@ html body main #pos-pay-card .pp-amount { font-size:24px !important; }
 html body main #pos-pay-card .pp-save:disabled { opacity:1 !important; color:var(--muted) !important; background:var(--bg) !important; border:1px solid var(--line) !important; }
 
 /* ── 12-02 v4(페이블 9.6·네온 9.2) ─────────────────────────────────── */
-/* 장터 두 입구: 오른쪽 가운데 화살표는 진짜 글자(가상 요소가 그려지지 않던 것) — 되팔기 시트와 같은 모양 · 바깥 열림은 ↗ */
-html body #page-trade .tr-cards .ar-house .tr-go { position:absolute; right:16px; top:50%; transform:translateY(-50%); display:flex; align-items:center; justify-content:center; font-style:normal; font-size:22px; line-height:1; color:var(--muted); pointer-events:none; }
 /* 열린 장터에 들어가 있어도 레일은 「장터」가 켜져 있다 */
 body:has(#page-market.on) > nav > a[data-page="trade"] { background:var(--v2-lilac) !important; }
 body:has(#page-market.on) > nav > a[data-page="trade"] > span { color:var(--v2-purple) !important; font-weight:750 !important; }
@@ -468,7 +462,6 @@ html body main #pos-pay-card .pp-save { min-height:44px !important; height:44px;
 html body main #page-trade .tr-empty { margin:8px 0 0; padding:16px 20px; border:1px solid var(--line); border-radius:16px; background:var(--panel); color:var(--text); font-size:16px; }
 html body main #page-shop .sh-titlerow { margin:16px 0 18px; }
 html body main #page-shop .sh-titlerow > h2.title { font-size:30px; line-height:1.15; letter-spacing:-0.02em; font-weight:800; margin:0; }
-html body #page-trade .tr-cards .ar-house .tr-go svg { width:20px; height:20px; }
 /* 12-02 합친 판 레이아웃 관문: 「더 보기」 글자 높이(1440 20>18)·좁은 레일 폭(59>55) — 글자 칸이 줄어들며 말줄임 */
 html body > nav > button#navmore-btn { overflow:hidden; }
 html body > nav > button#navmore-btn #navmore-t { line-height:20px; min-width:0; max-width:100%; flex-shrink:1 !important; }
@@ -479,3 +472,21 @@ html body > nav > button#navmore-btn #navmore-t { line-height:20px; min-width:0;
   html body > nav > a, html body > nav > button#navmore-btn { min-width:0; max-width:100%; }
 }
 html body > nav .brand .v2-brand { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+
+/* 장터 */
+#page-trade button { white-space:nowrap; }
+.tr-head, .tr-links { display:flex; align-items:center; gap:16px; }
+.tr-head { margin:0 0 20px; }
+html body main .tr-head h2.title { margin:0; font-size:30px; }
+.tr-search { position:relative; flex:1; min-width:0; }
+.tr-search svg { position:absolute; left:15px; top:50%; transform:translateY(-50%); color:var(--muted); }
+html body main #tr-query { box-sizing:border-box; width:100%; min-width:0; height:46px; padding:0 14px 0 44px; border:1px solid var(--line); border-radius:24px; background:var(--panel); color:var(--text); margin:0; }
+.tr-links { flex-wrap:wrap; justify-content:flex-end; gap:0 6px; }
+html body main #page-trade .tr-link { display:inline-flex; align-items:center; gap:5px; min-height:44px !important; margin:0; padding:0 10px; color:var(--brand); background:transparent; border:0; box-shadow:none; font-size:15px; }
+.tr-link:hover { text-decoration:underline; }
+.tr-go { display:flex; align-items:center; justify-content:center; min-width:10px; }
+.tr-badge { display:inline-block; padding:2px 8px; border-radius:99px; background:#e6eafa; color:#303e89; font-size:13px; font-weight:700; }
+@media (max-width:540px) {
+  .tr-head { flex-wrap:wrap; justify-content:space-between; gap:8px; }
+  .tr-search { order:3; flex-basis:100%; }
+}

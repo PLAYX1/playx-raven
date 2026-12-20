@@ -1039,7 +1039,7 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     await top(); await snap(page, `market-1-genre-${tag}`); await oneLine();
     await page.click('[data-lm-genre=""]'); assert.equal((await shown()).length, 8);
     await page.$eval('#lm-list .lm-prod', e => e.scrollIntoView({ block: 'center' })); await snap(page, `market-5-song-product-${tag}`);
-    assert.deepEqual(await page.$eval('#lm-list .lm-prod .lm-acts', e => [...e.querySelectorAll('button')].map(b => b.textContent)), ['구매', '보기']); assert.equal(rust.st.opened, undefined, '브라우저로 보내지 않는다');
+    assert.deepEqual(await page.$eval('#lm-list .lm-prod .lm-acts', e => [...e.querySelectorAll('button')].map(b => b.textContent)), ['구매하기', '보기']); assert.equal(rust.st.opened, undefined, '브라우저로 보내지 않는다');
     await top();
     await page.click('[data-lm-view="chart"]');
     await page.waitForSelector('#lm-chart .lm-rank', { timeout: 15000 });

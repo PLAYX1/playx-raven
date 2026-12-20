@@ -244,7 +244,7 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark']) {
     assert.ok(!(await page.$eval('#ar-host [data-ar-coin]', e => e.innerText)).includes('ab'.repeat(32)));
     await page.waitForFunction(() => /황금 칼샀어요/.test(document.querySelector('#ar-host .ar-iap-list').textContent));
     await page.$eval('#ar-host [data-ar-stage]', e => e.scrollIntoView()); await shot(page, `4-bought-${width}-${theme}`);
-    const seen = () => page.evaluate(() => ['#ar-host .ar-page', '#ar-host .ar-head', '#page-trade .tr-cards', '#page-trade > h2', '#ar-host .ar-stage-bar', '#ar-host iframe.ar-frame'].map(s => !!document.querySelector(s)?.offsetParent));
+    const seen = () => page.evaluate(() => ['#ar-host .ar-page', '#ar-host .ar-head', '#page-trade .tr-links', '#page-trade > .tr-head', '#ar-host .ar-stage-bar', '#ar-host iframe.ar-frame'].map(s => !!document.querySelector(s)?.offsetParent));
     assert.deepEqual(await seen(), [false, false, false, false, true, true], '게임이 열리면 이름·닫기·게임만');
     await click(page, '#ar-host [data-ar-close]');
     assert.deepEqual((await seen()).slice(0, 2), [true, true], '닫으면 상세로');

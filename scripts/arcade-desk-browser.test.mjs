@@ -155,7 +155,7 @@ for (const width of [1120, 1440]) {
     }
   });
 
-  test(`시험 문서 3개 ${width}: 줄 → 더 보기 → 게임 페이지 → 확인 칸 → 앱 창 안 게임`, async () => {
+  test(`시험 문서 3개 ${width}: 줄 → 한 판 하기 → 게임 페이지 → 확인 칸 → 앱 창 안 게임`, async () => {
     for (const theme of ['light', 'dark']) {
       const page = await openMarket({ width, theme, sources: FULL });
       assert.equal(await page.$$eval('#ar-host .ar-row .ar-card', l => l.length), 3);
@@ -164,19 +164,17 @@ for (const width of [1120, 1440]) {
       assert.equal(Math.max(...sizes), sizes[0], `제목 글자 크기 ${sizes}`);
       assert.match((await page.$eval('#ar-host .ar-row', e => e.textContent)).replace(/\u00a0/g, ' '), /한 판 1 RVN/);
       assert.match(await page.$eval('#ar-host .ar-row', e => e.textContent), /확인 판매자/);
-      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 0, '게임이 여섯 이하면 첫 화면에는 장르 칩이 없다(아래 종류 칩과 겹친다)');
+      assert.equal(await page.$('#ar-host [data-ar-more]'), null);
+      await page.type('#tr-query', 'sTAR');
+      assert.equal(await page.$$eval('.ar-cardwrap', rows => rows.filter(r => r.checkVisibility()).length), 1);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.$$eval('.ar-cardwrap', rows => rows.filter(r => r.checkVisibility()).length), 3);
       assert.deepEqual(await noWrapButtons(page), []);
       assert.ok(await overflowX(page) <= 1);
       await shot(page, `arcade-row-${width}-${theme}.png`);
       if (theme === 'dark') { await page.close(); continue; }
 
-      await page.click('#ar-host [data-ar-more]');
-      await page.waitForSelector('#ar-host [data-ar-all] .ar-grid');
-      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 4, '「더 보기」에는 전체 + 장르 3');
-      assert.equal(await page.$eval('#page-trade', p => getComputedStyle(p.querySelector('.lm-bar')).display), 'none', '목록을 보는 동안 맞교환 줄은 접는다');
-      await shot(page, `arcade-all-${width}.png`);
-
-      await page.click('#ar-host [data-ar-open$="/star-run"]');
+      await page.click('#ar-host .ar-round[data-ar-open$="/star-run"]');
       await page.waitForSelector('#ar-host [data-ar-play]');
       // 게임 페이지에서도 제목이 값보다 크다
       const [big, h] = await page.$eval('#ar-host .ar-page', e => [parseFloat(getComputedStyle(e.querySelector('.ar-big')).fontSize), parseFloat(getComputedStyle(e.querySelector('h3')).fontSize)]);
@@ -299,17 +297,25 @@ const openDoc = A.signArcadeProductForTest({ format: 'rv-arcade-product', v: 1, 
   files: [{ path: 'index.html', sha256: A.sha256Hex(A.utf8('h')), size: 1 }], x: { arcade: { mode: 'solo', network: 'none', minutes: 2, genre: 'casual' } } }, OPEN_KEY);
 const OPEN_CID = 'Qm' + '5'.repeat(44);
 const openEvent = A.signArcadeListingForTest({ seller: OPEN_SELLER, id: 'apple-catch', version: 1, docCid: OPEN_CID, docHash: A.arcadeDocHash(openDoc), at: Math.floor(Date.now() / 1000) - 60, state: 'open' }, OPEN_KEY, OPEN_NOSTR);
-const BOTH = { ...FULL, open: { events: [openEvent], docs: { [OPEN_CID]: Buffer.from(A.encodeArcadeProduct(openDoc)).toString('base64') }, hidden: { format: 'rv-arcade-hidden', v: 1, games: [], sellers: [], docs: [] } } };
+const extra = 'RVLT/TESTARCADE#SKY';
+const MANY = {
+  assets: [...FULL.assets, { name: extra, ipfsHash: cidOf(4) }],
+  docs: { ...FULL.docs, [cidOf(4)]: doc('sky', 'Sky', '0', 'action', extra) },
+};
+const BOTH = { ...MANY, open: { events: [openEvent], docs: { [OPEN_CID]: Buffer.from(A.encodeArcadeProduct(openDoc)).toString('base64') }, hidden: { format: 'rv-arcade-hidden', v: 1, games: [], sellers: [], docs: [] } } };
 
 for (const width of [1120, 1440]) {
   test(`일반 판매자 ${width}: 「일반 판매자」 글 · 첫 결제 전 한 번 안내 · 신고하면 곧바로 숨김`, async () => {
     for (const theme of ['light', 'dark']) {
       const page = await openMarket({ width, theme, sources: BOTH });
       assert.equal(await page.$$eval('#ar-host .ar-row .ar-card', l => l.length), 4);
-      const last = await page.$eval('#ar-host .ar-row li:last-child', e => e.textContent);
-      assert.match(last, /Apple Catch/); assert.match(last, /일반 판매자/);
+      assert.match(await page.$eval('[data-ar-more]', b => b.textContent), /5개 모두 보기 ›/);
       await page.click('#ar-host [data-ar-more]');
       await page.waitForSelector('#ar-host [data-ar-all] .ar-grid');
+      assert.equal(await page.$$eval('#ar-host .ar-chips button', l => l.length), 4);
+      assert.equal(await page.$eval('#page-trade .lm-bar', b => getComputedStyle(b).display), 'none');
+      const last = await page.$eval('#ar-host .ar-grid:last-child li:last-child', e => e.textContent);
+      assert.match(last, /Apple Catch/); assert.match(last, /일반 판매자/);
       const heads = await page.$$eval('#ar-host [data-ar-all] h4', l => l.map(h => h.textContent));
       assert.deepEqual(heads, ['레이븐볼트 확인 판매자', '일반 판매자 게임']);
       await shot(page, `desktop-open-all-${width}-${theme}.png`);

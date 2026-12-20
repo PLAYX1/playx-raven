@@ -113,3 +113,17 @@ test('화면 문구 금지어 0 · 순위에 상·혜택 없음', () => {
     for (const w of BAN) for (const s of shown) assert.ok(!s.toLowerCase().includes(w), `${f} ${w}: ${s}`);
   }
 });
+
+test('장터 추천 곡은 공식 판매자의 최신 곡 하나만 고른다', () => {
+  const song = { kind: 'music', productId: 'key', seller: M.OFFICIAL_SELLER_KEYS[0], at: 1 };
+  const paid = { ...song, productId: 'address', seller: 'other', at: 2 };
+  const book = { ...song, productId: 'book', kind: 'book', at: 3 };
+  const other = { ...paid, productId: 'other', at: 4 };
+  const shelf = { cards: [book, paid, other, song], chart: { products: [{ productId: 'address', payTo: M.OFFICIAL_SELLER_ADDRESSES[0] }] } };
+  const all = M.marketSelection(shelf, 'all');
+  assert.equal(all.newest, paid);
+  assert.deepEqual([...all.official].sort(), ['address', 'book', 'key']);
+  assert.equal(M.marketSelection(shelf, 'book').newest, undefined);
+  assert.equal(M.marketSelection({ ...shelf, cards: [other] }, 'music').newest, undefined);
+  assert.equal(M.marketSelection(null, 'all').newest, undefined);
+});
