@@ -17,8 +17,9 @@ export const OPERATOR_MORE_KO = '사업자 정보';
  * 대표 공식 판매 키(상품 문서 seller = 압축 공개키 66 hex)·받는 주소. 🔶 아직 비어 있다 — 대표가 공식 상품에 쓰는 판매 키/주소를 알려 주면 넣는다.
  * 비어 있는 동안은 모든 상품에 「당사자 아님」 줄이 붙는다(빠뜨리는 쪽보다 안전).
  */
-export const OFFICIAL_SELLER_KEYS: readonly string[] = Object.freeze([]);
-export const OFFICIAL_SELLER_ADDRESSES: readonly string[] = Object.freeze([]);
+// 12-21 대표 확인: 키오스크 가게 키(지문 981a7b1e…d059429e)·받는 주소, 라비 게임 주소 RAkU1x…rTJu. 넣고 빼는 것은 대표 확인 뒤에만.
+export const OFFICIAL_SELLER_KEYS: readonly string[] = Object.freeze(['028a73104b529ab08a3c5628d9b1f3578775eee670aa2db4266abaf189e7d1c19f']);
+export const OFFICIAL_SELLER_ADDRESSES: readonly string[] = Object.freeze(['RLMuhZoStvMF7orCq3ZkUe7uNJS4LLBSrJ', 'RAkU1xmoJaCkoGemGRxhQdZ31tFDdPrTJu']);
 export const isOfficialSeller = (p: { sellerKey?: string | null; payTo?: string | null }): boolean =>
   (!!p.sellerKey && OFFICIAL_SELLER_KEYS.includes(p.sellerKey)) || (!!p.payTo && OFFICIAL_SELLER_ADDRESSES.includes(p.payTo));
 
