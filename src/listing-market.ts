@@ -134,7 +134,6 @@ function cardHtml(l: ListingView, deps: ListingDeps, mode: "browse" | "mine" | "
   const cat = CATEGORY_LABEL.get(l.category) || "기타";
   const head =
     `<div class="lm-top"><span class="lm-cat">${copyHtml(cat)}</span>` +
-    (typeof l.pay === "string" && isOfficialSeller({ payTo: l.pay }) ? officialBadge() : "") +
     (l.genre ? ` <span class="lm-cat">${copyHtml(MUSIC_GENRE_LABELS[l.genre])}</span>` : "") +
     (mode === "mine" ? ` <span class="lm-status">${copyHtml(statusLabel(l.status))}</span>` : "") +
     (mode === "browse" && l.mine ? ` <span class="lm-status">${copyHtml("내가 올린 것")}</span>` : "") +
@@ -161,12 +160,11 @@ function cardHtml(l: ListingView, deps: ListingDeps, mode: "browse" | "mine" | "
 const atomsRvn = (atoms: string): string => fmtRvn(Number(atoms) / 1e8);
 /** 이미 확인된 활성 상품만 사용한다. 받는 주소는 같은 문서에서 만든 순위 자료에 있다. */
 export function marketSelection(shelf: ProductShelf | null, kind: "all" | ProductCard["kind"] | null) {
-  const addresses = new Map(shelf?.chart.products.map(p => [p.productId, p.payTo]));
   const cards = (shelf?.cards ?? []).filter(c => kind === "all" || c.kind === kind);
   const official = new Set<string>();
   let newest: ProductCard | undefined;
   for (const card of cards) {
-    if (!isOfficialSeller({ sellerKey: card.seller, payTo: addresses.get(card.productId) })) continue;
+    if (!card.seller || !isOfficialSeller({ sellerKey: card.seller })) continue; // 12-21 페이블: 상품은 서명 키로만
     official.add(card.productId);
     if (card.kind === "music" && (!newest || card.at > newest.at)) newest = card;
   }

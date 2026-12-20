@@ -121,8 +121,9 @@ test('장터 추천 곡은 공식 판매자의 최신 곡 하나만 고른다', 
   const other = { ...paid, productId: 'other', at: 4 };
   const shelf = { cards: [book, paid, other, song], chart: { products: [{ productId: 'address', payTo: M.OFFICIAL_SELLER_ADDRESSES[0] }] } };
   const all = M.marketSelection(shelf, 'all');
-  assert.equal(all.newest, paid);
-  assert.deepEqual([...all.official].sort(), ['address', 'book', 'key']);
+  // 12-21 페이블: 남의 키로 서명하고 payTo 만 공식 주소로 적은 곡('address')은 공식이 아니다 — 상품은 서명 키로만.
+  assert.equal(all.newest, song);
+  assert.deepEqual([...all.official].sort(), ['book', 'key']);
   assert.equal(M.marketSelection(shelf, 'book').newest, undefined);
   assert.equal(M.marketSelection({ ...shelf, cards: [other] }, 'music').newest, undefined);
   assert.equal(M.marketSelection(null, 'all').newest, undefined);

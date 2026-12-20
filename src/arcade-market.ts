@@ -63,7 +63,8 @@ export function priceText(p: Pick<ArcadeProduct, "priceSats">): string {
 const sellerLine = (p: ArcadeProduct, card = false) => p.verified
   ? `<span class="ar-ok">${ICON_CHECK}<span>${copyHtml("확인 판매자")}</span></span>`
   : `<span class="ar-unv${card ? " ar-plain" : ""}">${card ? "" : ICON_WARN}<span>${copyHtml("일반 판매자")}</span></span>`;
-const officialGame = (p: ArcadeProduct) => isOfficialSeller({ payTo: p.doc.payTo }) || isOfficialSeller({ payTo: p.doc.seller });
+// 12-21 페이블: 서명에서 되살린 주소(doc.seller)만 — payTo 는 서명자가 적는 칸이라 보지 않는다.
+const officialGame = (p: ArcadeProduct) => isOfficialSeller({ payTo: p.doc.seller });
 const cardLabel = (p: ArcadeProduct) => {
   const seller = officialGame(p) ? t("레이븐볼트") : [t(p.verified ? "확인 판매자" : "일반 판매자"), p.sellerName].join(" · ");
   return [p.title, priceText(p), seller].join(" · ");
