@@ -46,6 +46,7 @@ pub(super) fn rules() -> Value {
     json!({
         "how":"Call prepare_song_draft with only the name of one inbox subfolder. No links. A person must review and confirm rights in RavenVault.",
         "required":["song.mp3","one square cover.png or cover.jpg","rv-draft.json"],
+        "after":"Do not queue the same song again after rejected: a person may still finish a signed upload, and the status can later become uploaded.",
         "optional":["lyrics.lrc (UTF-8)"], "ignored":["manifest.json","master.wav"],
         "mp3Bytes":MP3,"coverBytes":COVER,"lyricsBytes":LYRICS,"draftBytes":JSON_MAX,
         "draft":{"v":1,"items":[{"file":"song.mp3","title":"Song title","description":"","price":1,"aiMade":true}]},
@@ -277,7 +278,7 @@ pub(super) fn prepare(ctx: &Ctx, a: &Value) -> Result<Value, String> {
     }
     if files
         .get("lyrics.lrc")
-        .is_some_and(|b| std::str::from_utf8(b).map_or(true, |s| s.chars().any(hidden)))
+        .is_some_and(|b| std::str::from_utf8(b).map_or(true, |s| s.trim_start_matches('\u{feff}').chars().any(hidden)))
     {
         return Err("Invalid UTF-8 lyrics.".into());
     }
