@@ -219,7 +219,8 @@ html body main #page-trade .lm-bought-empty button { margin:10px 0 0; white-spac
   .lm-bar { flex-wrap:wrap; column-gap:0; }
   .lm-strip { flex-basis:1px; }
   #lm-tabs { order:-1; flex-basis:100%; justify-content:flex-end; }
-  html body main #page-trade #lm-tabs button { min-height:34px !important; color:var(--brand); }
+  html body main #page-trade #lm-tabs button { min-height:34px !important; padding:0 10px; color:var(--brand); border:0; border-radius:99px; }
+  html body main #page-trade #lm-tabs button[aria-pressed="true"] { background:var(--brand) !important; color:#fff !important; }
   #lm-chips { gap:clamp(6px,3vw,16px); }
   html body main #page-trade .lm-bar :is(button, select) { font-size:14px !important; }
   #page-trade .tr-links { justify-content:flex-start; }

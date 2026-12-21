@@ -413,14 +413,11 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
       hints.set(door, hint);
       const { state, text } = await hint.result;
       if (!line.isConnected || Date.now() - hint.at >= FRESH_MS) return;
-      const buy = feature.querySelector<HTMLElement>("[data-lm-prodbuy]")!;
-      if (state === "off") setCopyText(buy, () => t("켜지면 받기로 구매"));
       line.dataset.live = state;
       setCopyText(line, () => t(text));
       // 열린 화면에서도 오래된 신호는 지운다. 다시 묻는 것은 다음 방문 때만.
       if (state !== "unknown") hintExpiry = window.setTimeout(() => {
         delete line.dataset.live;
-        if (state === "off") setCopyText(buy, () => t("구매하기"));
         setCopyText(line, () => t("사면 파일을 이 앱에서 받아요"));
       }, hint.at + FRESH_MS - Date.now());
     } catch { /* 신호를 읽지 못하면 처음 안내 그대로 */ }

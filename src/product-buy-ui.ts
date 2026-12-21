@@ -124,12 +124,13 @@ export function unsureRow(host: HTMLElement, b: Pick<Bought, "productId" | "titl
 export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: boolean, onReady?: (daysLeft: number | null) => void, list = false) {
   const api = theBuyer(deps.invoke);
   const receipt = list ? `<span class="pb-receipt"><span class="pb-state"></span>` +
-    (b.totalAtoms && !b.lost && /^[1-9]\d*$/.test(b.totalAtoms) ? `<strong>${esc(fmtSats(BigInt(b.totalAtoms)))}</strong>` : "") +
+    `<strong data-pb-price></strong>` +
     `<span data-pb-seller></span></span>` : "";
   host.innerHTML = `<div class="pb-file">${list ? `<span class="lm-art pb-thumb" data-pb-cover="${esc(b.productId)}"></span>` : ""}<span class="lk-b-name"><b translate="no">${esc(b.title)}</b>${receipt}<small data-pb-meta></small>${list ? "<small data-pb-window></small>" : ""}</span></div>` +
     `<div class="lk-media" data-pb-media></div><div class="pb-acts" data-pb-acts></div><p class="pb-say" data-pb-say role="status"></p>` +
     (b.unsaved ? say("cd-bad", copyHtml(ORDER_NOT_SAVED_TEXT)) : "") +
-    `<details class="lk-b-more"><summary>${copyHtml("자세히")}</summary><p><span>${copyHtml("거래 번호")}</span> <code translate="no">${esc(b.txid)}</code></p></details>`;
+    `<details class="lk-b-more"><summary>${copyHtml("자세히")}</summary><p><span>${copyHtml("거래 번호")}</span> <code translate="no">${esc(b.txid)}</code></p>` +
+    (list && b.totalAtoms && !b.lost && /^[1-9]\d*$/.test(b.totalAtoms) ? `<p>${esc(tf("낸 돈 {0} (네트워크 수수료 포함)", fmtSats(BigInt(b.totalAtoms))))}</p>` : "") + `</details>`;
   const q = <T extends HTMLElement>(s: string) => host.querySelector<T>(s)!;
   const acts = q("[data-pb-acts]"), line = q("[data-pb-say]"), media = q("[data-pb-media]"), meta = q("[data-pb-meta]");
   const tell = (cls: string, text: () => string) => { line.className = `pb-say ${cls}`; setCopyText(line, text); };
@@ -148,6 +149,7 @@ export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: bo
     if (list) {
       const art = q(".pb-thumb");
       if (!art.firstChild) art.innerHTML = kindArt(v.doc.kind as Quote["kind"], 22);
+      q("[data-pb-price]").textContent = rvn(v.doc.price);   // 장터에서 본 값 그대로 — 수수료를 더한 낸 돈은 「자세히」에
       const seller = q("[data-pb-seller]");
       if (isOfficialSeller({ sellerKey: v.doc.seller })) {
         seller.className = "tr-badge";
@@ -315,6 +317,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
       row("판매자", `<span translate="no">${esc(short(q.prepared.view.sellerAddress))}</span>`) +
       (q.days ? row("다시 받기", esc(tf("{0}일", q.days))) : "") + `</dl>` +
       `<p class="pb-live" data-live="${q.live}">${copyHtml(DOOR_TEXT[q.live])}</p>` +
+      (q.live === "off" || q.live === "manual" ? `<p class="cd-warn" data-pb-wait>${copyHtml("돈은 지금 나가고, 파일은 판매자가 보내야 열려요.")} ${copyHtml(REFUND_BY_SELLER_TEXT)}</p>` : "") +
       `<p class="cd-warn">${copyHtml(W.warn)}</p>` +
       `<label class="cd-check"><input type="checkbox" data-pb-agree /> <span>${copyHtml(W.agree)}</span></label>` +
       `<p class="cd-need" data-pb-need>${copyHtml(W.need)}</p>` +
