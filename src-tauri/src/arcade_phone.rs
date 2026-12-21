@@ -255,6 +255,7 @@ pub fn arcade_phone_take(id: String) -> Result<(), String> {
         let mut j = JOBS.lock().map_err(|_| "상태 오류")?;
         let x = j.iter_mut().find(|x| x.id == id).ok_or("그런 일감이 없어요.")?;
         if x.source == "mcp" {
+            if x.meta["kind"] == "song" { return Err("Not a game.".into()); }
             if !MCP_WAITING.contains(&x.status.as_str()) { return Err("이미 끝난 초안이에요.".into()); }
             x.at = now(); // 사람이 확인 화면을 연 동안에는 30분 버리기를 미룬다
         }
@@ -300,7 +301,7 @@ pub(crate) fn mcp_waiting_count() -> usize {
 /// AI 초안 넣기 — `dir` 은 이미 앱 자리로 옮겨 다시 잰 폴더, `scan` 은 그 폴더를 scan_answer 로 잰 값.
 /// 기다리는 초안이 3건이면 거절(밀어내지 않는다 — 사람이 볼 것을 AI 가 지우지 못하게).
 pub(crate) fn mcp_enqueue(id: &str, dir: PathBuf, meta: Value, scan: Value) -> Result<(), String> {
-    check_meta(&meta).map_err(str::to_string)?;
+    if meta["kind"] != "song" { check_meta(&meta).map_err(str::to_string)?; }
     let mut j = JOBS.lock().map_err(|_| "상태 오류".to_string())?;
     let t = now();
     expire_mcp(&mut j, t);
@@ -310,6 +311,18 @@ pub(crate) fn mcp_enqueue(id: &str, dir: PathBuf, meta: Value, scan: Value) -> R
     }
     j.push(Job { id: id.into(), dir, meta, scan, status: "needs-confirm".into(), step: "".into(), message: "".into(), result: Value::Null, at: t, source: "mcp" });
     Ok(())
+}
+
+/// Only the desktop song card can claim a waiting song. Never set the game upload folder.
+pub(crate) fn waiting_song(id: &str, begin: bool) -> Result<(PathBuf, Value), String> {
+    let mut jobs = JOBS.lock().map_err(|_| "상태 오류")?;
+    let t = now();
+    expire_mcp(&mut jobs, t);
+    let job = jobs.iter_mut().find(|x| x.source == "mcp" && x.id == id && x.meta["kind"] == "song"
+        && matches!(x.status.as_str(), "needs-confirm" | "failed")).ok_or("Song unavailable.")?;
+    if begin { job.status = "working".into(); }
+    job.at = t;
+    Ok((job.dir.clone(), job.scan.clone()))
 }
 
 /// 일감 줄에 있는 AI 초안 id(앱 자리 청소용 — 줄에 없는 옛 초안 폴더는 지운다).
@@ -342,6 +355,7 @@ pub fn arcade_mcp_drafts() -> Value {
 pub fn arcade_mcp_reject(id: String) -> Result<(), String> {
     let mut j = JOBS.lock().map_err(|_| "상태 오류")?;
     let x = j.iter_mut().find(|x| x.source == "mcp" && x.id == id).ok_or("그런 초안이 없어요.")?;
+    if x.status == "working" && x.meta["kind"] == "song" { return Err("Upload in progress.".into()); }
     if x.status == "done" { return Err("이미 올라간 초안이에요.".into()); }
     x.status = "rejected".into();
     x.message = "사람이 버렸어요.".into();

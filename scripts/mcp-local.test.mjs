@@ -1,5 +1,5 @@
 // 12-09 AI 연결(MCP) 화면 쪽 — 규칙(src/mcp-local-rules.ts) · 알림 일꾼(src/mcp-local.ts) · 문구·자리 정적 검사.
-// 러스트 창구(Host·Origin·토큰·꺼짐·잠김·경로·한도·도구 넷)는 src-tauri/src/mcp_local.rs 시험이 본다.
+// 러스트 창구(Host·Origin·토큰·꺼짐·잠김·경로·한도·도구 다섯)는 src-tauri/src/mcp_local.rs 시험이 본다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -104,3 +104,5 @@ test('확인 화면: AI 초안은 미리보기 문 · 권리 체크 · 받는 �
   const src = readFileSync('src/mcp-local.ts', 'utf8');
   for (const cmd of ['sign_message', 'send_rvn', 'issue_asset', 'reissue', 'arcade_pin_folder', 'ipfs_add', 'arcade_listing_publish', 'arcade_phone_report']) assert.ok(!src.includes(cmd), cmd);
 });
+
+await load('scripts/mcp-song-prefill.test.ts');

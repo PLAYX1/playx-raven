@@ -226,6 +226,10 @@ main #page-song-sell.ss-locked .ss-chip[aria-checked="true"]:disabled {
   border-color: rgba(232, 184, 109, 0.28);
   box-shadow: var(--ss-confirm-shadow);
 }
+#ss-ai { margin: 12px 0; }
+#ss-lyrics { margin: 8px 0; }
+#ss-lyrics summary { cursor: pointer; }
+#ss-lyrics pre { max-height: 10rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .ss-confirm-head { display: flex; gap: 12px; align-items: center; }
 .ss-confirm-words { min-width: 0; }
 .ss-head-seal { flex: 0 0 auto; width: 42px; height: 42px; color: var(--ss-brass-2); display: grid; place-items: center; }

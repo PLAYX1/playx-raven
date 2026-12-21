@@ -1,9 +1,10 @@
-//! 12-09 이 컴퓨터 「AI 연결(MCP)」 창구 첫 판 — AI(Claude Code 등)가 게임 **초안**을 확인 대기 줄에 넣는다. (대표 확인 12-09 「좋다」 · 페이블 판정)
+//! 12-09 이 컴퓨터 「AI 연결(MCP)」 창구 첫 판 — AI(Claude Code 등)가 게임·곡 **초안**을 확인 대기 줄에 넣는다. (대표 확인 12-09 「좋다」 · 페이블 판정)
 //!
 //! 길: AI → `POST http://127.0.0.1:8792/mcp`(MCP Streamable HTTP · JSON-RPC 2.0: initialize · tools/list · tools/call)
 //!   → 새 길이 아니라 arcade_phone.rs 의 같은 일감 줄에 `source = "mcp"`, 상태 `needs-confirm` 으로 넣는다.
 //!   → 이 컴퓨터 「게임 올리기」 확인 화면에서 **사람이** 미리보기를 열고 · 「내가 만들었거나 팔 권리가 있어요」를 체크하고 · 누를 때만 IPFS 붙잡기·서명·릴레이.
-//! 도구는 딱 넷: get_rules · check_game(folder) · prepare_game_draft(folder,title,description,genre,price) · draft_status(id).
+//!   → 곡은 기존 곡 판매 확인 카드에서 권리를 체크하고 눌러야 올린다. 그 직전에 파일을 모두 다시 잰다.
+//! 도구는 딱 다섯: get_rules · check_game(folder) · prepare_game_draft(folder,title,description,genre,price) · prepare_song_draft(folder) · draft_status(id).
 //! 🔴 만들지 않는 것: 서명·보내기·발행·재발행·IPFS 붙잡기·릴레이 게시 · 키·복구 단어·잔액·주소·쪽지·주소록 읽기 · 자동 승인 · 「항상 허용」.
 //! 🔴 파일은 선으로 받지 않는다(base64 없음). AI 는 앱이 정한 「받는 폴더」(앱 자료 폴더/ai-inbox) 안 하위 폴더에 파일을 두고 그 **이름만** 보낸다.
 //!    이름은 safe_path 한 칸(/ 없음 · .. 없음 · 숨김 없음) · 받는 폴더와 그 하위 폴더가 링크면 거절 · 안쪽 링크는 scan_dir 이 그대로 거절.
@@ -11,7 +12,8 @@
 //! 🔴 문지기(순서대로): Host 정확히 `127.0.0.1:8792` 하나 · 프록시 머리 거절 · Origin 머리가 있으면 거절(브라우저 페이지는 못 부른다)
 //!    · 꺼져 있으면 거절 · Bearer 토큰(켤 때마다 새 192비트 · 끄면 버림 · 파일에 안 남김) · Content-Type application/json 만 · 앱이 잠겨 있으면 거절.
 //!    CORS 머리는 내지 않는다. 127.0.0.1 에만 묶는다(8790 라우터·0.0.0.0·터널에 얹지 않는다). 기본 꺼짐 — 앱을 다시 켜면 꺼진 채로 시작한다.
-//! 🔴 한도는 폰 올리기 그대로(arcade_phone.rs): 모두 30MB · 파일 500개 · 기다리는 초안 3건 · 30분.
+//! 🔴 한도는 폰 올리기 그대로(arcade_phone.rs): 게임 모두 30MB · 파일 500개 · 기다리는 초안 3건 · 30분.
+mod song;
 use axum::{body::Bytes, extract::DefaultBodyLimit, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}, routing::post, Router};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -28,8 +30,8 @@ pub const MAX_WAITING: usize = 3;
 const SITE_FILE_MAX: u64 = 4 * 1024 * 1024;
 const GENRES: [&str; 12] = ["action", "puzzle", "arcade", "racing", "sports", "rhythm", "board", "adventure", "shooting", "casual", "kids", "other"];
 const PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
-/// 열린 도구 이름 — 이 넷 말고는 없다(시험이 지킨다).
-pub const TOOL_NAMES: [&str; 4] = ["get_rules", "check_game", "prepare_game_draft", "draft_status"];
+/// 열린 도구 이름 — 이 다섯 말고는 없다(시험이 지킨다).
+pub const TOOL_NAMES: [&str; 5] = ["get_rules", "check_game", "prepare_game_draft", "prepare_song_draft", "draft_status"];
 
 struct Running { token: String, stop: tokio::sync::oneshot::Sender<()> }
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
@@ -37,7 +39,7 @@ static START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// 초안 넣기는 한 번에 하나(대기 수 세기·옮겨 담기·청소가 겹치지 않게).
 static PREPARE: Mutex<()> = Mutex::new(());
 
-/// AI 가 게임 폴더를 두는 「받는 폴더」 — 앱 자료 폴더 아래 새 폴더.
+/// AI 가 게임·곡 폴더를 두는 「받는 폴더」 — 앱 자료 폴더 아래 새 폴더.
 pub fn inbox_dir() -> PathBuf { crate::paths::app_file("ai-inbox") }
 /// 넣은 초안을 옮겨 담는 자리(AI 가 받는 폴더를 바꿔도 사람이 본 것과 같게).
 fn drafts_dir() -> PathBuf { crate::paths::app_file("ai-drafts") }
@@ -106,7 +108,7 @@ pub fn respond(headers: &HeaderMap, body: &[u8], ctx: &Ctx) -> (StatusCode, Opti
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "ravenvault-local", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "RavenVault desktop, this computer only. You can put a game DRAFT into the confirmation queue. Nothing is published until a person opens the preview and presses the button in the RavenVault window. Call get_rules first.",
+                "instructions": "RavenVault desktop, this computer only. You can put a game or song DRAFT into the confirmation queue. Nothing is published until a person opens the preview and presses the button in the RavenVault window. Call get_rules first.",
             }))
         }
         "ping" => ok(json!({})),
@@ -129,11 +131,11 @@ fn tool_result(r: Result<Value, String>) -> Value {
     }
 }
 
-/// 도구 목록 — 넷뿐.
+/// 도구 목록 — 다섯뿐.
 pub fn tools() -> Value {
     let folder = json!({ "type": "string", "description": "Name of ONE sub-folder directly inside the inbox folder (from get_rules). Letters, digits, dot, underscore, dash only. No paths." });
     json!([
-        { "name": "get_rules", "title": "Rules", "description": "Size and file rules, genre list, and the inbox folder where you put a game folder.",
+        { "name": "get_rules", "title": "Rules", "description": "Size and file rules, genre list, and the inbox folder where you put a game or song folder.",
           "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }, "annotations": { "readOnlyHint": true } },
         { "name": "check_game", "title": "Check a game folder", "description": "Checks one game folder in the inbox and returns only the result (file count, size, problems). Publishes nothing.",
           "inputSchema": { "type": "object", "properties": { "folder": folder }, "required": ["folder"], "additionalProperties": false }, "annotations": { "readOnlyHint": true } },
@@ -146,6 +148,9 @@ pub fn tools() -> Value {
               "genre": { "type": "string", "enum": GENRES },
               "price": { "type": "string", "description": "Price per play in RVN as a decimal text, up to 8 decimals. \"0\" = free." } },
             "required": ["folder", "title", "genre", "price"], "additionalProperties": false } },
+        { "name": "prepare_song_draft", "title": "Queue one song draft",
+          "description": "Stage a finished song folder for human review in RavenVault. See get_rules for the files and metadata.",
+          "inputSchema": { "type": "object", "properties": { "folder": folder }, "required": ["folder"], "additionalProperties": false } },
         { "name": "draft_status", "title": "Draft status", "description": "Status of a draft: waiting (for the person), uploaded, or rejected.",
           "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"], "additionalProperties": false }, "annotations": { "readOnlyHint": true } },
     ])
@@ -156,6 +161,7 @@ fn call_tool(name: &str, a: &Value, ctx: &Ctx) -> Result<Value, String> {
         "get_rules" => Ok(rules(ctx)),
         "check_game" => check_game(&ctx.inbox, a["folder"].as_str().unwrap_or("")).map(|c| c.answer()),
         "prepare_game_draft" => prepare(ctx, a),
+        "prepare_song_draft" => song::prepare(ctx, a),
         "draft_status" => crate::arcade_phone::mcp_status(a["id"].as_str().unwrap_or("")).ok_or_else(|| "그런 초안이 없어요.".to_string()),
         _ => Err("그런 도구는 없어요.".into()),
     }
@@ -163,6 +169,7 @@ fn call_tool(name: &str, a: &Value, ctx: &Ctx) -> Result<Value, String> {
 
 fn rules(ctx: &Ctx) -> Value {
     json!({
+        "song": song::rules(),
         "inbox": ctx.inbox.to_string_lossy(),
         "how": "Make a sub-folder inside the inbox (e.g. star-run), put the game files in it with index.html at the top, then call check_game and prepare_game_draft with that sub-folder name. A person confirms in the RavenVault window.",
         "maxBytes": MAX_TOTAL, "maxFiles": MAX_FILES, "maxFileBytes": SITE_FILE_MAX, "maxWaitingDrafts": MAX_WAITING, "draftMinutes": SESSION_TTL_SECS / 60,
@@ -202,7 +209,7 @@ fn precount(root: &Path) -> Result<(), String> {
             if m.is_dir() { stack.push(e.path()); continue; }
             n += 1; total = total.saturating_add(m.len());
             if n > MAX_FILES { return Err(format!("파일이 너무 많아요({MAX_FILES}개까지).")); }
-            if total > MAX_TOTAL { return Err("폴더가 너무 커요(모두 30MB까지).".into()); }
+            if total > MAX_TOTAL { return Err("폴더가 너무 커요(게임 모두 30MB까지).".into()); }
         }
     }
     Ok(())
@@ -228,7 +235,7 @@ pub fn check_dir(dir: &Path) -> Result<Checked, String> {
     let mut warnings = Vec::new();
     if files.is_empty() { problems.push("폴더에 파일이 없어요.".to_string()); }
     if files.len() > MAX_FILES { problems.push(format!("파일이 너무 많아요({MAX_FILES}개까지).")); }
-    if bytes > MAX_TOTAL { problems.push("폴더가 너무 커요(모두 30MB까지).".into()); }
+    if bytes > MAX_TOTAL { problems.push("폴더가 너무 커요(게임 모두 30MB까지).".into()); }
     let mut lower = std::collections::HashSet::new();
     for f in &files {
         let p = f["path"].as_str().unwrap_or("");
@@ -328,6 +335,12 @@ fn prepare(ctx: &Ctx, a: &Value) -> Result<Value, String> {
 }
 
 // ── 서버 켜기·끄기(이 컴퓨터 화면만) ────────────────────────────────────
+
+#[tauri::command(async)]
+pub fn mcp_song_review(id: String, begin: bool) -> Result<Value, String> {
+    if crate::app_lock::is_locked() { return Err("locked".into()); }
+    song::review(&id, begin)
+}
 
 fn router() -> Router {
     Router::new().route("/mcp", post(serve).get(not_allowed).delete(not_allowed)).layer(DefaultBodyLimit::max(BODY_MAX))
@@ -448,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn 도구는_정확히_넷_금지_도구는_없다() {
+    fn 도구는_정확히_다섯_금지_도구는_없다() {
         let c = ctx("tools");
         let init = rpc(&c, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } }));
         assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
@@ -456,6 +469,7 @@ mod tests {
         let list = rpc(&c, "tools/list", json!({}));
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, TOOL_NAMES.to_vec());
+        assert_eq!(names, ["get_rules", "check_game", "prepare_game_draft", "prepare_song_draft", "draft_status"]);
         let all = list.to_string().to_ascii_lowercase();
         for bad in ["sign", "send", "issue", "reissue", "publish", "pin", "relay", "seed", "mnemonic", "balance", "address", "message", "contact", "approve", "always", "payto", "pay_to", "key"] {
             assert!(!names.iter().any(|n| n.contains(bad)), "{bad}");
@@ -466,6 +480,7 @@ mod tests {
         }
         assert_eq!(rpc(&c, "resources/list", json!({}))["error"]["code"], -32601);
         let r = call(&c, "get_rules", json!({}));
+        assert_eq!(r["structuredContent"]["song"]["mp3Bytes"], 25 * 1024 * 1024);
         assert_eq!(r["structuredContent"]["maxBytes"], 30 * 1024 * 1024);
         assert_eq!(r["structuredContent"]["maxFiles"], 500);
         assert_eq!(r["structuredContent"]["maxWaitingDrafts"], 3);
@@ -593,6 +608,109 @@ mod tests {
         let id3 = r["structuredContent"]["id"].as_str().unwrap().to_string();
         assert!(!c.drafts.join("stale").exists() && c.drafts.join(&id3).exists() && c.drafts.join(&id).exists());
         crate::arcade_phone::arcade_mcp_reject(id3).unwrap();
+    }
+
+    fn song_folder(c: &Ctx) -> PathBuf {
+        let d = c.inbox.join("track");
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("song.mp3"), b"ID3sample").unwrap();
+        std::fs::write(d.join("cover.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x20").unwrap();
+        std::fs::write(d.join("rv-draft.json"), song::rules()["draft"].to_string()).unwrap();
+        std::fs::write(d.join("lyrics.lrc"), "[00:01]Hello").unwrap();
+        std::fs::write(d.join("master.wav"), b"private").unwrap();
+        std::fs::write(d.join("manifest.json"), r#"{"playTrackId":"private"}"#).unwrap();
+        d
+    }
+
+    #[test]
+    fn song_paths_links_magic_and_sizes() {
+        let _g = crate::arcade_phone::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let c = ctx("song-paths");
+        let d = song_folder(&c);
+        let bad = |folder: &str| assert_eq!(call(&c, "prepare_song_draft", json!({"folder":folder}))["isError"], true, "{folder}");
+        for name in ["../track", "track/.", "/track", "a\\track", "..", ".hidden"] { bad(name); }
+        #[cfg(unix)] {
+            use std::os::unix::fs::symlink;
+            symlink(&d, c.inbox.join("alias")).unwrap();
+            bad("alias");
+            std::fs::remove_file(d.join("lyrics.lrc")).unwrap();
+            symlink(d.join("master.wav"), d.join("lyrics.lrc")).unwrap();
+            bad("track");
+            std::fs::remove_file(d.join("lyrics.lrc")).unwrap();
+            std::fs::hard_link(d.join("master.wav"), d.join("lyrics.lrc")).unwrap();
+            bad("track");
+            std::fs::remove_file(d.join("lyrics.lrc")).unwrap();
+        }
+        std::fs::write(d.join("song.mp3"), b"RIFF").unwrap();
+        bad("track");
+        std::fs::File::create(d.join("song.mp3")).unwrap().set_len(25*1024*1024+1).unwrap();
+        bad("track");
+        std::fs::write(d.join("song.mp3"), b"ID3sample").unwrap();
+        std::fs::write(d.join("cover.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x21").unwrap();
+        bad("track");
+        std::fs::write(d.join("cover.png"), b"invalid").unwrap();
+        bad("track");
+    }
+
+    #[test]
+    fn song_strict_metadata() {
+        let _g = crate::arcade_phone::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let c = ctx("song-meta");
+        let d = song_folder(&c);
+        let valid = song::rules()["draft"].clone();
+        let bad = |v: Value| {
+            std::fs::write(d.join("rv-draft.json"), v.to_string()).unwrap();
+            assert_eq!(call(&c, "prepare_song_draft", json!({"folder":"track"}))["isError"], true, "{v}");
+        };
+        let mut extra = valid.clone();
+        extra["playTrackId"] = json!("private");
+        bad(extra);
+        bad(json!({"v":1,"items":[valid["items"][0],valid["items"][0]]}));
+        for (field, value) in [("payTo",json!("no")),("file",json!("../song.mp3")),("aiMade",json!(false)),
+            ("title",json!("Ｓu-n_o")),("description",json!("투 자")),("title",json!("x".repeat(81))),
+            ("description",json!("x".repeat(301))),("price",json!("1")),("price",json!(0.99)),
+            ("price",json!(50.1)),("price",json!(1.123456789))] {
+            let mut v = valid.clone();
+            v["items"][0][field] = value;
+            bad(v);
+        }
+    }
+
+    #[test]
+    fn song_staging_rehash_status_and_shared_limit() {
+        let _g = crate::arcade_phone::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let c = ctx("song-flow");
+        let d = song_folder(&c);
+        game(&c, "g");
+        let game_id = call(&c,"prepare_game_draft",json!({"folder":"g","title":"G","genre":"arcade","price":"0"}))["structuredContent"]["id"].as_str().unwrap().to_owned();
+        let enqueue = || call(&c, "prepare_song_draft", json!({"folder":"track"}));
+        let first = enqueue()["structuredContent"]["id"].as_str().unwrap().to_owned();
+        std::fs::remove_file(d.join("cover.png")).unwrap();
+        std::fs::remove_file(d.join("lyrics.lrc")).unwrap();
+        std::fs::write(d.join("cover.jpg"), [255,216,255,192,0,11,8,0,32,0,32,1,1,17,0,255,217]).unwrap();
+        let ids = [first, enqueue()["structuredContent"]["id"].as_str().unwrap().to_owned()];
+        assert_eq!(enqueue()["isError"], true);
+        let status = |id:&str| call(&c,"draft_status",json!({"id":id}))["structuredContent"]["status"].clone();
+        let id = &ids[0];
+        assert_eq!(status(id),"waiting");
+        assert!(crate::arcade_phone::arcade_phone_take(id.clone()).is_err());
+        assert!(!crate::arcade_phone::arcade_phone_jobs().to_string().contains(id));
+        let dest = c.drafts.join(id).join("song");
+        assert!(!dest.join("master.wav").exists() && !dest.join("manifest.json").exists());
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(),4);
+        std::fs::write(d.join("song.mp3"), b"changed inbox").unwrap();
+        assert_eq!(song::review(id,false).unwrap().as_object().unwrap().len(),4);
+        std::fs::write(dest.join("song.mp3"), b"ID3change").unwrap();
+        assert!(song::review(id,true).is_err());
+        crate::arcade_phone::arcade_mcp_reject(id.clone()).unwrap();
+        assert_eq!(status(id),"rejected");
+        assert!(!dest.exists());
+        let id = &ids[1];
+        song::review(id,true).unwrap();
+        assert!(song::review(id,true).is_err());
+        crate::arcade_phone::arcade_phone_report(id.clone(),"done".into(),"done".into(),"".into(),None).unwrap();
+        assert_eq!(status(id),"uploaded");
+        crate::arcade_phone::arcade_mcp_reject(game_id).unwrap();
     }
 
     #[test]

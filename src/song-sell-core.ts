@@ -31,6 +31,7 @@ import { cidV1RawOf, type MediaHashItem } from "../core/creator/media-ref";
 import { productPreviewProblem } from "../core/creator/product-preview";
 import { PRODUCT_IMAGES_MAX, imageMimeOf, publicFileProblem } from "../core/media/product-media";
 import { introProblem, type IntroProblem } from "../core/market/product-info";
+import { songMediaFileOf, withSongMedia } from "../core/media/song-extras";
 import { songSourceOf, withProductExt } from "../core/creator/product-translations";
 import { magicProblem, songUploadProblem } from "../core/creator/upload-limits";
 import { judgeProductAuto } from "../core/creator/auto-deliver-product";
@@ -58,6 +59,7 @@ export const INTRO_MAX = 300;
 export const TITLE_MAX = 80;
 export type SongFile = { name: string; mime: string; bytes: Uint8Array };
 export type SongSellInput = { title: string; priceText: string; downloadDays: number; intro?: string; song: SongFile | null; rights: boolean;
+  aiMade?: boolean; lyrics?: Uint8Array;
   /** 종류(없으면 곡). song 칸에는 종류와 상관없이 고른 파일이 온다. */ kind?: SellKind;
   /** 곡 장르(선택). 안 고르면 칸 없음 = 옛 바이트 그대로. 책·파일에는 싣지 않는다. */ genre?: MusicGenre | null;
   /** 공개 그림(첫 장 = 표지 · 모두 4장까지). product-public.ts 가 다시 그린 바이트. */ images?: readonly Uint8Array[];
@@ -332,7 +334,7 @@ export type Prepared = { productId: string; doc: ProductDoc; docHash: string; by
 export type Posted = Prepared & { state: "published" };
 
 /** 같은 곡·같은 칸이면 같은 준비물(다시 누를 때 새로 잠그지 않고 같은 바이트를 다시 올린다). */
-export const inputFingerprint = (i: SongSellInput) => sha256Hex(new TextEncoder().encode(JSON.stringify([...(i.images ?? []).map(b => sha256Hex(b)), i.preview && kindOf(i) === MUSIC_KIND ? [sha256Hex(i.preview.bytes), i.preview.seconds] : null, i.title.trim(), i.priceText.trim(), i.downloadDays, (i.intro ?? "").trim(), i.song ? sha256Hex(i.song.bytes) : null, i.song?.name ?? null, kindOf(i), i.genre ?? null])));
+export const inputFingerprint = (i: SongSellInput) => sha256Hex(new TextEncoder().encode(JSON.stringify([...(i.images ?? []).map(b => sha256Hex(b)), i.preview && kindOf(i) === MUSIC_KIND ? [sha256Hex(i.preview.bytes), i.preview.seconds] : null, i.title.trim(), i.priceText.trim(), i.downloadDays, (i.intro ?? "").trim(), i.song ? sha256Hex(i.song.bytes) : null, i.song?.name ?? null, kindOf(i), i.genre ?? null, !!i.aiMade, i.lyrics ? sha256Hex(i.lyrics) : null])));
 
 export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean } = {}) {
   const enabled = opts.enabled ?? SONG_SELL_ENABLED;
@@ -458,6 +460,13 @@ export function songSellSession(ports: SongSellPorts, opts: { enabled?: boolean 
     try { open = await putOpenFiles(input); } catch (e) { throw e instanceof SongSellError ? e : new SongSellError("store", SAY.openStore); }
     let draft: ProductBody;
     try { draft = withSongExt({ ...c.value, ...open }, song, (input.intro ?? "").slice(0, INTRO_MAX), file ? null : input.genre, door); } catch { throw new SongSellError("problems", "소개를 300자 안으로 다시 적어 주세요.", ["소개를 300자 안으로 다시 적어 주세요."]); }
+    if (!file && input.aiMade) draft = withProductExt(draft, "credit", { aiMade: true, tools: [] });
+    if (!file && input.lyrics) {
+      try {
+        const { cid } = await ports.putPublic(input.lyrics, "text/plain");
+        draft = withSongMedia(draft, { lyrics: { ...songMediaFileOf(input.lyrics, cid), format: "lrc" } });
+      } catch { throw new SongSellError("store", SAY.openStore); }
+    }
     const productId = productIdOf(draft);
     const name = productKeyName(productId);
     let had_doc: string | null;

@@ -425,6 +425,7 @@ pub fn run() {
             arcade_phone::arcade_phone_report,
             arcade_phone::arcade_mcp_drafts,
             arcade_phone::arcade_mcp_reject,
+            mcp_local::mcp_song_review,
             mcp_local::mcp_local_state,
             mcp_local::mcp_local_set,
             mcp_local::mcp_local_open_inbox,
