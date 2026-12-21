@@ -668,7 +668,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
   const markDays = () => host.querySelectorAll<HTMLButtonElement>(".ss-chip[data-days]").forEach(c => c.setAttribute("aria-checked", String(Number(c.dataset.days) === days)));
   function resetDraft(keepSay = false) {
     stopAudio(); if (url) URL.revokeObjectURL(url); url = ""; audio = null; seconds = 0;
-    $("ss-lyrics").querySelector("pre")!.textContent = "";
+    $("ss-lyrics").hidden = true; $("ss-lyrics").querySelector("pre")!.textContent = "";
     ai = null; song = null; done = false; landing = false; days = DEFAULT_DAYS; frozen = null; audioOk = null;
     clearTimeout(recheckTimer); rechecks = 0; listed = null; live = null; twin = false; $("ss-link").hidden = true;
     clearHand(); void paintInbox();                          // 앞 곡의 요청·보낸 글을 남기지 않는다
@@ -724,7 +724,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       $<HTMLTextAreaElement>("ss-intro").value = prefill.intro;
       $<HTMLInputElement>("ss-rights").checked = prefill.rights;
       $("ss-lyrics").hidden = !lyrics;
-      $<HTMLDetailsElement>("ss-lyrics").open = false;
+      $<HTMLDetailsElement>("ss-lyrics").open = true;       // 가사도 공개된다 — 사람이 보고 올리게 펼쳐 둔다
       $("ss-lyrics").querySelector("pre")!.textContent = lyrics ? new TextDecoder().decode(lyrics) : "";
       paintPics();
     }
@@ -952,7 +952,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     const input = fieldsInput();
     if (!again && !input.rights) { paint(); return; }       // 권리 확인 없이는 아무것도 부르지 않는다
     const draftId = ai?.id;
-    let claimed = false;
+    let claimed = !!draftId && again;                        // 서명한 뒤 다시 올리기 — 이미 맡은 초안이라 다시 검사하지 않는다(초안이 지워졌어도 서명한 문서는 올릴 수 있게)
     const report = (status: "done" | "failed") => deps.invoke("arcade_phone_report",
       { id: draftId, status, step: status, message: "", result: null }).catch(() => {});
     frozen = input;
@@ -961,7 +961,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     try {
       if (!again && !(await askSend())) { say(t("그만뒀어요. 아무것도 올라가지 않았어요."), "ss-bad"); return; }
       if (!again && !(await deps.ensureUnlocked(t(KIND_COPY[kind].unlock)))) { say(t("그만뒀어요. 아무것도 올라가지 않았어요."), "ss-bad"); return; }
-      if (draftId && !recheck) {
+      if (draftId && !again) {
         try { await deps.invoke("mcp_song_review", { id: draftId, begin: true }); claimed = true; }
         catch { say(t("곡 초안을 확인할 수 없어요. 다시 열어 주세요."), "ss-bad"); return; }
       }
@@ -975,7 +975,8 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
       await landed;
       confirmDone();
     } catch (e) {
-      if (claimed) await report(e instanceof SongSellError && e.accepted ? "done" : "failed");
+      if (claimed && e instanceof SongSellError && e.accepted) await report("done");
+      else if (claimed && !signed()) await report("failed"); // 서명한 뒤 실패는 「올리는 중」 그대로 — 같은 문서를 다시 올린다
       // 장터가 이미 받았다(200 ok) — 「안 올라갔어요」라고 쓰지 않는다. 잠시 뒤 스스로 다시 확인한다.
       if (e instanceof SongSellError && e.accepted) {
         say(t(SAY.accepted), "ss-working");
@@ -1002,6 +1003,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     busy = false;
     if (r === "conflict") { say(t(SAY.conflict), "ss-bad"); paint(); return; }
     if (r === "recent") { say(t("방금 보낸 것이라 몇 분 동안은 지우지 않아요. 「링크 확인 다시 하기」를 먼저 눌러 주세요."), "ss-working"); paint(); return; }
+    if (ai && r !== "unknown") void deps.invoke("arcade_phone_report", { id: ai.id, status: r === "published" ? "done" : "failed", step: "", message: "", result: null }).catch(() => {});
     if (r === "removed") { resetDraft(true); say(t("올리지 않은 문서를 이 컴퓨터 목록에서 뺐어요. 처음부터 다시 할 수 있어요.")); }
     else if (r === "published") { say(t(KIND_COPY[kind].taken), "ss-working"); paint(); }
     else { say(t("이미 올라갔는지 확인하지 못해서 그대로 두었어요. 인터넷을 확인하고 다시 눌러 주세요."), "ss-bad"); paint(); }

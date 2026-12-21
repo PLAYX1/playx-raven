@@ -54,11 +54,20 @@ pub(super) fn rules() -> Value {
     })
 }
 
+fn invisible(c: char) -> bool {
+    matches!(c as u32, 0xad|0x61c|0x180e|0x200b..=0x200f|0x202a..=0x202e|0x2060..=0x2064|0x2066..=0x2069|0xfeff)
+}
+
+/// Lyrics are shown to the person and become public: no hidden or direction characters.
+fn hidden(c: char) -> bool {
+    invisible(c) || (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
 fn line(value: &Value, title: bool) -> Result<String, String> {
     let text = ComposingNormalizer::new_nfc().normalize(value.as_str().ok_or(INVALID)?);
     let s = text.trim();
     let bad = s.chars().any(|c| (c.is_control() && (title || !matches!(c,'\n'|'\t'))) ||
-        matches!(c as u32, 0xad|0x61c|0x180e|0x200b..=0x200f|0x202a..=0x202e|0x2060..=0x2064|0x2066..=0x2069|0xfeff));
+        invisible(c));
     let key: String = ComposingNormalizer::new_nfkc()
         .normalize(s)
         .to_lowercase()
@@ -268,7 +277,7 @@ pub(super) fn prepare(ctx: &Ctx, a: &Value) -> Result<Value, String> {
     }
     if files
         .get("lyrics.lrc")
-        .is_some_and(|b| std::str::from_utf8(b).is_err())
+        .is_some_and(|b| std::str::from_utf8(b).map_or(true, |s| s.chars().any(hidden)))
     {
         return Err("Invalid UTF-8 lyrics.".into());
     }
