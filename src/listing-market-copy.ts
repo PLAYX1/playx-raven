@@ -2,6 +2,14 @@
 // 열쇠는 한국어 원문 그대로(i18n.ts 규칙). 유럽어 여섯은 아직 없어 영어로 내려간다.
 // 돈 문구(수수료·되돌릴 수 없음)는 검수 전이라 유럽어 사전에 넣지 않는다.
 export const LISTING_MARKET_COPY: Record<string, [string, string, string]> = {
+  "장터 메뉴 처음으로": ["Back to the first market tab", "最初のマーケットタブへ", "返回第一个集市标签"],
+  "장터 메뉴 더 보기": ["Show more market tabs", "マーケットタブをもっと見る", "显示更多集市标签"],
+  "그 밖": ["More", "ほか", "更多"],
+  "구매 내역": ["Purchases", "購入履歴", "购买记录"],
+  "새 노래": ["New song", "新曲", "新歌"],
+  "이번 주 새 노래": ["New this week", "今週の新曲", "本周新歌"],
+  "판매자 컴퓨터가 켜져 있을 때 받아요": ["Download when the seller’s computer is on", "販売者のパソコンが起動中に受け取れます", "卖家电脑开机时可接收"],
+  "위에 소개한 노래 한 곡이 있어요.": ["One song is featured above.", "上で1曲紹介しています。", "上方有一首推荐歌曲。"],
   "라비 스토리": ["Ravi Story", "ラビ ストーリー", "拉比故事"],
   "노래·게임·파일 찾기": ["Search songs, games and files", "曲・ゲーム・ファイルを検索", "搜索歌曲、游戏和文件"],
   "구매하기": ["Buy now", "購入する", "购买"],

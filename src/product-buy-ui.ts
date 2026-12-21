@@ -317,8 +317,9 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
 
 /* ── 「산 파일」 칸 ─────────────────────────────────────────────────── */
 const PAGE = 30;
-export async function paintBought(list: HTMLUListElement, deps: BuyUiDeps): Promise<number> {
+export async function paintBought(list: HTMLUListElement, deps: BuyUiDeps, active = () => true): Promise<number> {
   const items = await theBuyer(deps.invoke).list();
+  if (!active()) return 0;
   list.innerHTML = "";
   // 기록은 몇 건이든 남아 있고 화면만 나눠 보인다.
   const more = (from: number) => {

@@ -164,7 +164,7 @@ for (const width of [1120, 1440]) {
       assert.equal(Math.max(...sizes), sizes[0], `제목 글자 크기 ${sizes}`);
       assert.match((await page.$eval('#ar-host .ar-row', e => e.textContent)).replace(/\u00a0/g, ' '), /한 판 1 RVN/);
       assert.match(await page.$eval('#ar-host .ar-row', e => e.textContent), /확인 판매자/);
-      assert.equal(await page.$('#ar-host [data-ar-more]'), null);
+      assert.match(await page.$eval('#ar-host [data-ar-more]', b => b.textContent), /3개 모두 보기 ›/);
       await page.type('#tr-query', 'sTAR');
       assert.equal(await page.$$eval('.ar-cardwrap', rows => rows.filter(r => r.checkVisibility()).length), 1);
       await page.keyboard.press('Escape');

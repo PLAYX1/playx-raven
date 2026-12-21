@@ -141,7 +141,8 @@ function fakeRust(opts = {}) {
       case 'market_chart_address': st.chartReads = (st.chartReads ?? 0) + 1; return opts.scene.book(a.address);
       case 'swap_take_listing': (st.takes ??= []).push(a.broadcast); if (a.broadcast) return { txid: 'f'.repeat(64) }; return { check: { asset: a.listing.asset, amount: 1, price: 3, fee: 0.03, total: 3.03 }, take: { fee: 0.01 } };
       case 'auto_deliver_set': st.autoSet = true; st.autoOn = a.on; return a.on;
-      case 'wallet_balance': return { confirmed: 25 };
+      case 'wallet_balance': return opts.unknownBalance ? {} : { confirmed: 25 };
+      case 'rvn_rate': return { rate: opts.rate };
       case 'received_file_save': (st.saved ??= []).push({ name: a.name, ext: a.ext, size: Buffer.from(a.data, 'base64').length }); return st.saveNo ? null : { saved: st.saved.length, size: 1 };
       case 'received_file_reveal': (st.revealed ??= []).push(a.saved); return null;
     }
@@ -149,7 +150,7 @@ function fakeRust(opts = {}) {
   }
   return { st, call };
 }
-const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
+const EXTRA = ['rvn_rate', 'store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
   'auction_list', 'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
   'product_public_file', 'product_orders_read', 'product_order_put', 'product_order_sign', 'product_order_claim', 'product_order_drop', 'product_file_held', 'received_file_save', 'received_file_reveal', 'wallet_balance', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_keep', 'product_file_get', 'product_file_read', 'market_chain_tip',
   ...['prepare', 'cancel', 'sign', 'send', 'resend', 'ledger', 'confirmations', 'kept_doc', 'done'].map(x => `product_buy_${x}`), 'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
@@ -1080,7 +1081,7 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     await page.click('#lm-chips [data-lm-cat="used"]'); await page.waitForFunction(() => document.getElementById('um-host').checkVisibility() && !document.getElementById('lm-list').checkVisibility() && !document.getElementById('lm-say').checkVisibility(), { timeout: 5000 });
     await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `market-10-used-${tag}`);
     await page.click('#lm-chips [data-lm-cat=""]'); await page.waitForFunction(() => document.querySelectorAll('#lm-list .lm-card').length === 10, { timeout: 10000 }); assert.equal(await usedSeen(), true);
-    await page.click('#lm-tabs [data-lm-tab="mine"]'); await new Promise(r => setTimeout(r, 100)); assert.equal(await usedSeen(), false); await page.click('#lm-tabs [data-lm-tab="browse"]');
+    await page.click('#lm-tabs [data-lm-tab="mine"]'); await new Promise(r => setTimeout(r, 100)); assert.equal(await usedSeen(), false); await page.click('#lm-chips [data-lm-cat=""]');
     // 책 · 파일 칸: 올려 판 상품만.
     for (const [cat, title] of [['book', '동네 산책 안내서'], ['digital', '손글씨 글꼴 묶음']]) {
       await page.click(`#lm-chips [data-lm-cat="${cat}"]`); await page.waitForFunction(t => { const l = [...document.querySelectorAll('#lm-list .lm-card')]; return l.length === 1 && l[0].querySelector('h3').textContent === t; }, { timeout: 10000 }, title);
@@ -1195,6 +1196,29 @@ async function publicScene() {
   const id = items.map(x => x.v.productId), now = Math.floor(Date.now() / 1000);
   return { items, id, w: world(B, items), notes: items.map((x, i) => makeNote(B, BUY_SHOP, x.v, { at: now - 600 * (i + 1) })), publicFiles: { [id[0]]: { 0: song, preview: hear }, [id[1]]: { 0: book, 1: page1, 2: page2 }, [id[2]]: { 0: file } } };
 }
+test('장터 탭과 구매 내역에서 전체로 돌아가기 · 읽지 못한 잔액은 숨김', async () => {
+  const { page } = await openPage({ width: 400, enter: false, rust: fakeRust({ unknownBalance: true, rate: 25, shelf: shelfScene(A) }) });
+  await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
+  await page.waitForSelector('#lm-list .lm-prod');
+  assert.deepEqual(await page.$$eval('.lm-strip button', bs => bs.map(b => b.textContent.trim())), ['전체','게임','노래','책','파일','중고','구매 내역','내 판매 글']);
+  assert.equal(await page.$eval('#tr-balance', e => e.hidden && !e.textContent), true);
+  await page.click('[data-lm-cat="music"]');
+  await page.waitForSelector('#lm-music [data-lm-view="chart"]');
+  assert.equal(await page.$eval('#ar-host', e => e.checkVisibility()), false);
+  await page.click('#lm-scroll');
+  await page.waitForSelector('#lm-scroll.lm-back');
+  await page.click('#lm-scroll');
+  await page.select('#lm-chips select', 'ticket');
+  await page.waitForSelector('[data-market="ticket"] #lm-say.tr-empty');
+  await page.click('[data-lm-tab="bought"]');
+  await page.waitForFunction(() => document.querySelector('#lm-say').textContent.includes('아직 산 파일'));
+  assert.equal(await page.$eval('#ar-host', e => e.checkVisibility()), false);
+  await page.click('[data-lm-cat=""]');
+  await page.waitForSelector('#lm-list .lm-prod');
+  assert.equal(await page.$eval('#ar-host', e => e.checkVisibility()), true);
+  assert.equal(await page.$eval('[data-lm-cat=""]', e => e.getAttribute('aria-pressed')), 'true');
+  await page.close();
+});
 for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
   test(`거절·확인 못 함 ${width}-${theme}: 이유·환불·다시 요청하기 · 원장이 사라진 주문은 거래 번호와 「지갑 거래 내역에서 확인」`, async () => {
     const sc = await publicScene(), { w, id } = sc, rust = fakeRust({ world: w, shelf: { notes: sc.notes, docs: {} }, publicFiles: sc.publicFiles }); w.refuse = 'tx-missing';
@@ -1208,7 +1232,7 @@ for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
     await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.cd-box'));
     // 원장 파일을 잃고 서명 기록만 남은 주문.
     const [o] = JSON.parse(w.disk.orders); o.txid = null; delete o.requestText; delete o.grant; o.done = false; w.disk.orders = JSON.stringify([o]); w.disk.ledger = [];
-    await page.evaluate(() => [...document.querySelectorAll('#lm-tabs button')].find(b => b.textContent.trim() === '산 파일').click());
+    await page.evaluate(() => [...document.querySelectorAll('#lm-tabs button')].find(b => b.textContent.trim() === '구매 내역').click());
     await page.waitForFunction(() => /지갑 거래 내역에서 확인해 주세요/.test(document.querySelector('#lm-list .pb-got')?.textContent ?? ''), { timeout: 15000 });
     const row = await page.$eval('#lm-list .pb-got', e => e.innerText); assert.ok(row.includes(o.signed.txid.slice(0, 10)), '거래 번호'); assert.equal(await page.$('#lm-list .pb-got [data-pb-retry]'), null, '다시 보낼 거래가 없으니 단추도 없다');
     await snap(page, `buy-7-lost-${width}-${theme}`); assert.deepEqual(errors, []); await page.close();
@@ -1216,10 +1240,12 @@ for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
 }
 for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1440, 'dark']]) {
   test(`장터 첫 화면 ${width}-${theme}: 게임·노래·책·파일이 겹치지 않고 같이 보인다`, async () => {
-    const sc = await publicScene(), rust = fakeRust({ world: sc.w, scene: musicScene(M), shelf: { notes: sc.notes, docs: {} }, publicFiles: sc.publicFiles });
+    const sc = await publicScene(), rust = fakeRust({ rate: 25, world: sc.w, scene: musicScene(M), shelf: { notes: sc.notes, docs: {} }, publicFiles: sc.publicFiles });
     const { page, errors } = await openPage({ width, theme, rust, reduced: true, enter: false });
     await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
     await page.waitForFunction(() => document.querySelectorAll('#page-trade.on #lm-list .lm-prod').length === 3 && document.querySelector('#ar-host')?.checkVisibility(), { timeout: 20000 });
+    assert.match(spaced(await textOf(page, '#tr-balance')), /내 잔액 25 RVN 약 625원/);
+    assert.ok(await page.$eval('#ar-host', e => e.innerText.includes('약 25원')));
     await page.evaluate(() => scrollTo(0, 0)); await snap(page, `market-0-first-${width}-${theme}`);
     await page.setViewport({ width, height: width < 600 ? 2600 : 1900 }); await snap(page, `market-0-whole-${width}-${theme}`);
     // 같은 안내가 두 번 나오지 않는다 · 칩 묶음은 하나(게임이 적을 때) · 옆으로 넘치지 않는다 · 순서 = 게임 → 노래·책·파일.

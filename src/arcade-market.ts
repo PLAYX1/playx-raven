@@ -15,6 +15,7 @@ import { isOfficialSeller } from "../core/store/intermediary-notice";
 import type { PhonePreset } from "./arcade-upload";
 import "./arcade-market.css";
 import { t, tf, copyHtml, setCopyText } from "./i18n";
+import { marketMoney } from "./desk-v2";
 import { fmtRvn } from "./amount-ui";
 import { arcadeFirstFree, type ArcadeGenre } from "../core/creator/arcade-product";
 import { creditGate, creditMessage, denyMessage, newPlayId, parseGameMessage } from "../core/creator/arcade-credit";
@@ -109,13 +110,18 @@ export function heroHtml(p: ArcadeProduct): string {
   return `<div class="ar-hero ar-tone${toneOf(p.id)}">${coverImg(p) || ICON_PAD}${video}</div>`;
 }
 
+function wonPrice(p: ArcadeProduct) {
+  const rvn = atomsToRvn(p.priceSats);
+  return rvn > 0 ? `<small data-tr-rvn="${rvn}">${esc(marketMoney().approximate(rvn))}</small>` : "";
+}
+
 export function cardHtml(p: ArcadeProduct, resting = false): string {
   // 12-17 카드에는 경고 그림을 얹지 않는다 — 심사하지 않았다는 안내와 「신고」는 게임 페이지 한 곳에.
   return `<li class="ar-cardwrap"><button type="button" class="ar-card" data-ar-open="${esc(p.id)}" aria-label="${esc(cardLabel(p))}">` +
     `<span class="ar-cover ar-tone${toneOf(p.id)}">${coverImg(p) || ICON_PAD}</span>` +
     `<span class="ar-cbody">` +
     `<span class="ar-title" translate="no">${esc(p.title)}</span>` +
-    `<span class="ar-pricerow"><span class="ar-price">${esc(priceText(p))}</span>${firstFreePill(p)}</span>` +
+    `<span class="ar-pricerow"><span class="ar-price">${esc(priceText(p))}</span>${wonPrice(p)}${firstFreePill(p)}</span>` +
     (officialGame(p) ? `<span class="ar-shop"><span class="tr-badge">${copyHtml("레이븐볼트")}</span> ${copyHtml(genreLabel(p.genre))}</span>` :
     `<span class="ar-shop"><span translate="no">${esc(p.sellerName)}</span> · ${copyHtml(genreLabel(p.genre))}</span>` +
     `<span class="ar-who">${sellerLine(p, true)}</span>`) +
@@ -192,7 +198,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     });
     host.querySelectorAll<HTMLElement>("[data-ar-reload]").forEach((b) => { b.onclick = () => { setCopyText(b, () => t("가져오는 중…")); void load(true).then(paint); }; });
     host.querySelector<HTMLElement>("[data-ar-upload]")?.addEventListener("click", () => { view = "upload"; paint(); host.scrollIntoView({ block: "start" }); });
-    host.querySelector<HTMLElement>("[data-ar-more]")?.addEventListener("click", () => { view = "all"; paint(); host.scrollIntoView({ block: "start" }); });
+    host.querySelector<HTMLElement>("[data-ar-more]")?.addEventListener("click", () => { genre = "all"; query = ""; view = "all"; paint(); host.scrollIntoView({ block: "start" }); });
     host.querySelector<HTMLElement>("[data-ar-back]")?.addEventListener("click", () => { view = view === "game" && cameFromAll ? "all" : "row"; current = null; paint(); });
     const search = host.querySelector<HTMLInputElement>("[data-ar-search]");
     if (search) search.oninput = () => { query = search.value; paintAllList(); };
@@ -203,13 +209,13 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     cameFromAll = false;
     const head = (count = 0) => `<div class="ar-head"><h3>${copyHtml("바로 해 보는 게임")}</h3>` +
       (deps.canSell?.() ? `<button type="button" class="ghost ar-more" data-ar-upload="1">${copyHtml("게임 올리기")}</button>` : "") +
-      (count > ROW_MAX ? `<button type="button" class="link tr-link ar-more" data-ar-more="1">${esc(tf("{0}개 모두 보기", count))} ›</button>` : "") + `</div>`;
+      (count > 0 ? `<button type="button" class="link tr-link ar-more" data-ar-more="1">${esc(tf("{0}개 모두 보기", count))} ›</button>` : "") + `</div>`;
     if (items === null && !failed) { host.innerHTML = head() + `<p class="meta" role="status">${copyHtml("게임 가져오는 중…")}</p>`; wire(); return; }
     if (failed) { host.innerHTML = head() + failHtml(); wire(); return; }
     const list = items ?? [];
     if (!list.length) { host.innerHTML = head() + emptyHtml(); wire(); return; }
     const shown = filterByGenre(list, genresPresent(list).includes(genre as ArcadeGenre) ? genre : "all");
-    host.innerHTML = head(shown.length) + chipsHtml(list) +
+    host.innerHTML = head(list.length) + chipsHtml(list) +
       `<ul class="ar-row">${shown.slice(0, ROW_MAX).map((p) => cardHtml(p, restingNow(p))).join("")}</ul>`;
     wire();
   }
@@ -260,7 +266,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       heroHtml(p) +
       `<div class="ar-info">` +
       `<h3 translate="no">${esc(p.title)}</h3>` +
-      `<div class="ar-big">${esc(priceText(p))}</div>` +
+      `<div class="ar-big">${esc(priceText(p))} ${wonPrice(p)}</div>` +
       action +
       `<div data-ar-step="1"></div>` +
       (restingNow(p) ? `<p class="ar-note">${restBadge} ${copyHtml(RESTING_TEXT)}</p>` : "") +

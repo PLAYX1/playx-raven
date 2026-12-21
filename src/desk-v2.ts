@@ -156,18 +156,31 @@ export function paintV2Node(n: V2Node): void {
 /* ── 원화 한 줄 ─────────────────────────────────────────────────── */
 let rate: { krw: number; at: number } | null = null;
 let rateLoading = false;
+let balance: number | null = null;
+const RATE_TTL = 10 * 60_000;
+
+/** Read the overview snapshot without making another wallet or price request. */
+export function marketMoney() {
+  const krw = rate && Date.now() - rate.at < RATE_TTL ? rate.krw : null;
+  return { balance, approximate(rvn: number) {
+    const won = krw && Math.round(rvn * krw);
+    return won && Number.isFinite(won) && won > 0 ? tf(V2_COPY.krw, won.toLocaleString("ko-KR")) : "";
+  } };
+}
 export function paintV2Krw(confirmed: number | null, invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>): void {
+  balance = confirmed !== null && Number.isFinite(confirmed) && confirmed > 0 ? confirmed : null;
   const el = document.getElementById("v2-krw");
   if (!el) return;
   const draw = () => {
+    document.dispatchEvent(new Event("market-money"));
     const ok = rate && rate.krw > 0 && confirmed !== null && Number.isFinite(confirmed) && confirmed >= 0;
     setCopyText(el, () => ok ? tf(V2_COPY.krw, Math.round(confirmed! * rate!.krw).toLocaleString("ko-KR")) : t(V2_COPY.krwUnknown));
   };
   draw();
-  if (rateLoading || (rate && Date.now() - rate.at < 10 * 60_000)) return;
+  if (rateLoading || (rate && Date.now() - rate.at < RATE_TTL)) return;
   rateLoading = true;
   void invoke<any>("rvn_rate", { currency: "KRW" })
-    .then((r) => { const k = Number(r?.rate) || 0; if (k > 0) rate = { krw: k, at: Date.now() }; })
+    .then((r) => { const k = Number(r?.rate) || 0; if (Number.isFinite(k) && k > 0) rate = { krw: k, at: Date.now() }; })
     .catch(() => null)
     .finally(() => { rateLoading = false; draw(); });
 }
