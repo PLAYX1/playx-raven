@@ -270,3 +270,15 @@ test('대기열이 차서 밀려난 주문도 다시 요청하면 다시 본다(
   q = B.readAutoQueue(JSON.stringify(q));
   const back = B.readAutoQueue(JSON.stringify(B.enqueueKeeping(q, text, products, desk, t + 5000))); assert.deepEqual([back.orders.length, back.orders[0].state, back.orders[0].againAt], [1, 'waiting', t + 5000]);
 });
+
+test('장터 받기 안내는 서명된 자동 전송 신호에만 바로 받기 표시', async () => {
+  const item = sell(B), w = world(B, [item]), door = B.doorOfDoc(item.v.doc);
+  w.signal = { auto: true };
+  assert.deepEqual(await B.deliveryHint(w.invoke, door), { state: 'on', text: '지금 사면 바로 받아요' });
+  const forged = async (...args) => (await w.invoke(...args)).map(e => ({ ...e, sig: '0'.repeat(128) }));
+  const unknown = { state: 'unknown', text: '사면 파일을 이 앱에서 받아요' };
+  assert.deepEqual(await B.deliveryHint(forged, door), unknown);
+  assert.deepEqual(await B.deliveryHint(async () => { throw Error('offline'); }, door), unknown);
+  w.signal = { state: 'closed' };
+  assert.deepEqual(await B.deliveryHint(w.invoke, door), { state: 'off', text: B.DOOR_TEXT.off });
+});

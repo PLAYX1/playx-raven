@@ -3845,8 +3845,8 @@
         <div class="lm-bar" role="group" aria-label="장터">
           <div class="lm-strip">
             <div id="lm-chips"></div>
-            <div id="lm-tabs"></div>
           </div>
+          <div id="lm-tabs"></div>
           <button type="button" id="lm-scroll" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
         </div>
         <div class="au" id="au-host" hidden></div>
@@ -3854,7 +3854,6 @@
         <div id="lm-feature" hidden></div>
         <div class="ar" id="ar-host"></div>
         <p id="game-notice" class="meta" role="status"></p>
-        <!-- 12-02 v3: 「새로 읽기」는 탭 칩과 섞이지 않게 머리 오른쪽 아이콘 단추(44px). -->
         <div class="lm-head"><h3 class="ar-swap-head">노래·책·파일·작품</h3><button type="button" class="ghost lm-iconbtn" id="lm-refresh" aria-label="새로 읽기" title="새로 읽기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button></div>
         <!-- 12-17 「노래」 칸에서만: 최신 / 주간 많이 산 곡 · 장르 (src/market-music.ts) -->
         <div id="lm-music" hidden></div>
@@ -3864,8 +3863,8 @@
         <!-- 12-07 중고(src/used-market.ts) — 폰·웹 지갑이 올린 중고 글을 보기만 한다(서명·결제 없음). 누르면 그 글의 공개 주소가 기본 브라우저에서 열린다. -->
         <div id="um-box"><div class="um" id="um-host"></div></div>
         <div class="tr-links">
-          <button class="link tr-link" id="om-open" type="button"><span>열린 장터</span><span class="tr-go" aria-hidden="true">›</span></button>
-          <button class="link tr-link" id="ravi-story-open" type="button"><span>라비 스토리</span><span class="tr-go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span></button>
+          <button class="link tr-link" id="om-open" type="button"><span>열린 장터</span><small>체인에 등록된 상품 보기</small><span class="tr-go" aria-hidden="true">›</span></button>
+          <button class="link tr-link" id="ravi-story-open" type="button"><span>라비 스토리</span><small>웹에서 즐기는 라비 성장 게임</small><span class="tr-go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span></button>
         </div>
       </section>
 

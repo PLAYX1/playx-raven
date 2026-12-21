@@ -431,8 +431,8 @@ html body main #page-assets table { border:1px solid var(--line) !important; }
 #page-trade .lm-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:18px 0 0; }
 #page-trade.ar-focus > .lm-head { display:none; }
 #page-trade .lm-head h3 { margin:0; }
-html body main #page-trade #lm-refresh.lm-iconbtn { width:44px; height:44px; min-height:44px !important; min-width:44px; padding:0 !important; display:inline-flex; align-items:center; justify-content:center; border-radius:12px; flex:none; }
-html body main #page-trade #lm-refresh.lm-iconbtn svg { width:20px; height:20px; }
+html body main #page-trade #lm-refresh.lm-iconbtn { width:32px; height:32px; min-height:32px !important; min-width:32px; padding:0 !important; display:inline-flex; align-items:center; justify-content:center; background:transparent; border:0; color:var(--muted); box-shadow:none; border-radius:8px; flex:none; }
+html body main #page-trade #lm-refresh.lm-iconbtn svg { width:16px; height:16px; }
 /* 들어온 주문 · 결제 기록: 새로고침 44px · 체크칸 간격 · 칸·칩 테두리 1px · 꺼진 「기록」도 읽히게 */
 html body main #shoptab-orders .bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 html body main #shoptab-orders .bar > button { min-height:44px !important; height:44px; padding:0 16px !important; }

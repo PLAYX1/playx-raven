@@ -293,10 +293,23 @@ html body main .ar :is(.ar-acts button, .ar-up .row button) { min-height: 48px !
   html[lang="ko"] #ar-host .ar-card :is(.ar-shop:has(.tr-badge),.ar-who) { padding-right:82px; }
 }
 
+.ar-price .ar-short { display:none; }
 @media (max-width:540px) {
   html body main #ar-host .ar-chips button { padding-inline:12px; font-size:14px; }
-  #ar-host .ar-cbody { padding-inline:8px; }
-  #ar-host .ar-pricerow { gap:2px 4px; }
-  #ar-host .ar-price { font-size:14px; }
+
+  #ar-host :is(.ar-row,.ar-grid) { grid-template-columns:minmax(0,1fr); gap:8px; }
+  #ar-host .ar-cardwrap:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; padding-right:5px; background:var(--panel); border:1px solid var(--line); border-radius:14px; }
+  html body main #ar-host .ar-card { flex-direction:row; align-items:center; padding:6px 3px 6px 5px; gap:5px; border:0; box-shadow:none; }
+  #ar-host .ar-cover { flex:0 0 44px; height:50px; border-radius:9px; }
+  #ar-host .ar-cbody { flex:1; display:flex; flex-flow:row wrap; align-items:center; gap:4px 5px; padding:0; }
+  #ar-host .ar-title { display:block; flex:1 1 50px; letter-spacing:-.4px; min-width:0; white-space:nowrap; font-size:14px; }
+  #ar-host .ar-pricerow { margin-left:auto; font-size:13px; gap:4px; }
+  #ar-host .ar-price { font-size:13px; white-space:nowrap; }
+  #ar-host .ar-price > span:first-child { display:none; }
+  #ar-host .ar-price .ar-short { display:inline; }
   #ar-host .ar-pricerow small { font-size:12px; }
+  #ar-host .ar-shop { flex-basis:100%; font-size:13px; }
+  #ar-host .ar-who { font-size:12px; }
+  html body main #ar-host .ar-round { position:static; padding-inline:4px; font-size:13px !important; }
 }
+.ar-big > small { margin-inline-start: 6px; }

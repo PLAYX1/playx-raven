@@ -128,8 +128,10 @@ export function genreChipsHtml(genres: readonly MusicGenre[], picked: MusicGenre
   return `<div class="lm-genres" role="group" aria-label="${esc(t("장르"))}">` + [null, ...genres]
     .map(g => `<button type="button" data-lm-genre="${g ?? ""}" aria-pressed="${g === picked}">${copyHtml(g ? MUSIC_GENRE_LABELS[g] : "전체")}</button>`).join("") + `</div>`;
 }
-export function viewTabsHtml(tab: "new" | "chart", kind: ShelfKind = "music"): string {
-  return `<div class="lm-mtabs" role="group" aria-label="${esc(t("보는 순서"))}">` + ([["new", "최신"], ["chart", KIND_CHART_TEXT[kind].tab]] as const)
+export function viewTabsHtml(tab: "new" | "chart" | "digital", kind: ShelfKind = "music"): string {
+  const views = [["new", "최신"], ["chart", KIND_CHART_TEXT[kind].tab]];
+  if (kind === "book") views.push(["digital", KIND_CHART_TEXT.digital.tab]);
+  return `<div class="lm-mtabs" role="group" aria-label="${esc(t("보는 순서"))}">` + views
     .map(([id, ko]) => `<button type="button" data-lm-view="${id}" aria-pressed="${id === tab}">${copyHtml(ko)}</button>`).join("") + `</div>`;
 }
 /** 「11/30 ~ 12/6」 — 끝(다음 월요일 00:00 UTC)의 하루 앞까지. */

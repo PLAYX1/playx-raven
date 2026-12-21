@@ -9,7 +9,7 @@
  *   → **잠긴 파일 전체를 이 컴퓨터에 받아 sha256 확인**(core held-file 이 바이트를, Rust product_file_keep 이 디스크를 각각 · 없으면 서명·전송을 거절) → 지금 판 다시 → 주문 자리 적기 → 서명(전송 없음 · Rust 원장에 먼저 적힘) → 열람 개인키 보관 → 서명 기록(거래 번호·쓰는 동전)과 요청 글을 주문에 적고 다시 읽기 → 전송(Rust 가 디스크의 기록을 다시 확인).
  */
 import type { DeliverRelay } from "../core/creator/auto-deliver-nostr";
-import { doorBuyer, doorLive, doorOfDoc, NO_DOOR_TEXT, KEY_STORE_NOT_READY, PRODUCT_GONE_TEXT, PRODUCT_UNKNOWN_TEXT, type BuyerKeys, type BuyerState, type CurrentDoc, type DoorLive, type DoorPort, type PaymentOutcome } from "../core/creator/door-buyer";
+import { doorBuyer, doorLive, doorOfDoc, DOOR_TEXT, NO_DOOR_TEXT, KEY_STORE_NOT_READY, PRODUCT_GONE_TEXT, PRODUCT_UNKNOWN_TEXT, type BuyerKeys, type BuyerState, type CurrentDoc, type DoorLive, type DoorPort, type PaymentOutcome } from "../core/creator/door-buyer";
 import { ORDER_GONE, doorOrders, type DoorOrder, type DoorOrders } from "../core/creator/door-orders";
 import { HoldError, cipherFileOf, fetchInParts, type FetchCipher, type HeldStore } from "../core/creator/held-file";
 import { SALES_CLOSED_TEXT, SALES_SWITCH_ON, checkBeforeSend, paymentPlan, prepareBuy, receiptFor, requireProductFile, type PreparedBuy } from "../core/creator/product-buy";
@@ -22,6 +22,18 @@ import type { NostrEvent } from "../core/talk/event";
 import { embeddedFee, feeVerified } from "./song-sell-core";
 
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+function doorReader(invoke: Invoke): Pick<DeliverRelay, "query"> {
+  return {
+    async query(filters) { const out = await Promise.all(filters.map(filter => invoke<NostrEvent[]>("product_door_query", { filter }))); return { events: out.flat() }; },
+  };
+}
+
+// 장터 안내 전용. 구매 확인은 항상 새 신호를 읽는다.
+export async function deliveryHint(invoke: Invoke, door: string) {
+  const state = await doorLive(door, doorReader(invoke));
+  return { state, text: state === "on" ? "지금 사면 바로 받아요" : state === "off" || state === "manual" ? DOOR_TEXT[state] : "사면 파일을 이 앱에서 받아요" };
+}
+
 const hexOf = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
 const unhex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], b => parseInt(b, 16));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -97,7 +109,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
     };
   })();
   const relay: DeliverRelay = {
-    async query(filters) { const out = await Promise.all(filters.map(filter => invoke<NostrEvent[]>("product_door_query", { filter }))); return { events: out.flat() }; },
+    ...doorReader(invoke),
     async publish(event) { const n = await invoke<number>("product_door_publish", { event }); return [{ relay: "", ok: n > 0, message: "" }]; },
   };
   /** 사이트의 지금 판 — 서명·상품 번호까지 맞을 때만 ok. */

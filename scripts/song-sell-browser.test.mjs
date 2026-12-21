@@ -1082,14 +1082,20 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `market-10-used-${tag}`);
     await page.click('#lm-chips [data-lm-cat=""]'); await page.waitForFunction(() => document.querySelectorAll('#lm-list .lm-card').length === 10, { timeout: 10000 }); assert.equal(await usedSeen(), true);
     await page.click('#lm-tabs [data-lm-tab="mine"]'); await new Promise(r => setTimeout(r, 100)); assert.equal(await usedSeen(), false); await page.click('#lm-chips [data-lm-cat=""]');
-    // 책 · 파일 칸: 올려 판 상품만.
-    for (const [cat, title] of [['book', '동네 산책 안내서'], ['digital', '손글씨 글꼴 묶음']]) {
-      await page.click(`#lm-chips [data-lm-cat="${cat}"]`); await page.waitForFunction(t => { const l = [...document.querySelectorAll('#lm-list .lm-card')]; return l.length === 1 && l[0].querySelector('h3').textContent === t; }, { timeout: 10000 }, title);
-      await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `market-6-${cat}-${tag}`); assert.equal(await usedSeen(), false);
-      // 고른 칩은 가장자리 흐림에 걸리지 않는다.
-      assert.ok(await page.$eval('#lm-chips', e => { const b = e.querySelector('[aria-pressed="true"]').getBoundingClientRect(), r = e.getBoundingClientRect(); return b.left >= r.left - 1 && b.right <= r.right - (e.scrollWidth > e.clientWidth ? 28 : -1); }), `${cat} 칩이 다 보인다`);
-      assert.equal(await page.evaluate(() => document.querySelector('#page-listing, .page:not([hidden])')?.ownerDocument.body.innerText.split('판매자 컴퓨터가 켜져 있을 때 받아요').length - 1), 1, '같은 안내는 목록 위에 한 번만');
+    await page.click('#lm-chips [data-lm-cat="book"]');
+    await page.waitForFunction(() => document.querySelectorAll('#lm-list .lm-prod').length === 2);
+    assert.deepEqual((await shown()).sort(), ['동네 산책 안내서', '손글씨 글꼴 묶음']);
+    await page.$eval('#lm-chips', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); });
+    await snap(page, `market-6-book-${tag}`); assert.equal(await usedSeen(), false);
+    assert.ok(await page.$eval('#lm-chips [aria-pressed="true"]', e => e.getBoundingClientRect().right <= innerWidth));
+    assert.equal(await page.evaluate(() => document.body.innerText.split('판매자 컴퓨터가 켜져 있을 때 받아요').length - 1), 1);
+    for (const [view, title] of [['chart', '동네 산책 안내서'], ['digital', '손글씨 글꼴 묶음']]) {
+      await page.click(`[data-lm-view="${view}"]`);
+      await page.waitForSelector('#lm-chart .lm-song strong');
+      assert.deepEqual(await page.$$eval('#lm-chart .lm-song strong', names => names.map(e => e.textContent)), [title]);
     }
+    await page.click('[data-lm-view="new"]');
+    assert.equal((await shown()).length, 2);
     for (const w of FORBIDDEN) assert.ok(!(await page.$eval('#lm-music', e => e.innerText) + await page.$eval('#lm-list', e => e.innerText)).includes(w), w);
     assert.deepEqual(errors, []); await page.close();
   });
@@ -1200,20 +1206,23 @@ test('장터 탭과 구매 내역에서 전체로 돌아가기 · 읽지 못한 
   const { page } = await openPage({ width: 400, enter: false, rust: fakeRust({ unknownBalance: true, rate: 25, shelf: shelfScene(A) }) });
   await page.evaluate(() => document.querySelector('nav a[data-page="trade"]').click());
   await page.waitForSelector('#lm-list .lm-prod');
-  assert.deepEqual(await page.$$eval('.lm-strip button', bs => bs.map(b => b.textContent.trim())), ['전체','게임','노래','책','파일','중고','구매 내역','내 판매 글']);
+  assert.deepEqual(await page.$$eval('.lm-strip button', bs => bs.map(b => b.textContent.trim())), ['전체','게임','노래','책·파일','중고']);
   assert.equal(await page.$eval('#tr-balance', e => e.hidden && !e.textContent), true);
   await page.click('[data-lm-cat="music"]');
   await page.waitForSelector('#lm-music [data-lm-view="chart"]');
   assert.equal(await page.$eval('#ar-host', e => e.checkVisibility()), false);
-  await page.click('#lm-scroll');
-  await page.waitForSelector('#lm-scroll.lm-back');
-  await page.click('#lm-scroll');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 400 &&
+    [...document.querySelectorAll('#lm-tabs button, #lm-chips select')].every(b => {
+      const r = b.getBoundingClientRect();
+      return r.width > 0 && r.left >= 0 && r.right <= innerWidth;
+    })));
   await page.select('#lm-chips select', 'ticket');
   await page.waitForSelector('[data-market="ticket"] #lm-say.tr-empty');
   await page.click('[data-lm-tab="bought"]');
-  await page.waitForFunction(() => document.querySelector('#lm-say').textContent.includes('아직 산 파일'));
+  await page.waitForSelector('.lm-bought-empty button');
+  assert.equal(await visible(page, '#lm-refresh'), false);
   assert.equal(await page.$eval('#ar-host', e => e.checkVisibility()), false);
-  await page.click('[data-lm-cat=""]');
+  await page.click('.lm-bought-empty button');
   await page.waitForSelector('#lm-list .lm-prod');
   assert.equal(await page.$eval('#ar-host', e => e.checkVisibility()), true);
   assert.equal(await page.$eval('[data-lm-cat=""]', e => e.getAttribute('aria-pressed')), 'true');
@@ -1250,6 +1259,14 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
     await page.setViewport({ width, height: width < 600 ? 2600 : 1900 }); await snap(page, `market-0-whole-${width}-${theme}`);
     // 같은 안내가 두 번 나오지 않는다 · 칩 묶음은 하나(게임이 적을 때) · 옆으로 넘치지 않는다 · 순서 = 게임 → 노래·책·파일.
     const seen = await page.evaluate(() => { const on = document.querySelector('#page-trade'), vis = l => [...on.querySelectorAll(l)].filter(e => e.checkVisibility() && e.textContent.trim()); const says = vis('h3, p, .card span').filter(e => !e.closest('li')).map(e => e.textContent.trim()).filter(x => x.length > 6); return { twice: says.filter((x, i) => says.indexOf(x) !== i), alls: vis('button').filter(b => b.textContent.trim() === '전체').length, over: document.documentElement.scrollWidth > innerWidth + 1, order: document.querySelector('#ar-host').getBoundingClientRect().bottom <= document.querySelector('#lm-list').getBoundingClientRect().top, first: [...on.querySelectorAll('#lm-list > li')].slice(0, 3).every(e => e.matches('.lm-prod')) }; });
+    if (width === 400) {
+      assert.ok(await page.$$eval('#ar-host .ar-cardwrap', rows => rows.length > 0 && rows.every(row => {
+        const rect = selector => row.querySelector(selector)?.getBoundingClientRect();
+        const price = rect('.ar-price'), won = rect('[data-tr-rvn]'), play = rect('.ar-round');
+        return row.clientWidth > 260 && rect('.ar-cover').right <= rect('.ar-title').left &&
+          price.right <= play.left && (!won?.width || (won.right <= play.left && won.top < price.bottom && won.bottom > price.top));
+      })));
+    }
     assert.deepEqual(seen, { twice: [], alls: 1, over: false, order: true, first: true });
     await page.click('#lm-chips [data-lm-cat="game"]'); await page.waitForFunction(() => /바로 해 보는 게임은 이 화면 위쪽에/.test(document.querySelector('#lm-say').textContent), { timeout: 10000 });
     assert.deepEqual(errors, []); await page.close();

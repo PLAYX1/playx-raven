@@ -121,7 +121,7 @@ export function cardHtml(p: ArcadeProduct, resting = false): string {
     `<span class="ar-cover ar-tone${toneOf(p.id)}">${coverImg(p) || ICON_PAD}</span>` +
     `<span class="ar-cbody">` +
     `<span class="ar-title" translate="no">${esc(p.title)}</span>` +
-    `<span class="ar-pricerow"><span class="ar-price">${esc(priceText(p))}</span>${wonPrice(p)}${firstFreePill(p)}</span>` +
+    `<span class="ar-pricerow"><span class="ar-price"><span>${esc(priceText(p))}</span><span class="ar-short">${esc(p.priceSats ? fmtRvn(atomsToRvn(p.priceSats)) : t("무료"))}</span></span>${wonPrice(p)}${firstFreePill(p)}</span>` +
     (officialGame(p) ? `<span class="ar-shop"><span class="tr-badge">${copyHtml("레이븐볼트")}</span> ${copyHtml(genreLabel(p.genre))}</span>` :
     `<span class="ar-shop"><span translate="no">${esc(p.sellerName)}</span> · ${copyHtml(genreLabel(p.genre))}</span>` +
     `<span class="ar-who">${sellerLine(p, true)}</span>`) +
@@ -266,7 +266,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       heroHtml(p) +
       `<div class="ar-info">` +
       `<h3 translate="no">${esc(p.title)}</h3>` +
-      `<div class="ar-big">${esc(priceText(p))} ${wonPrice(p)}</div>` +
+      `<div class="ar-big">${esc(priceText(p))}${wonPrice(p)}</div>` +
       action +
       `<div data-ar-step="1"></div>` +
       (restingNow(p) ? `<p class="ar-note">${restBadge} ${copyHtml(RESTING_TEXT)}</p>` : "") +
