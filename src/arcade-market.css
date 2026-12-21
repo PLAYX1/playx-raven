@@ -32,7 +32,7 @@ html body main #ar-host .ar-card { padding:0 0 36px; align-items:stretch; justif
 .ar-cover-img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
 .ar-tone0 { --tone: var(--brand); } .ar-tone1 { --tone: var(--ravi, #e7731f); } .ar-tone2 { --tone: var(--ok); }
 .ar-tone3 { --tone: var(--warn); } .ar-tone4 { --tone: var(--brand-light, var(--brand)); }
-.ar-cbody { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px 5px; min-width: 0; }
+.ar-cbody { display: flex; flex-direction: column; gap: 3px; padding: 12px 13px; min-width: 0; }
 /* 값이 카드에서 가장 큰 글 */
 .ar-price { font-size: 16px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--text); }
 .ar-title { white-space:normal; overflow-wrap:anywhere; font-size: 18px; line-height: 1.25; font-weight: 800; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -289,27 +289,28 @@ html body main .ar :is(.ar-acts button, .ar-up .row button) { min-height: 48px !
 #ar-host .ar-chips { margin:2px 0 6px; }
 #ar-host .ar-row { margin-top:6px; }
 @media (min-width:1100px) {
-  html[lang="ko"] body main #ar-host .ar-card:not(:has(.ar-rest,.ar-iaprow)) { padding-bottom:5px; }
-  html[lang="ko"] #ar-host .ar-card :is(.ar-shop:has(.tr-badge),.ar-who) { padding-right:82px; }
+  html[lang="ko"] body main #ar-host .ar-card:not(:has(.ar-rest,.ar-iaprow)) { padding-bottom:0; }
+  html[lang="ko"] body main #ar-host .ar-round { bottom:12px; right:12px; }
+  #ar-host .ar-cbody { gap:6px; flex:1; }
+  #ar-host .ar-shop:has(.tr-badge) { margin-top:auto; line-height:28px; }
+  html[lang="ko"] #ar-host .ar-card :is(.ar-shop:has(.tr-badge),.ar-who) { padding-right:88px; }
 }
 
-.ar-price .ar-short { display:none; }
+.ar-pricerow small:not(:empty)::before { content:"· "; }
 @media (max-width:540px) {
   html body main #ar-host .ar-chips button { padding-inline:12px; font-size:14px; }
 
   #ar-host :is(.ar-row,.ar-grid) { grid-template-columns:minmax(0,1fr); gap:8px; }
-  #ar-host .ar-cardwrap:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; padding-right:5px; background:var(--panel); border:1px solid var(--line); border-radius:14px; }
-  html body main #ar-host .ar-card { flex-direction:row; align-items:center; padding:6px 3px 6px 5px; gap:5px; border:0; box-shadow:none; }
-  #ar-host .ar-cover { flex:0 0 44px; height:50px; border-radius:9px; }
-  #ar-host .ar-cbody { flex:1; display:flex; flex-flow:row wrap; align-items:center; gap:4px 5px; padding:0; }
-  #ar-host .ar-title { display:block; flex:1 1 50px; letter-spacing:-.4px; min-width:0; white-space:nowrap; font-size:14px; }
-  #ar-host .ar-pricerow { margin-left:auto; font-size:13px; gap:4px; }
+  #ar-host .ar-cardwrap:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:10px; padding-right:8px; background:var(--panel); border:1px solid var(--line); border-radius:14px; }
+  html body main #ar-host .ar-card { flex-direction:row; align-items:center; padding:9px 0 9px 8px; gap:10px; border:0; box-shadow:none; }
+  #ar-host .ar-cover { flex:0 0 54px; height:60px; border-radius:9px; }
+  #ar-host .ar-cbody { flex:1; align-items:stretch; gap:4px; padding:0; }
+  #ar-host .ar-title { display:block; letter-spacing:-.3px; min-width:0; white-space:nowrap; font-size:14px; }
+  #ar-host .ar-pricerow { font-size:13px; gap:4px; }
   #ar-host .ar-price { font-size:13px; white-space:nowrap; }
-  #ar-host .ar-price > span:first-child { display:none; }
-  #ar-host .ar-price .ar-short { display:inline; }
   #ar-host .ar-pricerow small { font-size:12px; }
-  #ar-host .ar-shop { flex-basis:100%; font-size:13px; }
+  #ar-host .ar-shop { font-size:13px; }
   #ar-host .ar-who { font-size:12px; }
-  html body main #ar-host .ar-round { position:static; padding-inline:4px; font-size:13px !important; }
+  html body main #ar-host .ar-round { position:static; padding-inline:8px; font-size:13px !important; }
 }
 .ar-big > small { margin-inline-start: 6px; }

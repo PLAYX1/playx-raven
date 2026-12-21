@@ -5564,7 +5564,7 @@ function myNotesLine(r: any): string {
 }
 
 /* ── 0.9.17 장터·「내 글」·피드 메뉴 (src/listing-market.ts — 처음 쓸 때 따로 내려받는다) ── */
-const listingDeps = () => ({ invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text), canBuy: true });
+const listingDeps = () => ({ onPaid: () => { void quietly(refreshOverview); }, invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text), canBuy: true });
 let listingMarket: { enter(open?: "browse" | "bought" | "mine"): void } | undefined;
 let arcadeMarket: { enter(): void; refresh(): void; upload(p?: import("./arcade-upload").PhonePreset): void } | undefined;
 /** 다음에 장터를 열 때 「게임 올리기」부터(「바로 팔기」 안내에서). */
@@ -5663,6 +5663,7 @@ function showPage(id: string) {
   if (id === "profile") void paintProfile();
   // 11-07 「내 글 서랍」 — 옛 「내 글」(글자 30개)을 바꿨다: 폰 글까지 모은 내 글·사진만·나만의 폴더·#태그(src/my-drawer.ts).
   if (id === "profile") void import("./my-drawer").then(({ paintMyDrawer }) => paintMyDrawer($("rv-profile-posts"), { invoke: (cmd, args) => invoke(cmd, args), errText, statusLine: myNotesLine }, openFeed)).catch((e) => paintLoadFail($("rv-profile-posts"), () => showPage("profile"), "my-drawer", e));
+  if (id === "trade") void quietly(refreshOverview);
   if (id === "trade") void import("./listing-market").then(({ mountListingMarket }) => {
     if (!listingMarket) listingMarket = mountListingMarket($("page-trade"), listingDeps());
     if (currentPage === "trade") listingMarket.enter(tradeOpen);

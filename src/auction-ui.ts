@@ -507,14 +507,15 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     const now = serverNow(), live = liveRow(rows, now), alerts = freshAlerts(), todo = todoCount();
     const todoBadge = todo ? `<span class="au-todo">${esc(tf("할 일 {0}", todo))}</span>` : "";
     // 12-21 빈 경매는 머리 「경매 ›」 링크로 접는다 — 단 내 할 일(결제·받기 등)이 있으면 접지 않는다(놓치면 돈 일이 멈춘다).
-    entry.hidden = !!live.length || !!loadError || todo > 0;
+    const showMine = todo > 0 || pending().length > 0 || done().length > 0 || lots().length > 0;
+    entry.hidden = !!live.length || !!loadError || showMine;
     host.hidden = !entry.hidden && !alerts.length;
     host.innerHTML = alertsHtml(alerts) + (live.length
       ? `<div class="au-sec-head"><h3>${copyHtml("진행 중인 경매")}</h3>${todoBadge}<button type="button" class="au-textlink" data-au-all="1">${copyHtml("모두 보기")} ›</button></div>` +
         `<ul class="au-strip">${live.map((s) => card(s, now)).join("")}</ul>`
       : loadError ? `<div class="au-empty warn" role="alert">${ICON.alert}<div class="au-empty-text"><h3>${copyHtml("경매")}</h3><p class="meta">${esc(t("경매 목록을 읽지 못했어요. 「다시 읽기」를 눌러 주세요.")).replace(/「[^」]*」/g, (m) => `<span class="au-nb">${m}</span>`)}</p></div>` +
         `<div class="au-empty-acts">${todoBadge}<button type="button" class="au-main au-mid" data-au-reload="1" ${busy ? "disabled" : ""}>${copyHtml("다시 읽기")}</button></div></div>`
-      : todo ? `<div class="au-sec-head"><h3>${copyHtml("경매")}</h3>${todoBadge}<button type="button" class="au-textlink" data-au-all="mine">${copyHtml("내 경매")} ›</button></div>` : "");
+      : showMine ? `<div class="au-sec-head"><h3>${copyHtml("경매")}</h3>${todoBadge}<button type="button" class="au-textlink" data-au-all="mine">${copyHtml("내 경매")} ›</button></div>` : "");
     if (alerts.length) seeAlerts(allFresh());
   }
 

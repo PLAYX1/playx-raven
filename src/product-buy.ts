@@ -31,7 +31,7 @@ function doorReader(invoke: Invoke): Pick<DeliverRelay, "query"> {
 // 장터 안내 전용. 구매 확인은 항상 새 신호를 읽는다.
 export async function deliveryHint(invoke: Invoke, door: string) {
   const state = await doorLive(door, doorReader(invoke));
-  return { state, text: state === "on" ? "지금 사면 바로 받아요" : state === "off" || state === "manual" ? DOOR_TEXT[state] : "사면 파일을 이 앱에서 받아요" };
+  return { state, text: state === "on" ? "결제가 확인되면 바로 받아요" : state === "off" || state === "manual" ? DOOR_TEXT[state] : "사면 파일을 이 앱에서 받아요" };
 }
 
 const hexOf = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");

@@ -113,6 +113,9 @@ async function openMarket({ width, theme = 'light', sources, scan = UP_SCAN }) {
       if (command === 'arcade_catalog_sources') return structuredClone(src);
       if (command === 'arcade_entry_reachable') return true;
       if (command === 'market_browse') return [];
+      if (command === 'wallet_balance' && window.__marketEntered) {
+        return { confirmed: pays.length ? 40.9974 : 42, unconfirmed: 0 };
+      }
       // 가짜 러스트: 준비 → 준비 번호로 보내기
       if (command === 'arcade_quote') { window.__quoted = args; return { state: 'ready', token: 't1', again: false, title: 'Star Run', payTo: payToAddr, price: '100000000', seller: '99000000', fee: '1000000', net: '260000', total: '100260000' }; }
       if (command === 'arcade_pay') { pays.push(args); return { txid: 'ab'.repeat(32), total: '100260000', again: false }; }
@@ -125,7 +128,7 @@ async function openMarket({ width, theme = 'light', sources, scan = UP_SCAN }) {
   }, sources, scan, UP_SELLER, seller);
   await page.goto(origin + '/', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.querySelector('#page-home.on') && !document.documentElement.hasAttribute('data-ravi-arriving'), { timeout: 20000 });
-  await page.evaluate(() => { document.querySelector('nav')?.classList.add('more-open'); document.querySelector('nav a[data-page="trade"]').click(); });
+  await page.evaluate(() => { window.__marketEntered = true; document.querySelector('nav')?.classList.add('more-open'); document.querySelector('nav a[data-page="trade"]').click(); });
   await page.waitForFunction(() => document.querySelector('#page-trade.on') && document.querySelector('#ar-host .ar-head'));
   await page.waitForFunction(() => !/가져오는 중/.test(document.querySelector('#ar-host').textContent), { timeout: 10000 });
   return page;
@@ -158,6 +161,7 @@ for (const width of [1120, 1440]) {
   test(`시험 문서 3개 ${width}: 줄 → 한 판 하기 → 게임 페이지 → 확인 칸 → 앱 창 안 게임`, async () => {
     for (const theme of ['light', 'dark']) {
       const page = await openMarket({ width, theme, sources: FULL });
+      await page.waitForFunction(() => /42\sRVN/.test(document.querySelector('#tr-balance').textContent), { timeout: 5000 });
       assert.equal(await page.$$eval('#ar-host .ar-row .ar-card', l => l.length), 3);
       // 게임 제목이 카드에서 가장 큰 글, 값은 단위와 함께
       const sizes = await page.$eval('#ar-host .ar-card', c => [...c.querySelectorAll('.ar-cbody > span')].map(s => parseFloat(getComputedStyle(s).fontSize)));
@@ -202,6 +206,7 @@ for (const width of [1120, 1440]) {
       await gameFrame.waitForFunction(() => /^PLAYING /.test(document.getElementById('s').textContent), { timeout: 8000 });
       let pays = await page.evaluate(() => window.__arcadePays);
       assert.equal(pays.length, 1);
+      await page.waitForFunction(() => /40\.9974\sRVN/.test(document.querySelector('#tr-balance').textContent), { timeout: 5000 });
       assert.deepEqual(pays[0], { token: 't1', passphrase: null }, '준비 번호만 보낸다'); assert.deepEqual(await page.evaluate(() => [window.__quoted.docCid, window.__quoted.itemId]), [cidOf(1), null]);
       await page.$eval('#ar-host [data-ar-stage]', e => e.scrollIntoView());
       await shot(page, `arcade-playing-${width}.png`);

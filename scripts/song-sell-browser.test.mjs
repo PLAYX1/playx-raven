@@ -141,7 +141,7 @@ function fakeRust(opts = {}) {
       case 'market_chart_address': st.chartReads = (st.chartReads ?? 0) + 1; return opts.scene.book(a.address);
       case 'swap_take_listing': (st.takes ??= []).push(a.broadcast); if (a.broadcast) return { txid: 'f'.repeat(64) }; return { check: { asset: a.listing.asset, amount: 1, price: 3, fee: 0.03, total: 3.03 }, take: { fee: 0.01 } };
       case 'auto_deliver_set': st.autoSet = true; st.autoOn = a.on; return a.on;
-      case 'wallet_balance': return opts.unknownBalance ? {} : { confirmed: 25 };
+      case 'wallet_balance': return opts.unknownBalance ? {} : { confirmed: 25 - (W?.disk.ledger.filter(e => e.state === 'sent').reduce((sum, e) => sum + Number(e.total), 0) ?? 0) / 1e8 };
       case 'rvn_rate': return { rate: opts.rate };
       case 'received_file_save': (st.saved ??= []).push({ name: a.name, ext: a.ext, size: Buffer.from(a.data, 'base64').length }); return st.saveNo ? null : { saved: st.saved.length, size: 1 };
       case 'received_file_reveal': (st.revealed ??= []).push(a.saved); return null;
@@ -1264,7 +1264,8 @@ for (const [width, theme] of [[400, 'light'], [400, 'dark'], [1440, 'light'], [1
         const rect = selector => row.querySelector(selector)?.getBoundingClientRect();
         const price = rect('.ar-price'), won = rect('[data-tr-rvn]'), play = rect('.ar-round');
         return row.clientWidth > 260 && rect('.ar-cover').right <= rect('.ar-title').left &&
-          price.right <= play.left && (!won?.width || (won.right <= play.left && won.top < price.bottom && won.bottom > price.top));
+          rect('.ar-title').bottom <= price.top && price.bottom <= rect('.ar-shop').top &&
+          price.right + 10 <= play.left && (!won?.width || (won.right + 10 <= play.left && won.top < price.bottom && won.bottom > price.top));
       })));
     }
     assert.deepEqual(seen, { twice: [], alls: 1, over: false, order: true, first: true });
@@ -1309,8 +1310,13 @@ for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
     assert.equal(await page.$eval('.cd-box .pb-live', e => getComputedStyle(e, '::before').content), 'none', '고를 것처럼 보이는 동그라미 없음');
     await clean(); await snap(page, `buy-2-confirm-${tag}`); await page.$eval('.cd-box', e => { e.scrollTop = e.scrollHeight; }); await snap(page, `buy-2-confirm-end-${tag}`);
     await page.evaluate(() => document.querySelector('[data-pb-go]').click()); await shut(); assert.equal(w.chain.length, 0); assert.ok(w.count('product_buy_cancel') >= 1);
-    await confirm(1); await page.click('[data-pb-agree]'); assert.ok(!(await boxText()).includes('위 칸에 표시하면'), '표시하면 안내가 사라진다'); await page.click('[data-pb-go]');
+    w.signal = { state: 'closed' };
+    await confirm(1);
+    assert.match(await textOf(page, '.cd-box .pb-live'), /지금은 판매자 컴퓨터가 꺼져 있어요. 켜지면 받아요/);
+    w.signal = { auto: true };
+    await page.click('[data-pb-agree]'); assert.ok(!(await boxText()).includes('위 칸에 표시하면'), '표시하면 안내가 사라진다'); await page.click('[data-pb-go]');
     await page.waitForSelector('.cd-box [data-pb-save]', { timeout: 20000 }); assert.match(await boxText(), /결제하고 파일을 받았어요/); assert.equal(w.chain.length, 1); await clean(); await snap(page, `buy-3-got-book-${tag}`); await shut();
+    await page.waitForFunction(() => document.querySelector('#tr-balance').textContent.match(/17\.99774\sRVN/), { timeout: 5000 });
     // 노래: 자세히 → 구매 → 받아서 그 자리에서 듣기.
     await page.$eval(card(0, 'data-lm-look'), b => b.click()); await page.waitForSelector('.cd-box [data-pb-buy]'); await page.$eval('[data-pb-buy]', b => b.click());
     await page.waitForSelector('.cd-box [data-pb-go]', { timeout: 15000 }); await page.click('[data-pb-agree]'); await page.click('[data-pb-go]');
@@ -1329,6 +1335,15 @@ for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
     await page.$eval(card(1, 'data-lm-prodbuy'), b => b.click()); await page.waitForSelector('.cd-box [data-pb-save]', { timeout: 10000 }); assert.match(await boxText(), /이미 샀어요/); assert.equal(await page.$('.cd-box [data-pb-go]'), null); await shut();
     // 산 파일 칸.
     await page.click('#lm-tabs [data-lm-tab="bought"]'); await page.waitForFunction(() => document.querySelectorAll('#lm-list .pb-got [data-pb-save]').length === 3, { timeout: 10000 });
+    assert.equal(await textOf(page, '.lm-head h3'), '구매 내역 3개');
+    assert.ok(await page.$$eval('.pb-got', rows => rows.every(row => {
+      const rect = s => row.querySelector(s).getBoundingClientRect();
+      return row.offsetWidth === row.parentElement.clientWidth && row.querySelector('.pb-state').textContent === '받음' &&
+        row.innerText.includes('산 날부터 90일 동안 다시 받을 수 있어요') && row.innerText.includes('까지') &&
+        (innerWidth === 400 ? rect('.pb-acts').top >= rect('.pb-file').bottom : rect('.pb-acts').left >= rect('.pb-file').right);
+    })));
+    assert.match(spaced(await textOf(page, '#lm-list')), /7\.00226 RVN/);
+    assert.doesNotMatch(await textOf(page, '#lm-list'), /약 [0-9,]+원/);
     await page.$eval('#lm-tabs', e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await snap(page, `buy-5-bought-${tag}`);
     const list = await page.$eval('#lm-list', e => e.innerText); for (const f of FORBIDDEN) assert.ok(!list.includes(f), `${f}: ${list}`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));

@@ -37,6 +37,7 @@ export interface ListingDeps {
   seedGuard?: (text: string) => Promise<boolean>;
   /** 올려 판 상품을 사고 받을 수 있는 앱인가. 아니면 그 상품을 보이지 않는다 — 사도 받을 수 없으면 안 된다. */
   canBuy?: boolean;
+  onPaid?: () => void;
 }
 
 export const LISTING_CATEGORIES: readonly (readonly [string, string])[] = [
@@ -412,11 +413,14 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
       hints.set(door, hint);
       const { state, text } = await hint.result;
       if (!line.isConnected || Date.now() - hint.at >= FRESH_MS) return;
+      const buy = feature.querySelector<HTMLElement>("[data-lm-prodbuy]")!;
+      if (state === "off") setCopyText(buy, () => t("켜지면 받기로 구매"));
       line.dataset.live = state;
       setCopyText(line, () => t(text));
       // 열린 화면에서도 오래된 신호는 지운다. 다시 묻는 것은 다음 방문 때만.
       if (state !== "unknown") hintExpiry = window.setTimeout(() => {
         delete line.dataset.live;
+        if (state === "off") setCopyText(buy, () => t("구매하기"));
         setCopyText(line, () => t("사면 파일을 이 앱에서 받아요"));
       }, hint.at + FRESH_MS - Date.now());
     } catch { /* 신호를 읽지 못하면 처음 안내 그대로 */ }
@@ -425,7 +429,8 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
   /** 올려 판 상품을 찾을 종류. 그 밖의 칸(게임·티켓 …)에는 없다. */
   const shelfKind = (): "all" | ProductCard["kind"] | null => (tab !== "browse" || !deps.canBuy ? null : cat === "" ? "all" : cat === "music" || cat === "book" ? cat : null);
   /** 올려 판 상품 단추: 「구매」 = 확인 창 바로 · 「자세히」·표지 = 상품 모습부터. 사는 화면은 누를 때 내려받는다. */
-  const buyDeps = () => ({ invoke: deps.invoke, ensureUnlocked: deps.ensureUnlocked, errText: deps.errText, goBought: () => { tab = "bought"; void paint(); tabs.scrollIntoView({ block: "start" }); } });
+  const swapDone = () => { cache.clear(); deps.onPaid?.(); };
+  const buyDeps = () => ({ onBought: deps.onPaid, invoke: deps.invoke, ensureUnlocked: deps.ensureUnlocked, errText: deps.errText, goBought: () => { tab = "bought"; void paint(); tabs.scrollIntoView({ block: "start" }); } });
   const wireProducts = (host: HTMLElement) => {
     const open = (b: HTMLElement, id: string, step: "look" | "buy") => void import("./product-buy-ui").then((m) => m.openProduct(id, buyDeps(), { step, back: b }));
     host.querySelectorAll<HTMLElement>("[data-lm-prodbuy]").forEach((b) => { b.onclick = () => open(b, String(b.dataset.lmProdbuy), "buy"); });
@@ -441,7 +446,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
     if (side.dataset.at === row) return true;
     side.dataset.at = row; side.innerHTML = `<ul class="lm-list lm-one">${cardHtml(l, deps, "browse", "side")}</ul>`; wirePics(side);
     const b = side.querySelector<HTMLElement>("[data-lm-buy]"), step = side.querySelector<HTMLElement>("[data-lm-step]");
-    if (b && step) b.onclick = () => void buyFlow(l, step, deps, () => { cache.clear(); }, b);
+    if (b && step) b.onclick = () => void buyFlow(l, step, deps, swapDone, b);
     return true;
   };
   let fresh = false;
@@ -454,6 +459,8 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
     paintTabs();
     clearTimeout(hintExpiry);
     head.hidden = false;
+    const heading = head.querySelector("h3")!;
+    setCopyText(heading, () => t(tab === "bought" ? "구매 내역" : "노래·책·파일·작품"));
     say.classList.remove("lm-bought-empty", "tr-empty");
     feature.hidden = true; feature.replaceChildren();
     list.innerHTML = ""; list.hidden = false;
@@ -468,8 +475,10 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
         if (my !== seq) return;
         filterTitles();
         say.classList.toggle("tr-empty", !n);
-        if (n) say.textContent = "";
-        else {
+        if (n) {
+          say.textContent = "";
+          setCopyText(heading, () => tf("구매 내역 {0}개", n));
+        } else {
           head.hidden = true;
           say.classList.add("lm-bought-empty");
           say.innerHTML = `<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16l1 13H3zM8 10V6a4 4 0 0 1 8 0v4"/></svg>` +
@@ -548,7 +557,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
         paintMoney();
         if (hero.door) void showDelivery(hero.door, feature.querySelector<HTMLElement>(".lm-delivery")!);
         if (cards.length === 1 && !items.length) {
-          head.hidden = true;
+          setCopyText(heading, () => t("노래·책·파일"));
           setCopyText(say, () => t("새 노래·책·파일이 올라오면 여기에 보여요"));
         }
       }
@@ -569,7 +578,7 @@ export function mountListingMarket(page: HTMLElement, deps: ListingDeps) {
       b.onclick = () => {
         const k = String(b.dataset.lmBuy);
         const step = list.querySelector<HTMLElement>(`[data-lm-step="${k}"]`);
-        if (step) void buyFlow(items[Number(k)], step, deps, () => { cache.clear(); /* 목록은 그대로 둔다 — 거래 번호가 사라지지 않게 */ }, b);
+        if (step) void buyFlow(items[Number(k)], step, deps, swapDone, b);
       };
     });
     list.querySelectorAll<HTMLElement>("[data-lm-cancel]").forEach((b) => {

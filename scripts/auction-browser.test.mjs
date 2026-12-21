@@ -238,6 +238,18 @@ test('경매 화면 v6 — 400·720·1280', async () => {
       await page.click('#au-host [data-au-back]');
       await page.waitForSelector('#au-entry', { visible: true });
       await page.close();
+      // Local work must stay accessible even with no live listings or server tasks.
+      if (width === 400) for (const key of ['pending', 'done', 'lots']) {
+        page = await browser.newPage(); await page.setViewport({ width, height: 760 });
+        await open(page, { rows: [], serverTime: now });
+        await page.evaluate(k => localStorage.setItem(`rv.auction.${k}.v1`,
+          JSON.stringify([k === 'pending' ? '{}' : { txid: 'a'.repeat(64), kind: 'list', vout: 0 }])), key);
+        await goTrade(page);
+        await page.waitForSelector('#au-host [data-au-all="mine"]', { visible: true, timeout: 5000 });
+        assert.ok(await page.$eval('#au-entry', e => e.hidden), key);
+        await page.evaluate(k => localStorage.removeItem(`rv.auction.${k}.v1`), key);
+        await page.close();
+      }
       // 목록 읽기 실패 — 「다시 읽기」
       page = await browser.newPage(); await page.setViewport({ width, height: 760 });
       await open(page, 'broken');

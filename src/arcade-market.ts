@@ -29,6 +29,7 @@ import { askReceived, otherHtml, paidLine, parseGot, payArcade, playTicket, show
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 export interface ArcadeDeps {
+  onPaid?: () => void;
   invoke: Invoke;
   ensureUnlocked: (why: string) => Promise<boolean>;
   errText: (e: unknown) => string;
@@ -121,7 +122,7 @@ export function cardHtml(p: ArcadeProduct, resting = false): string {
     `<span class="ar-cover ar-tone${toneOf(p.id)}">${coverImg(p) || ICON_PAD}</span>` +
     `<span class="ar-cbody">` +
     `<span class="ar-title" translate="no">${esc(p.title)}</span>` +
-    `<span class="ar-pricerow"><span class="ar-price"><span>${esc(priceText(p))}</span><span class="ar-short">${esc(p.priceSats ? fmtRvn(atomsToRvn(p.priceSats)) : t("무료"))}</span></span>${wonPrice(p)}${firstFreePill(p)}</span>` +
+    `<span class="ar-pricerow"><span class="ar-price">${esc(priceText(p))}</span>${wonPrice(p)}${firstFreePill(p)}</span>` +
     (officialGame(p) ? `<span class="ar-shop"><span class="tr-badge">${copyHtml("레이븐볼트")}</span> ${copyHtml(genreLabel(p.genre))}</span>` :
     `<span class="ar-shop"><span translate="no">${esc(p.sellerName)}</span> · ${copyHtml(genreLabel(p.genre))}</span>` +
     `<span class="ar-who">${sellerLine(p, true)}</span>`) +
@@ -423,6 +424,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       holds: async (id) => (await readOwned(deps.invoke, p, table!)).has(id),
       buy: async (item) => {
         const a = await buyItem(p, table!, item, pay);
+        if (a.owned) deps.onPaid?.();
         const inside = host.querySelector<HTMLElement>("[data-ar-items]");
         if (inside && (a.owned || a.reason === "unavailable")) void paintItemList(inside, deps.invoke, p);
         return a;
@@ -493,6 +495,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       r = await ask();
     }
     const step = host.querySelector<HTMLElement>("[data-ar-step]"), here = current === p && !!step;
+    if (r.kind === "paid") deps.onPaid?.();
     if (r.kind === "paid" || r.kind === "have") {
       // 건네기까지 끝나야 다음 물음을 받는다(받는 중에 새 판을 주지 않는다).
       if (g.open()) {
