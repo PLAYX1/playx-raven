@@ -20457,10 +20457,17 @@ window.addEventListener("DOMContentLoaded", async () => {
       onClear: clearPhoneBar,
     });
   }).catch(() => { /* 없어도 앱은 돈다 */ });
-  // 12-09 AI 연결(MCP) — 설정 카드 + AI 가 넣은 게임 초안 알림 띠(src/mcp-local.ts). 띠는 확인 화면을 열기만 한다(올리기는 사람이 미리보기·체크·누르기).
+  // 12-09 AI 연결(MCP) — 설정 카드 + AI 가 넣은 게임·곡 초안 알림 띠(src/mcp-local.ts). 띠는 확인 화면을 열기만 한다(올리기는 사람이 미리보기·체크·누르기).
   void import("./mcp-local").then(({ wireMcpSettings, startMcpDrafts }) => {
     wireMcpSettings((cmd, args) => invoke(cmd, args), errText, (text) => navigator.clipboard.writeText(text));
-    startMcpDrafts((cmd, args) => invoke(cmd, args), (d) => {
+    startMcpDrafts((cmd, args) => invoke(cmd, args), async (d) => {
+      if (d.meta.kind === "song") {
+        if (!sellerModeOn() || !songSellOpen()) throw new Error("song-sell-disabled");
+        showPage("song-sell");
+        const screen = await songSellMount();
+        await screen.reviewSong(d.id);
+        return;
+      }
       arcadePhonePreset = { jobId: d.id, scan: d.scan, meta: d.meta, fromAi: true, onPublished: (docCid) => void invoke("arcade_phone_report", { id: d.id, status: "done", step: "done", message: "올렸어요.", result: { docCid } }).catch(() => {}) };
       arcadeUploadNext = true; showPage("trade");
     });

@@ -255,6 +255,7 @@ pub fn arcade_phone_take(id: String) -> Result<(), String> {
         let mut j = JOBS.lock().map_err(|_| "상태 오류")?;
         let x = j.iter_mut().find(|x| x.id == id).ok_or("그런 일감이 없어요.")?;
         if x.source == "mcp" {
+            if x.meta["kind"] == "song" { return Err("Not a game.".into()); }
             if !MCP_WAITING.contains(&x.status.as_str()) { return Err("이미 끝난 초안이에요.".into()); }
             x.at = now(); // 사람이 확인 화면을 연 동안에는 30분 버리기를 미룬다
         }
@@ -283,6 +284,11 @@ pub fn arcade_phone_report(id: String, status: String, step: String, message: St
 const MCP_WAITING: [&str; 3] = ["needs-confirm", "working", "failed"];
 
 fn expire_mcp(j: &mut [Job], t: u64) {
+    // 12-21 페이블: 올리다 화면이 죽은 곡은 「올리는 중」에 갇힌다 — 30분 지나면 사람이 다시 보거나 버릴 수 있게 되돌린다.
+    for x in j.iter_mut().filter(|x| x.source == "mcp" && x.meta["kind"] == "song" && x.status == "working" && t.saturating_sub(x.at) > SESSION_TTL_SECS) {
+        x.status = "failed".into();
+        x.at = t;
+    }
     for x in j.iter_mut().filter(|x| x.source == "mcp" && (x.status == "needs-confirm" || x.status == "failed") && t.saturating_sub(x.at) > SESSION_TTL_SECS) {
         x.status = "expired".into();
         x.message = "30분 안에 확인하지 않아 버렸어요.".into();
@@ -300,7 +306,7 @@ pub(crate) fn mcp_waiting_count() -> usize {
 /// AI 초안 넣기 — `dir` 은 이미 앱 자리로 옮겨 다시 잰 폴더, `scan` 은 그 폴더를 scan_answer 로 잰 값.
 /// 기다리는 초안이 3건이면 거절(밀어내지 않는다 — 사람이 볼 것을 AI 가 지우지 못하게).
 pub(crate) fn mcp_enqueue(id: &str, dir: PathBuf, meta: Value, scan: Value) -> Result<(), String> {
-    check_meta(&meta).map_err(str::to_string)?;
+    if meta["kind"] != "song" { check_meta(&meta).map_err(str::to_string)?; }
     let mut j = JOBS.lock().map_err(|_| "상태 오류".to_string())?;
     let t = now();
     expire_mcp(&mut j, t);
@@ -310,6 +316,18 @@ pub(crate) fn mcp_enqueue(id: &str, dir: PathBuf, meta: Value, scan: Value) -> R
     }
     j.push(Job { id: id.into(), dir, meta, scan, status: "needs-confirm".into(), step: "".into(), message: "".into(), result: Value::Null, at: t, source: "mcp" });
     Ok(())
+}
+
+/// Only the desktop song card can claim a waiting song. Never set the game upload folder.
+pub(crate) fn waiting_song(id: &str, begin: bool) -> Result<(PathBuf, Value), String> {
+    let mut jobs = JOBS.lock().map_err(|_| "상태 오류")?;
+    let t = now();
+    expire_mcp(&mut jobs, t);
+    let job = jobs.iter_mut().find(|x| x.source == "mcp" && x.id == id && x.meta["kind"] == "song"
+        && matches!(x.status.as_str(), "needs-confirm" | "failed")).ok_or("Song unavailable.")?;
+    if begin { job.status = "working".into(); }
+    job.at = t;
+    Ok((job.dir.clone(), job.scan.clone()))
 }
 
 /// 일감 줄에 있는 AI 초안 id(앱 자리 청소용 — 줄에 없는 옛 초안 폴더는 지운다).
@@ -341,7 +359,9 @@ pub fn arcade_mcp_drafts() -> Value {
 #[tauri::command(async)]
 pub fn arcade_mcp_reject(id: String) -> Result<(), String> {
     let mut j = JOBS.lock().map_err(|_| "상태 오류")?;
+    expire_mcp(&mut j, now());
     let x = j.iter_mut().find(|x| x.source == "mcp" && x.id == id).ok_or("그런 초안이 없어요.")?;
+    if x.status == "working" && x.meta["kind"] == "song" { return Err("Upload in progress.".into()); }
     if x.status == "done" { return Err("이미 올라간 초안이에요.".into()); }
     x.status = "rejected".into();
     x.message = "사람이 버렸어요.".into();
@@ -355,6 +375,16 @@ pub(crate) mod tests {
     use base64::Engine as _;
 
     fn sha(b: &[u8]) -> String { hex(&Sha256::digest(b)) }
+
+    #[test]
+    fn 갇힌_곡은_30분_뒤_풀린다() {
+        let job = |kind: &str, at| Job { id: "s".into(), dir: std::env::temp_dir().join("rv-none").join("song"), meta: json!({ "kind": kind }), scan: json!({}), status: "working".into(), step: "".into(), message: "".into(), result: Value::Null, at, source: "mcp" };
+        let t = 10 * SESSION_TTL_SECS;
+        let mut j = [job("song", t - SESSION_TTL_SECS - 1), job("song", t - 1), job("", t - SESSION_TTL_SECS - 1)];
+        expire_mcp(&mut j, t);
+        assert_eq!([j[0].status.as_str(), j[1].status.as_str(), j[2].status.as_str()], ["failed", "working", "working"]);
+        assert_eq!(j[0].at, t); // 되돌린 뒤 다시 30분을 준다
+    }
     fn tmp(name: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("rv-arcade-phone-{}-{name}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); d }
     fn meta() -> Value { json!({ "title": "Star Run", "description": "", "genre": "arcade", "priceSats": "50000000", "minutes": 3, "tag": "STAR_RUN", "mode": "open" }) }
     fn send(id: &str, path: &str, bytes: &[u8]) -> (u16, Value) {

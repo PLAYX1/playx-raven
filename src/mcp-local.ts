@@ -47,22 +47,34 @@ export function wireMcpSettings(invoke: Invoke, errText: (e: unknown) => string,
 const BAR_ID = "rv-mcp-drafts";
 const opened = new Map<string, number>(); // 「확인하러 가기」를 누른 초안 — 5분 동안 띠를 다시 띄우지 않는다(화면에서 확인 중)
 
-function paintBar(list: McpDraft[], open: (d: McpDraft) => void): void {
-  const show = list.filter((d) => Date.now() - (opened.get(d.id) ?? 0) > 5 * 60_000);
+function paintBar(list: McpDraft[], open: (d: McpDraft) => void | Promise<void>): void {
+  const show = list.filter((d) => d.status !== "working" && Date.now() - (opened.get(d.id) ?? 0) > 5 * 60_000);
   let bar = document.getElementById(BAR_ID);
   if (!show.length) { bar?.remove(); return; }
   if (!bar) { bar = document.createElement("div"); bar.id = BAR_ID; bar.className = "ar-phone-bar ar-mcp-bar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
   const key = show.map((d) => d.id).join(",");
   if (bar.dataset.ids === key) return;
   bar.dataset.ids = key;
-  const say = show.length === 1 ? copyHtml("AI가 넣은 게임 초안이 확인을 기다려요.") : tf("AI가 넣은 게임 초안 {0}개가 확인을 기다려요.", show.length);
+  const say = show.length > 1 ? tf("AI가 넣은 초안 {0}개가 확인을 기다려요.", show.length)
+    : copyHtml(show[0].meta.kind === "song" ? "AI가 넣은 곡 초안이 확인을 기다려요." : "AI가 넣은 게임 초안이 확인을 기다려요.");
   bar.innerHTML = `<span>${say}</span>` +
     `<button type="button" data-mcp-go="1">${copyHtml("확인하러 가기")}</button>`;
-  (bar.querySelector("[data-mcp-go]") as HTMLButtonElement).onclick = () => { const d = show[0]; opened.set(d.id, Date.now()); bar?.remove(); open(d); };
+  const go = bar.querySelector<HTMLButtonElement>("[data-mcp-go]")!;
+  go.onclick = async () => {
+    go.disabled = true;
+    try {
+      await open(show[0]);
+      opened.set(show[0].id, Date.now());
+      if (bar.dataset.ids === key) bar.remove();
+    } catch {
+      go.disabled = false;
+      if (bar.dataset.ids === key) bar.querySelector("span")!.textContent = t("곡 초안을 열지 못했어요. 판매자 모드와 파일을 확인해 주세요.");
+    }
+  };
 }
 
 /** 몇 초마다 AI 초안을 본다(보일 때 5초 · 안 보일 때 30초). */
-export function startMcpDrafts(invoke: Invoke, open: (d: McpDraft) => void, everyMs = 5000): { stop(): void; tick(): Promise<McpDraft[]> } {
+export function startMcpDrafts(invoke: Invoke, open: (d: McpDraft) => void | Promise<void>, everyMs = 5000): { stop(): void; tick(): Promise<McpDraft[]> } {
   let busy = false, stopped = false, lastHidden = 0;
   const tick = async (): Promise<McpDraft[]> => {
     if (busy || stopped) return [];

@@ -6,7 +6,18 @@
  */
 import type { PhoneMeta } from "./arcade-phone-upload";
 
-export type McpDraft = { id: string; status: "needs-confirm" | "working" | "failed"; meta: PhoneMeta; scan: unknown; source: "mcp" };
+import { draftPriceText, priceNeedsCheck, readDraftBundle } from "../core/ravi/draft-bundle";
+
+export function songPrefill(bytes: Uint8Array) {
+  const { ok, items, problems } = readDraftBundle(bytes);
+  const [item] = items;
+  const priceText = draftPriceText(item?.price);
+  if (!ok || problems.length || items.length !== 1 || item.file !== "song.mp3" || !item.title ||
+      !item.aiMade || !priceText || priceNeedsCheck(priceText)) throw new Error("invalid-song-draft");
+  return { title: item.title, intro: item.description ?? "", priceText, aiMade: true, rights: false };
+}
+
+export type McpDraft = { id: string; status: "needs-confirm" | "working" | "failed"; meta: (PhoneMeta & { kind?: undefined }) | { kind: "song"; title: string; description: string; price: number; aiMade: true }; scan: unknown; source: "mcp" };
 export type McpState = { on: boolean; port: number; url: string; token: string | null; inbox: string };
 
 const ID = /^[a-f0-9]{32}$/;

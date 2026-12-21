@@ -5,7 +5,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
@@ -97,6 +97,10 @@ function fakeRust(opts = {}) {
         if (b.action === 'drop') { if (st.products.some(p => p.doc.includes(b.cid))) return { ok: false, dropped: false }; st.stored.delete(b.cid); st.dropped.push(b.cid); return { ok: true, dropped: true }; }
         return { status: 200, body: { ok: true } };
       }
+      // 12-21 AI 가 넣은 곡 초안(mcp_local) — 처음 한 번 맡긴 뒤에는 초안 파일이 사라진 것으로 친다.
+      case 'arcade_mcp_drafts': return st.mcp ? [{ id: st.mcp.id, status: st.mcp.status, meta: { kind: 'song', ...st.mcp.item }, scan: {}, source: 'mcp' }] : [];
+      case 'mcp_song_review': { if (st.mcp.status !== 'needs-confirm') throw new Error('Song unavailable.'); if (a.begin) { st.mcp.begins++; st.mcp.status = 'working'; return null; } return st.mcp.files; }
+      case 'arcade_phone_report': st.mcp.status = a.status; st.mcp.reports.push(a.status); return null;
       case 'lock_secret_get': return { hex: st.keys.get(a.name) ?? null };
       case 'lock_secret_put': { const old = st.keys.get(a.name); if (old && old !== a.hex) throw new Error('EXISTS:'); st.keys.set(a.name, a.hex); return { ok: true, created: !old }; }
       case 'song_sell_register': {
@@ -149,7 +153,7 @@ function fakeRust(opts = {}) {
   }
   return { st, call };
 }
-const EXTRA = ['store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
+const EXTRA = ['arcade_mcp_drafts', 'arcade_mcp_reject', 'arcade_phone_report', 'mcp_song_review', 'store_key_info', 'store_sign_doc', 'work_pay_address', 'song_sell_store', 'lock_secret_get', 'lock_secret_put', 'song_sell_register', 'song_sell_unregister', 'song_sell_publish', 'song_sell_readback', 'auto_deliver_state', 'auto_deliver_store', 'auto_deliver_set', 'auto_deliver_inbox_drop', 'lock_tx_info', 'creator_dropped_read', 'chain_overview',
   'auction_list', 'market_browse', 'market_my_listings', 'market_music_listings', 'market_song_catalog', 'market_chart_address', 'swap_take_listing',
   'product_public_file', 'product_orders_read', 'product_order_put', 'product_order_sign', 'product_order_claim', 'product_order_drop', 'product_file_held', 'received_file_save', 'received_file_reveal', 'wallet_balance', 'product_key_probe', 'product_door_query', 'product_door_publish', 'product_file_probe', 'product_file_keep', 'product_file_get', 'product_file_read', 'market_chain_tip',
   ...['prepare', 'cancel', 'sign', 'send', 'resend', 'ledger', 'confirmations', 'kept_doc', 'done'].map(x => `product_buy_${x}`), 'song_sell_door', 'product_announce_me', 'product_announce_list', 'product_announce_mine', 'product_announce_products', 'product_announce_doc', 'product_announce_publish', 'arcade_catalog_sources', 'used_browse', 'plugin:opener|open_url'];
@@ -470,6 +474,36 @@ test('올리기 실패(서명·보관 뒤) → 그렇다고 적음 · 칸 잠김
   await new Promise(r => setTimeout(r, 300));
   await page.$eval('#ss-confirm', e => e.scrollIntoView({ block: 'center' }));
   await shot(page, 'ss-1440-09-done-after-retry.png');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('AI 곡 초안: 권리 꺼진 채 채워짐 · 가사 펼침 · 서명 뒤 실패 → 다시 올리기는 초안 검사 없이(서명 한 번) · 성공이면 올라감 보고', async () => {
+  const rust = fakeRust({ failPublish: 1, publishDelay: 50 });
+  const b64 = x => Buffer.from(x).toString('base64');
+  const item = { file: 'song.mp3', title: '들판의 바람', description: '바람 노래 · AI 로 만든 곡', price: 10, aiMade: true };
+  rust.st.mcp = { id: 'c3'.repeat(16), status: 'needs-confirm', begins: 0, reports: [], item, files: {
+    'song.mp3': b64(readFileSync(resolve(root, 'scripts/fixtures/song-draft.mp3'))), 'cover.png': b64(readFileSync(resolve(root, 'src-tauri/icons/128x128.png'))),
+    'lyrics.lrc': b64('[00:01]바람이 분다'), 'rv-draft.json': b64(JSON.stringify({ v: 1, items: [item] })) } };
+  const { page, errors } = await openPage({ width: 1440, rust, enter: false });
+  await page.waitForSelector('#rv-mcp-drafts [data-mcp-go]', { timeout: 20000 });
+  await page.click('#rv-mcp-drafts [data-mcp-go]');
+  await page.waitForFunction(() => document.getElementById('ss-title')?.value === '들판의 바람', { timeout: 20000 });
+  assert.equal(await page.$eval('#ss-rights', e => e.checked), false, '권리 확인은 꺼진 채');
+  assert.equal(await page.$eval('#ss-price', e => e.value), '10');
+  assert.equal(await page.$eval('#ss-lyrics', e => !e.hidden && e.open), true, '공개될 가사를 보여 준다');
+  assert.equal(await page.$eval('#ss-go', b => b.disabled), true);
+  await page.click('#ss-rights');
+  await page.waitForFunction(() => !document.getElementById('ss-go').disabled, { timeout: 20000 });
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-say').classList.contains('ss-bad'), { timeout: 20000 });
+  assert.match(await textOf(page, '#ss-say'), /서명과 보관은 끝났어요/);
+  assert.deepEqual([rust.st.mcp.begins, rust.st.mcp.status, rust.st.mcp.reports], [1, 'working', []]);
+  await page.click('#ss-go');
+  await page.waitForFunction(() => document.getElementById('ss-confirm-title').textContent === '올렸어요', { timeout: 20000 });
+  assert.deepEqual([rust.st.mcp.begins, rust.st.mcp.reports, rust.st.signs, rust.st.publishes], [1, ['done'], 1, 2]);
+  await page.click('#ss-next');
+  assert.equal(await page.$eval('#ss-lyrics', e => e.hidden), true, '다음 곡에 앞 가사가 남지 않는다');
   assert.deepEqual(errors, []);
   await page.close();
 });

@@ -1228,3 +1228,21 @@ test('직접 보내기: 거래가 안 보여 거절됐던 주문은 다시 확�
   assert.deepEqual([still.grant, still.wait, still.queue.orders[0].state], [null, true, 'waiting'], '아직 안 보이면 기다림으로');
   for (const code of ['signature', 'not-payer', 'fee-missing']) assert.deepEqual([send(code, A.tx(6)).grant, send(code, A.tx(6)).code], [null, code]);
 });
+
+test('AI song uses the existing rights gate and only public lyrics and AI credit reach the product', async () => {
+  const lyrics = new TextEncoder().encode('[00:01.00]Hello');
+  const calls = [];
+  const session = S.songSellSession({ ...fakeDesk().ports, rng: seededRng(), putPublic: async (bytes, mime) => {
+    calls.push(mime);
+    assert.deepEqual(bytes, lyrics);
+    return { cid: S.cidV1RawOf(sha(bytes)), urls: [] };
+  } }, on);
+  const input = { ...INPUT, lyrics, aiMade: true, playTrackId: 'local-only' };
+  await assert.rejects(session.post({ ...input, rights: false }), e => e.code === 'problems');
+  assert.deepEqual(calls, []);
+  const { doc } = await session.post(input);
+  assert.deepEqual(calls, ['text/plain']);
+  assert.deepEqual(doc.x.credit, { aiMade: true, tools: [] });
+  assert.equal(doc.x.songMedia.lyrics.sha256, sha(lyrics));
+  assert.doesNotMatch(JSON.stringify(doc), /playTrackId|local-only/);
+});
