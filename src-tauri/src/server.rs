@@ -45,6 +45,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// 옛 앱이 8790 을 쥐고 있던 밤에 그 표시가 계속 「켜짐」이라 멀쩡한 코드를
 /// 세 번이나 고장 났다고 판단했다. **표시는 상태를 읽어야지 주장하면 안 된다.**
 static RELAY_LIVE: AtomicBool = AtomicBool::new(false);
+/// 이 **프로세스가** 8790 을 직접 열어 쥐고 있는가. 서버가 끝나면 내려간다.
+///
+/// 12-23 대표 맥: 켜기가 두 번 불리면(자동 시작 + 화면) 두 번째가 RELAY_LIVE 를 먼저
+/// 내리고 자기 `/api/shop` 에 2초 안에 답하라고 물었다. 그 길은 장부를 기다리므로 켠 직후
+/// 바쁘면 늦고, 멀쩡한 우체국이 「unhealthy」 로 굳었다. 직접 쥐고 있으면 물을 일이 없다.
+static LISTENING_HERE: AtomicBool = AtomicBool::new(false);
+
+/// 켜기를 시작할 때. 이 프로세스가 이미 쥐고 있으면 「켜짐」을 내리지 않는다.
+fn relay_before_bind(here: &AtomicBool, live: &AtomicBool) {
+    if !here.load(Ordering::SeqCst) {
+        live.store(false, Ordering::Relaxed);
+    }
+}
+/// 포트를 직접 열었을 때(true)와 그 서버가 끝났을 때(false).
+fn relay_listening(here: &AtomicBool, live: &AtomicBool, on: bool) {
+    here.store(on, Ordering::SeqCst);
+    live.store(on, Ordering::Relaxed);
+}
 
 pub fn relay_live() -> bool {
     RELAY_LIVE.load(Ordering::Relaxed)
@@ -4111,7 +4129,8 @@ pub async fn start_phone_server(
     let app = build_phone_router(st.clone());
 
     // 이 컴퓨터의 릴레이가 **정말로** 듣고 있는가. 아래 세 갈래 중 하나로만 켜진다.
-    RELAY_LIVE.store(false, Ordering::Relaxed);
+    // 이 프로세스가 이미 쥐고 있으면 내리지 않는다(LISTENING_HERE 설명).
+    relay_before_bind(&LISTENING_HERE, &RELAY_LIVE);
 
     // 이미 우리가 듣고 있으면 그건 실패가 아니라 "이미 켜져 있음"이다.
     //
@@ -4123,10 +4142,15 @@ pub async fn start_phone_server(
     eprintln!("[phone] bind 시작 {PORT}");
     match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
         Ok(listener) => {
-            RELAY_LIVE.store(true, Ordering::Relaxed);
+            relay_listening(&LISTENING_HERE, &RELAY_LIVE, true);
             tokio::spawn(async move {
                 let _ = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
+                relay_listening(&LISTENING_HERE, &RELAY_LIVE, false);
             });
+        }
+        // 우리 프로세스가 이미 듣고 있다 — 자기 자신에게 물을 것 없이 켜져 있음이다.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && LISTENING_HERE.load(Ordering::SeqCst) => {
+            RELAY_LIVE.store(true, Ordering::Relaxed);
         }
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             // 우리가 아니라 남이 쓰고 있을 수도 있다. 우리 화면이 응답하는지
@@ -5487,6 +5511,21 @@ mod router_builds {
         let _ = super::build_phone_router(st);
     }
 
+    /// 12-23 대표 맥: 켜기가 두 번 불리자 멀쩡한 우체국이 「unhealthy」 로 굳었다.
+    #[test]
+    fn a_second_start_does_not_turn_our_own_relay_off() {
+        use super::{relay_before_bind, relay_listening};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (here, live) = (AtomicBool::new(false), AtomicBool::new(true));
+        relay_before_bind(&here, &live);
+        assert!(!live.load(Ordering::Relaxed), "남이 쥔 포트일 수 있으면 확인 전에는 꺼짐이다");
+        relay_listening(&here, &live, true);
+        relay_before_bind(&here, &live);
+        assert!(live.load(Ordering::Relaxed), "직접 듣고 있는데 다시 켜기가 상태를 내렸다");
+        relay_listening(&here, &live, false);
+        assert!(!live.load(Ordering::Relaxed), "서버가 끝났는데 켜짐이라고 한다");
+    }
+
     /// 🔴 **서버를 켤 때 지난 주문을 되읽는지.**
     ///
     /// 어느 주소가 어느 주문인지는 **공개 장부에 안 적혀 있다** — 우리 파일에만
@@ -5502,7 +5541,7 @@ mod router_builds {
             .find("pub async fn start_phone_server")
             .expect("서버 켜는 함수를 못 찾았다 — 이 시험이 헛돈다");
         // 글자 경계에서 자른다 — 고정 바이트로 자르면 한글 한가운데서 패닉한다.
-        let end = (start + 6000..src.len()).find(|i| src.is_char_boundary(*i)).unwrap_or(src.len());
+        let end = src[start..].find("\n}\n").map(|i| start + i).expect("함수의 끝");
         let body = &src[start..end];
         assert!(
             body.contains("restore_orders(&st)"),
