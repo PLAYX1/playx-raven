@@ -1,6 +1,7 @@
 /* 라비 글쓰기 돕기(11-08) — 이야기·피드 글쓰기 칸(tk-text) 옆 「라비」 단추.
    다듬기 · 짧게 · 그림 만들기. 라비가 고친 글은 칸에 들어가기만 하고, 「보내기」는 사람이 누른다(공개 글은 못 지운다).
    지갑 주소·잔액·전화번호·12단어·키처럼 보이는 글은 AI 로 보내지 않는다. 그림은 내 AI 키로 만들고 한 장마다 요금이 나간다고 먼저 묻는다. */
+import { draftAt } from "./talk-drafts";
 import { containsRaviSecret } from "./ravi-guide";
 
 export type PostHelpDeps = {
@@ -65,6 +66,8 @@ export function wirePostHelp(d: PostHelpDeps) {
   composer.before(panel);
 
   let before: string | null = null, busy = false;
+  // 🔴 입력칸은 방·쪽지가 같이 쓴다. 답을 기다리는 사이 대화를 옮겼으면 아무것도 넣지 않는다.
+  const MOVED = "다른 대화로 옮겨서 넣지 않았어요. 그 대화로 돌아가 다시 눌러 주세요.";
   const out = () => panel.querySelector<HTMLElement>(".rph-out")!;
   const undoBtn = () => panel.querySelector<HTMLButtonElement>(".rph-undo")!;
   const tell = (s: string, good = false) => { const o = out(); o.textContent = say(s); o.hidden = !s; o.classList.toggle("good", good); };
@@ -86,7 +89,7 @@ export function wirePostHelp(d: PostHelpDeps) {
     if (target.closest(".rph-undo")) { if (before !== null) put(before); before = null; undoBtn().hidden = true; tell(""); return; }
     const kind = (target.closest("[data-rph]") as HTMLElement | null)?.dataset.rph;
     if (!kind || busy) return;
-    const draft = input.value.trim();
+    const draft = input.value.trim(), where = draftAt();
     if (!draft) { tell("먼저 글을 조금 적어 주세요."); return; }
     const provider = d.provider();
     if (!provider) { tell("라비가 아직 AI 와 이어져 있지 않아요. 설정 › AI 열쇠에서 연결하면 쓸 수 있어요."); return; }
@@ -94,10 +97,12 @@ export function wirePostHelp(d: PostHelpDeps) {
     if (kind === "image") {
       const ok = await d.sure(say("이 글에 어울리는 그림을 만들까요?"), say("내 AI 키(구글 또는 OpenAI)로 만들고, 한 장마다 요금이 나갑니다. 만든 그림은 보내기 전에 보여 드려요."), say("만들기"));
       if (!ok) return;
+      if (where !== draftAt()) { tell(MOVED); return; }
       setBusy(true, "그림을 만드는 중…");
       try {
         const prompt = `A warm, simple illustration for this social post. No text, no letters, no logos, no real people's faces. Post: ${JSON.stringify(draft.slice(0, 600))}`;
         const r = await d.invoke<{ b64?: string; mime?: string }>("ai_image", { prompt, prefer: provider });
+        if (where !== draftAt()) { tell(MOVED); return; }
         const b64 = String(r?.b64 || "");
         if (!/^[A-Za-z0-9+/=]+$/.test(b64)) throw new Error(say("그림을 받지 못했습니다."));
         const mime = ["image/png", "image/jpeg", "image/webp"].includes(String(r?.mime)) ? String(r.mime) : "image/png";
@@ -115,11 +120,12 @@ export function wirePostHelp(d: PostHelpDeps) {
     setBusy(true, kind === "short" ? "줄이는 중…" : "다듬는 중…");
     try {
       const r = await d.invoke<{ text?: unknown }>("ai_fill", { provider, task: "post_help", input: JSON.stringify({ style: kind, post: draft.slice(0, 1000) }) });
+      if (where !== draftAt()) { tell(MOVED); return; }
       const a = acceptPostText(r?.text, draft);
       if (a.ok) { before = input.value; put(a.text); undoBtn().hidden = false; tell("라비가 고친 글을 넣었어요. 마음대로 고쳐도 돼요.", true); }
       else tell(a.why);
     } catch (err) { tell(d.errText(err)); }
     finally { setBusy(false); }
   });
-  return { repaint: paint };
+  return { repaint: paint, /** 대화를 옮길 때 — 앞 대화의 원문을 「되돌리기」로 남기지 않는다. */ left() { before = null; undoBtn().hidden = true; if (!busy) tell(""); } };
 }

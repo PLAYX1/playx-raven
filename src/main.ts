@@ -8,15 +8,15 @@ import "./talk-badges.css";
 import { looksRisky } from "./ravi-card";
 import { clearMentions, fillNoteLinks, mentionText, nip05Slot, noteBodyHtml, noteStickerOnly, openNote, personMineHtml, raviCheckNotices, refreshNotices, rememberNotes, wirePersonMine, wireTalkSocial } from "./talk-social"; // 11-09 알림·찾기·글 속 링크·NIP-05·내 글 받기
 import "./talk-social.css";
-import { addPrivateNote, circleRowHtml, fillPrivatePhotos, forgetPrivateNote, isPrivate, loadPrivate, currentAudience, privateBadgeHtml, privateNotes, privatePhotosHtml, resetAudience, showAudience, wireAudience, wireCircleRow } from "./talk-private"; // 11-23 「나만」·「친구만」 글
+import { addPrivateNote, circleRowHtml, fillPrivatePhotos, forgetPrivateNote, isPrivate, loadPrivate, currentAudience, privateBadgeHtml, privateNotes, privatePhotosHtml, resetAudience, restoreAudience, showAudience, wireAudience, wireCircleRow } from "./talk-private"; // 11-23 「나만」·「친구만」 글
 import { avatarImgHtml, personPictureSrc, roomPictureSrc, setAvatarPicture, reportPicture, wireTalkMedia } from "./talk-media"; // 11-13 링크·미리보기·방 사진·내 사진 이름표
 import { openMyProfile } from "./talk-profile-sheet"; // 11-30 내 얼굴 누르면 내 프로필(카톡처럼)
 import { myHeadHtml, nameCardAfterMe, saveTalkName, setMyTalkName, wireTalkIdentity } from "./talk-identity"; // 0.9.0 이야기 이름표 — 레인A
-import { clearDraft, draftAt, onDraftLeave, roomDraft, switchDraft } from "./talk-drafts"; // 쓰다 만 글은 대화마다 따로(쪽지 글이 공개 방으로 새지 않게)
+import { bindDraftAudience, clearDraft, draftAt, onDraftLeave, roomDraft, switchDraft } from "./talk-drafts"; // 쓰다 만 글은 대화마다 따로(쪽지 글이 공개 방으로 새지 않게)
 import "./app-lock"; // 잠긴 기본 화면·매장용 읽기 전용 + 다크 돈 카드(docs/design/lock-and-dark.md)
 import "./wallet-lock-refusal"; // 「지갑 암호 없음」 안내 + 트레이 거절 이벤트 — 시작 때부터 필요한 작은 조각
 import { bindCloudKeyPrompt, readCloudKey } from "./cloud-key";
-bindCloudKeyPrompt(() => ask(t("지갑 암호"), t("백업 내용을 보려면 지갑 암호를 입력해 주세요."), { password: true }));
+bindCloudKeyPrompt((offline) => ask(t("지갑 암호"), t(offline ? "노드가 꺼져 있어요. 백업 암호로 정한 지갑 암호를 입력해 주세요." : "백업 내용을 보려면 지갑 암호를 입력해 주세요."), { password: true }));
 void import("./wallet-file"); // 지갑 파일 내보내기·가져오기 + 백업 열쇠 52글자 종이 단계(0.8.7). 0.9.0 병합: 메인 묶음 1000KB 예산 때문에 지연 로딩
 import { routeBackupDrop } from "./backup-drop-route"; // 0.9.0 — 놓은 .pxlock·.rvwallet 은 자산 드롭보다 먼저 복원 확인 창으로
 import "./sales-account.css";
@@ -21822,9 +21822,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   //    없어서** 사진을 못 보냈다. 만들어 놓고 안 부르는 그 병이다.
   $("tk-photo").addEventListener("click", () => talkPickPhoto());
   // 11-08 라비 글쓰기 돕기(다듬기·짧게·그림 만들기) — 고친 글은 칸에만 들어가고 보내기는 사람이 누른다.
-  wirePostHelp({ invoke: (cmd, args) => invoke(cmd, args), provider: () => aiProvider, t, sure, errText, stagePhoto: p => tkStagePhoto(p) });
+  const postHelp = wirePostHelp({ invoke: (cmd, args) => invoke(cmd, args), provider: () => aiProvider, t, sure, errText, stagePhoto: p => tkStagePhoto(p) });
   $("tk-photocancel").addEventListener("click", () => tkClearPhoto());
-  onDraftLeave(() => { if (tkPhoto) tkClearPhoto(); if (tkReply) tkSetReply(null); }); // 골라 둔 사진·답장도 다른 대화로 따라가지 않는다
+  onDraftLeave(() => { if (tkPhoto) tkClearPhoto(); if (tkReply) tkSetReply(null); postHelp?.left(); });
+  bindDraftAudience({ get: currentAudience, set: restoreAudience }); // 골라 둔 사진·답장도 다른 대화로 따라가지 않는다
   // 「이 컴퓨터를 끄면 상대가 사진을 못 볼 수 있습니다」는 읽고 닫는 말이다.
   $("tk-saidclose").addEventListener("click", () => {
     $("tk-said").hidden = true;

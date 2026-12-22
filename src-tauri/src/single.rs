@@ -24,13 +24,17 @@ const POLL: Duration = Duration::from_millis(250);
 /// 앱이 끝날 때까지 쥐고 있는다. None = 잠금을 쓸 수 없는 자리.
 static HELD: OnceLock<Option<File>> = OnceLock::new();
 static LEAVING: AtomicBool = AtomicBool::new(false);
+/// 주 스레드에 창 띄우기를 맡겨 두었나(멈춘 동안 쌓이지 않게).
+static ASKED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug)]
 pub(crate) enum Entry {
     /// 이 앱 하나뿐이다.
     Alone(File),
-    /// 이미 켜진 앱이 창을 앞으로 냈다(또는 끝내 비켜 주지 않았다).
+    /// 이미 켜진 앱이 창을 앞으로 냈다.
     Already,
+    /// 켜져 있는데 대답도 없고 비켜 주지도 않는다.
+    Stuck,
     /// 잠금 파일을 만들거나 잠글 수 없다.
     Unknown(String),
 }
@@ -61,9 +65,27 @@ pub(crate) fn enter(dir: &Path, wait: Duration, poll: Duration) -> Entry {
         }
         if Instant::now() >= until {
             let _ = std::fs::remove_file(&show);
-            return Entry::Already;
+            return Entry::Stuck;
         }
         std::thread::sleep(poll);
+    }
+}
+
+/// 아직 창이 없을 때의 한마디. 글은 정해진 것만 쓴다.
+fn tell(text: &str) {
+    eprintln!("{text}");
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (body, title) = (wide(text), wide("RavenVault"));
+        unsafe { MessageBoxW(std::ptr::null_mut(), body.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND); }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", "on run argv", "-e", "display dialog (item 1 of argv) with title \"RavenVault\" buttons {\"OK\"} default button 1 with icon caution", "-e", "end run", text])
+            .status();
     }
 }
 
@@ -74,6 +96,10 @@ pub fn enter_or_exit() {
         Entry::Already => {
             eprintln!("레이븐볼트가 이미 켜져 있습니다.");
             std::process::exit(0);
+        }
+        Entry::Stuck => {
+            tell("레이븐볼트가 켜져 있는데 대답하지 않아요.\n컴퓨터를 다시 켠 뒤 열어 주세요.\n\nRavenVault is running but not responding.\nRestart this computer and open it again.");
+            std::process::exit(1);
         }
         Entry::Unknown(why) => {
             eprintln!("한 번만 켜기 잠금을 쓸 수 없습니다: {why}");
@@ -95,9 +121,14 @@ pub fn watch(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
         if LEAVING.load(Ordering::SeqCst) { return; }
-        if show.exists() && std::fs::remove_file(&show).is_ok() {
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || { let _ = crate::ravi_companion::open_main(&handle); });
+        // 🔴 쪽지는 창을 띄우는 그 자리(주 스레드)에서 치운다 — 앱이 멈춰 창이 못 뜨면 쪽지가 남아, 두 번째 앱이 「멈춘 것 같다」고 알린다.
+        if show.exists() && !ASKED.swap(true, Ordering::SeqCst) {
+            let (handle, note) = (app.clone(), show.clone());
+            let sent = app.run_on_main_thread(move || {
+                if !LEAVING.load(Ordering::SeqCst) && crate::ravi_companion::open_main(&handle).is_ok() { let _ = std::fs::remove_file(&note); }
+                ASKED.store(false, Ordering::SeqCst);
+            });
+            if sent.is_err() { ASKED.store(false, Ordering::SeqCst); }
         }
     });
 }
@@ -147,7 +178,7 @@ mod tests {
     fn it_never_runs_beside_an_app_that_does_not_answer() {
         let d = dir("silent");
         let Entry::Alone(_first) = enter(&d, FAST, FAST) else { panic!() };
-        assert!(matches!(enter(&d, Duration::from_millis(60), FAST), Entry::Already));
+        assert!(matches!(enter(&d, Duration::from_millis(60), FAST), Entry::Stuck));
         assert!(!d.join(SHOW).exists());
         let _ = std::fs::remove_dir_all(&d);
     }

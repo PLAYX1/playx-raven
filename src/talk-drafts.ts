@@ -2,6 +2,10 @@
 // 🔴 2026-12-22 — 쪽지에 쓰다 만 글이 공개 방을 열어도 칸에 남아, 엔터 한 번에 그대로 공개됐다.
 // 초안은 메모리에만 둔다(암호 쪽지에 쓰려던 말을 디스크에 남기지 않는다).
 const drafts = new Map<string, string>();
+// 「나만·친구만」으로 고른 것도 글과 함께 둔다. 글만 되살아나면 엔터 한 번에 「모두」로 공개된다.
+const targets = new Map<string, string>();
+let audience: { get: () => string; set: (a: string) => void } = { get: () => "", set: () => {} };
+export function bindDraftAudience(a: typeof audience) { audience = a; }
 let at = "room:"; // 처음 여는 곳 = 광장(tkRoom === "")
 let onLeave: () => void = () => {};
 
@@ -24,14 +28,15 @@ function put(text: string) {
 export function switchDraft(key: string) {
   if (key === at) return;
   const left = box()?.value ?? "";
-  if (left.trim()) drafts.set(at, left); else drafts.delete(at);
+  if (left.trim()) { drafts.set(at, left); targets.set(at, audience.get()); } else { drafts.delete(at); targets.delete(at); }
   at = key;
   onLeave();
   put(drafts.get(key) ?? "");
-  drafts.delete(key);
+  audience.set(targets.get(key) ?? "all");
+  drafts.delete(key); targets.delete(key);
 }
 
 /** 보낸 글을 지운다. 보내는 사이 다른 대화로 옮겼으면 그 대화의 칸은 건드리지 않는다. */
 export function clearDraft(key: string) {
-  if (key === at) put(""); else drafts.delete(key);
+  if (key === at) put(""); else { drafts.delete(key); targets.delete(key); }
 }

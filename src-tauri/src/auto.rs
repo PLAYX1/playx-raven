@@ -216,10 +216,10 @@ fn order_policy(rvn: f64, rate: Option<f64>) -> Result<(i64, bool), &'static str
     if !rvn.is_finite() || rvn <= 0.0 {
         return Err("주문 금액이 올바르지 않습니다");
     }
-    // 🔴 원화 값을 모르면 작은 주문으로 넘기지 않고 12번 기다린다.
+    // 🔴 원화 값을 모르면 큰 주문일 수 있다 — 시세를 다시 읽을 때까지 저절로 보내지 않는다(사람은 직접 보낼 수 있다).
     Ok(match rate.filter(|r| r.is_finite() && *r > 0.0) {
         Some(r) => required_confirmations(rvn * r),
-        None => (12, true),
+        None => (12, false),
     })
 }
 
@@ -724,9 +724,9 @@ mod rebuild_tests {
     }
 
     #[test]
-    fn 환산을_모르면_열두번() {
+    fn 환산을_모르면_저절로_안_보낸다() {
         for r in [None, Some(0.0), Some(f64::NAN)] {
-            assert_eq!(order_policy(1.0, r), Ok((12, true)));
+            assert_eq!(order_policy(1.0, r), Ok((12, false)));
         }
     }
 

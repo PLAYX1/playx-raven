@@ -75,7 +75,7 @@ export function world(B, items, { disk = { ledger: [], orders: null, keys: {} },
     throw new Error(`모르는 명령 ${cmd}`);
   };
   /** 판매자 신호(31407): signal = { state, auto } — Rust seller_status.rs 와 같은 칸. */
-  const status = x => { const at = Math.floor(Date.now() / 1000) - 30; return B.signEvent(DOOR_KEY, { created_at: at, kind: 31407, tags: [['d', 'rv.seller-status'], ['t', 'ravenvault-seller-status'], ['expiration', String(at + 1800)]], content: JSON.stringify({ kind: 'rv.seller-status/1', state: x.state ?? 'open', at, app: '0.9.86', shopOpen: true, ...(x.auto === undefined ? {} : { auto: x.auto }), games: [], gameCount: 0 }) }); };
+  const status = x => { const at = Math.floor(Date.now() / 1000) - (x.age ?? 30); return B.signEvent(DOOR_KEY, { created_at: at, kind: 31407, tags: [['d', 'rv.seller-status'], ['t', 'ravenvault-seller-status'], ['expiration', String(at + 1800)]], content: JSON.stringify({ kind: 'rv.seller-status/1', state: x.state ?? 'open', at, app: '0.9.86', shopOpen: true, ...(x.auto === undefined ? {} : { auto: x.auto }), games: [], gameCount: 0 }) }); };
   /** 판매자 컴퓨터: 겉봉을 열고 core 판정(서명·체인 출력·메모·이용료 1%)을 통과할 때만 열쇠 글을 올린다. */
   function serve(event) {
     const r = B.openDeliverRequest(DOOR_KEY, event); if (!r) return;

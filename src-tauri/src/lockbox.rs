@@ -453,10 +453,12 @@ pub fn unlock_file(
 #[tauri::command]
 pub async fn cloud_key_show(wallet_pass: String) -> Result<Value, String> {
     // 🔴 인쇄처럼 노드가 꺼진 비상 때도 종이에 옮겨 적을 수 있어야 한다.
-    if let Ok(st) = crate::raven::wallet_lock_state().await {
-        if st["encrypted"].as_bool() == Some(true) {
-            crate::walletfile::reauth(&wallet_pass).await?;
-        }
+    // 그때는 백업 암호 봉투로 확인한다. 봉투도 없으면 확인할 길이 없어 그대로 보여 준다(백업을 영영 못 여는 것보다 낫다).
+    match crate::raven::wallet_lock_state().await {
+        Ok(st) if st["encrypted"].as_bool() == Some(true) => { crate::walletfile::reauth(&wallet_pass).await?; }
+        Ok(_) => {}
+        Err(_) if pass_read().is_some() => { crate::walletfile::reauth_for_restore(&wallet_pass).await?; }
+        Err(_) => {}
     }
     drop(wallet_pass);
     let k = key_get_or_make()?;

@@ -260,6 +260,8 @@ test('보내는 방식: 저절로 보낸다고 서명해 말한 판매자에게�
   const item = sell(B), want = [[undefined, 'unknown'], [{ auto: true }, 'on'], [{ auto: false }, 'manual'], [{}, 'unknown']];
   for (const [signal, live] of want) { const w = world(B, [item]); w.signal = signal; assert.equal((await w.buyer().quote(item.v.productId)).live, live, JSON.stringify(signal)); }
   { const w = world(B, [item]); w.signal = { state: 'closed' }; await assert.rejects(w.buyer().quote(item.v.productId), e => e.code === 'door' && e.message === B.OFF_SAY); assert.equal(w.count('product_buy_prepare') + w.count('product_buy_sign') + w.chain.length, 0); }   // 12-22 꺼진 판매자에게는 돈부터 보내지 않는다
+  { const w = world(B, [item]); w.signal = { auto: true, age: 15 * 60 }; assert.equal((await w.buyer().quote(item.v.productId)).live, 'off', '신호가 잠깐 늦은 판매자는 안내만 하고 막지 않는다'); }
+  { const w = world(B, [item]); w.signal = { auto: true, age: 27 * 60 }; await assert.rejects(w.buyer().quote(item.v.productId), e => e.code === 'door'); }
   assert.match(B.DOOR_TEXT.on, /결제가 확인되면 바로 열려요/); for (const k of ['manual', 'off', 'unknown']) assert.doesNotMatch(B.DOOR_TEXT[k], /바로/);
 });
 

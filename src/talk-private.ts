@@ -77,6 +77,8 @@ let audience: Audience = "all";
 export const currentAudience = (): Audience => audience;
 /** 늘 「모두」부터 — 화면을 열 때·보낸 뒤 되돌린다. */
 export function resetAudience(root: ParentNode = document): void { setAudience("all", root); }
+/** 돌아온 초안의 대상을 되살린다(모르는 값이면 「모두」). */
+export function restoreAudience(a: string): void { setAudience(a === "self" || a === "friends" ? a : "all"); }
 function setAudience(a: Audience, root: ParentNode = document) {
   audience = a;
   root.querySelectorAll<HTMLButtonElement>("#tk-aud [data-aud]").forEach((b) => { const on = b.dataset.aud === a; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });

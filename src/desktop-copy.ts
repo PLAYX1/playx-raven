@@ -2811,6 +2811,8 @@ export const SETTINGS_TALK_090_COPY: Record<string, [string, string, string]> = 
   "그림을 받지 못했습니다.": ["Couldn't get the picture.", "絵を受け取れませんでした。", "没能收到图片。"],
   "· 라비가 그린 그림": ["· Picture drawn by Ravi", "· ラビが描いた絵", "· Ravi 画的图"],
   "그림을 붙였어요. 마음에 들면 「보내기」를 눌러 주세요. 싫으면 사진 「취소」로 뺄 수 있어요.": ["The picture is attached. If you like it, press Send. If not, remove it with the photo Cancel.", "絵を付けました。気に入ったら「送信」を押してください。嫌なら写真の「取り消し」で外せます。", "图片已附上。满意就按“发送”，不满意可以用照片的“取消”去掉。"],
+  "다른 대화로 옮겨서 넣지 않았어요. 그 대화로 돌아가 다시 눌러 주세요.": ["You moved to another chat, so I did not insert it. Go back there and press again.", "別の会話に移ったので入れませんでした。その会話に戻ってもう一度押してください。", "你已切换到其他对话，所以没有放入。请回到那个对话再按一次。"],
+  "노드가 꺼져 있어요. 백업 암호로 정한 지갑 암호를 입력해 주세요.": ["The node is off. Enter the wallet password you set for backups.", "ノードが止まっています。バックアップ用に決めたウォレットのパスワードを入力してください。", "节点已关闭。请输入为备份设置的钱包密码。"],
   "다듬는 중…": ["Polishing…", "整えています…", "润色中…"],
   "라비가 고친 글을 넣었어요. 마음대로 고쳐도 돼요.": ["Ravi's version is in. Feel free to change it.", "ラビが直した文章を入れました。自由に直してください。", "已放入 Ravi 修改的文字，可以随意再改。"],
   "라비가 답하지 못했어요. 잠시 뒤 다시 눌러 주세요.": ["Ravi couldn't answer. Please try again in a moment.", "ラビが答えられませんでした。少ししてからもう一度押してください。", "Ravi 没能回答，请稍后再按一次。"],

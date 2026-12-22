@@ -486,6 +486,23 @@ test('12-22 쓰다 만 쪽지는 공개 방·광장·다른 사람에게 따라�
   } finally { await page.close(); }
 });
 
+test('12-22 「나만」으로 쓰던 글은 다른 대화에 다녀와도 「나만」 그대로다', async () => {
+  const { page, errors } = await open();
+  const aud = () => page.$eval('#tk-aud [data-aud].on', (b) => b.dataset.aud);
+  try {
+    await page.click('#tk-side-square'); await settle(300);
+    await page.evaluate(() => document.querySelector('#tk-aud [data-aud="self"]').click());
+    await page.type('#tk-text', '나만 볼 일기');
+    await page.click('#tk-side-chats'); await settle(100);
+    await page.evaluate((k) => document.querySelector(`[data-chat-key="${k}"]`).click(), KIM); await settle(300);
+    assert.equal(await page.$eval('#tk-text', (b) => b.value), '');
+    await page.click('#tk-side-square'); await settle(300);
+    assert.equal(await page.$eval('#tk-text', (b) => b.value), '나만 볼 일기');
+    assert.equal(await aud(), 'self', '글만 돌아오고 대상이 「모두」가 되면 엔터 한 번에 공개된다');
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
 test('12-22 「다시 보내기」는 쓰던 새 글을 덮어쓰지 않는다', async () => {
   const { page, errors } = await open();
   try {
