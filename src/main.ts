@@ -12574,7 +12574,7 @@ const MODE_SAY: Record<string, string> = {
 };
 
 const MODE_HINT: Record<string, string> = {
-  fill: "아이스 아메리카노 4500원 넣어줘",
+  fill: "내 잔액 얼마야? · 노래 팔고 싶어 · 게임 찾아줘",
   ask: "레이븐코인으로 받으면 뭐가 좋아?",
   debate: "커피값을 4500원으로 올릴까?",
 };
@@ -13246,6 +13246,25 @@ async function raviInstantDo(x: RaviInstant, q: string) {
       (x.amount !== null ? p(c("금액: {0} RVN", fmtQty(x.amount))) : "") +
       `<p class="meta">${c("라비는 보내지 않아요. 주소·금액을 확인하고 직접 「검토」와 「보내기」를 눌러 주세요.")}</p>`);
     return;
+  }
+  if (x.kind === "sell") {
+    if (x.what === "game") { arcadeUploadNext = true; showPage("trade"); }
+    else if (songSellOpen()) { showPage("song-sell"); await (await songSellMount()).pickKind(x.what); }
+    else return say("sell", "팔기 준비", p(c("이 화면은 판매자 기능을 켜야 볼 수 있어요.")));
+    const line = { music: "노래 올리는 화면을 열었어요. 파일을 놓으면 제목부터 채워 드려요.", book: "책 올리는 화면을 열었어요. PDF나 EPUB 파일을 놓아 주세요.", digital: "파일 올리는 화면을 열었어요. 팔 파일을 놓아 주세요.", game: "게임 올리는 화면을 열었어요. 게임 폴더를 골라 주세요." }[x.what];
+    return say("sell", "팔기 준비", p(c(line)) + `<p class="meta">${c("값과 권리를 확인하고 마지막 「올리기」는 직접 눌러 주세요.")}</p>`);
+  }
+  if (x.kind === "find") {
+    showPage("trade");
+    const box = $("tr-query") as HTMLInputElement;
+    box.value = x.words;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    return say("find", "장터에서 찾기", p(x.words ? c("장터에서 「{0}」을(를) 찾았어요. 없으면 다른 말로 불러 주세요.", x.words) : c("장터를 열었어요. 찾는 제목을 말해 주시면 골라 드려요.")));
+  }
+  if (x.kind === "friend") {
+    showPage("talk");
+    tkDmUi?.openBox();
+    return say("friend", "친구 추가", p(c("친구의 이야기 아이디(npub1…)를 붙여 넣으면 바로 대화할 수 있어요.")));
   }
   // 화면 열기
   const name = INSTANT_PAGE_NAME[x.page] || x.page;

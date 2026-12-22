@@ -1275,8 +1275,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "If you choose nothing, we create it on the desktop.",
     "아이스 아메리카노":
       "Iced americano",
-    "아이스 아메리카노 4500원 넣어줘":
-      "add iced americano for 4500 won",
+    "내 잔액 얼마야? · 노래 팔고 싶어 · 게임 찾아줘":
+      "Balance? · I want to sell a song · Find a game",
     "아직 안 된 것":
       "Not ready yet",
     "아직 안 된 것이 있습니다":
@@ -3112,8 +3112,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "何も選ばなければデスクトップに作ります。",
     "아이스 아메리카노":
       "アイスアメリカーノ",
-    "아이스 아메리카노 4500원 넣어줘":
-      "アイスアメリカーノを4500ウォンで入れて",
+    "내 잔액 얼마야? · 노래 팔고 싶어 · 게임 찾아줘":
+      "残高は？ · 曲を売りたい · ゲームを探して",
     "아직 안 된 것":
       "まだできていないこと",
     "아직 안 된 것이 있습니다":
@@ -4949,8 +4949,8 @@ export const DICT: Record<string, Record<string, string>> = {
       "如果什么都不选，就创建在桌面上。",
     "아이스 아메리카노":
       "冰美式",
-    "아이스 아메리카노 4500원 넣어줘":
-      "把冰美式加进去，4500韩元",
+    "내 잔액 얼마야? · 노래 팔고 싶어 · 게임 찾아줘":
+      "余额多少？ · 我想卖歌 · 找个游戏",
     "아직 안 된 것":
       "尚未完成",
     "아직 안 된 것이 있습니다":

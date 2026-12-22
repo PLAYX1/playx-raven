@@ -13,6 +13,9 @@ const open = (page: string) => ({ kind: "open", page });
 const sales = (period: "today" | "week") => ({ kind: "sales", period });
 const send = (to: string, amount: number | null) => ({ kind: "send", to, amount });
 
+const sell = (what: string) => ({ kind: "sell", what });
+const find = (words: string) => ({ kind: "find", words });
+
 const TABLE: Row[] = [
   // 잔액
   ["내 돈 얼마야", B], ["잔액", B], ["RVN 얼마 있어", B], ["잔액 얼마야?", B], ["내 잔액 알려줘", B],
@@ -47,6 +50,15 @@ const TABLE: Row[] = [
   ["보내지 마", null], ["철수에게 보내지 마", null], ["보낼까 말까", null], ["철수한테 안 보내도 돼", null], ["돈 보내는 법", null],
   ["어제 철수에게 보낸 거 취소", null], ["철수가 나한테 10 RVN 보냈어", null], ["나한테 보내 줘", null], ["얼마 보냈어?", null],
   ["RHnoAgentAddressTestxxxxxxxxxxxxxx 에게 5 RVN 보내줘", null], ["don't send anything", null], ["how do i send rvn", null],
+  // 12-22 팔기 — 그 종류의 화면을 연다
+  ["노래 팔고 싶어", sell("music")], ["이 노래 팔아줘", sell("music")], ["내 책 팔아줘", sell("book")], ["게임 올려서 팔고 싶어", sell("game")],
+  ["파일 팔아줘", sell("digital")], ["내 곡 올리고 싶어", sell("music")], ["sell my song", sell("music")], ["i want to sell a game", sell("game")],
+  ["책상 팔아줘", null], ["게임기 팔고 싶어", null], ["이 신발 팔아줘", null], ["노래 얼마나 팔렸어", sales("today")], ["노래 팔지 마", null], ["올린 노래 삭제해 줘", null],
+  // 12-22 장터에서 찾기
+  ["노래 사고 싶어", find("")], ["노래 찾아줘", find("")], ["Holy Night Party 노래 찾아줘", find("Holy Night Party")], ["깃털 동그라미 게임 찾아줘", find("깃털 동그라미")],
+  ["find a song", find("")], ["내 노래 찾아줘", null], ["파일 찾아줘", null], ["영수증 찾아줘", null],
+  // 12-22 친구
+  ["친구 추가하고 싶어", { kind: "friend" }], ["add a friend", { kind: "friend" }],
   // 모르는 말·겹침
   ["오늘 날씨 어때", null], ["안녕", null], ["잔액이랑 매출 둘 다", null], ["", null],
 ];

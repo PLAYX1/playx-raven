@@ -520,6 +520,8 @@ export function wireTalkDm(d: DmDeps) {
 
   return {
     active: () => !!open,
+    /** 「친구 추가」 — 아이디 넣는 칸을 연다. */
+    openBox: openNewBox,
     current: () => open?.key || "",
     send: () => send(),
     paint: () => { if (open) paintThread(); },
