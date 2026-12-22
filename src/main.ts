@@ -339,7 +339,7 @@ import { listen } from "@tauri-apps/api/event";
 
 
 import { copyHtml, setCopyText, t, tf, lang, setLang, LANG_NAMES, startI18n, type CoreLang } from "./i18n";
-import { startCard, startKind, durText, walletWaitText, pctText, type NodeBoot, type NodeSeen, type DiskNow } from "./node-start";
+import { startCard, startKind, busyButSynced, durText, walletWaitText, pctText, type NodeBoot, type NodeSeen, type DiskNow } from "./node-start";
 import { amountProblemText, bindAmountInput, fmtCount, fmtRvn, fmtSats, readAmount, setAmountRvn, setAmountSats } from "./amount-ui";
 import { koreanAmountWords, rvnNumberToSats, satsToRvnNumber } from "./amount-locale";
 import {
@@ -2480,12 +2480,14 @@ async function paintStatusDots() {
     // 11-12 — 막 띄운 노드는 몇 초 동안 포트를 안 연다(닿지 못함). 기록이 「켜는 중」이면 꺼짐이 아니다.
     const b = await nodeBoot();
     if (!nodeWarming) nodeWarming = !!b?.booting && !b?.stalled;
+    const lateOnly = busyButSynced(b, errText(e)); // 다 받은 노드가 답만 늦다 — 「여는 중」이 아니다.
+    if (lateOnly) nodeWarming = false;
     // 12-07 — 살아 있는데 바빠서 답이 늦는 노드가 장부를 받는 중이면 「장부 여는 중」이 아니다. 기록에서 읽은 진행률을 보여 준다.
     const syncPct = nodeWarming && startKind(b, errText(e)) === "sync" ? Math.max(0, Math.min(1, Number(b?.progress ?? 0))) * 100 : null;
-    set("d-node", "d-node-t", nodeLine(syncPct !== null ? { kind: "sync", pct: syncPct } : { kind: nodeWarming ? "warm" : "down" }));
+    set("d-node", "d-node-t", nodeLine(lateOnly ? { kind: "ok" } : syncPct !== null ? { kind: "sync", pct: syncPct } : { kind: nodeWarming ? "warm" : "down" }));
     setSyncBar(syncPct);
-    nodeUp = false;
-    dotSum.node = syncPct !== null ? "sync" : nodeWarming ? "warm" : "down";
+    nodeUp = lateOnly;
+    dotSum.node = lateOnly ? "ok" : syncPct !== null ? "sync" : nodeWarming ? "warm" : "down";
     if (syncPct !== null) dotSum.pct = syncPct;
   }
   paintDotSum();
@@ -2952,7 +2954,7 @@ async function refreshOverview() {
   const show = Number.isFinite(incoming) && incoming > 0;
   if (row) row.hidden = !show;
   if (show) setCopyText($("overview-incoming"), () => fmtRvn(incoming));
-  paintV2Krw(typeof confirmed === "number" && Number.isFinite(confirmed) && confirmed >= 0 ? confirmed : null, invoke);
+  paintV2Krw(shown, invoke); // 화면에 보이는 잔액과 같은 값 — 답이 늦은 한 번 때문에 원화만 「확인 중」이 되지 않게.
   if (wallet.status === "fulfilled") setHomeCards({ incoming: Number.isFinite(incoming) ? incoming : null, confirmed: typeof confirmed === "number" && Number.isFinite(confirmed) ? confirmed : null, nodeAt: Date.now() });
 }
 

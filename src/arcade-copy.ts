@@ -2,6 +2,7 @@
 // 돈 문구(수수료·되돌릴 수 없음)는 검수 전이라 유럽어 사전에 넣지 않는다(장터 문구와 같은 규칙).
 export const ARCADE_COPY: Record<string, [string, string, string]> = {
   "레이븐볼트": ["RavenVault", "RavenVault", "RavenVault"],
+  "공식 판매": ["Official seller", "公式販売", "官方销售"],
   "한 판 하기": ["Play a round", "1回遊ぶ", "玩一局"],
   "{0}개 모두 보기": ["View all {0}", "全{0}件を見る", "查看全部 {0} 个"],
   // 11-13 오락실 게임 보관(src/arcade-keep.ts) · 「지금 쉬는 중」

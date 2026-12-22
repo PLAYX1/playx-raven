@@ -271,13 +271,14 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       action +
       `<div data-ar-step="1"></div>` +
       (restingNow(p) ? `<p class="ar-note">${restBadge} ${copyHtml(RESTING_TEXT)}</p>` : "") +
-      `<p class="ar-who">${sellerLine(p)}<span translate="no">${esc(p.sellerName)}</span></p>` +
+      `<p class="ar-who">${officialGame(p) ? `<span class="tr-badge">${copyHtml("공식 판매")}</span>` : sellerLine(p)}<span translate="no">${esc(p.sellerName)}</span></p>` +
       `<p class="meta">${esc(tf("{0} · 혼자 하기 · 약 {1}분", t(genreLabel(p.genre)), p.minutes))}</p>` +
       (p.description ? `<p class="ar-desc" translate="no">${esc(p.description)}</p>` : "") +
       (free ? "" : `<p class="meta" data-ar-how="1">${copyHtml(first ? FIRST_SAY : PAID_SAY)}</p>`) +
       (sellsInside(p) ? `<div data-ar-items="1"></div>` : "") +
       // 「확인 판매자」가 심사처럼 읽히지 않게 — 가게 이름 등록일 뿐, 게임 내용은 보지 않는다(11-26 검토).
-      (p.verified ? `<p class="meta">${copyHtml("레이븐볼트에 가게 이름을 등록한 판매자예요. 게임 내용은 심사하지 않아요.")}</p>`
+      // 12-23 목록엔 「레이븐볼트」인데 여기선 「확인하지 않았어요」라 서로 어긋났다 — 같은 판정(서명 주소)을 쓴다.
+      (officialGame(p) ? "" : p.verified ? `<p class="meta">${copyHtml("레이븐볼트에 가게 이름을 등록한 판매자예요. 게임 내용은 심사하지 않아요.")}</p>`
         : `<p class="ar-note">${copyHtml("누구나 비용 없이 올릴 수 있는 일반 판매자 게임이에요. 레이븐볼트가 판매자를 확인하지 않았어요.")}</p>`) +
       (p.assetName ? `<details class="ar-detail"><summary>${copyHtml("자세한 정보")}</summary><p class="meta">${copyHtml("공개 장부에 등록된 이름")} <code translate="no">${esc(p.assetName)}</code></p></details>` : "") +
       `<div class="row ar-report-row"><button type="button" class="ghost ar-report" data-ar-report="1">${copyHtml("신고")}</button></div>` +
@@ -291,7 +292,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     if (pv) { pv.addEventListener("error", () => { pv.hidden = true; }); pv.muted = true; void pv.play?.()?.catch(() => { /* 자동 재생 막힘 — 표지 그대로 */ }); }
     host.querySelector<HTMLElement>("[data-ar-play]")?.addEventListener("click", (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
-      if (needsOpenNotice(p, readKeys(NOTICE_KEY))) askOpenNotice(p, () => void openGame(p, btn)); else void openGame(p, btn);
+      if (!officialGame(p) && needsOpenNotice(p, readKeys(NOTICE_KEY))) askOpenNotice(p, () => void openGame(p, btn)); else void openGame(p, btn);
     });
     host.querySelector<HTMLElement>("[data-ar-report]")?.addEventListener("click", () => openReport(p));
   }

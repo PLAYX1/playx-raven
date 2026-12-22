@@ -75,6 +75,16 @@ export function startKind(boot: NodeBoot | null, msg = ""): StartKind {
   return "busy";
 }
 
+/**
+ * 12-23 키오스크: 장부를 다 받은 노드도 컴퓨터가 바쁘면 3초 안에 답을 못 한다. 그것을 「장부 여는 중」으로 말해서
+ * 「장부 다 받으면 켜져요」가 계속 남았다. 답만 늦었고(바쁨), 최근 기록이 끝까지 따라잡았다고 하면 다 받은 것이다.
+ */
+export function busyButSynced(boot: NodeBoot | null, msg = ""): boolean {
+  return /노드가 바빠/.test(msg) && !!boot && !boot.booting && !boot.exited && !boot.syncing && boot.phase !== "stopping"
+    && typeof boot.progress === "number" && boot.progress > 0.9999
+    && typeof boot.quiet_secs === "number" && boot.quiet_secs < 30 * 60;
+}
+
 /** 초 → 「40초」·「3분」. */
 export function durText(secs: number | null | undefined): string {
   const n = Math.max(0, Math.floor(Number(secs) || 0));
