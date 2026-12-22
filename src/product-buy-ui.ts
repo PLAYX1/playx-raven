@@ -317,7 +317,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
       row("판매자", `<span translate="no">${esc(short(q.prepared.view.sellerAddress))}</span>`) +
       (q.days ? row("다시 받기", esc(tf("{0}일", q.days))) : "") + `</dl>` +
       `<p class="pb-live" data-live="${q.live}">${copyHtml(DOOR_TEXT[q.live])}</p>` +
-      (q.live === "off" || q.live === "manual" ? `<p class="cd-warn" data-pb-wait>${copyHtml("돈은 지금 나가고, 파일은 판매자가 보내야 열려요.")} ${copyHtml(REFUND_BY_SELLER_TEXT)}</p>` : "") +
+      (q.live === "manual" ? `<p class="cd-warn" data-pb-wait>${copyHtml("돈은 지금 나가고, 파일은 판매자가 보내야 열려요.")} ${copyHtml(REFUND_BY_SELLER_TEXT)}</p>` : "") +
       `<p class="cd-warn">${copyHtml(W.warn)}</p>` +
       `<label class="cd-check"><input type="checkbox" data-pb-agree /> <span>${copyHtml(W.agree)}</span></label>` +
       `<p class="cd-need" data-pb-need>${copyHtml(W.need)}</p>` +

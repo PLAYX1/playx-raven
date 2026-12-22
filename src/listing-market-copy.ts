@@ -12,6 +12,8 @@ export const LISTING_MARKET_COPY: Record<string, [string, string, string]> = {
   "책·파일": ["Books & files", "本・ファイル", "书籍和文件"],
   "결제가 확인되면 바로 받아요": ["Receive it as soon as payment is confirmed", "支払い確認後すぐに受け取れます", "付款确认后即可收到"],
   "돈은 지금 나가고, 파일은 판매자가 보내야 열려요.": ["You pay now; the file opens once the seller sends it.", "お金は今支払い、ファイルは販売者が送ると開けます。", "现在付款，卖家发送后才能打开文件。"],
+  "지금은 판매자 컴퓨터가 꺼져 있어요. 켜지면 살 수 있어요": ["The seller's computer is off. You can buy once it's on", "今は販売者のパソコンが切れています。つくと購入できます", "卖家的电脑现在没有开机，开机后即可购买"],
+  "지금은 판매자 컴퓨터가 꺼져 있어서 결제를 막았어요. 판매자가 켜지면 살 수 있어요. 돈은 나가지 않았어요.": ["The seller's computer is off, so payment was blocked. You can buy once it's on. No money was sent.", "販売者のパソコンが切れているため、支払いを止めました。つくと購入できます。お金は出ていません。", "卖家的电脑没有开机，因此已阻止付款。开机后即可购买。没有扣款。"],
   "낸 돈 {0} (네트워크 수수료 포함)": ["Paid {0} (network fee included)", "支払額 {0}（ネットワーク手数料込み）", "已付 {0}（含网络手续费）"],
   "구매 내역 {0}개": ["Purchases ({0})", "購入履歴 {0}件", "购买记录（{0}）"],
   "노래·책·파일": ["Songs, books & files", "曲・本・ファイル", "歌曲、书籍和文件"],

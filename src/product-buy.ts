@@ -31,7 +31,7 @@ function doorReader(invoke: Invoke): Pick<DeliverRelay, "query"> {
 // 장터 안내 전용. 구매 확인은 항상 새 신호를 읽는다.
 export async function deliveryHint(invoke: Invoke, door: string) {
   const state = await doorLive(door, doorReader(invoke));
-  return { state, text: state === "on" ? "결제가 확인되면 바로 받아요" : state === "off" || state === "manual" ? DOOR_TEXT[state] : "사면 파일을 이 앱에서 받아요" };
+  return { state, text: state === "on" ? "결제가 확인되면 바로 받아요" : state === "off" ? "지금은 판매자 컴퓨터가 꺼져 있어요. 켜지면 살 수 있어요" : state === "manual" ? DOOR_TEXT[state] : "사면 파일을 이 앱에서 받아요" };
 }
 
 const hexOf = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
@@ -183,6 +183,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
     // 파일이 그 자리에 있는지(서명된 주소만 · 크기·해시). Rust 가 방금 확인한 문서의 주소만 부른다.
     const [file, live] = await Promise.all([checkSongFile(cur.doc, productId, fetchRange(productId)), doorLive(door, relay, Math.floor(now() / 1000))]);
     if (file.state !== "ok") throw new BuyError("file", FILE_SAY);   // 거래는 아직 만들지도 않았다
+    if (live === "off") throw new BuyError("door", OFF_SAY);          // 12-22 꺼진 것이 확인되면 돈부터 받지 않는다(모름·직접 보냄은 안내만)
     const p = await invoke<{ id: string; orderHash: string; priceAtoms: string; feeAtoms: string; networkFeeAtoms: string; totalAtoms: string; balanceAtoms?: string | null }>("product_buy_prepare", { productId, order: plan.order });
     const sum = BigInt(prepared.split.totalAtoms) + BigInt(p.networkFeeAtoms);
     if (p.orderHash !== plan.orderHash || p.priceAtoms !== prepared.split.totalAtoms || p.feeAtoms !== prepared.split.feeAtoms || String(sum) !== p.totalAtoms) { await invoke("product_buy_cancel"); throw new BuyError("moved", SAY.moved); }
@@ -275,5 +276,6 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
   };
 }
 export type ProductBuyer = ReturnType<typeof productBuyer>;
+export const OFF_SAY = "지금은 판매자 컴퓨터가 꺼져 있어서 결제를 막았어요. 판매자가 켜지면 살 수 있어요. 돈은 나가지 않았어요.";
 export const FILE_SAY = "지금은 파일을 받을 수 없어서 결제를 막았어요. 판매자 컴퓨터가 꺼져 있을 수 있어요. 돈은 나가지 않았어요.";
 const extOfPath = (p: string) => (/\.([a-z0-9]{1,5})$/i.exec(p)?.[1] ?? "").toUpperCase();

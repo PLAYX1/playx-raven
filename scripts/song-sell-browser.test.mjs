@@ -1311,9 +1311,11 @@ for (const [width, theme] of [[400, 'light'], [1440, 'dark']]) {
     await clean(); await snap(page, `buy-2-confirm-${tag}`); await page.$eval('.cd-box', e => { e.scrollTop = e.scrollHeight; }); await snap(page, `buy-2-confirm-end-${tag}`);
     await page.evaluate(() => document.querySelector('[data-pb-go]').click()); await shut(); assert.equal(w.chain.length, 0); assert.ok(w.count('product_buy_cancel') >= 1);
     w.signal = { state: 'closed' };
-    await confirm(1);
-    assert.match(await textOf(page, '.cd-box .pb-live'), /지금은 판매자 컴퓨터가 꺼져 있어요. 켜지면 받아요/);
+    // 12-22 꺼진 것이 확인된 판매자: 결제 단추 자체가 없고, 돈이 안 나갔다고 말한다. 켜지면 그대로 산다.
+    await page.$eval(card(1, 'data-lm-prodbuy'), b => b.click()); await page.waitForFunction(() => /판매자가 켜지면 살 수 있어요/.test(document.querySelector('.cd-box')?.innerText ?? ''), { timeout: 15000 });
+    assert.equal(await page.$('.cd-box [data-pb-go]'), null); assert.match(await boxText(), /돈은 나가지 않았어요/); await shut(); assert.equal(w.chain.length, 0);
     w.signal = { auto: true };
+    await confirm(1);
     await page.click('[data-pb-agree]'); assert.ok(!(await boxText()).includes('위 칸에 표시하면'), '표시하면 안내가 사라진다'); await page.click('[data-pb-go]');
     await page.waitForSelector('.cd-box [data-pb-save]', { timeout: 20000 }); assert.match(await boxText(), /결제하고 파일을 받았어요/); assert.equal(w.chain.length, 1); await clean(); await snap(page, `buy-3-got-book-${tag}`); await shut();
     await page.waitForFunction(() => document.querySelector('#tr-balance').textContent.match(/17\.99774\sRVN/), { timeout: 5000 });

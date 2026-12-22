@@ -257,8 +257,9 @@ test('내려간 판·옛 판의 주문: 주문이 가리키는 그 문서로 판
 });
 
 test('보내는 방식: 저절로 보낸다고 서명해 말한 판매자에게만 「바로 열려요」', async () => {
-  const item = sell(B), want = [[undefined, 'unknown'], [{ auto: true }, 'on'], [{ auto: false }, 'manual'], [{}, 'unknown'], [{ state: 'closed' }, 'off']];
+  const item = sell(B), want = [[undefined, 'unknown'], [{ auto: true }, 'on'], [{ auto: false }, 'manual'], [{}, 'unknown']];
   for (const [signal, live] of want) { const w = world(B, [item]); w.signal = signal; assert.equal((await w.buyer().quote(item.v.productId)).live, live, JSON.stringify(signal)); }
+  { const w = world(B, [item]); w.signal = { state: 'closed' }; await assert.rejects(w.buyer().quote(item.v.productId), e => e.code === 'door' && e.message === B.OFF_SAY); assert.equal(w.count('product_buy_prepare') + w.count('product_buy_sign') + w.chain.length, 0); }   // 12-22 꺼진 판매자에게는 돈부터 보내지 않는다
   assert.match(B.DOOR_TEXT.on, /결제가 확인되면 바로 열려요/); for (const k of ['manual', 'off', 'unknown']) assert.doesNotMatch(B.DOOR_TEXT[k], /바로/);
 });
 
@@ -280,7 +281,7 @@ test('장터 받기 안내는 서명된 자동 전송 신호에만 바로 받기
   assert.deepEqual(await B.deliveryHint(forged, door), unknown);
   assert.deepEqual(await B.deliveryHint(async () => { throw Error('offline'); }, door), unknown);
   w.signal = { state: 'closed' };
-  assert.deepEqual(await B.deliveryHint(w.invoke, door), { state: 'off', text: B.DOOR_TEXT.off });
+  assert.deepEqual(await B.deliveryHint(w.invoke, door), { state: 'off', text: '지금은 판매자 컴퓨터가 꺼져 있어요. 켜지면 살 수 있어요' });
   w.signal = { auto: false };
   assert.deepEqual(await B.deliveryHint(w.invoke, door), { state: 'manual', text: B.DOOR_TEXT.manual });
 });
