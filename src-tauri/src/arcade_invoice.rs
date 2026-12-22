@@ -30,6 +30,8 @@ pub const LATE_GRACE_SECS: i64 = 120;
 pub const WATCH_SECS: i64 = 7 * 24 * 3600;
 /// 한 손님(열쇠)이 동시에 열어 둘 수 있는 안 낸 청구서.
 pub const MAX_OPEN_PER_KEY: usize = 3;
+/// 같은 IP 에서 표를 바꿔 가며 열 수 있는 안 낸 청구서. 웹 창구나 체육관 와이파이처럼 여러 손님이 IP 하나로 오므로 넉넉히 둔다.
+pub const MAX_OPEN_PER_IP: usize = 20;
 /// 이 컴퓨터 전체가 한 시간에 새로 내는 청구서.
 pub const MAX_NEW_PER_HOUR: usize = 60;
 /// 파일에 남기는 청구서 수 상한(오래된 끝난 것부터 버린다).
@@ -77,7 +79,7 @@ pub(crate) struct Invoice {
     pub price: u64,
     #[serde(default)]
     pub title: String,
-    /// 한도용 손님 열쇠(사이트가 준 짧은 표 또는 바깥 IP). 화면에 내지 않는다.
+    /// 한도용 손님 열쇠(접속 IP 와 손님 표). 화면에 내지 않는다.
     #[serde(default)]
     pub key: String,
     pub created: i64,
@@ -135,7 +137,11 @@ pub(crate) fn decide_create(list: &[Invoice], key: &str, cid: &str, now: i64) ->
     if let Some(i) = list.iter().filter(|i| i.key == key && i.cid == cid && open_unpaid(i, now)).max_by_key(|i| i.created) {
         return Create::Reuse(i.clone());
     }
-    if list.iter().filter(|i| i.key == key && open_unpaid(i, now)).count() >= MAX_OPEN_PER_KEY {
+    // 🔴 손님 한 명은 3장. 표는 지어낼 수 있으니 같은 IP 전체에도 넉넉한 상한을 함께 건다.
+    let ip = key.split('/').next();
+    let open = || list.iter().filter(|i| open_unpaid(i, now));
+    if open().filter(|i| i.key == key).count() >= MAX_OPEN_PER_KEY
+        || open().filter(|i| i.key.split('/').next() == ip).count() >= MAX_OPEN_PER_IP {
         return Create::TooManyForKey;
     }
     if list.iter().filter(|i| now - i.created < 3600).count() >= MAX_NEW_PER_HOUR {
@@ -247,18 +253,18 @@ pub(crate) fn status_view(i: &Invoice) -> Value {
     v
 }
 
-/// 한도용 손님 열쇠. 사이트가 주는 `x-rv-client`(16진 16~64자 — 사이트가 손님 IP 를 섞어 만든 표)를 먼저,
-/// 없으면 바깥 IP(cf-connecting-ip → x-forwarded-for 첫 칸), 그것도 없으면 "lan".
-/// 🔴 누구나 이 머리를 지어낼 수 있다 — 그래서 한 시간 60장 상한은 열쇠와 상관없이 컴퓨터 전체에 건다.
-pub(crate) fn client_key(headers: &axum::http::HeaderMap) -> String {
-    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).map(str::trim).filter(|v| !v.is_empty());
-    if let Some(c) = get("x-rv-client").filter(|c| (16..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_hexdigit())) {
-        return format!("rv:{}", c.to_ascii_lowercase());
-    }
-    let ip = get("cf-connecting-ip").or_else(|| get("x-forwarded-for").and_then(|x| x.split(',').next()).map(str::trim));
-    match ip.and_then(|s| s.parse::<std::net::IpAddr>().ok()) {
-        Some(ip) => format!("ip:{ip}"),
-        None => "lan".into(),
+pub(crate) fn ip_key(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) -> String {
+    // 🔴 직접 온 손님은 터널 머리를 지어낼 수 있으므로 릴레이와 같이 로컬 연결에서만 읽는다.
+    let ip = crate::relay::client_ip(Some(peer), headers).unwrap_or(peer.ip());
+    format!("ip:{ip}")
+}
+
+pub(crate) fn client_key(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) -> String {
+    let ip = ip_key(headers, peer);
+    let tag = headers.get("x-rv-client").and_then(|v| v.to_str().ok()).map(str::trim);
+    match tag.filter(|c| (16..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_hexdigit())) {
+        Some(c) => format!("{ip}/{}", c.to_ascii_lowercase()),
+        None => ip,
     }
 }
 
@@ -682,15 +688,23 @@ mod tests {
     #[test]
     fn 손님_열쇠() {
         let mut h = axum::http::HeaderMap::new();
-        assert_eq!(client_key(&h), "lan");
+        let peer = "127.0.0.1:5000".parse().unwrap();
+        assert_eq!(client_key(&h, peer), "ip:127.0.0.1");
         h.insert("x-forwarded-for", "198.51.100.7, 10.0.0.1".parse().unwrap());
-        assert_eq!(client_key(&h), "ip:198.51.100.7");
+        assert_eq!(client_key(&h, peer), "ip:198.51.100.7");
         h.insert("cf-connecting-ip", "203.0.113.9".parse().unwrap());
-        assert_eq!(client_key(&h), "ip:203.0.113.9");
+        assert_eq!(client_key(&h, peer), "ip:203.0.113.9");
         h.insert("x-rv-client", "ABCDEF0123456789".parse().unwrap());
-        assert_eq!(client_key(&h), "rv:abcdef0123456789", "사이트가 준 표가 먼저");
+        assert_eq!(client_key(&h, peer), "ip:203.0.113.9/abcdef0123456789");
+        let direct = "192.168.1.4:5000".parse().unwrap();
+        assert_eq!(ip_key(&h, direct), "ip:192.168.1.4");
+        let some: Vec<_> = (0..3).map(|i| inv(&format!("ip:192.168.1.4/{i:016x}"), "A", 1000)).collect();
+        assert_eq!(decide_create(&some, &client_key(&h, direct), "A", 1100), Create::New, "같은 IP 의 다른 손님은 막지 않는다");
+        let list: Vec<_> = (0..MAX_OPEN_PER_IP).map(|i| inv(&format!("ip:192.168.1.4/{i:016x}"), "A", 1000)).collect();
+        assert_eq!(decide_create(&list, &client_key(&h, direct), "A", 1100), Create::TooManyForKey);
+        assert_eq!(decide_create(&list, &client_key(&h, peer), "A", 1100), Create::New);
         h.insert("x-rv-client", "not-hex-but-long-enough".parse().unwrap());
-        assert_eq!(client_key(&h), "ip:203.0.113.9", "모양이 틀린 표는 버린다");
+        assert_eq!(client_key(&h, peer), "ip:203.0.113.9", "모양이 틀린 표는 버린다");
     }
 
     #[test]

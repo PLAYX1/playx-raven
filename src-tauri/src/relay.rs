@@ -73,13 +73,14 @@ use std::sync::Mutex;
 ///   31407 — 판매자 상태판 신호(11-28 seller_status.rs). 판매자마다 하나만(d 고정) · 모양 검사는 seller_status::shape.
 ///       7 — 공감(NIP-25, 12-02). 폰·웹 말풍선 공감이 N100 우체국에서 「가게 글만 받습니다」로 버려졌다(실측).
 ///           대화 글과 같은 잣대(ravencoin 표 등 — 폰 reactInRoom 이 t=ravencoin 을 단다). 공감 취소는 kind 5(k=7).
-const KINDS: [i64; 14] = [30078, 30402, 31405, 31407, 40, 41, 42, 1, 7, 5, 0, 3, 10003, 10002];
+///   10050 — 쪽지 받는 곳(NIP-17). 사람마다 하나. 우리 우체국을 받는 곳으로 적은 사람 것은 처음 보는 사람이어도 받는다(12-22).
+const KINDS: [i64; 15] = [30078, 30402, 31405, 31407, 40, 41, 42, 1, 7, 5, 0, 3, 10003, 10002, 10050];
 /// 이 릴레이가 남기는 종류인가(seller_status 시험용).
 #[cfg(test)]
 pub(crate) fn accepts_kind(k: i64) -> bool { KINDS.contains(&k) }
 
 /// 사람마다 하나만 남는 글(NIP-01 replaceable: 0·3·10000~19999). 같은 사람·같은 종류면 옛것을 지운다.
-const PERSON_KINDS: [i64; 4] = [0, 3, 10003, 10002];
+const PERSON_KINDS: [i64; 5] = [0, 3, 10003, 10002, 10050];
 fn replaceable(kind: i64) -> bool { kind == 0 || kind == 3 || (10000..20000).contains(&kind) }
 
 /// 대화 글의 종류. 이 셋은 위의 가게 규칙(JSON·d 태그)을 적용하면 안 된다 —
@@ -678,6 +679,13 @@ fn person_smells_bad(e: &Value) -> Option<String> {
     // 이웃 데스크탑이 서로를 찾는 글이다. 사람마다 하나만 남고(덮어쓰기), 크기 한도는 위에서 봤다.
     if e.get("kind").and_then(Value::as_i64) == Some(10002) && (tagged || has_t(e, crate::relay_share::SHARE_TAG)) {
         return None;
+    }
+    // 쪽지 받는 곳(10050): 폰은 표 없이 `relay` 줄만 적는다. PLAY X 우체국이나 이 컴퓨터를 받는 곳으로 적은 사람은 우리 손님이다.
+    if e.get("kind").and_then(Value::as_i64) == Some(crate::dm_relays::DM_LIST_KIND) {
+        let ours = [crate::relay_share::clean_relay_url(crate::relay_share::DEFAULT_RELAYS[0]), crate::relay_share::current_outside_url()];
+        if tagged || crate::dm_relays::relays_from_dm_list(e).iter().any(|u| ours.iter().flatten().any(|o| o == u)) {
+            return None;
+        }
     }
     Some("레이븐 이야기를 남긴 사람 것만 저장합니다".into())
 }
@@ -2529,6 +2537,28 @@ mod tests {
         // 릴레이 나누기 표만 있어도 받는다.
         let only_share = crate::shopkey::sign_with(&[0x33u8; 32], 10002, json!([["r", "wss://relay.example.com"], ["t", "ravenvault-relay"]]), "", at).unwrap();
         assert!(store(only_share).0);
+        *STORE.lock().unwrap() = None;
+    }
+    /// 12-22 쪽지 받는 곳(10050)을 우리 우체국이 거절해서, 폰이 올려도 보내는 사람이 못 찾았다.
+    #[test]
+    fn inbox_lists_naming_our_office_are_kept_once_per_person() {
+        use super::*;
+        let _g = OWNER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *TEST_OWNER.lock().unwrap() = None;
+        *STORE.lock().unwrap() = Some(vec![]);
+        let at = now_secs();
+        let list = |key: u8, urls: &[&str], at: i64| {
+            let tags: Vec<Value> = urls.iter().map(|u| json!(["relay", u])).collect();
+            crate::shopkey::sign_with(&[key; 32], 10050, json!(tags), "", at).unwrap()
+        };
+        let office = crate::relay_share::DEFAULT_RELAYS[0];
+        assert_eq!(store(list(0x41, &[office, "wss://nos.lol"], at - 10)), (true, String::new()));
+        let second = list(0x41, &["wss://nos.lol", office], at);
+        assert!(store(second.clone()).0);
+        let kept = peek(|v| v.iter().filter(|x| x["kind"] == 10050).cloned().collect::<Vec<_>>());
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["id"], second["id"]);
+        assert!(!store(list(0x42, &["wss://nos.lol"], at)).0, "우리와 상관없는 사람 목록은 안 맡는다");
         *STORE.lock().unwrap() = None;
     }
     /// 🔴 0.9.17 장터 물건(30402 + rv-swap)을 우리 릴레이가 버리고 있었다(regtest 실측 11-07) —

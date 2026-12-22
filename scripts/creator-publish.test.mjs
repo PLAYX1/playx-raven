@@ -176,7 +176,7 @@ test('creator page is seller-only and route-guarded in source (same pattern as t
   assert.match(html, /<button type="button" id="creator-open"[^>]* data-seller-only hidden inert>/); // title 등 다른 속성이 붙어도 된다(12-02)
   // 12-02 열린 장터(page-market)는 손님 화면 — 장터 안 입구(#om-open)에서 누구나 연다. 판매자 「게임」 화면의 입구(#market-open)만 판매자 전용.
   assert.match(html, /<section class="page" id="page-market">/);
-  assert.match(html, /<button class="card ar-house" id="om-open" type="button">/);
+  assert.match(html, /<button class="link tr-link" id="om-open" type="button">/); // 0.9.86 장터 개편: 큰 카드 → 게임 줄 아래 글 링크(누구나 · 판매자 전용 아님)
   assert.match(html, /<button type="button" id="market-open"[^>]* data-seller-only hidden inert>/); // title 등 다른 속성이 붙어도 된다(12-02)
   // 12-14 데스크탑 곡 팔기(page-song-sell)도 판매자 화면 — 같은 문으로 잠기고, 스위치(src/song-sell-flag.ts)까지 켜져야 열린다.
   assert.match(main, /if \(\(id === "sales" \|\| id === "creator" \|\| id === "devices" \|\| id === "bulk" \|\| id === "song-sell"\) && !sellerModeOn\(\)\) return;/);

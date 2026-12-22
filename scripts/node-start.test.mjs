@@ -160,3 +160,19 @@ test('문구: 금지어 없음 · 거짓 「30분~1시간」 없음 · 화면이
   assert.match(main, /startCard\(\{ boot, msg, elapsedSecs: elapsed, seen: nodeSeen, disk: await diskNow\(\), nowMs: Date\.now\(\) \}\)/);
   assert.doesNotMatch(main, /function warmPhase|function bootLine/);
 });
+
+test('12-23 다 받은 노드가 바빠서 답만 늦으면 「장부 여는 중」이 아니다', () => {
+  const busy = '노드가 바빠서 바로 답하지 못했어요. 켜지는 중이거나 장부를 따라잡는 중일 수 있어요.';
+  const done = { booting: false, exited: false, syncing: false, phase: 'ready', progress: 0.999985, quiet_secs: 40 };
+  assert.equal(N.busyButSynced(done, busy), true);
+  // 진짜로 여는 중·받는 중·꺼짐·기록이 오래됨·모름은 그대로 — 다 받았다고 말하지 않는다.
+  assert.equal(N.busyButSynced({ ...done, booting: true }, busy), false);
+  assert.equal(N.busyButSynced({ ...done, syncing: true, progress: 0.98 }, busy), false);
+  assert.equal(N.busyButSynced({ ...done, exited: true }, busy), false);
+  assert.equal(N.busyButSynced({ ...done, phase: 'stopping' }, busy), false);
+  assert.equal(N.busyButSynced({ ...done, quiet_secs: 3600 }, busy), false);
+  assert.equal(N.busyButSynced({ ...done, progress: null }, busy), false);
+  assert.equal(N.busyButSynced(null, busy), false);
+  assert.equal(N.busyButSynced(done, 'Loading block index... (-28)'), false);
+  assert.equal(N.busyButSynced(done, 'connection refused'), false);
+});

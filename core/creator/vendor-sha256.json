@@ -99,7 +99,7 @@
     "core/creator/fee-track-embedded.ts": "ecca6e0a6d1523b9f24997f1afc31c03c5b380c72da4be926fbc9f77c53a4f68",
     "core/creator/fee-track-v2.signed.json": "1333997b6e0f7df4d8540bca0a5d2dcd2507354b7f723b85d1937948e3f2cd95",
     "core/market/unique-lot.ts": "07def8a15b8299448ca89b87d094707b95f333dda93d0292a5dde3cd12ea202c",
-    "core/store/intermediary-notice.ts": "bd1ca32fcafad622297432aca0ada6b0634b1e6ebc786959c5d99b675a510fab",
+    "core/store/intermediary-notice.ts": "2e5c3e980d38c0c956e5e4ad8294bf2adc55b505b395eb1b6ad6b3a3f314d4fb",
     "core/creator/music-genre.ts": "6e7e5a4f5673405e3697149407292cf2fd36f022cf683823631f8ae8ca6c4a0d",
     "core/creator/product-file.ts": "939454c0ffc4356fa90735c0c7888863a66edffe9cb64d1c2ab12af98bffc591",
     "core/creator/deliver-door.ts": "67a9053d0aa6435e4b0fd1cdf0efe4676b3669c292a0b7b0eb5e2876e2d9db22",

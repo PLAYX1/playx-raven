@@ -11,9 +11,11 @@
  *   · 🔴 예시(가짜) 게임을 그리지 않는다. 올라온 게임이 없으면 「아직 올라온 게임이 없어요」.
  *   · 판매자가 적은 글(제목·설명·가게 이름)은 번역하지 않는다(translate="no").
  */
+import { isOfficialSeller } from "../core/store/intermediary-notice";
 import type { PhonePreset } from "./arcade-upload";
 import "./arcade-market.css";
 import { t, tf, copyHtml, setCopyText } from "./i18n";
+import { marketMoney } from "./desk-v2";
 import { fmtRvn } from "./amount-ui";
 import { arcadeFirstFree, type ArcadeGenre } from "../core/creator/arcade-product";
 import { creditGate, creditMessage, denyMessage, newPlayId, parseGameMessage } from "../core/creator/arcade-credit";
@@ -27,6 +29,7 @@ import { askReceived, otherHtml, paidLine, parseGot, payArcade, playTicket, show
 
 type Invoke = <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 export interface ArcadeDeps {
+  onPaid?: () => void;
   invoke: Invoke;
   ensureUnlocked: (why: string) => Promise<boolean>;
   errText: (e: unknown) => string;
@@ -43,7 +46,7 @@ const restingNow = (p: Pick<ArcadeProduct, "docCid">) => isResting(reach, p.docC
 const restBadge = `<span class="ar-rest">${copyHtml("지금 쉬는 중")}</span>`;
 
 /** 첫 화면 줄에 보이는 카드 수(그 너머는 「더 보기」). */
-export const ROW_MAX = 6;
+export const ROW_MAX = 4;
 const FRESH_MS = 120_000;
 
 function esc(s: unknown): string {
@@ -62,7 +65,12 @@ export function priceText(p: Pick<ArcadeProduct, "priceSats">): string {
 const sellerLine = (p: ArcadeProduct, card = false) => p.verified
   ? `<span class="ar-ok">${ICON_CHECK}<span>${copyHtml("확인 판매자")}</span></span>`
   : `<span class="ar-unv${card ? " ar-plain" : ""}">${card ? "" : ICON_WARN}<span>${copyHtml("일반 판매자")}</span></span>`;
-const cardLabel = (p: ArcadeProduct) => [p.title, priceText(p), t(p.verified ? "확인 판매자" : "일반 판매자"), p.sellerName].join(" · ");
+// 12-21 페이블: 서명에서 되살린 주소(doc.seller)만 — payTo 는 서명자가 적는 칸이라 보지 않는다.
+const officialGame = (p: ArcadeProduct) => isOfficialSeller({ payTo: p.doc.seller });
+const cardLabel = (p: ArcadeProduct) => {
+  const seller = officialGame(p) ? t("레이븐볼트") : [t(p.verified ? "확인 판매자" : "일반 판매자"), p.sellerName].join(" · ");
+  return [p.title, priceText(p), seller].join(" · ");
+};
 
 /* 이 컴퓨터에만 기억(비밀 아님): 내가 신고한 게임(곧바로 숨김) · 「일반 판매자 게임이에요」를 확인한 게임(첫 결제 전 한 번). */
 const HIDE_KEY = "rv-arcade-hidden-v1", NOTICE_KEY = "rv-arcade-noticed-v1";
@@ -103,18 +111,24 @@ export function heroHtml(p: ArcadeProduct): string {
   return `<div class="ar-hero ar-tone${toneOf(p.id)}">${coverImg(p) || ICON_PAD}${video}</div>`;
 }
 
+function wonPrice(p: ArcadeProduct) {
+  const rvn = atomsToRvn(p.priceSats);
+  return rvn > 0 ? `<small data-tr-rvn="${rvn}">${esc(marketMoney().approximate(rvn))}</small>` : "";
+}
+
 export function cardHtml(p: ArcadeProduct, resting = false): string {
   // 12-17 카드에는 경고 그림을 얹지 않는다 — 심사하지 않았다는 안내와 「신고」는 게임 페이지 한 곳에.
   return `<li class="ar-cardwrap"><button type="button" class="ar-card" data-ar-open="${esc(p.id)}" aria-label="${esc(cardLabel(p))}">` +
     `<span class="ar-cover ar-tone${toneOf(p.id)}">${coverImg(p) || ICON_PAD}</span>` +
     `<span class="ar-cbody">` +
     `<span class="ar-title" translate="no">${esc(p.title)}</span>` +
-    `<span class="ar-pricerow"><span class="ar-price">${esc(priceText(p))}</span>${firstFreePill(p)}</span>` +
+    `<span class="ar-pricerow"><span class="ar-price">${esc(priceText(p))}</span>${wonPrice(p)}${firstFreePill(p)}</span>` +
+    (officialGame(p) ? `<span class="ar-shop"><span class="tr-badge">${copyHtml("레이븐볼트")}</span> ${copyHtml(genreLabel(p.genre))}</span>` :
     `<span class="ar-shop"><span translate="no">${esc(p.sellerName)}</span> · ${copyHtml(genreLabel(p.genre))}</span>` +
-    `<span class="ar-who">${sellerLine(p, true)}</span>` +
+    `<span class="ar-who">${sellerLine(p, true)}</span>`) +
     (sellsInside(p) ? `<span class="ar-iaprow">${itemsPill(p)}</span>` : "") +
     (resting ? restBadge : "") +
-    `</span></button></li>`;
+    `</span></button><button type="button" class="ar-round" data-ar-open="${esc(p.id)}" aria-label="${esc(p.title)} · ${esc(t("한 판 하기"))}">${copyHtml("한 판 하기")}</button></li>`;
 }
 
 export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDeps) {
@@ -126,6 +140,22 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
   let query = "";
   let current: ArcadeProduct | null = null;
   let seq = 0;
+
+  const marketSearch = page.querySelector<HTMLInputElement>("#tr-query")!;
+  const filterCards = () => {
+    const q = marketSearch.value.trim().toLowerCase();
+    host.querySelectorAll<HTMLElement>(".ar-cardwrap").forEach(card => {
+      card.hidden = !card.querySelector(".ar-title")!.textContent!.toLowerCase().includes(q);
+    });
+  };
+  marketSearch.addEventListener("input", filterCards);
+  host.addEventListener("error", e => {
+    const img = e.target;
+    if (img instanceof HTMLImageElement && img.classList.contains("ar-cover-img")) {
+      img.insertAdjacentHTML("afterend", ICON_PAD);
+      img.remove();
+    }
+  }, true);
 
   const focus = (on: boolean) => page.classList.toggle("ar-focus", on);
 
@@ -150,7 +180,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     if (gs.length < 2) return "";
     const g = genre !== "all" && gs.includes(genre) ? genre : "all";
     return `<div class="ar-chips" role="group" aria-label="${esc(t("장르"))}">` +
-      (["all", ...gs] as const).map((x) => `<button type="button" data-ar-genre="${x}" aria-pressed="${x === g}">${copyHtml(x === "all" ? "전체" : genreLabel(x))}</button>`).join("") +
+      (["all", ...gs] as const).map((x) => `<button type="button" data-ar-genre="${x}" aria-pressed="${x === g}">${copyHtml(x === "all" ? "모든 장르" : genreLabel(x))}</button>`).join("") +
       `</div>`;
   };
   // 12-02 v2: 빈 칸은 상자 없이 한 줄(장터 첫 화면에 「없어요」 상자가 여럿 쌓이지 않게).
@@ -161,6 +191,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
 
   const ranges = (root: HTMLElement) => void fillRanges(root, deps.invoke, (id) => items?.find((x) => x.id === id) ?? (current?.id === id ? current : undefined));
   function wire() {
+    filterCards();
     ranges(host);
     host.querySelectorAll<HTMLElement>("[data-ar-genre]").forEach((b) => { b.onclick = () => { genre = (b.dataset.arGenre || "all") as ArcadeGenre | "all"; paint(); }; });
     host.querySelectorAll<HTMLElement>("[data-ar-open]").forEach((b) => {
@@ -168,7 +199,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     });
     host.querySelectorAll<HTMLElement>("[data-ar-reload]").forEach((b) => { b.onclick = () => { setCopyText(b, () => t("가져오는 중…")); void load(true).then(paint); }; });
     host.querySelector<HTMLElement>("[data-ar-upload]")?.addEventListener("click", () => { view = "upload"; paint(); host.scrollIntoView({ block: "start" }); });
-    host.querySelector<HTMLElement>("[data-ar-more]")?.addEventListener("click", () => { view = "all"; paint(); host.scrollIntoView({ block: "start" }); });
+    host.querySelector<HTMLElement>("[data-ar-more]")?.addEventListener("click", () => { genre = "all"; query = ""; view = "all"; paint(); host.scrollIntoView({ block: "start" }); });
     host.querySelector<HTMLElement>("[data-ar-back]")?.addEventListener("click", () => { view = view === "game" && cameFromAll ? "all" : "row"; current = null; paint(); });
     const search = host.querySelector<HTMLInputElement>("[data-ar-search]");
     if (search) search.oninput = () => { query = search.value; paintAllList(); };
@@ -177,18 +208,16 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
   function paintRow() {
     focus(false);
     cameFromAll = false;
-    const head = (more: boolean) => `<div class="ar-head"><h3>${copyHtml("바로 해 보는 게임")}</h3>` +
+    const head = (count = 0) => `<div class="ar-head"><h3>${copyHtml("바로 해 보는 게임")}</h3>` +
       (deps.canSell?.() ? `<button type="button" class="ghost ar-more" data-ar-upload="1">${copyHtml("게임 올리기")}</button>` : "") +
-      (more ? `<button type="button" class="ghost ar-more" data-ar-more="1">${copyHtml("더 보기")}</button>` : "") + `</div>`;
-    if (items === null && !failed) { host.innerHTML = head(false) + `<p class="meta" role="status">${copyHtml("게임 가져오는 중…")}</p>`; wire(); return; }
-    if (failed) { host.innerHTML = head(false) + failHtml(); wire(); return; }
+      (count > 0 ? `<button type="button" class="link tr-link ar-more" data-ar-more="1">${esc(tf("{0}개 모두 보기", count))} ›</button>` : "") + `</div>`;
+    if (items === null && !failed) { host.innerHTML = head() + `<p class="meta" role="status">${copyHtml("게임 가져오는 중…")}</p>`; wire(); return; }
+    if (failed) { host.innerHTML = head() + failHtml(); wire(); return; }
     const list = items ?? [];
-    if (!list.length) { host.innerHTML = head(false) + emptyHtml(); wire(); return; }
-    const shown = list.length > ROW_MAX ? filterByGenre(list, genresPresent(list).includes(genre as ArcadeGenre) ? genre : "all") : list;
-    // 장르 칩은 이 줄에 다 안 들어갈 때만 — 바로 아래 「전체 · 노래 · 책…」 칩과 같은 줄이 두 번 보이지 않게. 「더 보기」에는 늘 있다.
-    host.innerHTML = head(true) + (list.length > ROW_MAX ? chipsHtml(list) : "") +
-      `<ul class="ar-row">${shown.slice(0, ROW_MAX).map((p) => cardHtml(p, restingNow(p))).join("")}</ul>` +
-      (shown.length > ROW_MAX ? `<p class="meta">${esc(tf("{0}개 더 있어요", shown.length - ROW_MAX))}</p>` : "");
+    if (!list.length) { host.innerHTML = head() + emptyHtml(); wire(); return; }
+    const shown = filterByGenre(list, genresPresent(list).includes(genre as ArcadeGenre) ? genre : "all");
+    host.innerHTML = head(list.length) + chipsHtml(list) +
+      `<ul class="ar-row">${shown.slice(0, ROW_MAX).map((p) => cardHtml(p, restingNow(p))).join("")}</ul>`;
     wire();
   }
 
@@ -238,17 +267,18 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       heroHtml(p) +
       `<div class="ar-info">` +
       `<h3 translate="no">${esc(p.title)}</h3>` +
-      `<div class="ar-big">${esc(priceText(p))}</div>` +
+      `<div class="ar-big">${esc(priceText(p))}${wonPrice(p)}</div>` +
       action +
       `<div data-ar-step="1"></div>` +
       (restingNow(p) ? `<p class="ar-note">${restBadge} ${copyHtml(RESTING_TEXT)}</p>` : "") +
-      `<p class="ar-who">${sellerLine(p)}<span translate="no">${esc(p.sellerName)}</span></p>` +
+      `<p class="ar-who">${officialGame(p) ? `<span class="tr-badge">${copyHtml("공식 판매")}</span>` : sellerLine(p)}<span translate="no">${esc(p.sellerName)}</span></p>` +
       `<p class="meta">${esc(tf("{0} · 혼자 하기 · 약 {1}분", t(genreLabel(p.genre)), p.minutes))}</p>` +
       (p.description ? `<p class="ar-desc" translate="no">${esc(p.description)}</p>` : "") +
       (free ? "" : `<p class="meta" data-ar-how="1">${copyHtml(first ? FIRST_SAY : PAID_SAY)}</p>`) +
       (sellsInside(p) ? `<div data-ar-items="1"></div>` : "") +
       // 「확인 판매자」가 심사처럼 읽히지 않게 — 가게 이름 등록일 뿐, 게임 내용은 보지 않는다(11-26 검토).
-      (p.verified ? `<p class="meta">${copyHtml("레이븐볼트에 가게 이름을 등록한 판매자예요. 게임 내용은 심사하지 않아요.")}</p>`
+      // 12-23 목록엔 「레이븐볼트」인데 여기선 「확인하지 않았어요」라 서로 어긋났다 — 같은 판정(서명 주소)을 쓴다.
+      (officialGame(p) ? "" : p.verified ? `<p class="meta">${copyHtml("레이븐볼트에 가게 이름을 등록한 판매자예요. 게임 내용은 심사하지 않아요.")}</p>`
         : `<p class="ar-note">${copyHtml("누구나 비용 없이 올릴 수 있는 일반 판매자 게임이에요. 레이븐볼트가 판매자를 확인하지 않았어요.")}</p>`) +
       (p.assetName ? `<details class="ar-detail"><summary>${copyHtml("자세한 정보")}</summary><p class="meta">${copyHtml("공개 장부에 등록된 이름")} <code translate="no">${esc(p.assetName)}</code></p></details>` : "") +
       `<div class="row ar-report-row"><button type="button" class="ghost ar-report" data-ar-report="1">${copyHtml("신고")}</button></div>` +
@@ -262,7 +292,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
     if (pv) { pv.addEventListener("error", () => { pv.hidden = true; }); pv.muted = true; void pv.play?.()?.catch(() => { /* 자동 재생 막힘 — 표지 그대로 */ }); }
     host.querySelector<HTMLElement>("[data-ar-play]")?.addEventListener("click", (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
-      if (needsOpenNotice(p, readKeys(NOTICE_KEY))) askOpenNotice(p, () => void openGame(p, btn)); else void openGame(p, btn);
+      if (!officialGame(p) && needsOpenNotice(p, readKeys(NOTICE_KEY))) askOpenNotice(p, () => void openGame(p, btn)); else void openGame(p, btn);
     });
     host.querySelector<HTMLElement>("[data-ar-report]")?.addEventListener("click", () => openReport(p));
   }
@@ -395,6 +425,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       holds: async (id) => (await readOwned(deps.invoke, p, table!)).has(id),
       buy: async (item) => {
         const a = await buyItem(p, table!, item, pay);
+        if (a.owned) deps.onPaid?.();
         const inside = host.querySelector<HTMLElement>("[data-ar-items]");
         if (inside && (a.owned || a.reason === "unavailable")) void paintItemList(inside, deps.invoke, p);
         return a;
@@ -465,6 +496,7 @@ export function mountArcade(page: HTMLElement, host: HTMLElement, deps: ArcadeDe
       r = await ask();
     }
     const step = host.querySelector<HTMLElement>("[data-ar-step]"), here = current === p && !!step;
+    if (r.kind === "paid") deps.onPaid?.();
     if (r.kind === "paid" || r.kind === "have") {
       // 건네기까지 끝나야 다음 물음을 받는다(받는 중에 새 판을 주지 않는다).
       if (g.open()) {

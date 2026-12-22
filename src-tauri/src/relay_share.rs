@@ -338,7 +338,7 @@ async fn resolves_public(url: &str) -> bool {
     }
 }
 
-fn is_default(url: &str) -> bool {
+pub(crate) fn is_default(url: &str) -> bool {
     DEFAULT_RELAYS.iter().any(|d| clean_relay_url(d).as_deref() == Some(url))
 }
 
@@ -930,7 +930,19 @@ fn forward_list(msg: &str) {
     });
 }
 
+/// 스스로 들어와 보기가 이어서 몇 번 실패했나 · 바깥 주소가 이어서 몇 번 없었나.
+static MISSES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// 이만큼 이어서 안 되면 목록에서 뺀다. 한 번 끊긴 것(터널 다시 붙기·잠깐 느린 인터넷)으로는 빼지 않는다.
+const MISSES_TO_WITHDRAW: u32 = 2;
+
+/// 지금 목록에서 빼야 하나 — 순수 판단. `misses` = 이번까지 이어서 안 된 횟수.
+/// `wanted` = 알리기가 켜져 있나(끈 것이면 바로 뺀다) · `moved` = 알린 주소와 다른 새 주소로 바뀌었나(옛 주소는 이미 죽었다).
+fn give_up(misses: u32, wanted: bool, moved: bool) -> bool {
+    !wanted || moved || misses >= MISSES_TO_WITHDRAW
+}
+
 async fn announce_step() {
+    if !crate::single::alone() { return; }
     let at = now();
     let s = current();
     // 11-28: 켜져 있어도 배터리·종량제·디스크 부족·핵심인데 임시 주소면 우체국 표를 뺀다(post_core::advertise_pause).
@@ -940,8 +952,10 @@ async fn announce_step() {
         update(|x| x.problem = Some("no-outside".into()));
     }
     match plan {
-        Announce::Nothing => {}
+        Announce::Nothing => MISSES.store(0, Ordering::SeqCst),
         Announce::Withdraw => {
+            let misses = MISSES.fetch_add(1, Ordering::SeqCst) + 1;
+            if !give_up(misses, s.enabled || post, false) { return; }
             let Some((sk, _, _)) = crate::talk::key_on_disk() else { return };
             if publish_list(&sk, None, false).await {
                 update(|x| {
@@ -962,7 +976,10 @@ async fn announce_step() {
             let own = s.own_url.as_deref().and_then(clean_relay_url);
             if !probe_inner(&url, !is_default(&url) && own.as_deref() != Some(url.as_str())).await {
                 // 옛 주소를 계속 알리면 이웃이 죽은 곳에 붙는다 — 뺀 목록으로 바꿔 둔다.
-                if s.announced_url.is_some() && publish_list(&sk, None, false).await {
+                //   단 한 번 실패로는 빼지 않는다(12-22 · 목록에서 붙었다 빠졌다 하던 까닭 가운데 하나).
+                let misses = MISSES.fetch_add(1, Ordering::SeqCst) + 1;
+                let moved = s.announced_url.as_deref() != Some(url.as_str());
+                if s.announced_url.is_some() && give_up(misses, true, moved) && publish_list(&sk, None, false).await {
                     update(|x| {
                         x.announced_url = None;
                         x.announced_at = at;
@@ -972,6 +989,7 @@ async fn announce_step() {
                 update(|x| x.problem = Some("self-test".into()));
                 return;
             }
+            MISSES.store(0, Ordering::SeqCst);
             if publish_list(&sk, Some(&url), post).await {
                 update(|x| {
                     x.announced_url = Some(url.clone());
@@ -1548,6 +1566,15 @@ mod tests {
         assert_eq!(announce_plan(&Share::default(), Some(u), 1_600), Announce::Nothing, "우체국·나누기 둘 다 꺼졌으면 그대로");
         // 4470 은 이웃 퍼뜨리기·다시 올리기에 넣지 않는다(gossip 금지).
         assert!(!SHARE_KINDS.contains(&4470) && !REPUBLISH_KINDS.contains(&4470) && !SHARE_KINDS.contains(&1059));
+    }
+
+    /// 12-22 한 번 끊겼다고 목록에서 빼지 않는다. 끈 것·주소가 바뀐 것은 바로 뺀다.
+    #[test]
+    fn one_missed_check_does_not_take_the_office_off_the_list() {
+        assert!(!give_up(1, true, false));
+        assert!(give_up(2, true, false));
+        assert!(give_up(1, false, false), "사람이 끄면 바로");
+        assert!(give_up(1, true, true), "옛 주소는 바로");
     }
 
     #[test]

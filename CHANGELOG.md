@@ -1,5 +1,33 @@
 # 변경 기록
 
+## 0.9.86
+
+### 한국어
+
+- 장터 첫 화면을 새로 짰어요. 맨 위에 찾기 칸이 생겼고, 진행 중인 경매가 없을 때는 큰 빈 칸 대신 「경매 ›」 링크만 보여요. 내 경매에 할 일이 있으면 그대로 알려 줘요.
+- 레이븐볼트가 직접 파는 곡이 있으면 맨 위 큰 칸에 표지·값·30초 미리듣기와 함께 보여요. 「구매하기」를 누르면 지금과 같은 확인 화면을 지나요.
+- 바로 해 보는 게임이 네 칸 격자로 바뀌었고, 카드마다 「한 판 하기」 단추가 있어요. 표지 그림을 못 받으면 깨진 그림 대신 색 칸이 보여요.
+- 레이븐볼트가 직접 파는 상품에는 지갑 주소 대신 「레이븐볼트」·「공식 판매」 표시가 붙고, 그 상품에는 「통신판매 당사자 아님」 안내 대신 운영자 정보만 보여요.
+- 「열린 장터」와 「라비 스토리」 입구는 게임 줄 아래 링크로 옮겼어요.
+- 장터에서 내 잔액과 원화 환산, 산 것을 모은 「구매 내역」을 볼 수 있어요. 판매자 컴퓨터가 꺼진 것이 확인되면 결제하기 전에 멈추고 알려 줘요.
+- 라비가 팔기·찾기·친구 추가를 알아듣고 그 화면을 열어 줘요. 곡을 고르면 파일 안의 제목을 읽어 채워요.
+- 쪽지를 받는 사람이 쓰는 우체국에도 넣어서 더 잘 닿아요.
+- 돈이 옮겨지는 설정을 바꿀 때와 백업 열쇠를 볼 때 지갑 비밀번호를 한 번 더 확인해요.
+- 고친 것: 켜져 있는 우체국이 꺼졌다고 나오던 것, 큰 디스크에 자리가 남았는데 우체국이 멈추던 것, 장부를 다 받았는데 「장부 다 받으면 켜져요」가 남던 것, 켠 직후 보관함이 비어 보이던 것, 앱이 두 번 켜지던 것.
+
+### English
+
+- The Market's first screen is redesigned. There is a search box at the top, and when no auction is live you see a small "Auctions ›" link instead of a large empty card. If your own auctions need something from you, it still shows.
+- When RavenVault itself sells a song, it appears in a large card at the top with its cover, price and a 30-second preview. "Buy now" goes through the same confirmation screen as before.
+- Games now show in a four-column grid with a "Play a round" button on each card. If a cover image cannot be loaded, a colored tile appears instead of a broken image.
+- Items sold by RavenVault itself show "RavenVault" / "Official seller" instead of a wallet address, and show operator details instead of the intermediary notice.
+- The "Open market" and "Ravi Story" entries moved to links under the games row.
+- The Market shows your balance with an approximate value in won, and keeps what you bought under "Purchases". If the seller's computer is confirmed to be off, the app stops and tells you before you pay.
+- Ravi understands requests to sell, search and add a friend, and opens the right screen. When you pick a song, its title is read from the file.
+- Direct messages are also delivered to the post office the recipient uses, so they arrive more reliably.
+- Changing a setting that moves money, or viewing the backup key, asks for your wallet password again.
+- Fixed: a running post office shown as off, the post office pausing on large disks that still had space, "Turns on once the ledger is in" staying after the ledger was complete, your assets looking empty right after start, and the app opening twice.
+
 ## 0.9.85
 
 ### 한국어

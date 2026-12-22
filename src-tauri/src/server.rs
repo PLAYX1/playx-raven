@@ -45,6 +45,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// 옛 앱이 8790 을 쥐고 있던 밤에 그 표시가 계속 「켜짐」이라 멀쩡한 코드를
 /// 세 번이나 고장 났다고 판단했다. **표시는 상태를 읽어야지 주장하면 안 된다.**
 static RELAY_LIVE: AtomicBool = AtomicBool::new(false);
+/// 이 **프로세스가** 8790 을 직접 열어 쥐고 있는가. 서버가 끝나면 내려간다.
+///
+/// 12-23 대표 맥: 켜기가 두 번 불리면(자동 시작 + 화면) 두 번째가 RELAY_LIVE 를 먼저
+/// 내리고 자기 `/api/shop` 에 2초 안에 답하라고 물었다. 그 길은 장부를 기다리므로 켠 직후
+/// 바쁘면 늦고, 멀쩡한 우체국이 「unhealthy」 로 굳었다. 직접 쥐고 있으면 물을 일이 없다.
+static LISTENING_HERE: AtomicBool = AtomicBool::new(false);
+
+/// 켜기를 시작할 때. 이 프로세스가 이미 쥐고 있으면 「켜짐」을 내리지 않는다.
+fn relay_before_bind(here: &AtomicBool, live: &AtomicBool) {
+    if !here.load(Ordering::SeqCst) {
+        live.store(false, Ordering::Relaxed);
+    }
+}
+/// 포트를 직접 열었을 때(true)와 그 서버가 끝났을 때(false).
+fn relay_listening(here: &AtomicBool, live: &AtomicBool, on: bool) {
+    here.store(on, Ordering::SeqCst);
+    live.store(on, Ordering::Relaxed);
+}
 
 pub fn relay_live() -> bool {
     RELAY_LIVE.load(Ordering::Relaxed)
@@ -396,42 +414,8 @@ fn role_of(state: &ServerState, headers: &HeaderMap, _q: &Value) -> Option<Strin
     })
 }
 
-/// Did this request come from the internet rather than the shop's own network?
-///
-/// The tunnel forwards to `127.0.0.1:8790`, so the source address is useless —
-/// everything looks local. What survives is the **Host header**: a phone on the
-/// shop wifi asks for `192.168.x.x:8790`, and a stranger asks for the tunnel's
-/// public hostname. That difference is the only thing distinguishing the two,
-/// and it is enough because a request that lies about Host cannot then be
-/// answered at the address it claimed.
 fn from_outside(headers: &HeaderMap) -> bool {
-    let host = headers
-        .get("host")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_lowercase();
-
-    if host.is_empty() {
-        // Host 없는 요청은 브라우저가 보낸 것이 아니다. 안전한 쪽으로 센다.
-        return true;
-    }
-    let local = host == "localhost"
-        || host == "127.0.0.1"
-        || host.ends_with(".local")
-        || host.starts_with("192.168.")
-        || host.starts_with("10.")
-        || host.starts_with("169.254.")
-        // 172.16.0.0 – 172.31.255.255
-        || host
-            .strip_prefix("172.")
-            .and_then(|r| r.split('.').next())
-            .and_then(|o| o.parse::<u8>().ok())
-            .map(|o| (16..=31).contains(&o))
-            .unwrap_or(false);
-    !local
+    outside_host(headers, true)
 }
 
 /// Paths a stranger on the internet may reach when the shop has not opened up.
@@ -511,20 +495,12 @@ fn customer_path(path: &str) -> bool {
         || (path.starts_with("/raven-") && (path.ends_with(".webp") || path.ends_with(".png")))
 }
 
-/// Would opening a tunnel put this path on the internet, and should it be?
-///
-/// Turning the tunnel on forwards the **whole port**, which is four screens:
-/// customer, till, staff, and door scanner. The owner asked to manage nodes
-/// from a phone anywhere, so this is not simply forbidden — it is a choice,
-/// and the default is the safe half of it. The token is 32 random bytes and is
-/// not guessable; what this limits is the amount of surface a stranger can
-/// reach at all.
-/// `/lan/*` 전용의 더 좁은 안쪽 판정(L3). `from_outside` 는 Host 접두사만 보아 `10.example.com` 같은 공개 이름도
-/// 안쪽으로 셌다. 기기 복사는 같은 와이파이의 폰만 쓰므로:
-///   · 프록시·터널이 붙이는 머리(cf-connecting-ip·cf-ray·x-forwarded-*·forwarded·x-real-ip 등)가 하나라도 있으면 바깥.
-///   · Host 는 정확히 하나, 사설·링크 로컬 **IPv4 숫자 주소**(포트는 숫자만) 또는 `<이름>.local` 만 안쪽.
-///   · localhost·127.0.0.1 은 바깥으로 센다 — 터널이 넘겨주는 곳이 바로 그 주소이고, 폰은 그 이름으로 오지 않는다.
 fn lan_from_outside(headers: &HeaderMap) -> bool {
+    // 🔴 기기 복사는 폰에서만 쓰므로 터널이 넘기는 localhost 도 받지 않는다.
+    outside_host(headers, false)
+}
+
+fn outside_host(headers: &HeaderMap, allow_self: bool) -> bool {
     const PROXY_HEADERS: [&str; 11] = [
         "cf-connecting-ip",
         "cf-ray",
@@ -547,13 +523,16 @@ fn lan_from_outside(headers: &HeaderMap) -> bool {
     let host = host.to_ascii_lowercase();
     let name = match host.rsplit_once(':') {
         Some((n, port)) => {
-            if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
+            if port.parse::<u16>().is_err() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
                 return true;
             }
             n.to_string()
         }
         None => host,
     };
+    if allow_self && matches!(name.as_str(), "localhost" | "127.0.0.1") {
+        return false;
+    }
     if let Ok(ip) = name.parse::<std::net::Ipv4Addr>() {
         // 숫자 네 칸 그대로여야 한다(parse 는 "010.1.1.1" 같은 모양을 거절한다).
         return !(ip.is_private() || ip.is_link_local());
@@ -635,7 +614,7 @@ fn outside_blocked(state: &ServerState, headers: &HeaderMap, path: &str) -> bool
     }
     // 기기 복사는 같은 와이파이 전용이다. 원격 관리를 켜도 터널로는 열지 않는다.
     if path.starts_with("/lan/") || path == "/lan" {
-        return lan_from_outside(headers) || from_outside(headers);
+        return lan_from_outside(headers);
     }
     if !from_outside(headers) || customer_path(path) || arcade_invoice_path(path) || lock_door_path(path) {
         return false;
@@ -4020,12 +3999,12 @@ fn arcade_invoice_answer(r: Result<Value, (u16, &'static str)>) -> axum::respons
 }
 
 /// `POST /arcade/invoice {cid}` — 한 판 청구서(arcade_invoice::create). 몸은 `{"cid": "<문서 CID>"}` 하나만.
-async fn arcade_invoice_create(headers: HeaderMap, body: axum::body::Bytes) -> axum::response::Response {
+async fn arcade_invoice_create(axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, headers: HeaderMap, body: axum::body::Bytes) -> axum::response::Response {
     let cid = serde_json::from_slice::<Value>(&body).ok()
         .filter(|v| v.as_object().is_some_and(|o| o.len() == 1))
         .and_then(|v| v.get("cid").and_then(Value::as_str).map(str::to_string));
     let Some(cid) = cid else { return arcade_invoice_answer(Err((400, "bad-body"))) };
-    let key = crate::arcade_invoice::client_key(&headers);
+    let key = crate::arcade_invoice::client_key(&headers, peer);
     arcade_invoice_answer(crate::arcade_invoice::create(&cid, &key).await)
 }
 
@@ -4036,12 +4015,10 @@ fn lock_door_answer(r: Result<Value, (u16, &'static str)>) -> axum::response::Re
         Err((code, why)) => (StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST), headers, Json(json!({ "error": why }))).into_response(),
     }
 }
-/// `POST /lock/request` — 몸 = 열람 요청 글(RVLQ1.…) 그대로. 한도 열쇠 = 바깥 IP(터널 머리) 또는 "lan".
-async fn lock_request_route(headers: HeaderMap, body: axum::body::Bytes) -> axum::response::Response {
+/// `POST /lock/request` — 몸 = 열람 요청 글(RVLQ1.…) 그대로. 한도는 접속 IP 별로 센다.
+async fn lock_request_route(axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, headers: HeaderMap, body: axum::body::Bytes) -> axum::response::Response {
     let Ok(text) = std::str::from_utf8(&body) else { return lock_door_answer(Err((400, "bad-request"))) };
-    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).map(str::trim).filter(|v| !v.is_empty());
-    let client = get("cf-connecting-ip").or_else(|| get("x-forwarded-for").and_then(|x| x.split(',').next()).map(str::trim))
-        .and_then(|s| s.parse::<std::net::IpAddr>().ok()).map(|ip| format!("ip:{ip}")).unwrap_or_else(|| "lan".into());
+    let client = crate::arcade_invoice::ip_key(&headers, peer);
     let text = text.to_string();
     let r = tokio::task::spawn_blocking(move || crate::auto_deliver::inbox_add(&text, &client)).await.unwrap_or(Err((500, "internal")));
     lock_door_answer(r.map(|id| json!({ "ok": true, "id": id })))
@@ -4152,7 +4129,8 @@ pub async fn start_phone_server(
     let app = build_phone_router(st.clone());
 
     // 이 컴퓨터의 릴레이가 **정말로** 듣고 있는가. 아래 세 갈래 중 하나로만 켜진다.
-    RELAY_LIVE.store(false, Ordering::Relaxed);
+    // 이 프로세스가 이미 쥐고 있으면 내리지 않는다(LISTENING_HERE 설명).
+    relay_before_bind(&LISTENING_HERE, &RELAY_LIVE);
 
     // 이미 우리가 듣고 있으면 그건 실패가 아니라 "이미 켜져 있음"이다.
     //
@@ -4164,10 +4142,15 @@ pub async fn start_phone_server(
     eprintln!("[phone] bind 시작 {PORT}");
     match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
         Ok(listener) => {
-            RELAY_LIVE.store(true, Ordering::Relaxed);
+            relay_listening(&LISTENING_HERE, &RELAY_LIVE, true);
             tokio::spawn(async move {
                 let _ = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
+                relay_listening(&LISTENING_HERE, &RELAY_LIVE, false);
             });
+        }
+        // 우리 프로세스가 이미 듣고 있다 — 자기 자신에게 물을 것 없이 켜져 있음이다.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && LISTENING_HERE.load(Ordering::SeqCst) => {
+            RELAY_LIVE.store(true, Ordering::Relaxed);
         }
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             // 우리가 아니라 남이 쓰고 있을 수도 있다. 우리 화면이 응답하는지
@@ -4483,27 +4466,28 @@ pub fn withdraw_offer(state: tauri::State<'_, ServerState>, id: String) -> Resul
 /// Buyers who paid and are waiting, in the shape `auto_fulfil` expects.
 #[tauri::command]
 pub fn pending_claims(state: tauri::State<'_, ServerState>) -> Result<Value, String> {
+    Ok(json!({ "claims": pending_orders(&state)? }))
+}
+
+pub(crate) fn pending_orders(state: &ServerState) -> Result<Vec<crate::auto::AutoOffer>, String> {
     let claims = state.claims.lock().map_err(|_| "잠금 실패")?;
     let offers = state.offers.lock().map_err(|_| "잠금 실패")?;
     let sent = state.sent.lock().map_err(|_| "잠금 실패")?;
 
-    let out: Vec<Value> = claims
-        .iter()
+    Ok(claims.iter()
         .filter(|(addr, _)| !sent.contains(*addr))
         .filter_map(|(addr, (id, to))| {
             let o = offers.get(id)?;
-            Some(json!({
-                "asset": o.get("asset"),
-                "qty": o.get("qty"),
-                "address": addr,
-                "deliver_to": to,
-                "daily_cap": o.get("daily_cap").and_then(Value::as_f64).unwrap_or(0.0),
-                // 금액 검증의 기준. 이게 없으면 1 사토시로 물건이 나간다.
-                "rvn": o.get("rvn").and_then(Value::as_f64).unwrap_or(0.0),
-            }))
+            Some(crate::auto::AutoOffer {
+                asset: o.get("asset")?.as_str()?.to_owned(),
+                qty: o.get("qty")?.as_f64()?,
+                address: addr.clone(),
+                deliver_to: to.clone(),
+                daily_cap: o.get("daily_cap").and_then(Value::as_f64).unwrap_or(0.0),
+                rvn: o.get("rvn").and_then(Value::as_f64).unwrap_or(0.0),
+            })
         })
-        .collect();
-    Ok(json!({ "claims": out }))
+        .collect())
 }
 
 /// 카운터 주문 상태와 번호표를 재시작 뒤에도 기억한다.
@@ -4966,7 +4950,7 @@ mod outside {
     }
 
     /// 터널은 127.0.0.1:8790 으로 넘겨주므로 출발지 주소로는 구별이 안 된다.
-    /// Host 만 남고, 그게 유일한 단서다.
+    /// 터널 머리가 있으면 Host 가 안쪽이어도 바깥이다.
     #[test]
     fn the_shop_wifi_and_the_internet_are_told_apart_by_host() {
         for inside in [
@@ -4977,10 +4961,12 @@ mod outside {
             "localhost:8790",
             "127.0.0.1:8790",
             "mac-mini.local:8790",
+            "169.254.1.2",
         ] {
             assert!(!from_outside(&h(inside)), "{inside} 를 바깥으로 봤습니다");
         }
         for outside in [
+            "10.evil.com", "192.168.x.attacker.com", "-bad.local", "a@b.local", "10.0.0.1:99999",
             "abc-def-ghi.trycloudflare.com",
             "shop.example.com:8790",
             "203.0.113.9:8790",
@@ -4993,6 +4979,11 @@ mod outside {
         }
         // Host 없는 요청은 브라우저가 아니다. 안전한 쪽으로 센다.
         assert!(from_outside(&h("")));
+        for name in ["cf-ray", "forwarded", "x-forwarded-for", "host"] {
+            let mut headers = h("localhost");
+            headers.append(name, "127.0.0.1".parse().unwrap());
+            assert!(from_outside(&headers));
+        }
     }
 
     /// 🔴 관리 화면 핸들러가 **진짜 헤더**를 넘기는지.
@@ -5520,6 +5511,21 @@ mod router_builds {
         let _ = super::build_phone_router(st);
     }
 
+    /// 12-23 대표 맥: 켜기가 두 번 불리자 멀쩡한 우체국이 「unhealthy」 로 굳었다.
+    #[test]
+    fn a_second_start_does_not_turn_our_own_relay_off() {
+        use super::{relay_before_bind, relay_listening};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (here, live) = (AtomicBool::new(false), AtomicBool::new(true));
+        relay_before_bind(&here, &live);
+        assert!(!live.load(Ordering::Relaxed), "남이 쥔 포트일 수 있으면 확인 전에는 꺼짐이다");
+        relay_listening(&here, &live, true);
+        relay_before_bind(&here, &live);
+        assert!(live.load(Ordering::Relaxed), "직접 듣고 있는데 다시 켜기가 상태를 내렸다");
+        relay_listening(&here, &live, false);
+        assert!(!live.load(Ordering::Relaxed), "서버가 끝났는데 켜짐이라고 한다");
+    }
+
     /// 🔴 **서버를 켤 때 지난 주문을 되읽는지.**
     ///
     /// 어느 주소가 어느 주문인지는 **공개 장부에 안 적혀 있다** — 우리 파일에만
@@ -5535,7 +5541,7 @@ mod router_builds {
             .find("pub async fn start_phone_server")
             .expect("서버 켜는 함수를 못 찾았다 — 이 시험이 헛돈다");
         // 글자 경계에서 자른다 — 고정 바이트로 자르면 한글 한가운데서 패닉한다.
-        let end = (start + 6000..src.len()).find(|i| src.is_char_boundary(*i)).unwrap_or(src.len());
+        let end = src[start..].find("\n}\n").map(|i| start + i).expect("함수의 끝");
         let body = &src[start..end];
         assert!(
             body.contains("restore_orders(&st)"),
@@ -7100,7 +7106,9 @@ mod lan_mount_in_phone_router {
         let send = |method: &'static str, path: String, body: &'static str| {
             let app = app.clone();
             async move {
-                let r = axum::http::Request::builder().method(method).uri(path).header("host", "kiosk.tail1234.ts.net").header("x-forwarded-for", "198.51.100.7").header("content-type", "application/json");
+                let r = axum::http::Request::builder().method(method).uri(path)
+                    .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127,0,0,1], 1234))))
+                    .header("host", "kiosk.tail1234.ts.net").header("x-forwarded-for", "198.51.100.7").header("content-type", "application/json");
                 app.oneshot(r.body(axum::body::Body::from(body)).unwrap()).await.unwrap().status()
             }
         };
@@ -7129,7 +7137,9 @@ mod lan_mount_in_phone_router {
         let send = |method: &'static str, path: String, body: String| {
             let app = app.clone();
             async move {
-                let r = axum::http::Request::builder().method(method).uri(path).header("host", "kiosk.tail1234.ts.net").header("x-forwarded-for", "198.51.100.7").header("content-type", "text/plain");
+                let r = axum::http::Request::builder().method(method).uri(path)
+                    .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127,0,0,1], 1234))))
+                    .header("host", "kiosk.tail1234.ts.net").header("x-forwarded-for", "198.51.100.7").header("content-type", "text/plain");
                 app.oneshot(r.body(axum::body::Body::from(body)).unwrap()).await.unwrap().status()
             }
         };

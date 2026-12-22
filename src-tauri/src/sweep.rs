@@ -41,10 +41,8 @@ fn load() -> Value {
 }
 
 fn save(v: &Value) -> Result<(), String> {
-    if let Some(d) = store().parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    std::fs::write(store(), serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?)
+    let bytes = serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?;
+    crate::server::atomic_write_0600(&store(), &bytes)
         .map_err(|e| format!("저장하지 못했습니다: {e}"))
 }
 
@@ -59,6 +57,7 @@ pub async fn sweep_configure(
     above: f64,
     keep: f64,
     enabled: bool,
+    passphrase: Option<String>,
 ) -> Result<Value, String> {
     // 끄는 것은 검사하지 않는다. 잘못 저장해 둔 주소 때문에 **끌 수조차 없게**
     // 되면 사장님은 기능에 갇힌다. 끌 때는 있던 설정의 스위치만 내린다.
@@ -89,6 +88,13 @@ pub async fn sweep_configure(
         return Err("최소 1 RVN은 남겨야 합니다. 수수료도 못 내면 환불도 못 합니다.".into());
     }
 
+    // 🔴 이미 풀린 지갑도 목적지를 바꿀 때는 본인이 다시 확인해야 한다.
+    match crate::raven::wallet_lock_state().await?["encrypted"].as_bool() {
+        Some(true) => crate::walletfile::reauth(passphrase.as_deref().unwrap_or("")).await?,
+        Some(false) => {}
+        None => return Err("지갑 잠금 상태를 확인하지 못했습니다.".into()),
+    }
+    drop(passphrase);
     let v = json!({
         "to": to_address,
         "above": above,
@@ -128,6 +134,7 @@ pub fn sweep_hold(until_unix: i64) {
 
 #[tauri::command]
 pub async fn sweep_run(passphrase: Option<String>) -> Result<Value, String> {
+    if !crate::single::alone() { return Ok(json!({ "swept": false, "why": "앱이 두 번 켜졌는지 확인할 수 없어 쉽니다" })); }
     // 자동 발송이 켜져 있으면 그 암호를 같이 쓴다. 스윕만 따로 또 물으면
     // 사람은 안 넣고, 안 넣으면 스윕은 영영 안 돈다 — 실제로 그랬다.
     let passphrase = passphrase.or_else(crate::auto::armed_pass);

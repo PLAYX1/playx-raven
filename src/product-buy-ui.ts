@@ -7,18 +7,22 @@ import { KIND_LABEL, kindArt } from "./kind-art";
 import { fillLook, lookHtml, lookOf, rvn, short } from "./product-look";
 import { openConfirm, type ConfirmDialog } from "./confirm-dialog";
 import { OPENED_SAY, openableHere, receivedView, revealButton, saveReceived, sizeText } from "./lock-ui";
+import { fmtSats } from "./amount-ui";
 import { miniPlayer, playIcon, playOnly } from "./mini-player";
 import { W, row, wireAgree } from "./buy-words";
 import { productInfoOf, type ProductInfo } from "../core/market/product-info";
 import { BUYER_STAGE_TEXT, type BuyerState } from "../core/creator/auto-deliver-nostr";
 import { DOOR_REFUSED_TEXT, DOOR_TEXT, ORDER_NOT_SAVED_TEXT, REFUND_BY_SELLER_TEXT, refusalReason } from "../core/creator/door-buyer";
 import { readSongProduct } from "../core/creator/product-receive";
+import { DAY_MS } from "../core/creator/download-terms";
+import { isOfficialSeller } from "../core/store/intermediary-notice";
 import { safeReceivedFile } from "../core/creator/product-file";
 import { productBuyer, type Bought, type Invoke, type ProductBuyer, type Quote } from "./product-buy";
 
 export type BuyUiDeps = {
   invoke: Invoke; ensureUnlocked: (why: string) => Promise<boolean>; errText: (e: unknown) => string;
   /** 「산 파일」 칸으로 가기. */ goBought?: () => void;
+  onBought?: () => void;
 };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const say = (cls: string, html: string) => `<p class="${cls}" role="status">${html}</p>`;
@@ -71,6 +75,15 @@ export function wireHear(host: HTMLElement, invoke: Invoke) {
       if (!url) { no(); return; }
       const audio = heard?.id === id ? heard.audio : new Audio(url);
       heard = { id, audio, btn: b };
+      const time = b.parentElement?.querySelector<HTMLElement>("[data-pb-time]");
+      const bars = b.parentElement?.querySelectorAll("svg > rect");
+      audio.ontimeupdate = time && bars ? () => {
+        const limit = Math.min(30, audio.duration || 30);
+        if (audio.currentTime >= 30) { audio.pause(); audio.currentTime = 0; }
+        const stamp = (s: number) => "0:" + String(Math.floor(s)).padStart(2, "0");
+        time.textContent = stamp(audio.currentTime) + " / " + stamp(limit);
+        bars.forEach((bar, i) => bar.classList.toggle("played", i < bars.length * audio.currentTime / limit));
+      } : null;
       audio.onplay = () => face(true); audio.onpause = audio.onended = () => face(false);
       await playOnly(audio).catch(no);
     };
@@ -110,19 +123,48 @@ export function unsureRow(host: HTMLElement, b: Pick<Bought, "productId" | "titl
 /** 판매자 컴퓨터의 답을 기다리고, 오면 열기·저장을 보인다. start = 바로 기다리기 시작. list = 「산 파일」 칸(날짜와 남은 기간을 함께). */
 export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: boolean, onReady?: (daysLeft: number | null) => void, list = false) {
   const api = theBuyer(deps.invoke);
-  host.innerHTML = `<div class="pb-file">${list ? `<span class="lm-art pb-thumb" data-pb-cover="${esc(b.productId)}"></span>` : ""}<span class="lk-b-name"><b translate="no">${esc(b.title)}</b><small data-pb-meta></small></span></div>` +
+  const receipt = list ? `<span class="pb-receipt"><span class="pb-state"></span>` +
+    `<strong data-pb-price></strong>` +
+    `<span data-pb-seller></span></span>` : "";
+  host.innerHTML = `<div class="pb-file">${list ? `<span class="lm-art pb-thumb" data-pb-cover="${esc(b.productId)}"></span>` : ""}<span class="lk-b-name"><b translate="no">${esc(b.title)}</b>${receipt}<small data-pb-meta></small>${list ? "<small data-pb-window></small>" : ""}</span></div>` +
     `<div class="lk-media" data-pb-media></div><div class="pb-acts" data-pb-acts></div><p class="pb-say" data-pb-say role="status"></p>` +
     (b.unsaved ? say("cd-bad", copyHtml(ORDER_NOT_SAVED_TEXT)) : "") +
-    `<details class="lk-b-more"><summary>${copyHtml("자세히")}</summary><p><span>${copyHtml("거래 번호")}</span> <code translate="no">${esc(b.txid)}</code></p></details>`;
+    `<details class="lk-b-more"><summary>${copyHtml("자세히")}</summary><p><span>${copyHtml("거래 번호")}</span> <code translate="no">${esc(b.txid)}</code></p>` +
+    (list && b.totalAtoms && !b.lost && /^[1-9]\d*$/.test(b.totalAtoms) ? `<p>${esc(tf("낸 돈 {0} (네트워크 수수료 포함)", fmtSats(BigInt(b.totalAtoms))))}</p>` : "") + `</details>`;
   const q = <T extends HTMLElement>(s: string) => host.querySelector<T>(s)!;
   const acts = q("[data-pb-acts]"), line = q("[data-pb-say]"), media = q("[data-pb-media]"), meta = q("[data-pb-meta]");
   const tell = (cls: string, text: () => string) => { line.className = `pb-say ${cls}`; setCopyText(line, text); };
   let url = "", busy = false, shown = false;
   const drop = () => { if (url) URL.revokeObjectURL(url); url = ""; shown = false; media.querySelector("audio")?.pause(); media.replaceChildren(); };
+  const received = (yes: boolean) => {
+    if (!list) return;
+    const pill = q(".pb-state");
+    pill.classList.toggle("received", yes);
+    setCopyText(pill, () => t(yes ? "받음" : "기다리는 중"));
+  };
+  received(b.hasKey || b.done);
   const info = api.product(b).then(async v => {
-    const f = v.holder.lock.files[0], w = await api.window(b).catch(() => null), left = w?.status === "open" ? Math.max(1, Math.ceil((w.until - Date.now()) / 86_400_000)) : null;
-    if (list) { const art = host.querySelector<HTMLElement>(".pb-thumb"); if (art && !art.firstChild) art.innerHTML = kindArt(v.doc.kind as Quote["kind"], 22); }
-    meta.textContent = [(/\.([a-z0-9]{1,5})$/i.exec(f.path)?.[1] ?? "bin").toUpperCase(), sizeText(f.plainSize), ...(list ? [tf("산 날 {0}", day(b.at)), left ? tf("{0}일 안에 다시 받기", left) : ""] : [])].filter(Boolean).join(" · ");
+    const f = v.holder.lock.files[0], w = await api.window(b).catch(() => null), left = w?.status === "open" ? w.daysLeft : null;
+    meta.textContent = [(/\.([a-z0-9]{1,5})$/i.exec(f.path)?.[1] ?? "bin").toUpperCase(), sizeText(f.plainSize), ...(list ? [tf("산 날 {0}", day(b.at))] : [])].filter(Boolean).join(" · ");
+    if (list) {
+      const art = q(".pb-thumb");
+      if (!art.firstChild) art.innerHTML = kindArt(v.doc.kind as Quote["kind"], 22);
+      q("[data-pb-price]").textContent = rvn(v.doc.price);   // 장터에서 본 값 그대로 — 수수료를 더한 낸 돈은 「자세히」에
+      const seller = q("[data-pb-seller]");
+      if (isOfficialSeller({ sellerKey: v.doc.seller })) {
+        seller.className = "tr-badge";
+        seller.innerHTML = copyHtml("공식 판매");
+      } else {
+        seller.title = v.sellerAddress;
+        setCopyText(seller, () => t("판매자") + " " + short(v.sellerAddress));
+      }
+      if (w && w.status !== "unknown") {
+        const days = (w.until - b.at) / DAY_MS;
+        setCopyText(q("[data-pb-window]"), () => w.status === "open"
+          ? tf("산 날부터 {0}일 동안 다시 받을 수 있어요", days) + " · " + tf("{0}까지", day(w.until))
+          : tf("다시 받기 종료 {0}", day(w.until)));
+      }
+    }
     return { path: f.path, kind: v.doc.kind, left };
   });
   const use = async (what: "open" | "save") => {
@@ -176,7 +218,7 @@ export function fileRow(host: HTMLElement, b: Bought, deps: BuyUiDeps, start: bo
   };
   const wait = async (again = false) => {
     around(false); acts.innerHTML = ""; tell("", () => t(BUYER_STAGE_TEXT.sending));
-    try { await api.receive(b, s => { if (host.isConnected && s.stage !== "refused") tell("", () => stageText(s)); }, again); await ready(); }
+    try { await api.receive(b, s => { if (host.isConnected && s.stage !== "refused") tell("", () => stageText(s)); }, again); received(true); await ready(); }
     catch (e) {
       const no = await api.refusal(b).catch(() => null);
       if (no && String((e as Error)?.message) === DOOR_REFUSED_TEXT) { refused(no); return; }
@@ -208,7 +250,7 @@ export async function paintSide(host: HTMLElement, productId: string, deps: BuyU
   try {
     const info = await productInfo(productId, deps);
     if (host.dataset.at !== productId) return;
-    host.innerHTML = lookHtml(lookOf(info), `<div class="cd-acts"><button type="button" class="cd-go" data-pb-buy>${copyHtml("구매")}</button></div>`);
+    host.innerHTML = lookHtml(lookOf(info), `<div class="cd-acts"><button type="button" class="cd-go" data-pb-buy>${copyHtml("구매하기")}</button></div>`);
     const b = host.querySelector<HTMLElement>("[data-pb-buy]")!; b.onclick = () => void openProduct(productId, deps, { step: "buy", back: b });
     fillProduct(host, info, productId, deps);
   } catch (e) { if (host.dataset.at === productId) { delete host.dataset.at; host.innerHTML = say("meta", esc(problem(deps, e))); } }
@@ -233,7 +275,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
     waiting("상품 정보를 확인하는 중…");
     try {
       const info = await productInfo(productId, deps);
-      if (!draw(lookHtml(lookOf(info), acts(`<button type="button" class="cd-go" data-pb-buy>${copyHtml("구매")}</button>${shut}`)) + x)) return;
+      if (!draw(lookHtml(lookOf(info), acts(`<button type="button" class="cd-go" data-pb-buy>${copyHtml("구매하기")}</button>${shut}`)) + x)) return;
       dlg.box.querySelector<HTMLElement>("[data-pb-buy]")!.onclick = () => void confirm();
       fillProduct(dlg.box, info, productId, deps);
     } catch (e) { fail(e); }
@@ -241,6 +283,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
   const again = (left: number | null) => (left ? tf("{0}일 안에 장터의 「산 파일」에서 다시 저장할 수 있어요.", left) : t("장터의 「산 파일」에서 다시 저장할 수 있어요."));
   const bought = (b: Bought, fresh: boolean) => {
     if (b.unsure) { unsure(b); return; }
+    if (fresh) (o.onBought ?? deps.onBought)?.();
     if (!draw(say(fresh ? "cd-good" : "meta", `<span data-pb-head>${copyHtml(fresh ? "보냈어요. 이제 파일을 받아요." : "이미 샀어요. 다시 결제하지 않아요.")}</span>`) + `<div class="pb-gotbox" data-pb-row></div>` +
       `<p data-pb-later>${copyHtml("창을 닫아도 장터의 「산 파일」에서 이어서 받아요.")}</p>` + acts((deps.goBought ? `<button type="button" class="ghost" data-pb-list>${copyHtml("산 파일 보기")}</button>` : "") + shut))) return;
     dlg.box.querySelector<HTMLElement>("[data-pb-list]")?.addEventListener("click", () => { dlg.close(); deps.goBought!(); });
@@ -252,7 +295,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
   };
   const unsure = (b: Bought | null) => {
     if (!draw(`<div data-pb-unsure></div>${shut}`)) return;
-    unsureRow(dlg.box.querySelector<HTMLElement>("[data-pb-unsure]")!, b, productId, deps, r => { o.onBought?.(); bought(r, true); }, on => dlg.busy(on));
+    unsureRow(dlg.box.querySelector<HTMLElement>("[data-pb-unsure]")!, b, productId, deps, r => bought(r, true), on => dlg.busy(on));
     dlg.box.querySelector<HTMLElement>("[data-pb-unsure] .cd-acts")!.append(dlg.box.querySelector<HTMLElement>("[data-pb-stop]")!);
   };
   const confirm = async (note = ""): Promise<void> => {
@@ -274,6 +317,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
       row("판매자", `<span translate="no">${esc(short(q.prepared.view.sellerAddress))}</span>`) +
       (q.days ? row("다시 받기", esc(tf("{0}일", q.days))) : "") + `</dl>` +
       `<p class="pb-live" data-live="${q.live}">${copyHtml(DOOR_TEXT[q.live])}</p>` +
+      (q.live === "manual" ? `<p class="cd-warn" data-pb-wait>${copyHtml("돈은 지금 나가고, 파일은 판매자가 보내야 열려요.")} ${copyHtml(REFUND_BY_SELLER_TEXT)}</p>` : "") +
       `<p class="cd-warn">${copyHtml(W.warn)}</p>` +
       `<label class="cd-check"><input type="checkbox" data-pb-agree /> <span>${copyHtml(W.agree)}</span></label>` +
       `<p class="cd-need" data-pb-need>${copyHtml(W.need)}</p>` +
@@ -289,7 +333,7 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
       try {
         if (!(await deps.ensureUnlocked(t("값을 보내려면 지갑을 열어야 합니다.")))) { hold(false); line.textContent = ""; return; }
         const b = await api.pay(q, s => setCopyText(line, () => t(s === "file" ? "파일을 먼저 받아 확인하는 중… 아직 돈은 나가지 않았어요." : "보내는 중…"))); quoted = false;
-        dlg.busy(false); o.onBought?.(); bought(b, true);
+        dlg.busy(false); bought(b, true);
       } catch (e) {
         hold(false); quoted = false;
         const s = await api.status(productId).catch(() => ({ state: "unsure" as const, item: null }));
@@ -308,15 +352,16 @@ export async function openProduct(productId: string, deps: BuyUiDeps, o: OpenOpt
 
 /* ── 「산 파일」 칸 ─────────────────────────────────────────────────── */
 const PAGE = 30;
-export async function paintBought(list: HTMLUListElement, deps: BuyUiDeps): Promise<number> {
+export async function paintBought(list: HTMLUListElement, deps: BuyUiDeps, active = () => true): Promise<number> {
   const items = await theBuyer(deps.invoke).list();
+  if (!active()) return 0;
   list.innerHTML = "";
   // 기록은 몇 건이든 남아 있고 화면만 나눠 보인다.
   const more = (from: number) => {
     const part = items.slice(from, from + PAGE);
     part.forEach(b => {
       const li = document.createElement("li"); li.className = "card pb-got"; li.dataset.pbGot = String(items.indexOf(b)); list.append(li);
-      const draw = (x: Bought) => { if (x.unsure) unsureRow(li, x, x.productId, deps, draw); else { fileRow(li, x, deps, true, undefined, true); watchCovers(li, deps.invoke); } };
+      const draw = (x: Bought) => { if (x.unsure) unsureRow(li, x, x.productId, deps, r => { deps.onBought?.(); draw(r); }); else { fileRow(li, x, deps, true, undefined, true); watchCovers(li, deps.invoke); } };
       draw(b);
     });
     if (from + PAGE >= items.length) return;

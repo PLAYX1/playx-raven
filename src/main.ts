@@ -8,12 +8,15 @@ import "./talk-badges.css";
 import { looksRisky } from "./ravi-card";
 import { clearMentions, fillNoteLinks, mentionText, nip05Slot, noteBodyHtml, noteStickerOnly, openNote, personMineHtml, raviCheckNotices, refreshNotices, rememberNotes, wirePersonMine, wireTalkSocial } from "./talk-social"; // 11-09 알림·찾기·글 속 링크·NIP-05·내 글 받기
 import "./talk-social.css";
-import { addPrivateNote, circleRowHtml, fillPrivatePhotos, forgetPrivateNote, isPrivate, loadPrivate, currentAudience, privateBadgeHtml, privateNotes, privatePhotosHtml, resetAudience, showAudience, wireAudience, wireCircleRow } from "./talk-private"; // 11-23 「나만」·「친구만」 글
+import { addPrivateNote, circleRowHtml, fillPrivatePhotos, forgetPrivateNote, isPrivate, loadPrivate, currentAudience, privateBadgeHtml, privateNotes, privatePhotosHtml, resetAudience, restoreAudience, showAudience, wireAudience, wireCircleRow } from "./talk-private"; // 11-23 「나만」·「친구만」 글
 import { avatarImgHtml, personPictureSrc, roomPictureSrc, setAvatarPicture, reportPicture, wireTalkMedia } from "./talk-media"; // 11-13 링크·미리보기·방 사진·내 사진 이름표
 import { openMyProfile } from "./talk-profile-sheet"; // 11-30 내 얼굴 누르면 내 프로필(카톡처럼)
 import { myHeadHtml, nameCardAfterMe, saveTalkName, setMyTalkName, wireTalkIdentity } from "./talk-identity"; // 0.9.0 이야기 이름표 — 레인A
+import { bindDraftAudience, clearDraft, draftAt, onDraftLeave, roomDraft, switchDraft } from "./talk-drafts"; // 쓰다 만 글은 대화마다 따로(쪽지 글이 공개 방으로 새지 않게)
 import "./app-lock"; // 잠긴 기본 화면·매장용 읽기 전용 + 다크 돈 카드(docs/design/lock-and-dark.md)
 import "./wallet-lock-refusal"; // 「지갑 암호 없음」 안내 + 트레이 거절 이벤트 — 시작 때부터 필요한 작은 조각
+import { bindCloudKeyPrompt, readCloudKey } from "./cloud-key";
+bindCloudKeyPrompt((offline) => ask(t("지갑 암호"), t(offline ? "노드가 꺼져 있어요. 백업 암호로 정한 지갑 암호를 입력해 주세요." : "백업 내용을 보려면 지갑 암호를 입력해 주세요."), { password: true }));
 void import("./wallet-file"); // 지갑 파일 내보내기·가져오기 + 백업 열쇠 52글자 종이 단계(0.8.7). 0.9.0 병합: 메인 묶음 1000KB 예산 때문에 지연 로딩
 import { routeBackupDrop } from "./backup-drop-route"; // 0.9.0 — 놓은 .pxlock·.rvwallet 은 자산 드롭보다 먼저 복원 확인 창으로
 import "./sales-account.css";
@@ -336,7 +339,7 @@ import { listen } from "@tauri-apps/api/event";
 
 
 import { copyHtml, setCopyText, t, tf, lang, setLang, LANG_NAMES, startI18n, type CoreLang } from "./i18n";
-import { startCard, startKind, durText, walletWaitText, pctText, type NodeBoot, type NodeSeen, type DiskNow } from "./node-start";
+import { startCard, startKind, busyButSynced, durText, walletWaitText, pctText, type NodeBoot, type NodeSeen, type DiskNow } from "./node-start";
 import { amountProblemText, bindAmountInput, fmtCount, fmtRvn, fmtSats, readAmount, setAmountRvn, setAmountSats } from "./amount-ui";
 import { koreanAmountWords, rvnNumberToSats, satsToRvnNumber } from "./amount-locale";
 import {
@@ -1196,20 +1199,35 @@ async function ensureAssets() {
   await loadAssets(false).catch(() => {});
 }
 
+/** 12-23 다시 읽기 — 켠 직후 노드·파일창고가 늦으면 자산이 사라진 것처럼 비어 보였다. 10·20·40·60·60초 뒤에만, 그만큼만 다시 묻는다. */
+const ASSET_RETRY_MS = [10_000, 20_000, 40_000, 60_000, 60_000];
+let assetRetry = 0, assetRetryTimer = 0;
+function retryAssets(thenScan: boolean) {
+  if (assetRetryTimer || assetRetry >= ASSET_RETRY_MS.length) return;
+  assetRetryTimer = window.setTimeout(() => { assetRetryTimer = 0; void loadAssets(thenScan); }, ASSET_RETRY_MS[assetRetry++]);
+}
+
 async function loadAssets(thenScan = true) {
   $("summary").textContent = "자산을 불러오는 중…";
   try {
     const list = await invoke<Asset[]>("list_assets");
     assets.clear();
     list.forEach((a) => assets.set(a.name, a));
-    pinned = new Set(await invoke<string[]>("pin_list"));
+    // 내 자산은 노드가 안다. 파일창고(IPFS)가 아직 안 켜졌어도 목록은 바로 보여 준다.
+    renderList();
+    const pins = await invoke<string[]>("pin_list").catch((e) => { $("summary").textContent = errText(e); return null; });
     fingerprints = new Set(await invoke<string[]>("create_fingerprints").catch(() => [] as string[]));
     checkOwnerTokens();
+    // 보관 여부를 모르면 「보관 안 됨」으로 단정하는 점검·일괄 보관은 돌리지 않는다 — 다시 읽은 뒤에 한다.
+    if (!pins) return retryAssets(thenScan);
+    pinned = new Set(pins);
     await keep.onLoaded();
     renderList();
+    assetRetry = 0;
     if (thenScan) startScan();
   } catch (e) {
     $("summary").textContent = errText(e);
+    retryAssets(thenScan);
   }
 }
 
@@ -2085,7 +2103,8 @@ function wireCloudKey(): void {
   let key = "";
   show.onclick = async () => {
     try {
-      const r = await invoke<any>("cloud_key_show");
+      const r = await readCloudKey();
+      if (!r) return;
       key = String(r?.key || "");
       box.textContent = key;
       box.classList.add("on");
@@ -2476,12 +2495,14 @@ async function paintStatusDots() {
     // 11-12 — 막 띄운 노드는 몇 초 동안 포트를 안 연다(닿지 못함). 기록이 「켜는 중」이면 꺼짐이 아니다.
     const b = await nodeBoot();
     if (!nodeWarming) nodeWarming = !!b?.booting && !b?.stalled;
+    const lateOnly = busyButSynced(b, errText(e)); // 다 받은 노드가 답만 늦다 — 「여는 중」이 아니다.
+    if (lateOnly) nodeWarming = false;
     // 12-07 — 살아 있는데 바빠서 답이 늦는 노드가 장부를 받는 중이면 「장부 여는 중」이 아니다. 기록에서 읽은 진행률을 보여 준다.
     const syncPct = nodeWarming && startKind(b, errText(e)) === "sync" ? Math.max(0, Math.min(1, Number(b?.progress ?? 0))) * 100 : null;
-    set("d-node", "d-node-t", nodeLine(syncPct !== null ? { kind: "sync", pct: syncPct } : { kind: nodeWarming ? "warm" : "down" }));
+    set("d-node", "d-node-t", nodeLine(lateOnly ? { kind: "ok" } : syncPct !== null ? { kind: "sync", pct: syncPct } : { kind: nodeWarming ? "warm" : "down" }));
     setSyncBar(syncPct);
-    nodeUp = false;
-    dotSum.node = syncPct !== null ? "sync" : nodeWarming ? "warm" : "down";
+    nodeUp = lateOnly;
+    dotSum.node = lateOnly ? "ok" : syncPct !== null ? "sync" : nodeWarming ? "warm" : "down";
     if (syncPct !== null) dotSum.pct = syncPct;
   }
   paintDotSum();
@@ -2948,7 +2969,7 @@ async function refreshOverview() {
   const show = Number.isFinite(incoming) && incoming > 0;
   if (row) row.hidden = !show;
   if (show) setCopyText($("overview-incoming"), () => fmtRvn(incoming));
-  paintV2Krw(typeof confirmed === "number" && Number.isFinite(confirmed) && confirmed >= 0 ? confirmed : null, invoke);
+  paintV2Krw(shown, invoke); // 화면에 보이는 잔액과 같은 값 — 답이 늦은 한 번 때문에 원화만 「확인 중」이 되지 않게.
   if (wallet.status === "fulfilled") setHomeCards({ incoming: Number.isFinite(incoming) ? incoming : null, confirmed: typeof confirmed === "number" && Number.isFinite(confirmed) ? confirmed : null, nodeAt: Date.now() });
 }
 
@@ -5564,7 +5585,7 @@ function myNotesLine(r: any): string {
 }
 
 /* ── 0.9.17 장터·「내 글」·피드 메뉴 (src/listing-market.ts — 처음 쓸 때 따로 내려받는다) ── */
-const listingDeps = () => ({ invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text), canBuy: true });
+const listingDeps = () => ({ onPaid: () => { void quietly(refreshOverview); }, invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args), ensureUnlocked, errText, fmtQty, seedGuard: (text: string) => confirmSeedLeak(text), canBuy: true });
 let listingMarket: { enter(open?: "browse" | "bought" | "mine"): void } | undefined;
 let arcadeMarket: { enter(): void; refresh(): void; upload(p?: import("./arcade-upload").PhonePreset): void } | undefined;
 /** 다음에 장터를 열 때 「게임 올리기」부터(「바로 팔기」 안내에서). */
@@ -5602,6 +5623,7 @@ function openFeed() {
   talkIdle(false);
   const 쪽지였나 = !!tkDmUi?.active();
   tkDmUi?.close(false);
+  switchDraft(roomDraft(""));
   if (tkRoom !== "" || 쪽지였나) {
     tkRoom = "";
     delete $("tk-list").dataset.loaded;
@@ -5663,6 +5685,7 @@ function showPage(id: string) {
   if (id === "profile") void paintProfile();
   // 11-07 「내 글 서랍」 — 옛 「내 글」(글자 30개)을 바꿨다: 폰 글까지 모은 내 글·사진만·나만의 폴더·#태그(src/my-drawer.ts).
   if (id === "profile") void import("./my-drawer").then(({ paintMyDrawer }) => paintMyDrawer($("rv-profile-posts"), { invoke: (cmd, args) => invoke(cmd, args), errText, statusLine: myNotesLine }, openFeed)).catch((e) => paintLoadFail($("rv-profile-posts"), () => showPage("profile"), "my-drawer", e));
+  if (id === "trade") void quietly(refreshOverview);
   if (id === "trade") void import("./listing-market").then(({ mountListingMarket }) => {
     if (!listingMarket) listingMarket = mountListingMarket($("page-trade"), listingDeps());
     if (currentPage === "trade") listingMarket.enter(tradeOpen);
@@ -7231,6 +7254,7 @@ function tkPaintRoomList(rooms: any[]) {
 function tkOpenRoom(id: string) {
   tkDmUi?.close(false); // 쪽지를 보고 있었으면 닫고 이 방으로
   talkIdle(false);
+  switchDraft(roomDraft(id));
   tkRoom = id;
   if (tkRoom && !tkRoomNames.has(tkRoom) && isOfficialRoomId(tkRoom)) tkRoomNames.set(tkRoom, t(OFFICIAL_ROOM_TITLE));
   tkDmUi?.roomOpened(tkRoom);
@@ -8720,14 +8744,16 @@ function tk임시풍선(text: string): HTMLElement | null {
   return wrap;
 }
 
-async function talkSend() {
+/** again = 「다시 보내기」로 보내는 옛 글. 없으면 입력칸의 글을 보낸다(쓰던 새 글을 덮어쓰지 않는다). */
+async function talkSend(again?: string) {
   if (tkDmUi?.active()) {
     // 쪽지에는 아직 사진을 못 싣는다(폰의 암호 사진 kind 15 는 다음 차례) — 붙인 사진은 말없이 버리지 않고 알린다.
     if (tkPhoto) { tkClearPhoto(); $("tk-note").textContent = t("쪽지에는 아직 사진을 보낼 수 없어요. 글만 보냅니다."); }
     return void tkDmUi.send();
   }
   const box = $("tk-text") as HTMLTextAreaElement;
-  const text = box.value.trim();
+  const text = (again ?? box.value).trim();
+  const 쓴곳 = draftAt();
   // 사진이 걸려 있으면 글이 비어도 보낸다 — 사진 한 장이 곧 본문인 나이대다.
   if (!text && !tkPhoto) return;
   // 0.9.60 복구 단어처럼 보이면 보내기 전에 한 번 묻는다(기본 「보내지 않기」 — 글은 칸에 그대로).
@@ -8735,13 +8761,12 @@ async function talkSend() {
   // 11-10 페이블: 돈·비밀 단어·딴 데로 끌어내는 말이 있던 글에 답장하면 보내기 전에 한 번 더 묻는다(막지는 않는다).
   if (tkReply?.risky && !(await sure(t("돈·비밀 단어 이야기가 있던 글이에요"), t("그래도 이 답장을 보낼까요? 돈을 보내 달라거나 복구 단어·비밀번호를 묻는 사람은 사기일 수 있어요."), t("보내기")))) return;
   // 11-23 소식 글쓰기 「누구에게: 친구만 / 나만」 — 비공개 글(4470)로. 방·쪽지에는 이 칸이 없다.
+  if (draftAt() !== 쓴곳) return; // 묻는 사이 다른 대화로 옮겼다 — 거기에 올리지 않는다
   if (!tkRoom && currentAudience() !== "all") return void talkSendPrivate(text);
-  if (tkPhoto) return void talkSendPhoto(text);
+  if (tkPhoto && again === undefined) return void talkSendPhoto(text);
   // 누른 즉시 붙는다. 입력칸도 즉시 비운다 — 그래야 다음 말을 바로 친다.
   const 임시 = tk임시풍선(text);
-  box.value = "";
-  box.style.height = "auto";
-  box.style.overflowY = "hidden";
+  if (again === undefined) { box.value = ""; box.style.height = "auto"; box.style.overflowY = "hidden"; }
   $("tk-note").textContent = "";
   try {
     const 보낸방 = tkRoom;
@@ -8765,8 +8790,7 @@ async function talkSend() {
     // 🔴 못 갔으면 지운다. 그리고 **글을 돌려준다** — 다시 치게 만들지 않는다.
     임시?.classList.remove("pending");
     const retry = 임시?.querySelector(".tstamp");
-    if (retry) { retry.textContent = t("못 보냈어요 · 다시 보내기"); (retry as HTMLElement).onclick = () => { 임시?.remove(); box.value = text; void talkSend(); }; }
-    box.style.height = "auto";
+    if (retry) { retry.textContent = t("못 보냈어요 · 다시 보내기"); (retry as HTMLElement).onclick = () => { 임시?.remove(); void talkSend(text); }; }
     $("tk-note").innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
   }
 }
@@ -8790,7 +8814,7 @@ async function talkSend() {
  */
 /** 「나만」·「친구만」 글 보내기. 사진은 잠가서(암호문) 올린다. 보낸 뒤 「누구에게」는 「모두」로 되돌린다. */
 async function talkSendPrivate(text: string) {
-  const box = $("tk-text") as HTMLTextAreaElement;
+  const 쓴곳 = draftAt();
   const send = $("tk-send") as HTMLButtonElement;
   const p = tkPhoto;
   send.disabled = true;
@@ -8801,9 +8825,8 @@ async function talkSendPrivate(text: string) {
       path: p?.path ?? null, name: p && !p.path ? p.name : null, bytes: p && !p.path ? (p.bytes ?? null) : null,
     });
     addPrivateNote(r?.note);
-    box.value = "";
-    box.style.height = "auto";
-    if (p) tkClearPhoto();
+    clearDraft(쓴곳);
+    if (p && tkPhoto === p) tkClearPhoto();
     resetAudience();
     $("tk-note").textContent = "";
     void talkPaint({ cached: true });
@@ -8817,7 +8840,7 @@ async function talkSendPrivate(text: string) {
 async function talkSendPhoto(text: string) {
   const p = tkPhoto;
   if (!p) return;
-  const box = $("tk-text") as HTMLTextAreaElement;
+  const 쓴곳 = draftAt(), 보낼방 = tkRoom, 답할글 = tkReply;
   const send = $("tk-send") as HTMLButtonElement;
   const pick = $("tk-photo") as HTMLButtonElement;
   const cancel = $("tk-photocancel") as HTMLButtonElement;
@@ -8855,17 +8878,16 @@ async function talkSendPhoto(text: string) {
       name: p.path ? null : p.name,
       bytes: p.path ? null : (p.bytes ?? null),
       text: mentionText(text),
-      room: tkRoom || null,
-      replyTo: tkReply?.id ?? null,
-      replyPub: tkReply?.pub ?? null,
-      replyRoot: tkReply?.root ?? null,
-      replyRootPub: tkReply?.rootPub ?? null,
+      room: 보낼방 || null,
+      replyTo: 답할글?.id ?? null,
+      replyPub: 답할글?.pub ?? null,
+      replyRoot: 답할글?.root ?? null,
+      replyRootPub: 답할글?.rootPub ?? null,
     });
     clearMentions();
     tkSetReply(null);
-    box.value = "";
-    box.style.height = "auto";
-    tkClearPhoto();
+    clearDraft(쓴곳);
+    if (tkPhoto === p) tkClearPhoto();
     // 🔴 응답의 `say` 를 **그대로.** 여기서 요약하면 경고가 사라진다.
     tkSaid(String(r?.say || ""));
     setTimeout(() => void talkPaint(), 1200);
@@ -12569,7 +12591,7 @@ const MODE_SAY: Record<string, string> = {
 };
 
 const MODE_HINT: Record<string, string> = {
-  fill: "아이스 아메리카노 4500원 넣어줘",
+  fill: "내 잔액 얼마야? · 노래 팔고 싶어 · 게임 찾아줘",
   ask: "레이븐코인으로 받으면 뭐가 좋아?",
   debate: "커피값을 4500원으로 올릴까?",
 };
@@ -13241,6 +13263,25 @@ async function raviInstantDo(x: RaviInstant, q: string) {
       (x.amount !== null ? p(c("금액: {0} RVN", fmtQty(x.amount))) : "") +
       `<p class="meta">${c("라비는 보내지 않아요. 주소·금액을 확인하고 직접 「검토」와 「보내기」를 눌러 주세요.")}</p>`);
     return;
+  }
+  if (x.kind === "sell") {
+    if (x.what === "game") { arcadeUploadNext = true; showPage("trade"); }
+    else if (songSellOpen()) { showPage("song-sell"); await (await songSellMount()).pickKind(x.what); }
+    else return say("sell", "팔기 준비", p(c("이 화면은 판매자 기능을 켜야 볼 수 있어요.")));
+    const line = { music: "노래 올리는 화면을 열었어요. 파일을 놓으면 제목부터 채워 드려요.", book: "책 올리는 화면을 열었어요. PDF나 EPUB 파일을 놓아 주세요.", digital: "파일 올리는 화면을 열었어요. 팔 파일을 놓아 주세요.", game: "게임 올리는 화면을 열었어요. 게임 폴더를 골라 주세요." }[x.what];
+    return say("sell", "팔기 준비", p(c(line)) + `<p class="meta">${c("값과 권리를 확인하고 마지막 「올리기」는 직접 눌러 주세요.")}</p>`);
+  }
+  if (x.kind === "find") {
+    showPage("trade");
+    const box = $("tr-query") as HTMLInputElement;
+    box.value = x.words;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    return say("find", "장터에서 찾기", p(x.words ? c("장터에서 「{0}」을(를) 찾았어요. 없으면 다른 말로 불러 주세요.", x.words) : c("장터를 열었어요. 찾는 제목을 말해 주시면 골라 드려요.")));
+  }
+  if (x.kind === "friend") {
+    showPage("talk");
+    tkDmUi?.openBox();
+    return say("friend", "친구 추가", p(c("친구의 이야기 아이디(npub1…)를 붙여 넣으면 바로 대화할 수 있어요.")));
   }
   // 화면 열기
   const name = INSTANT_PAGE_NAME[x.page] || x.page;
@@ -16944,16 +16985,28 @@ async function saveSweep(enabled: boolean) {
   }
   const above = amountOrNaN(aboveEl);
   const keep = keepEl.value.trim() && readAmount(keepEl).ok ? amountOrNaN(keepEl) : 0;
+  const previous = $("sw-note").textContent;
   $("sw-note").textContent = enabled ? "확인 중…" : "끄는 중…";
   try {
-    // 끌 때는 주소를 검사하지 않는다 — 잘못 저장해 둔 주소 때문에 끌 수조차
-    // 없게 되면, 사장님은 기능을 못 끄고 우리에게 전화한다.
-    await invoke("sweep_configure", {
-      toAddress: to,
-      above: isFinite(above) ? above : 0,
-      keep: isFinite(keep) ? keep : 0,
-      enabled,
-    });
+    // 🔴 풀린 지갑에서도 다른 사람이 받는 주소를 바꾸지 못하게 한다.
+    let passphrase: string | null = null;
+    if (enabled && (await invoke<{ encrypted: boolean }>("wallet_lock_state")).encrypted) {
+      passphrase = await ask(t("지갑 암호"), t("매출을 옮길 주소를 저장하려면 지갑 암호를 입력해 주세요."), { password: true });
+      if (passphrase === null) {
+        $("sw-note").textContent = previous;
+        return;
+      }
+    }
+    try {
+      await invoke("sweep_configure", {
+        toAddress: to,
+        above: isFinite(above) ? above : 0,
+        keep: isFinite(keep) ? keep : 0,
+        enabled, passphrase,
+      });
+    } finally {
+      passphrase = null;
+    }
     $("sw-note").textContent = enabled ? "켰습니다." : "껐습니다.";
     await loadSweep();
   } catch (e: any) {
@@ -21786,8 +21839,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   //    없어서** 사진을 못 보냈다. 만들어 놓고 안 부르는 그 병이다.
   $("tk-photo").addEventListener("click", () => talkPickPhoto());
   // 11-08 라비 글쓰기 돕기(다듬기·짧게·그림 만들기) — 고친 글은 칸에만 들어가고 보내기는 사람이 누른다.
-  wirePostHelp({ invoke: (cmd, args) => invoke(cmd, args), provider: () => aiProvider, t, sure, errText, stagePhoto: p => tkStagePhoto(p) });
+  const postHelp = wirePostHelp({ invoke: (cmd, args) => invoke(cmd, args), provider: () => aiProvider, t, sure, errText, stagePhoto: p => tkStagePhoto(p) });
   $("tk-photocancel").addEventListener("click", () => tkClearPhoto());
+  onDraftLeave(() => { if (tkPhoto) tkClearPhoto(); if (tkReply) tkSetReply(null); postHelp?.left(); });
+  bindDraftAudience({ get: currentAudience, set: restoreAudience }); // 골라 둔 사진·답장도 다른 대화로 따라가지 않는다
   // 「이 컴퓨터를 끄면 상대가 사진을 못 볼 수 있습니다」는 읽고 닫는 말이다.
   $("tk-saidclose").addEventListener("click", () => {
     $("tk-said").hidden = true;

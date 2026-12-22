@@ -130,7 +130,7 @@ test('경매 화면 v6 — 400·720·1280', async () => {
       if (all) await shot(page, 'row', width);
       // 목록
       await page.click('#au-host [data-au-all]'); await page.waitForSelector('#au-host .au-tabs');
-      assert.equal(await page.$eval('#page-trade > h2', e => getComputedStyle(e).display), 'none', '경매 화면에서는 위 「장터」 제목을 숨긴다');
+      assert.equal(await page.$eval('#page-trade > .tr-head', e => getComputedStyle(e).display), 'none', '경매 화면에서는 위 「장터」 제목을 숨긴다');
       r = await checkScreen(page, `목록 ${width}`); assert.deepEqual(r.filled, ['+ 경매 올리기']);
       if (width === 400) assert.equal(await page.$eval('#au-host .au-grid', e => getComputedStyle(e).gridTemplateColumns.split(' ').length), 2, '400: 목록 2열');
       assert.ok(await page.$eval('#au-host [data-au-reload]', e => e.getBoundingClientRect().height >= 44), '새로 읽기 누름 44px');
@@ -223,17 +223,33 @@ test('경매 화면 v6 — 400·720·1280', async () => {
       if (width === 1280) await shot(page, 'detail-unique', width);
       await page.close();
       if (!all) continue;
-      // 빈 상태 — 카드 한 칸
+      // 빈 상태 — 머리의 경매 입구
       page = await browser.newPage(); await page.setViewport({ width, height: 760 });
       await open(page, { rows: [], serverTime: now });
       await goTrade(page);
-      await page.waitForFunction(() => { const h = document.querySelector('#au-host'); return h && !h.hidden && h.querySelector('.au-empty'); }, { timeout: 15000 });
-      r = await checkScreen(page, `빈 상태 ${width}`);
-      assert.match(r.text, /내 경매 ›/); assert.deepEqual(r.filled, ['+ 경매 올리기']);
-      assert.equal(await page.$eval('#au-host .au-empty .au-main', e => Math.round(e.getBoundingClientRect().height)), 40, '빈 상태 올리기 단추 40px'); assert.match(r.text, /\+ 경매 올리기/); assert.match(r.text, /지금 진행 중인 경매가 없어요/);
-      assert.equal(await page.$('#au-host .au-card'), null);
+      await page.waitForSelector('#au-entry', { visible: true });
+      assert.equal(await page.$('#au-host .au-empty, #au-host .au-card'), null);
+      assert.match(await page.$eval('#au-entry', b => b.textContent), /경매 ›/);
       await shot(page, 'empty', width);
+      await page.click('#au-entry');
+      await page.waitForSelector('#au-host [data-au-tab="mine"][aria-selected="true"]', { visible: true });
+      r = await checkScreen(page, `내 경매 ${width}`);
+      assert.deepEqual(r.filled, ['+ 경매 올리기']);
+      await page.click('#au-host [data-au-back]');
+      await page.waitForSelector('#au-entry', { visible: true });
       await page.close();
+      // Local work must stay accessible even with no live listings or server tasks.
+      if (width === 400) for (const key of ['pending', 'done', 'lots']) {
+        page = await browser.newPage(); await page.setViewport({ width, height: 760 });
+        await open(page, { rows: [], serverTime: now });
+        await page.evaluate(k => localStorage.setItem(`rv.auction.${k}.v1`,
+          JSON.stringify([k === 'pending' ? '{}' : { txid: 'a'.repeat(64), kind: 'list', vout: 0 }])), key);
+        await goTrade(page);
+        await page.waitForSelector('#au-host [data-au-all="mine"]', { visible: true, timeout: 5000 });
+        assert.ok(await page.$eval('#au-entry', e => e.hidden), key);
+        await page.evaluate(k => localStorage.removeItem(`rv.auction.${k}.v1`), key);
+        await page.close();
+      }
       // 목록 읽기 실패 — 「다시 읽기」
       page = await browser.newPage(); await page.setViewport({ width, height: 760 });
       await open(page, 'broken');

@@ -9,12 +9,13 @@
  *   → **잠긴 파일 전체를 이 컴퓨터에 받아 sha256 확인**(core held-file 이 바이트를, Rust product_file_keep 이 디스크를 각각 · 없으면 서명·전송을 거절) → 지금 판 다시 → 주문 자리 적기 → 서명(전송 없음 · Rust 원장에 먼저 적힘) → 열람 개인키 보관 → 서명 기록(거래 번호·쓰는 동전)과 요청 글을 주문에 적고 다시 읽기 → 전송(Rust 가 디스크의 기록을 다시 확인).
  */
 import type { DeliverRelay } from "../core/creator/auto-deliver-nostr";
-import { doorBuyer, doorLive, doorOfDoc, NO_DOOR_TEXT, KEY_STORE_NOT_READY, PRODUCT_GONE_TEXT, PRODUCT_UNKNOWN_TEXT, type BuyerKeys, type BuyerState, type CurrentDoc, type DoorLive, type DoorPort, type PaymentOutcome } from "../core/creator/door-buyer";
+import { doorBuyer, doorLive, doorOfDoc, DOOR_TEXT, NO_DOOR_TEXT, KEY_STORE_NOT_READY, PRODUCT_GONE_TEXT, PRODUCT_UNKNOWN_TEXT, type BuyerKeys, type BuyerState, type CurrentDoc, type DoorLive, type DoorPort, type PaymentOutcome } from "../core/creator/door-buyer";
 import { ORDER_GONE, doorOrders, type DoorOrder, type DoorOrders } from "../core/creator/door-orders";
 import { HoldError, cipherFileOf, fetchInParts, type FetchCipher, type HeldStore } from "../core/creator/held-file";
 import { SALES_CLOSED_TEXT, SALES_SWITCH_ON, checkBeforeSend, paymentPlan, prepareBuy, receiptFor, requireProductFile, type PreparedBuy } from "../core/creator/product-buy";
 import { checkSongFile, openProblem, openSong, readSongProduct, songDownloadWindow, songRequest } from "../core/creator/product-receive";
 import { canonicalJson } from "../core/creator/bytes";
+import { SELLER_STATUS_D, SELLER_STATUS_KIND, pickSellerStatus } from "../core/creator/seller-status";
 import { newLockKeypair } from "../core/creator/lock";
 import type { VerifiedProductLock } from "../core/creator/product-lock";
 import { lockDownloadDays } from "../core/creator/product-lock-shape";
@@ -22,6 +23,29 @@ import type { NostrEvent } from "../core/talk/event";
 import { embeddedFee, feeVerified } from "./song-sell-core";
 
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+function doorReader(invoke: Invoke): Pick<DeliverRelay, "query"> {
+  return {
+    async query(filters) { const out = await Promise.all(filters.map(filter => invoke<NostrEvent[]>("product_door_query", { filter }))); return { events: out.flat() }; },
+  };
+}
+
+/** 오래된 신호로 막기까지의 여유. 신호는 5분마다 새로 나오고 30분 뒤 사라진다 — 두세 번 놓치거나 이 컴퓨터 시계가 조금 틀려도 살 수 있어야 한다. */
+const GONE_SEC = 25 * 60;
+/** 판매자 컴퓨터가 꺼진 것이 **확실한가** — 끄면서 남긴 신호이거나, 다섯 번 이어서 소식이 없다. 신호가 없으면 모르는 것이다. */
+async function surelyOff(door: string, relay: Pick<DeliverRelay, "query">, nowSec: number): Promise<boolean> {
+  try {
+    const { events } = await relay.query([{ kinds: [SELLER_STATUS_KIND], authors: [door], "#d": [SELLER_STATUS_D], limit: 5 }]);
+    const s = pickSellerStatus(events.filter(e => e?.pubkey === door), nowSec).get(door);
+    return !!s && (s.state === "closed" || nowSec - s.at > GONE_SEC);
+  } catch { return false; }
+}
+
+// 장터 안내 전용. 구매 확인은 항상 새 신호를 읽는다.
+export async function deliveryHint(invoke: Invoke, door: string) {
+  const state = await doorLive(door, doorReader(invoke));
+  return { state, text: state === "on" ? "결제가 확인되면 바로 받아요" : state === "off" ? "지금은 판매자 컴퓨터가 꺼져 있어요. 켜지면 살 수 있어요" : state === "manual" ? DOOR_TEXT[state] : "사면 파일을 이 앱에서 받아요" };
+}
+
 const hexOf = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
 const unhex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], b => parseInt(b, 16));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -97,7 +121,7 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
     };
   })();
   const relay: DeliverRelay = {
-    async query(filters) { const out = await Promise.all(filters.map(filter => invoke<NostrEvent[]>("product_door_query", { filter }))); return { events: out.flat() }; },
+    ...doorReader(invoke),
     async publish(event) { const n = await invoke<number>("product_door_publish", { event }); return [{ relay: "", ok: n > 0, message: "" }]; },
   };
   /** 사이트의 지금 판 — 서명·상품 번호까지 맞을 때만 ok. */
@@ -171,6 +195,8 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
     // 파일이 그 자리에 있는지(서명된 주소만 · 크기·해시). Rust 가 방금 확인한 문서의 주소만 부른다.
     const [file, live] = await Promise.all([checkSongFile(cur.doc, productId, fetchRange(productId)), doorLive(door, relay, Math.floor(now() / 1000))]);
     if (file.state !== "ok") throw new BuyError("file", FILE_SAY);   // 거래는 아직 만들지도 않았다
+    // 12-22 꺼진 것이 확실하면 돈부터 받지 않는다. 신호가 잠깐 늦은 것·모름·직접 보냄은 안내만.
+    if (live === "off" && await surelyOff(door, relay, Math.floor(now() / 1000))) throw new BuyError("door", OFF_SAY);
     const p = await invoke<{ id: string; orderHash: string; priceAtoms: string; feeAtoms: string; networkFeeAtoms: string; totalAtoms: string; balanceAtoms?: string | null }>("product_buy_prepare", { productId, order: plan.order });
     const sum = BigInt(prepared.split.totalAtoms) + BigInt(p.networkFeeAtoms);
     if (p.orderHash !== plan.orderHash || p.priceAtoms !== prepared.split.totalAtoms || p.feeAtoms !== prepared.split.feeAtoms || String(sum) !== p.totalAtoms) { await invoke("product_buy_cancel"); throw new BuyError("moved", SAY.moved); }
@@ -263,5 +289,6 @@ export function productBuyer(invoke: Invoke, o: BuyerOptions = {}) {
   };
 }
 export type ProductBuyer = ReturnType<typeof productBuyer>;
+export const OFF_SAY = "지금은 판매자 컴퓨터가 꺼져 있어서 결제를 막았어요. 판매자가 켜지면 살 수 있어요. 돈은 나가지 않았어요.";
 export const FILE_SAY = "지금은 파일을 받을 수 없어서 결제를 막았어요. 판매자 컴퓨터가 꺼져 있을 수 있어요. 돈은 나가지 않았어요.";
 const extOfPath = (p: string) => (/\.([a-z0-9]{1,5})$/i.exec(p)?.[1] ?? "").toUpperCase();

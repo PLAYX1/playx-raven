@@ -61,6 +61,11 @@ mod paths {
     // 실제 paths.rs 의 옛 위치 → 새 위치 변환. 시험 자리에는 옛 위치가 없으므로 그대로 돌려준다.
     pub fn rebase_legacy_path(s: &str) -> String { s.to_string() }
 }
+mod walletfile {
+    // 가짜: 이 틀은 비밀번호 확인을 시험하지 않는다. 불리면 거절한다(열리지 않는 쪽).
+    pub async fn reauth(_: &str) -> Result<(), String> { Err("fixture has no wallet".into()) }
+    pub async fn reauth_for_restore(_: &str) -> Result<(), String> { Err("fixture has no wallet".into()) }
+}
 mod raven {
     use serde_json::{json, Value};
     use std::sync::atomic::{AtomicUsize, Ordering};

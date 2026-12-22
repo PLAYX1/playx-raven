@@ -459,3 +459,63 @@ test('0.9.60 설정 › 백업과 복구: 「만든 곳: 이 컴퓨터 노드 v4
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
+
+test('12-22 쓰다 만 쪽지는 공개 방·광장·다른 사람에게 따라가지 않고, 돌아오면 그대로 있다', async () => {
+  const { page, errors } = await open();
+  const val = () => page.$eval('#tk-text', (b) => b.value);
+  const chat = async (key) => { await page.evaluate((k) => document.querySelector(`[data-chat-key="${k}"]`).click(), key); await page.waitForFunction((k) => document.querySelector('#tk-list')?.dataset.loaded === `dm:${k}`, {}, key); };
+  try {
+    await page.evaluate(() => { window.__posts = []; const real = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a) => { if (/^talk_(post|photo_post|private_post)$/.test(c)) { window.__posts.push(c); return {}; } return real(c, a); }; });
+    await chat(KIM);
+    await page.type('#tk-text', '민수야 이건 우리 둘만 아는 얘기야');
+    await page.evaluate((r) => document.querySelector(`[data-chat-room="${r}"]`).click(), ROOM);
+    assert.equal(await val(), '', '공개 방 칸은 비어 있다');
+    await page.focus('#tk-text'); await page.keyboard.press('Enter'); await settle(200);
+    assert.deepEqual(await page.evaluate(() => window.__posts), [], '엔터를 눌러도 아무것도 공개되지 않는다');
+    await page.type('#tk-text', '방에 쓸 말');
+    await chat(GROUP);
+    assert.equal(await val(), '', '단톡 칸도 비어 있다');
+    await chat(KIM);
+    assert.equal(await val(), '민수야 이건 우리 둘만 아는 얘기야', '돌아오면 쓰던 글이 있다');
+    await page.click('#tk-side-square'); await settle(200);
+    assert.equal(await val(), '', '광장 칸도 비어 있다');
+    await page.click('#tk-side-chats'); await settle(100);
+    await page.evaluate((r) => document.querySelector(`[data-chat-room="${r}"]`).click(), ROOM);
+    assert.equal(await val(), '방에 쓸 말');
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('12-22 「나만」으로 쓰던 글은 다른 대화에 다녀와도 「나만」 그대로다', async () => {
+  const { page, errors } = await open();
+  const aud = () => page.$eval('#tk-aud [data-aud].on', (b) => b.dataset.aud);
+  try {
+    await page.click('#tk-side-square'); await settle(300);
+    await page.evaluate(() => document.querySelector('#tk-aud [data-aud="self"]').click());
+    await page.type('#tk-text', '나만 볼 일기');
+    await page.click('#tk-side-chats'); await settle(100);
+    await page.evaluate((k) => document.querySelector(`[data-chat-key="${k}"]`).click(), KIM); await settle(300);
+    assert.equal(await page.$eval('#tk-text', (b) => b.value), '');
+    await page.click('#tk-side-square'); await settle(300);
+    assert.equal(await page.$eval('#tk-text', (b) => b.value), '나만 볼 일기');
+    assert.equal(await aud(), 'self', '글만 돌아오고 대상이 「모두」가 되면 엔터 한 번에 공개된다');
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('12-22 「다시 보내기」는 쓰던 새 글을 덮어쓰지 않는다', async () => {
+  const { page, errors } = await open();
+  try {
+    await page.evaluate(() => { window.__fail = 1; const real = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a) => { if (c === 'talk_dm_send' && window.__fail-- > 0) throw '연결이 끊겼어요'; return real(c, a); }; });
+    await page.evaluate((k) => document.querySelector(`[data-chat-key="${k}"]`).click(), KIM);
+    await page.waitForFunction((k) => document.querySelector('#tk-list')?.dataset.loaded === `dm:${k}` && document.querySelector('[data-dm]'), {}, KIM);
+    await page.type('#tk-text', '첫 글'); await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-retry]');
+    await page.type('#tk-text', '쓰던 새 글');
+    await page.click('[data-retry]');
+    await page.waitForFunction(() => window.__sent.length === 1);
+    assert.equal((await page.evaluate(() => window.__sent))[0].text, '첫 글');
+    assert.equal(await page.$eval('#tk-text', (b) => b.value), '쓰던 새 글');
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});

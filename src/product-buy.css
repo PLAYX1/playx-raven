@@ -46,3 +46,27 @@ html body .pb-acts button { min-height: 48px !important; margin: 0; padding: 0 2
 html body .mp audio { display: none !important; }
 .cd-box [data-pb-unsure] .cd-rows, .pb-got .cd-rows { margin: 14px 0; }
 html body main :is(.pb-got .lk-b-more, .lm-more, .lm-how) > summary { min-height: 44px !important; line-height: 1.5; display: flex; align-items: center; }
+
+#lm-list .pb-got:has(.pb-file) {
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
+  gap:8px 18px; padding:16px 20px;
+}
+.pb-got .pb-file { padding:0; gap:16px; }
+.pb-got .pb-thumb { flex-basis:76px; height:76px; border-radius:12px; }
+.pb-got .lk-b-name { gap:4px; line-height:1.4; }
+.pb-got .lk-b-name b { font-size:18px; }
+.pb-receipt { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; font-size:14px; }
+.pb-receipt strong { font-size:15px; }
+.pb-state { padding:2px 9px; border-radius:99px; font-size:13px; font-weight:700; color:#824600; background:#fff0d4; }
+.pb-state.received { color:#116344; background:#d9f5e8; }
+.pb-got .pb-acts { grid-area:1/2; margin:0; gap:8px; }
+html body main #lm-list .pb-acts button { width:auto; min-height:42px !important; padding:0 16px; font-size:15px; }
+html body main #lm-list .lk-b-more { grid-area:1/3; margin:0; }
+.pb-got > :is(.lk-media,.pb-say,p), html body main #lm-list .lk-b-more[open] { grid-area:auto/1/auto/-1; }
+@media (max-width:800px) {
+  #lm-list .pb-got:has(.pb-file) { grid-template-columns:minmax(0,1fr) auto; padding:14px; gap:10px; }
+  .pb-got .pb-file { grid-column:1/-1; align-items:flex-start; gap:10px; }
+  .pb-got .pb-thumb { flex-basis:48px; height:48px; }
+  .pb-got .pb-acts { grid-area:2/1; }
+  html body main #lm-list .lk-b-more { grid-area:2/2; }
+}

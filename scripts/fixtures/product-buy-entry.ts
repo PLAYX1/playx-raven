@@ -1,6 +1,6 @@
 // Test-only entry: 장터 상품 사고 받기(src/product-buy.ts) + 판매자 쪽을 흉내 낼 core 부품(시험 열쇠만 · 네트워크·체인 없음).
 export * from './product-announce-entry';
-export { productBuyer, BuyError, SAY, FILE_SAY } from '../../src/product-buy';
+export { deliveryHint, productBuyer, BuyError, SAY, FILE_SAY, OFF_SAY } from '../../src/product-buy';
 export { EMBEDDED_FEE_TRACK, EMBEDDED_FEE_TRACK_LAUNCH_HEIGHT } from '../../core/creator/fee-track-embedded';
 export { feeTrackV2Hash } from '../../core/creator/fee-track-v2';
 export { withCipherLocation, withDownloadTerms, checkProductLockRequest, decodeProductLockRequest } from '../../core/creator/product-lock';

@@ -112,10 +112,11 @@ pub fn effective_wrap_bytes() -> u64 {
     }
 }
 
-/// 순수 판단: 쓸 수 있는 상한 = min(상한, 지금 쓴 것 + (여유 − 전체의 10%)). 여유가 10% 아래면 지금 쓴 것보다 작아진다.
+/// 순수 판단: 쓸 수 있는 상한 = min(상한, 지금 쓴 것 + (여유 − 남겨 둘 자리)).
+/// 남겨 둘 자리 = 전체의 10% 와 20GB 중 작은 쪽. 2TB 디스크에서 10% 는 200GB 라, 44GB 가 비어도(맡는 것은 많아야 2GB) 쉬었다(12-23 대표 맥).
 pub fn shrink_for_disk(cap: u64, used: u64, free: u64, total: u64) -> u64 {
     if total == 0 { return cap; }
-    let floor = total / 10;
+    let floor = (total / 10).min(20 * 1024 * 1024 * 1024);
     let room = used as i128 + free as i128 - floor as i128;
     cap.min(room.max(0) as u64)
 }
@@ -796,10 +797,12 @@ mod tests {
         set_role(Role::Core, None, None);
         assert_eq!(caps(), CORE_CAPS);
         set_role(Role::Helper, None, None);
-        // 1TB 디스크에 여유 50GB(5%) — 10% 선(100GB) 아래라 지금 쓴 만큼보다 50GB 작게.
+        // 1TB 디스크에 여유 50GB — 남겨 둘 20GB 를 뺀 만큼만 더 맡는다.
         let tb = 1024u64 * 1024 * 1024 * 1024;
         let gb = 1024u64 * 1024 * 1024;
-        assert_eq!(shrink_for_disk(100 * gb, 60 * gb, 50 * gb, tb), 60 * gb + 50 * gb - tb / 10);
+        assert_eq!(shrink_for_disk(100 * gb, 60 * gb, 50 * gb, tb), 60 * gb + 50 * gb - 20 * gb, "큰 디스크는 20GB 만 남긴다");
+        assert_eq!(shrink_for_disk(2 * gb, 0, 44 * gb, 2 * tb), 2 * gb, "2TB 에 44GB 비면 나른다");
+        assert_eq!(shrink_for_disk(2 * gb, 0, 9 * gb, 100 * gb), 0, "작은 디스크는 10% 그대로");
         assert_eq!(shrink_for_disk(2 * gb, gb, 10 * gb, tb), 0, "여유가 한참 모자라면 0 — 새로 안 맡고 옛것부터 비운다");
         assert_eq!(shrink_for_disk(2 * gb, 0, 500 * gb, tb), 2 * gb, "넉넉하면 상한 그대로");
         TEST_DISK.with(|c| c.set(Some((10 * gb, tb))));

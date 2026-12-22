@@ -15,6 +15,7 @@
 import { normalizeRavi } from "./ravi-intents";
 
 export type InstantPage = "trade" | "games" | "settings" | "backup" | "wallet" | "assets" | "shop" | "home";
+export type SellWhat = "music" | "book" | "digital" | "game";
 export type RaviInstant =
   | { kind: "balance" }
   | { kind: "sales"; period: "today" | "week" }
@@ -22,6 +23,11 @@ export type RaviInstant =
   | { kind: "messages" }
   | { kind: "receive" }
   | { kind: "open"; page: InstantPage }
+  /** 12-22 팔기 화면을 그 종류로 연다. 올리기·서명은 사람이 누른다. */
+  | { kind: "sell"; what: SellWhat }
+  /** 12-22 장터에서 제목으로 찾는다(이 컴퓨터가 받아 둔 목록 안에서만 — 찾는 말은 밖으로 안 나간다). */
+  | { kind: "find"; words: string }
+  | { kind: "friend" }
   /** to = 「○○에게」 앞의 말(최대 세 낱말, 주소록 이름 맞추기용). amount = RVN 숫자(없거나 애매하면 null). */
   | { kind: "send"; to: string; amount: number | null };
 
@@ -99,6 +105,33 @@ function matchSend(raw: string, s: string): RaviInstant | null {
   return { kind: "send", to, amount };
 }
 
+/** 장터에 있는 것의 종류. 「책상·게임기」처럼 물건 이름에 든 것은 아니다. */
+const THINGS: [SellWhat, RegExp][] = [
+  ["music", /노래|음악|음원|앨범|(?:^|[^가-힣])(?:내|이|제)?곡(?!괭|물|식)|songs?|music|album/],
+  ["book", /책(?!상|장|꽂|임|갈피)|전자책|소설|시집|epub|pdf|e?books?/],
+  ["game", /게임(?!기|패드|용|의자)|games?/],
+  ["digital", /파일|자료|템플릿|전자문서|files?|template/],
+];
+const SELL = /팔고싶|팔래|팔아줘|팔아봐|팔아|팔려고|팔려면|팔수있|팔자|팔기|판매하고싶|판매할래|판매해|판매하기|올리고싶|올려줘|올릴래|올려서|올리기|sell|upload/;
+const BUY = /사고싶|살래|살수있|사줘|사려고|구매하|찾아|들어보고싶|읽고싶|추천|buy|find|search|lookfor/;
+/** 지난 일·돈 이야기·이미 가진 것·지우기는 팔기도 찾기도 아니다. */
+const NOT_TRADE = /팔았|팔린|팔렸|얼마|매출|수수료|세금|삭제|지워|내려|왜|안돼|안되|안팔|산노래|산책|산파일|산게임|howmuch|fee|delete|sold|bought/;
+
+function matchTrade(raw: string, s: string): RaviInstant | null {
+  if (NOT_TRADE.test(s)) return null;
+  const things = THINGS.filter(([, re]) => re.test(s)).map(([w]) => w);
+  if (things.length !== 1) return null;
+  const sell = SELL.test(s), buy = BUY.test(s);
+  if (sell === buy) return null;
+  if (sell) return { kind: "sell", what: things[0] };
+  // 「내 노래 찾아줘」는 보관함, 「파일 찾아줘」는 이 컴퓨터 파일일 수 있다.
+  if (/^(?:내|제|나의|my)/.test(s) || (things[0] === "digital" && !/장터|market/.test(s))) return null;
+  const words = raw.replace(/라비야|장터(?:에서|에)?|노래|음악|음원|앨범|전자책|책|게임|파일|좀|하나|있어|있나|\b(?:the|a|an|some|songs?|music|games?|e?books?|files?|please|market|i|want|to|in)\b/gi, " ")
+    .replace(/(?:사고\s*싶|살래|살\s*수|사\s*줘|사려고|구매하|찾아|들어보고|읽고|추천|buy|find|search|look for)\S*(?:\s*(?:줘|주세요|싶어|있어|요|for))*/gi, " ")
+    .replace(/[?!.,「」"']/g, " ").replace(/\s(?:을|를|은|는|이|가)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+  return { kind: "find", words: words.slice(0, 40) };
+}
+
 /** 사용자가 직접 친 한 줄 → 바로 답할 일. 자신 없으면 null. */
 export function raviInstantIntent(q: string): RaviInstant | null {
   const raw = String(q ?? "").normalize("NFKC").trim();
@@ -111,6 +144,10 @@ export function raviInstantIntent(q: string): RaviInstant | null {
   const send = matchSend(raw, s);
   if (send) return send;
   if (/보내|송금|이체|send|transfer/.test(s.replace(/내보내/g, ""))) return null;
+
+  if (/친구(?:를|을)?(?:추가|등록|맺)|addafriend|addfriend/.test(s)) return { kind: "friend" };
+  const trade = matchTrade(raw, s);
+  if (trade) return trade;
 
   const hits: RaviInstant[] = [];
   // 받기 주소 — 가게 링크·고정 주소·새 주소 만들기는 다른 길.
@@ -212,6 +249,17 @@ const EN: Record<string, string> = {
   "금액: {0} RVN": "Amount: {0} RVN",
   "라비는 보내지 않아요. 주소·금액을 확인하고 직접 「검토」와 「보내기」를 눌러 주세요.": "Ravi never sends. Check the address and amount, then press Review and Send yourself.",
   "「{0}」 화면을 열었어요.": "Opened {0}.",
+  "팔기 준비": "Ready to sell",
+  "노래 올리는 화면을 열었어요. 파일을 놓으면 제목부터 채워 드려요.": "I opened the song page. Drop a file and I will fill in the title.",
+  "책 올리는 화면을 열었어요. PDF나 EPUB 파일을 놓아 주세요.": "I opened the book page. Drop a PDF or EPUB file.",
+  "파일 올리는 화면을 열었어요. 팔 파일을 놓아 주세요.": "I opened the file page. Drop the file you want to sell.",
+  "게임 올리는 화면을 열었어요. 게임 폴더를 골라 주세요.": "I opened the game page. Choose your game folder.",
+  "값과 권리를 확인하고 마지막 「올리기」는 직접 눌러 주세요.": "Check the price and rights, then press the last button yourself.",
+  "장터에서 찾기": "Find in the market",
+  "장터에서 「{0}」을(를) 찾았어요. 없으면 다른 말로 불러 주세요.": "Searching the market for \"{0}\". If nothing shows up, try another word.",
+  "장터를 열었어요. 찾는 제목을 말해 주시면 골라 드려요.": "I opened the market. Tell me a title and I will look for it.",
+  "친구 추가": "Add a friend",
+  "친구의 이야기 아이디(npub1…)를 붙여 넣으면 바로 대화할 수 있어요.": "Paste your friend's talk ID (npub1…) to start chatting.",
   "장터": "Market", "게임": "Games", "설정": "Settings", "백업": "Backup", "지갑": "Wallet", "자산": "Assets", "내 가게": "My shop", "홈": "Home",
   "이 화면은 판매자 기능을 켜야 볼 수 있어요.": "This page needs seller features turned on.",
   "아직 이 말은 잘 몰라요. 이런 건 바로 할 수 있어요:": "I don't know that one yet. I can do these right away:",

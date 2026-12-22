@@ -17,6 +17,7 @@
  *   · 움직임 줄이기: 큰 도장 없이 제목 옆 작은 인장만.
  * style="…" 속성은 쓰지 않는다(CSP) — 모양은 song-sell.css.
  */
+import { songTitle } from "./file-title";
 import "./song-sell.css";
 import { copyHtml, setCopyText, t, tf } from "./i18n";
 import {
@@ -700,7 +701,7 @@ export function mountSongSell(host: HTMLElement, deps: SongSellScreenDeps) {
     paintDoc();
     $("ss-drop").hidden = true; $("ss-filled").hidden = false;
     $("ss-file-name").textContent = isSong() ? name : `${name} · ${sizeText(bytes.length)}`;
-    $<HTMLInputElement>("ss-title").value = name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").slice(0, TITLE_MAX);
+    $<HTMLInputElement>("ss-title").value = (isSong() ? songTitle(name, bytes) : name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ")).slice(0, TITLE_MAX);
     $<HTMLTextAreaElement>("ss-intro").value = "";
     $<HTMLInputElement>("ss-rights").checked = false;
     if (refill) { $<HTMLInputElement>("ss-title").value = refill.title; $<HTMLInputElement>("ss-price").value = refill.price; $<HTMLTextAreaElement>("ss-intro").value = refill.intro; refill = null; }

@@ -45,9 +45,17 @@ function walletStub({ encrypted, nodeUp = true, lang = 'ko', fakeKey, standbyRef
     log.args[cmd] = args ? JSON.parse(JSON.stringify(args)) : null;
     if (cmd === 'plugin:dialog|open') return args?.options?.directory ? '/Users/synthetic/iCloud/RavenVault' : '/Users/synthetic/iCloud/RavenVault/RavenVault-wallet-20261011.rvwallet';
     if (cmd.startsWith('plugin:')) return base(cmd, args);
+    if (cmd === 'wallet_lock_state') {
+      if (!nodeUp) throw 'node down';
+      return { encrypted, unlocked: true };
+    }
+    if (cmd === 'sweep_configure') return {};
     if (cmd === 'wallet_file_status') return { node_up: nodeUp, wallet_encrypted: nodeUp ? encrypted : null, backup_pass: false };
     if (cmd === 'backup_pass_state') return { set: false, min: 10 };
-    if (cmd === 'cloud_key_show') return { key: fakeKey, where: '/synthetic' };
+    if (cmd === 'cloud_key_show') {
+      if (args.walletPass !== (nodeUp && encrypted ? 'synthetic-correct-pass' : '')) throw '지갑 암호가 맞지 않습니다.';
+      return { key: fakeKey, where: '/synthetic' };
+    }
     if (cmd === 'wallet_export') {
       if (!encrypted) throw 'NEEDS_WALLET_PASS:지갑 암호가 아직 없어요.';
       if (args.walletPass !== 'synthetic-correct-pass') throw '지갑 암호가 맞지 않습니다.';
@@ -95,6 +103,14 @@ test('종이 단계: 「이 52글자가 없으면 못 엽니다」 안내 · 열
     assert.ok(!(await page.evaluate(() => document.body.innerText)).includes(FAKE_KEY), '처음에는 열쇠가 화면에 없다');
     assert.ok(!(await page.evaluate(() => window.__wf.calls)).includes('cloud_key_show'), '눌러야 가져온다');
     await page.evaluate(() => [...document.querySelectorAll('#wf-paper button')].find((b) => b.textContent === '열쇠 보기').click());
+    await page.waitForSelector('#askwrap.on #ask-input[type=password]');
+    await click(page, '#ask-no');
+    assert.ok(!(await page.evaluate(() => window.__wf.calls)).includes('cloud_key_show'));
+    await page.evaluate(() => [...document.querySelectorAll('#wf-paper button')].find((b) => b.textContent === '열쇠 보기').click());
+    await page.waitForSelector('#askwrap.on');
+    await fill(page, '#ask-input', 'synthetic-correct-pass');
+    await click(page, '#ask-yes');
+    assert.equal(await page.$eval('#ask-input', (n) => n.value), '');
     await page.waitForFunction((k) => document.querySelector('#wf-paper .keyshow').textContent === k, {}, FAKE_KEY);
     await page.evaluate(() => [...document.querySelectorAll('#wf-paper button')].find((b) => b.textContent === '다시 감추기').click());
     assert.equal(await text(page, '#wf-paper .keyshow'), '눌러서 보기');
@@ -265,5 +281,39 @@ test('정보 화면에 Ravencoin Core v4.8.0 MIT 고지(저작권 문구 포함)
     for (const line of ['The MIT License (MIT)', 'Copyright (c) 2009-2018 The Bitcoin Core developers', 'Copyright (c) 2018 The Raven Core developers', 'Copyright (c) 2009-2018 Raven Developers', 'THE SOFTWARE IS PROVIDED "AS IS"']) assert.ok(t.includes(line), line);
     assert.equal(await page.evaluate(() => document.getElementById('about-ravencoin-license').closest('[translate="no"]') !== null), true);
     assert.match(await text(page, '#about-notice h2'), /About/);
+  } finally { await page.close(); }
+});
+
+test('노드가 꺼져도 백업을 볼 수 있다', async () => {
+  const { page } = await open({ encrypted: true, nodeUp: false });
+  try {
+    await click(page, '#wf-paper button');
+    await page.waitForFunction((k) => document.querySelector('#wf-paper .keyshow').textContent === k, {}, FAKE_KEY);
+    assert.deepEqual(await page.evaluate(() => window.__wf.args.cloud_key_show), { walletPass: '' });
+  } finally { await page.close(); }
+});
+
+test('매출 옮기기 — 풀린 지갑도 다시 묻고, 취소하면 그대로, 끌 때는 묻지 않는다', async () => {
+  const { page } = await open({ encrypted: true });
+  try {
+    await fill(page, '#sw-to', 'synthetic-address');
+    await fill(page, '#sw-above', '3000');
+    await fill(page, '#sw-keep', '1000');
+    await page.evaluate(() => { document.querySelector('#sw-note').textContent = '기존 안내'; });
+    await click(page, '#sw-save');
+    await page.waitForSelector('#askwrap.on #ask-input[type=password]');
+    await click(page, '#ask-no');
+    assert.equal(await text(page, '#sw-note'), '기존 안내');
+    assert.equal(await page.evaluate(() => window.__wf.args.sweep_configure), undefined);
+    await click(page, '#sw-save');
+    await page.waitForSelector('#askwrap.on');
+    await fill(page, '#ask-input', 'synthetic-correct-pass');
+    await click(page, '#ask-yes');
+    await page.waitForFunction(() => window.__wf.args.sweep_configure?.enabled);
+    assert.equal(await page.evaluate(() => window.__wf.args.sweep_configure.passphrase), 'synthetic-correct-pass');
+    assert.equal(await page.$eval('#ask-input', (n) => n.value), '');
+    await click(page, '#sw-off');
+    await page.waitForFunction(() => window.__wf.args.sweep_configure?.enabled === false);
+    assert.equal(await page.evaluate(() => window.__wf.args.sweep_configure.passphrase), null);
   } finally { await page.close(); }
 });

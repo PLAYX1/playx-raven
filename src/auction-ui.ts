@@ -497,7 +497,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
   const stateText = (s: AuctionSummary["state"]) => t(s === "cancelled" ? "내림" : s === "settled" ? "거래 끝" : s === "closed" ? "결제 기다리는 중" : "마감");
   const todoCount = () => (me ? auctionTodoCount(me, views(), serverNow()) : 0);
   /** 끝난(진행 중이 아닌) 경매가 하나라도 있으면 빈 칸 입구를 「지난 경매 보기」로. */
-  const pastAny = () => { const now = serverNow(); return views().some((v) => { try { const s = summarize(v); return !(s.state === "live" && s.closesAt > now); } catch { return false; } }); };
+  const entry = page.querySelector<HTMLButtonElement>("#au-entry")!;
+  entry.onclick = () => go({ at: "list", tab: "mine" });
 
   function paintRow() {
     focus(false);
@@ -505,14 +506,16 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
     host.hidden = false;
     const now = serverNow(), live = liveRow(rows, now), alerts = freshAlerts(), todo = todoCount();
     const todoBadge = todo ? `<span class="au-todo">${esc(tf("할 일 {0}", todo))}</span>` : "";
-    // 진행 중이 있으면 카드 줄, 없으면 카드 한 칸(머리 「경매」 · 없어요 · 올리기 · 보러 가기) — 입구는 한 번씩만.
+    // 12-21 빈 경매는 머리 「경매 ›」 링크로 접는다 — 단 내 할 일(결제·받기 등)이 있으면 접지 않는다(놓치면 돈 일이 멈춘다).
+    const showMine = todo > 0 || pending().length > 0 || done().length > 0 || lots().length > 0;
+    entry.hidden = !!live.length || !!loadError || showMine;
+    host.hidden = !entry.hidden && !alerts.length;
     host.innerHTML = alertsHtml(alerts) + (live.length
       ? `<div class="au-sec-head"><h3>${copyHtml("진행 중인 경매")}</h3>${todoBadge}<button type="button" class="au-textlink" data-au-all="1">${copyHtml("모두 보기")} ›</button></div>` +
         `<ul class="au-strip">${live.map((s) => card(s, now)).join("")}</ul>`
-      : `<div class="au-empty${loadError ? " warn" : ""}"${loadError ? ' role="alert"' : ""}>${loadError ? ICON.alert : ""}<div class="au-empty-text"><h3>${copyHtml("경매")}</h3><p class="meta">${(loadError ? esc(t("경매 목록을 읽지 못했어요. 「다시 읽기」를 눌러 주세요.")).replace(/「[^」]*」/g, (m) => `<span class="au-nb">${m}</span>`) : copyHtml("지금 진행 중인 경매가 없어요."))}</p></div>` +
-        `<div class="au-empty-acts">${todoBadge}` + (loadError ? `<button type="button" class="au-main au-mid" data-au-reload="1" ${busy ? "disabled" : ""}>${copyHtml("다시 읽기")}</button></div></div>` :
-        `<button type="button" class="au-main au-mid" data-au-sell="1">${copyHtml("+ 경매 올리기")}</button>` +
-        (pastAny() ? `<button type="button" class="au-textlink" data-au-all="browse">${copyHtml("지난 경매 보기")} ›</button>` : `<button type="button" class="au-textlink" data-au-all="mine">${copyHtml("내 경매")} ›</button>`) + `</div></div>`));
+      : loadError ? `<div class="au-empty warn" role="alert">${ICON.alert}<div class="au-empty-text"><h3>${copyHtml("경매")}</h3><p class="meta">${esc(t("경매 목록을 읽지 못했어요. 「다시 읽기」를 눌러 주세요.")).replace(/「[^」]*」/g, (m) => `<span class="au-nb">${m}</span>`)}</p></div>` +
+        `<div class="au-empty-acts">${todoBadge}<button type="button" class="au-main au-mid" data-au-reload="1" ${busy ? "disabled" : ""}>${copyHtml("다시 읽기")}</button></div></div>`
+      : showMine ? `<div class="au-sec-head"><h3>${copyHtml("경매")}</h3>${todoBadge}<button type="button" class="au-textlink" data-au-all="mine">${copyHtml("내 경매")} ›</button></div>` : "");
     if (alerts.length) seeAlerts(allFresh());
   }
 
@@ -749,6 +752,8 @@ export function mountAuction(page: HTMLElement, host: HTMLElement, deps: Auction
   }
 
   function paint() {
+    host.hidden = false;
+    entry.hidden = true;
     switch (view.at) {
       case "row": paintRow(); break;
       case "list": paintList(view.tab); break;

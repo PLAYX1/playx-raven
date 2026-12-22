@@ -14,6 +14,7 @@ import { avatarImgHtml, fillPreviews, roomPictureSrc, setAvatarPicture } from ".
 import "./talk-dm.css";
 import { NEVER_ASKS } from "./seed-leak-rule";
 import { copyHtml, setCopyText, t, tf } from "./i18n";
+import { dmDraft, roomDraft, switchDraft } from "./talk-drafts";
 import { applyFilter, talkIdle, unreadPill } from "./talk-desk";
 import { clockHtml, dayPillText, exactText, listTimeText, sameClockGroup } from "./talk-time";
 import { OFFICIAL_MAIN_ROOM, OFFICIAL_ROOM_TITLE, FIRST_DM_LINE, authorChipHtml, isOfficialPubkey, isOfficialRoomId, isRiskyText, officialChipHtml, roomChipHtml } from "./talk-official";
@@ -291,6 +292,7 @@ export function wireTalkDm(d: DmDeps) {
 
   async function openThread(o: Open) {
     open = o;
+    switchDraft(dmDraft(o.key));
     talkIdle(false);
     const page = $("page-talk");
     page.classList.add("dmon");
@@ -391,25 +393,32 @@ export function wireTalkDm(d: DmDeps) {
         const arr = msgs.get(o.key) || [];
         const m = arr.find((x) => x.id === id);
         msgs.set(o.key, arr.filter((x) => x.id !== id));
-        if (m) { ($("tk-text") as HTMLTextAreaElement).value = m.text; void send(); }
+        if (m) void send(m.text); // 쓰던 새 글은 칸에 그대로 둔다
       };
     });
   }
 
-  async function send(): Promise<void> {
+  /** again = 「다시 보내기」로 보내는 옛 글. 없으면 입력칸의 글을 보낸다. */
+  async function send(again?: string): Promise<void> {
     const o = open;
     if (!o) return;
     const box = $("tk-text") as HTMLTextAreaElement;
-    const text = box.value.trim();
+    const text = (again ?? box.value).trim();
     if (!text) return;
     // 0.9.60 복구 단어처럼 보이면 한 번 묻는다(기본 「보내지 않기」 — 글은 칸에 그대로 둔다).
-    if (d.seedGuard && !(await d.seedGuard(text))) return;
-    if (open !== o) return;
+    const stop = d.seedGuard ? !(await d.seedGuard(text)) : false;
+    if (stop || open !== o) {
+      // 다시 보내기를 그만뒀으면 그 글을 「못 보냈어요」로 되돌려 둔다(잃어버리지 않게).
+      if (again !== undefined) {
+        msgs.set(o.key, [...(msgs.get(o.key) || []), { id: `pending:x:${Date.now()}`, from: d.me(), to: o.with, at: Math.floor(Date.now() / 1000), text, wrap: "" }]);
+        if (open === o) paintThread();
+      }
+      return;
+    }
     const to = o.members.length > 2 ? o.members.filter((m) => m !== d.me()) : [o.with];
     const temp: DmMsg = { id: `pending:${Date.now()}:${Math.random()}`, from: d.me(), to: to[0] || "", at: Math.floor(Date.now() / 1000), text, wrap: "" };
     msgs.set(o.key, [...(msgs.get(o.key) || []), temp]);
-    box.value = "";
-    box.style.height = "auto";
+    if (again === undefined) { box.value = ""; box.style.height = "auto"; }
     $("tk-note").textContent = "";
     const list = $("tk-list");
     paintThread();
@@ -434,6 +443,7 @@ export function wireTalkDm(d: DmDeps) {
   function close(repaint = true) {
     if (!open) return;
     open = null;
+    switchDraft(roomDraft(d.roomOpen()));
     const page = $("page-talk");
     page.classList.remove("dmon");
     setCopyText($("rv-person-sub"), () => t("공개 방 · 누구나 읽을 수 있어요"));
@@ -510,8 +520,10 @@ export function wireTalkDm(d: DmDeps) {
 
   return {
     active: () => !!open,
+    /** 「친구 추가」 — 아이디 넣는 칸을 연다. */
+    openBox: openNewBox,
     current: () => open?.key || "",
-    send,
+    send: () => send(),
     paint: () => { if (open) paintThread(); },
     /** 사람 한 명과 1:1 쪽지를 이 창에서 연다(오른쪽 칸 「쪽지」·「+ 새 쪽지」). */
     openWith: (pk: string) => { setSide("chats"); return openThread({ key: pk, with: pk, members: [], subject: "" }); },
