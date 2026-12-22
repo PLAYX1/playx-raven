@@ -275,6 +275,7 @@ pub async fn auto_fulfil(
     min_conf: u32,
     passphrase: Option<String>,
 ) -> Result<Value, String> {
+    if !crate::single::alone() { return Err("앱이 두 번 켜졌는지 확인할 수 없어 자동 발송을 쉽니다. 저장 공간을 확인하고 앱을 다시 켜 주세요.".into()); }
     let txs = call_rpc("listtransactions", json!(["*", 200, 0, true])).await?;
     let list = txs.as_array().cloned().unwrap_or_default();
 

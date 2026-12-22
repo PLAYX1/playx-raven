@@ -402,6 +402,7 @@ pub fn fee_owed() -> Value {
 ///
 /// 암호가 아예 없는 지갑(개인이 돕는 노드 등)이면 언제나 바로 나간다.
 pub fn start_auto_pay() {
+    if !crate::single::alone() { return; }
     tauri::async_runtime::spawn(async {
         loop {
             // 3분마다 본다. 결제 하나에 곧바로 반응할 필요는 없다 —

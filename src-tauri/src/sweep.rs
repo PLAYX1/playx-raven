@@ -134,6 +134,7 @@ pub fn sweep_hold(until_unix: i64) {
 
 #[tauri::command]
 pub async fn sweep_run(passphrase: Option<String>) -> Result<Value, String> {
+    if !crate::single::alone() { return Ok(json!({ "swept": false, "why": "앱이 두 번 켜졌는지 확인할 수 없어 쉽니다" })); }
     // 자동 발송이 켜져 있으면 그 암호를 같이 쓴다. 스윕만 따로 또 물으면
     // 사람은 안 넣고, 안 넣으면 스윕은 영영 안 돈다 — 실제로 그랬다.
     let passphrase = passphrase.or_else(crate::auto::armed_pass);

@@ -626,6 +626,9 @@ async fn send_from(inbox: Inbox, sk: &[u8; 32], receivers: &[String], text: &str
     let sent_wraps: Vec<Value> = wraps.iter().zip(results.iter())
         .filter(|((who, _), (_, r))| *who != me && r.is_ok()).map(|((_, w), _)| w.clone()).collect();
     crate::talk_push::poke_now(&sent_wraps);
+    // 받는 사람이 정해 둔 우체국에도(뒤에서 · 실패해도 보낸 것은 보낸 것).
+    crate::dm_relays::deliver_later(matches!(inbox, Inbox::Shop), wraps.iter().zip(results.iter())
+        .filter(|((who, _), (_, r))| *who != me && r.is_ok()).map(|(w, _)| w.clone()).collect());
     let tags = rumor.get("tags").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut members: Vec<String> = std::iter::once(me.clone())
         .chain(tags.iter().filter(|t| t.get(0).and_then(Value::as_str) == Some("p")).filter_map(|t| t.get(1).and_then(Value::as_str).map(str::to_string)))
