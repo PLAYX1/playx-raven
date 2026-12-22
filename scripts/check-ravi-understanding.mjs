@@ -50,7 +50,8 @@ for(const lang of ['ko','en','ja','zh']) {
  }
  const help=g.raviHelpHtml(s=>translate(s,lang));
  assert.equal((help.match(/data-ravi-input=/g)||[]).length,g.GUIDE.length);
- assert.equal((help.match(/data-ravi-action-input=/g)||[]).length,caps.actions.length);
+ // 12-22 초안 단추 18개는 눌러도 안내만 나와서 도움말에서 걷었다 — 눌러서 되는 것만 보인다.
+ assert.equal((help.match(/data-ravi-action-input=/g)||[]).length,0);
  if(lang!=='ko') assert.ok(!/[가-힣]/.test(help),`${lang} help untranslated`);
 }
 for(const q of ['오늘 날씨','감자 보내줘','음악 전송','보내줘','자동으로 결제해','입금 대기와 잔액 보여줘','메뉴 바꾸고 송금해','주문 링크와 폰 연결']){
