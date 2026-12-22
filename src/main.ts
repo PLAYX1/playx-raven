@@ -1199,20 +1199,35 @@ async function ensureAssets() {
   await loadAssets(false).catch(() => {});
 }
 
+/** 12-23 다시 읽기 — 켠 직후 노드·파일창고가 늦으면 자산이 사라진 것처럼 비어 보였다. 10·20·40·60·60초 뒤에만, 그만큼만 다시 묻는다. */
+const ASSET_RETRY_MS = [10_000, 20_000, 40_000, 60_000, 60_000];
+let assetRetry = 0, assetRetryTimer = 0;
+function retryAssets(thenScan: boolean) {
+  if (assetRetryTimer || assetRetry >= ASSET_RETRY_MS.length) return;
+  assetRetryTimer = window.setTimeout(() => { assetRetryTimer = 0; void loadAssets(thenScan); }, ASSET_RETRY_MS[assetRetry++]);
+}
+
 async function loadAssets(thenScan = true) {
   $("summary").textContent = "자산을 불러오는 중…";
   try {
     const list = await invoke<Asset[]>("list_assets");
     assets.clear();
     list.forEach((a) => assets.set(a.name, a));
-    pinned = new Set(await invoke<string[]>("pin_list"));
+    // 내 자산은 노드가 안다. 파일창고(IPFS)가 아직 안 켜졌어도 목록은 바로 보여 준다.
+    renderList();
+    const pins = await invoke<string[]>("pin_list").catch((e) => { $("summary").textContent = errText(e); return null; });
     fingerprints = new Set(await invoke<string[]>("create_fingerprints").catch(() => [] as string[]));
     checkOwnerTokens();
+    // 보관 여부를 모르면 「보관 안 됨」으로 단정하는 점검·일괄 보관은 돌리지 않는다 — 다시 읽은 뒤에 한다.
+    if (!pins) return retryAssets(thenScan);
+    pinned = new Set(pins);
     await keep.onLoaded();
     renderList();
+    assetRetry = 0;
     if (thenScan) startScan();
   } catch (e) {
     $("summary").textContent = errText(e);
+    retryAssets(thenScan);
   }
 }
 

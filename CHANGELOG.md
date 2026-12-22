@@ -13,7 +13,7 @@
 - 라비가 팔기·찾기·친구 추가를 알아듣고 그 화면을 열어 줘요. 곡을 고르면 파일 안의 제목을 읽어 채워요.
 - 쪽지를 받는 사람이 쓰는 우체국에도 넣어서 더 잘 닿아요.
 - 돈이 옮겨지는 설정을 바꿀 때와 백업 열쇠를 볼 때 지갑 비밀번호를 한 번 더 확인해요.
-- 고친 것: 켜져 있는 우체국이 꺼졌다고 나오던 것, 큰 디스크에 자리가 남았는데 우체국이 멈추던 것, 장부를 다 받았는데 「장부 다 받으면 켜져요」가 남던 것, 앱이 두 번 켜지던 것.
+- 고친 것: 켜져 있는 우체국이 꺼졌다고 나오던 것, 큰 디스크에 자리가 남았는데 우체국이 멈추던 것, 장부를 다 받았는데 「장부 다 받으면 켜져요」가 남던 것, 켠 직후 보관함이 비어 보이던 것, 앱이 두 번 켜지던 것.
 
 ### English
 
@@ -26,7 +26,7 @@
 - Ravi understands requests to sell, search and add a friend, and opens the right screen. When you pick a song, its title is read from the file.
 - Direct messages are also delivered to the post office the recipient uses, so they arrive more reliably.
 - Changing a setting that moves money, or viewing the backup key, asks for your wallet password again.
-- Fixed: a running post office shown as off, the post office pausing on large disks that still had space, "Turns on once the ledger is in" staying after the ledger was complete, and the app opening twice.
+- Fixed: a running post office shown as off, the post office pausing on large disks that still had space, "Turns on once the ledger is in" staying after the ledger was complete, your assets looking empty right after start, and the app opening twice.
 
 ## 0.9.85
 

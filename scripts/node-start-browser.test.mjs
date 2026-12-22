@@ -192,3 +192,35 @@ test('노드가 답할 때: 장부 끝을 아직 모르면(처음 켬) 「지금
     assert.deepEqual(full.errors, []);
   } finally { await full.page.close(); }
 });
+
+// 12-23 키오스크: 켠 직후 파일창고(IPFS)가 늦어 pin_list 가 한 번 실패하자 「보관함」이 통째로 비고 다시 읽지 않았다.
+test('12-23 파일창고가 늦어도 내 자산은 바로 보이고, 노드가 늦으면 잠시 뒤 다시 읽는다', async () => {
+  const synced = { blocks: 100, headers: 100, progress: 1, peers: 8, synced: true, behind: 0 };
+  for (const slow of ['pin_list', 'list_assets']) {
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on('request', (r) => ((new URL(r.url()).origin === origin && r.method() === 'GET') ? r.continue() : r.abort()));
+    await page.evaluateOnNewDocument(installFixture, { theme: 'light', sales: true, seller: false });
+    await page.evaluateOnNewDocument((slow, synced) => {
+      localStorage.setItem('rv-v2-backup-reminded', '1'); localStorage.setItem('playx-raven-lang', 'ko');
+      const real = window.__TAURI_INTERNALS__.invoke; window.__n = { pin_list: 0, list_assets: 0 };
+      window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'node_status') return synced;
+        if (cmd in window.__n) window.__n[cmd]++;
+        if (cmd === slow && performance.now() < 4000) throw 'IPFS daemon is not reachable';
+        return real(cmd, args);
+      };
+    }, slow, synced);
+    await page.goto(origin + '/', { waitUntil: 'networkidle0' });
+    const things = () => page.$$eval('#v2-mine-list .v2-thing', (x) => x.length);
+    // 파일창고만 늦으면 바로 보인다. 노드가 늦으면 비어 있다가 스스로 다시 읽는다.
+    if (slow === 'pin_list') assert.ok(await things() > 0, '파일창고가 늦어도 목록은 보인다');
+    else assert.equal(await things(), 0);
+    await page.waitForFunction(() => performance.now() > 16_000, { timeout: 20_000 });
+    await page.waitForFunction(() => document.querySelectorAll('#v2-mine-list .v2-thing').length > 0, { timeout: 5000 });
+    const seen = await page.evaluate(() => ({ ...window.__n }));
+    await new Promise((r) => setTimeout(r, 12_000));
+    assert.deepEqual(await page.evaluate(() => ({ ...window.__n })), seen, `${slow}: 성공한 뒤에는 되풀이하지 않는다`);
+    await page.close();
+  }
+});
