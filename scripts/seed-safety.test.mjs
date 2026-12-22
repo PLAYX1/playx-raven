@@ -97,7 +97,7 @@ test('보내는 길마다 경고가 먼저 — 톡·이야기·쪽지·장터·�
   const main = read('src/main.ts');
   const cut = (s, from, to) => { const i = s.indexOf(from); assert.ok(i >= 0, from); const j = s.indexOf(to, i); assert.ok(j > i, to); return s.slice(i, j); };
   // 톡·방·이야기(소식)·나만/친구만·사진 글은 모두 talkSend 를 지난다 — 그 셋보다 먼저 묻는다.
-  const send = cut(main, 'async function talkSend()', 'invoke<any>("talk_post"');
+  const send = cut(main, 'async function talkSend(', 'invoke<any>("talk_post"');
   assert.match(send, /confirmSeedLeak\(text\)/);
   assert.ok(send.indexOf('confirmSeedLeak(text)') < send.indexOf('talkSendPrivate(text)'), '나만·친구만 글보다 먼저');
   assert.ok(send.indexOf('confirmSeedLeak(text)') < send.indexOf('talkSendPhoto(text)'), '사진 글보다 먼저');
@@ -110,8 +110,8 @@ test('보내는 길마다 경고가 먼저 — 톡·이야기·쪽지·장터·�
   assert.ok(ravi.indexOf('containsRaviSecret(q)') < ravi.indexOf('confirmSeedLeak(q, "ravi")'));
   assert.ok(ravi.indexOf('confirmSeedLeak(q, "ravi")') < ravi.indexOf('chatAsk(q)'), 'AI 로 가기 전');
   const dm = read('src/talk-dm.ts');
-  const dmSend = cut(dm, 'async function send(): Promise<void>', 'invoke<any>("talk_dm_send"');
-  assert.match(dmSend, /d\.seedGuard && !\(await d\.seedGuard\(text\)\)\) return;/);
+  const dmSend = cut(dm, 'async function send(again?: string): Promise<void>', 'invoke<any>("talk_dm_send"');
+  assert.match(dmSend, /const stop = d\.seedGuard \? !\(await d\.seedGuard\(text\)\) : false;\s+if \(stop \|\| open !== o\) \{[\s\S]*?return;\s+\}/);
   assert.ok(dmSend.indexOf('seedGuard') < dmSend.indexOf('box.value = ""'), '글을 지우기 전에 묻는다(안 보내면 칸에 그대로)');
   const lm = read('src/listing-market.ts');
   assert.match(cut(lm, 'go.onclick = async () => {', '"market_publish_listing"'), /deps\.seedGuard/);
