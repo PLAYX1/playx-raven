@@ -12,8 +12,11 @@ import { addPrivateNote, circleRowHtml, fillPrivatePhotos, forgetPrivateNote, is
 import { avatarImgHtml, personPictureSrc, roomPictureSrc, setAvatarPicture, reportPicture, wireTalkMedia } from "./talk-media"; // 11-13 링크·미리보기·방 사진·내 사진 이름표
 import { openMyProfile } from "./talk-profile-sheet"; // 11-30 내 얼굴 누르면 내 프로필(카톡처럼)
 import { myHeadHtml, nameCardAfterMe, saveTalkName, setMyTalkName, wireTalkIdentity } from "./talk-identity"; // 0.9.0 이야기 이름표 — 레인A
+import { clearDraft, draftAt, onDraftLeave, roomDraft, switchDraft } from "./talk-drafts"; // 쓰다 만 글은 대화마다 따로(쪽지 글이 공개 방으로 새지 않게)
 import "./app-lock"; // 잠긴 기본 화면·매장용 읽기 전용 + 다크 돈 카드(docs/design/lock-and-dark.md)
 import "./wallet-lock-refusal"; // 「지갑 암호 없음」 안내 + 트레이 거절 이벤트 — 시작 때부터 필요한 작은 조각
+import { bindCloudKeyPrompt, readCloudKey } from "./cloud-key";
+bindCloudKeyPrompt(() => ask(t("지갑 암호"), t("백업 내용을 보려면 지갑 암호를 입력해 주세요."), { password: true }));
 void import("./wallet-file"); // 지갑 파일 내보내기·가져오기 + 백업 열쇠 52글자 종이 단계(0.8.7). 0.9.0 병합: 메인 묶음 1000KB 예산 때문에 지연 로딩
 import { routeBackupDrop } from "./backup-drop-route"; // 0.9.0 — 놓은 .pxlock·.rvwallet 은 자산 드롭보다 먼저 복원 확인 창으로
 import "./sales-account.css";
@@ -2085,7 +2088,8 @@ function wireCloudKey(): void {
   let key = "";
   show.onclick = async () => {
     try {
-      const r = await invoke<any>("cloud_key_show");
+      const r = await readCloudKey();
+      if (!r) return;
       key = String(r?.key || "");
       box.textContent = key;
       box.classList.add("on");
@@ -5602,6 +5606,7 @@ function openFeed() {
   talkIdle(false);
   const 쪽지였나 = !!tkDmUi?.active();
   tkDmUi?.close(false);
+  switchDraft(roomDraft(""));
   if (tkRoom !== "" || 쪽지였나) {
     tkRoom = "";
     delete $("tk-list").dataset.loaded;
@@ -7232,6 +7237,7 @@ function tkPaintRoomList(rooms: any[]) {
 function tkOpenRoom(id: string) {
   tkDmUi?.close(false); // 쪽지를 보고 있었으면 닫고 이 방으로
   talkIdle(false);
+  switchDraft(roomDraft(id));
   tkRoom = id;
   if (tkRoom && !tkRoomNames.has(tkRoom) && isOfficialRoomId(tkRoom)) tkRoomNames.set(tkRoom, t(OFFICIAL_ROOM_TITLE));
   tkDmUi?.roomOpened(tkRoom);
@@ -8721,14 +8727,16 @@ function tk임시풍선(text: string): HTMLElement | null {
   return wrap;
 }
 
-async function talkSend() {
+/** again = 「다시 보내기」로 보내는 옛 글. 없으면 입력칸의 글을 보낸다(쓰던 새 글을 덮어쓰지 않는다). */
+async function talkSend(again?: string) {
   if (tkDmUi?.active()) {
     // 쪽지에는 아직 사진을 못 싣는다(폰의 암호 사진 kind 15 는 다음 차례) — 붙인 사진은 말없이 버리지 않고 알린다.
     if (tkPhoto) { tkClearPhoto(); $("tk-note").textContent = t("쪽지에는 아직 사진을 보낼 수 없어요. 글만 보냅니다."); }
     return void tkDmUi.send();
   }
   const box = $("tk-text") as HTMLTextAreaElement;
-  const text = box.value.trim();
+  const text = (again ?? box.value).trim();
+  const 쓴곳 = draftAt();
   // 사진이 걸려 있으면 글이 비어도 보낸다 — 사진 한 장이 곧 본문인 나이대다.
   if (!text && !tkPhoto) return;
   // 0.9.60 복구 단어처럼 보이면 보내기 전에 한 번 묻는다(기본 「보내지 않기」 — 글은 칸에 그대로).
@@ -8736,13 +8744,12 @@ async function talkSend() {
   // 11-10 페이블: 돈·비밀 단어·딴 데로 끌어내는 말이 있던 글에 답장하면 보내기 전에 한 번 더 묻는다(막지는 않는다).
   if (tkReply?.risky && !(await sure(t("돈·비밀 단어 이야기가 있던 글이에요"), t("그래도 이 답장을 보낼까요? 돈을 보내 달라거나 복구 단어·비밀번호를 묻는 사람은 사기일 수 있어요."), t("보내기")))) return;
   // 11-23 소식 글쓰기 「누구에게: 친구만 / 나만」 — 비공개 글(4470)로. 방·쪽지에는 이 칸이 없다.
+  if (draftAt() !== 쓴곳) return; // 묻는 사이 다른 대화로 옮겼다 — 거기에 올리지 않는다
   if (!tkRoom && currentAudience() !== "all") return void talkSendPrivate(text);
-  if (tkPhoto) return void talkSendPhoto(text);
+  if (tkPhoto && again === undefined) return void talkSendPhoto(text);
   // 누른 즉시 붙는다. 입력칸도 즉시 비운다 — 그래야 다음 말을 바로 친다.
   const 임시 = tk임시풍선(text);
-  box.value = "";
-  box.style.height = "auto";
-  box.style.overflowY = "hidden";
+  if (again === undefined) { box.value = ""; box.style.height = "auto"; box.style.overflowY = "hidden"; }
   $("tk-note").textContent = "";
   try {
     const 보낸방 = tkRoom;
@@ -8766,8 +8773,7 @@ async function talkSend() {
     // 🔴 못 갔으면 지운다. 그리고 **글을 돌려준다** — 다시 치게 만들지 않는다.
     임시?.classList.remove("pending");
     const retry = 임시?.querySelector(".tstamp");
-    if (retry) { retry.textContent = t("못 보냈어요 · 다시 보내기"); (retry as HTMLElement).onclick = () => { 임시?.remove(); box.value = text; void talkSend(); }; }
-    box.style.height = "auto";
+    if (retry) { retry.textContent = t("못 보냈어요 · 다시 보내기"); (retry as HTMLElement).onclick = () => { 임시?.remove(); void talkSend(text); }; }
     $("tk-note").innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
   }
 }
@@ -8791,7 +8797,7 @@ async function talkSend() {
  */
 /** 「나만」·「친구만」 글 보내기. 사진은 잠가서(암호문) 올린다. 보낸 뒤 「누구에게」는 「모두」로 되돌린다. */
 async function talkSendPrivate(text: string) {
-  const box = $("tk-text") as HTMLTextAreaElement;
+  const 쓴곳 = draftAt();
   const send = $("tk-send") as HTMLButtonElement;
   const p = tkPhoto;
   send.disabled = true;
@@ -8802,9 +8808,8 @@ async function talkSendPrivate(text: string) {
       path: p?.path ?? null, name: p && !p.path ? p.name : null, bytes: p && !p.path ? (p.bytes ?? null) : null,
     });
     addPrivateNote(r?.note);
-    box.value = "";
-    box.style.height = "auto";
-    if (p) tkClearPhoto();
+    clearDraft(쓴곳);
+    if (p && tkPhoto === p) tkClearPhoto();
     resetAudience();
     $("tk-note").textContent = "";
     void talkPaint({ cached: true });
@@ -8818,7 +8823,7 @@ async function talkSendPrivate(text: string) {
 async function talkSendPhoto(text: string) {
   const p = tkPhoto;
   if (!p) return;
-  const box = $("tk-text") as HTMLTextAreaElement;
+  const 쓴곳 = draftAt(), 보낼방 = tkRoom, 답할글 = tkReply;
   const send = $("tk-send") as HTMLButtonElement;
   const pick = $("tk-photo") as HTMLButtonElement;
   const cancel = $("tk-photocancel") as HTMLButtonElement;
@@ -8856,17 +8861,16 @@ async function talkSendPhoto(text: string) {
       name: p.path ? null : p.name,
       bytes: p.path ? null : (p.bytes ?? null),
       text: mentionText(text),
-      room: tkRoom || null,
-      replyTo: tkReply?.id ?? null,
-      replyPub: tkReply?.pub ?? null,
-      replyRoot: tkReply?.root ?? null,
-      replyRootPub: tkReply?.rootPub ?? null,
+      room: 보낼방 || null,
+      replyTo: 답할글?.id ?? null,
+      replyPub: 답할글?.pub ?? null,
+      replyRoot: 답할글?.root ?? null,
+      replyRootPub: 답할글?.rootPub ?? null,
     });
     clearMentions();
     tkSetReply(null);
-    box.value = "";
-    box.style.height = "auto";
-    tkClearPhoto();
+    clearDraft(쓴곳);
+    if (tkPhoto === p) tkClearPhoto();
     // 🔴 응답의 `say` 를 **그대로.** 여기서 요약하면 경고가 사라진다.
     tkSaid(String(r?.say || ""));
     setTimeout(() => void talkPaint(), 1200);
@@ -16945,16 +16949,28 @@ async function saveSweep(enabled: boolean) {
   }
   const above = amountOrNaN(aboveEl);
   const keep = keepEl.value.trim() && readAmount(keepEl).ok ? amountOrNaN(keepEl) : 0;
+  const previous = $("sw-note").textContent;
   $("sw-note").textContent = enabled ? "확인 중…" : "끄는 중…";
   try {
-    // 끌 때는 주소를 검사하지 않는다 — 잘못 저장해 둔 주소 때문에 끌 수조차
-    // 없게 되면, 사장님은 기능을 못 끄고 우리에게 전화한다.
-    await invoke("sweep_configure", {
-      toAddress: to,
-      above: isFinite(above) ? above : 0,
-      keep: isFinite(keep) ? keep : 0,
-      enabled,
-    });
+    // 🔴 풀린 지갑에서도 다른 사람이 받는 주소를 바꾸지 못하게 한다.
+    let passphrase: string | null = null;
+    if (enabled && (await invoke<{ encrypted: boolean }>("wallet_lock_state")).encrypted) {
+      passphrase = await ask(t("지갑 암호"), t("매출을 옮길 주소를 저장하려면 지갑 암호를 입력해 주세요."), { password: true });
+      if (passphrase === null) {
+        $("sw-note").textContent = previous;
+        return;
+      }
+    }
+    try {
+      await invoke("sweep_configure", {
+        toAddress: to,
+        above: isFinite(above) ? above : 0,
+        keep: isFinite(keep) ? keep : 0,
+        enabled, passphrase,
+      });
+    } finally {
+      passphrase = null;
+    }
     $("sw-note").textContent = enabled ? "켰습니다." : "껐습니다.";
     await loadSweep();
   } catch (e: any) {
@@ -21789,6 +21805,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // 11-08 라비 글쓰기 돕기(다듬기·짧게·그림 만들기) — 고친 글은 칸에만 들어가고 보내기는 사람이 누른다.
   wirePostHelp({ invoke: (cmd, args) => invoke(cmd, args), provider: () => aiProvider, t, sure, errText, stagePhoto: p => tkStagePhoto(p) });
   $("tk-photocancel").addEventListener("click", () => tkClearPhoto());
+  onDraftLeave(() => { if (tkPhoto) tkClearPhoto(); if (tkReply) tkSetReply(null); }); // 골라 둔 사진·답장도 다른 대화로 따라가지 않는다
   // 「이 컴퓨터를 끄면 상대가 사진을 못 볼 수 있습니다」는 읽고 닫는 말이다.
   $("tk-saidclose").addEventListener("click", () => {
     $("tk-said").hidden = true;

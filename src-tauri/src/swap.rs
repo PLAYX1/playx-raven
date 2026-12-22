@@ -362,6 +362,13 @@ pub async fn swap_check(hex: String) -> Result<Value, String> {
     swap_check_at(hex, None).await
 }
 
+fn check_fee_rate(rate: f64, limit: f64) -> Result<(), String> {
+    if !rate.is_finite() || !(0.0..=limit).contains(&rate) {
+        return Err("이용료 비율이 올바르지 않습니다.".into());
+    }
+    Ok(())
+}
+
 /// 같은 검사인데 **요율을 골라 쓴다.** 경매처럼 자리마다 요율이 다른 곳에서 쓴다.
 ///
 /// 🔴 **왜 생겼나 (2026-09-06).** 경매 낙찰 수수료를 `auction.rs` 에 상수로
@@ -371,6 +378,9 @@ pub async fn swap_check(hex: String) -> Result<Value, String> {
 ///
 /// `rate` 를 안 주면 `fee_config()` 그대로다 — 기존 동작과 한 글자도 안 다르다.
 pub async fn swap_check_at(hex: String, rate: Option<f64>) -> Result<Value, String> {
+    // 🔴 화면이 보낸 요율로 기본 이용료보다 더 낼 수 없게 한다.
+    let (기본요율, fee_addr) = crate::shop::fee_config();
+    check_fee_rate(rate.unwrap_or(기본요율), 기본요율)?;
     let dec = call_rpc("decoderawtransaction", json!([hex.clone()])).await?;
     let vin = dec["vin"].as_array().cloned().unwrap_or_default();
     let vout = dec["vout"].as_array().cloned().unwrap_or_default();
@@ -421,7 +431,6 @@ pub async fn swap_check_at(hex: String, rate: Option<f64>) -> Result<Value, Stri
     //
     // 🔴 12-03 대표 결정(법률 자문 두 곳): **수량형(대체 가능) 자산 매매에는 이용료가 없다** — 출력도 만들지 않는다
     //    (`fee` 0 → `swap_take` 가 넣지 않는다). 한 점(이름에 #, 1개)만 1%. 체인이 말한 자산·수량으로 정한다.
-    let (기본요율, fee_addr) = crate::shop::fee_config();
     let rate = crate::auction_desk::asset_trade_fee_rate(&asset, amount, rate.unwrap_or(기본요율));
     let fee = (price * rate * 1e8).round() / 1e8;
 
@@ -694,6 +703,17 @@ mod tests {
             body.contains("fee_addr") && body.contains("outs.insert(fee_addr"),
             "맞교환에 개발비 출력이 없다 — 이 거래의 1% 는 걷을 자리가 여기뿐이다"
         );
+    }
+
+    #[test]
+    fn 맞교환_요율_범위() {
+        let limit = crate::shop::fee_config().0;
+        for r in [0.0, limit, crate::auction::SETTLE_FEE_RATE] {
+            assert!(super::check_fee_rate(r, limit).is_ok());
+        }
+        for r in [-0.001, limit + 0.000001, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(super::check_fee_rate(r, limit).is_err());
+        }
     }
 
     /// 🔴 12-03: 수량형 자산 맞교환은 이용료 0 — 요율을 체인이 말한 자산·수량으로 정한다(경매 요율을 넘겨도 마찬가지).

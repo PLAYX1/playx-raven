@@ -6,6 +6,7 @@
 //    유일한 좁은 예외 「코어용 wallet.dat」(레이븐 코어로 옮기기)은 `backup-extra.ts` · Rust `wallet_core_export`.
 // 🔴 열쇠·암호는 변수에 오래 두지 않고 `textContent`/`value` 로만 다룬다(innerHTML 에 넣지 않는다). 쓰고 나면 비운다.
 // 🔴 폴더·파일 위치는 사용자가 선택창에서 직접 고른다(플러그인 dialog `open`).
+import { readCloudKey } from "./cloud-key";
 import { invoke } from "@tauri-apps/api/core";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { lang, coreLang } from "./i18n";
@@ -168,7 +169,8 @@ function keyViewer(): { root: HTMLElement; show: () => Promise<void>; hide: () =
   let timer: number | undefined;
   const hide = () => { box.textContent = c().keyHidden; box.classList.remove("on"); if (timer) window.clearTimeout(timer); };
   const show = async () => {
-    const r = await invoke<{ key?: string }>("cloud_key_show");
+    const r = await readCloudKey();
+    if (!r) return;
     box.textContent = String(r?.key || "");
     box.classList.add("on");
     if (timer) window.clearTimeout(timer);

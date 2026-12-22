@@ -184,8 +184,13 @@ fn add_sent(asset: &str, qty: f64) {
     }
 }
 
-/// One paid order waiting to be filled automatically.
 #[derive(serde::Deserialize)]
+pub struct ClaimAddress {
+    address: String,
+}
+
+/// One paid order waiting to be filled automatically.
+#[derive(serde::Serialize)]
 pub struct AutoOffer {
     pub asset: String,
     pub qty: f64,
@@ -201,9 +206,21 @@ pub struct AutoOffer {
     /// an album. Checking the address is what identifies the order; checking
     /// the amount is what makes it a sale.
     pub rvn: f64,
-    /// What that is worth in won, which is what decides the confirmation depth.
-    #[serde(default)]
-    pub krw: f64,
+}
+
+fn selected_orders(records: Vec<AutoOffer>, requested: &[ClaimAddress]) -> Vec<AutoOffer> {
+    records.into_iter().filter(|o| requested.iter().any(|r| r.address == o.address)).collect()
+}
+
+fn order_policy(rvn: f64, rate: Option<f64>) -> Result<(i64, bool), &'static str> {
+    if !rvn.is_finite() || rvn <= 0.0 {
+        return Err("주문 금액이 올바르지 않습니다");
+    }
+    // 🔴 원화 값을 모르면 작은 주문으로 넘기지 않고 12번 기다린다.
+    Ok(match rate.filter(|r| r.is_finite() && *r > 0.0) {
+        Some(r) => required_confirmations(rvn * r),
+        None => (12, true),
+    })
 }
 
 /// Payments this small are treated as not-a-payment rather than as underpayment
@@ -253,16 +270,27 @@ pub fn confirmation_policy(krw: f64) -> Value {
 /// broken.
 #[tauri::command]
 pub async fn auto_fulfil(
-    offers: Vec<AutoOffer>,
+    state: tauri::State<'_, crate::server::ServerState>,
+    offers: Vec<ClaimAddress>,
     min_conf: u32,
     passphrase: Option<String>,
 ) -> Result<Value, String> {
     let txs = call_rpc("listtransactions", json!(["*", 200, 0, true])).await?;
     let list = txs.as_array().cloned().unwrap_or_default();
 
+    let rate = crate::price::rvn_rate("KRW".into()).await.ok().and_then(|v| v["rate"].as_f64());
+    // 🔴 화면은 살펴볼 주소만 고른다. 받을 곳과 값은 발송 직전에 가게 기록에서 읽는다.
+    let offers = selected_orders(crate::server::pending_orders(&state)?, &offers);
     let mut sent = Vec::new();
     let mut skipped = Vec::new();
     let mut need_wallet = Vec::new();
+    let mut pending = std::collections::HashMap::new();
+    for offer in &offers {
+        match order_policy(offer.rvn, rate) {
+            Ok(policy) => { pending.insert(offer.address.as_str(), (offer, policy)); }
+            Err(why) => skipped.push(json!({ "address": offer.address, "asset": offer.asset, "why": why })),
+        }
+    }
 
     for tx in &list {
         if tx.get("category").and_then(Value::as_str) != Some("receive") {
@@ -272,7 +300,7 @@ pub async fn auto_fulfil(
             continue; // 자산이 들어온 것은 결제가 아니다
         }
         let addr = tx.get("address").and_then(Value::as_str).unwrap_or("");
-        let Some(offer) = offers.iter().find(|o| o.address == addr) else {
+        let Some(&(offer, (need, may_auto))) = pending.get(addr) else {
             continue;
         };
 
@@ -295,7 +323,6 @@ pub async fn auto_fulfil(
             continue;
         }
         // 확인 수는 주문 금액이 정한다. 화면이 넘긴 min_conf는 하한으로만 쓴다.
-        let (need, may_auto) = required_confirmations(offer.krw);
         let need = need.max(min_conf as i64);
         if !may_auto {
             skipped.push(json!({
@@ -320,7 +347,7 @@ pub async fn auto_fulfil(
         // 금액을 본다. 주소는 "어느 주문인가"를 답하고, 금액이 "샀는가"를
         // 답한다. 아주 조금 모자란 것은 수수료 계산 차이일 수 있어 봐주되,
         // 그 이상은 사람이 봐야 한다 — 자동으로 물건을 내주면 안 된다.
-        if offer.rvn > 0.0 && paid + UNDERPAY_TOLERANCE < offer.rvn {
+        if paid <= 0.0 || paid + UNDERPAY_TOLERANCE < offer.rvn {
             skipped.push(json!({
                 "address": addr, "asset": offer.asset,
                 "why": "금액이 모자람", "paid": paid, "want": offer.rvn,
@@ -687,6 +714,31 @@ pub async fn exposure() -> Result<Value, String> {
 #[cfg(test)]
 mod rebuild_tests {
     use super::*;
+
+    #[test]
+    fn 잘못된_주문값은_거절한다() {
+        for v in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(order_policy(v, None).is_err());
+        }
+    }
+
+    #[test]
+    fn 환산을_모르면_열두번() {
+        for r in [None, Some(0.0), Some(f64::NAN)] {
+            assert_eq!(order_policy(1.0, r), Ok((12, true)));
+        }
+    }
+
+    #[test]
+    fn 화면이_바꾼_받을곳과_값은_버린다() {
+        let request = serde_json::from_value(json!({"address":"A","deliver_to":"fake","rvn":1,"krw":1})).unwrap();
+        let orders = selected_orders(vec![AutoOffer {
+            address: "A".into(), deliver_to: "buyer".into(), asset: "TEA".into(),
+            qty: 1.0, daily_cap: 3.0, rvn: 500_001.0,
+        }], &[request]);
+        assert_eq!(orders[0].deliver_to, "buyer");
+        assert_eq!(order_policy(orders[0].rvn, Some(2.0)), Ok((12, false)));
+    }
 
     /// 검수 R3 — 진짜 4.8 노드 모양: 자산 줄은 `asset_transactions` 에만, 받는 주소는
     /// `destination`. 예전 코드(`listtransactions`·`address`)는 여기서 늘 거짓이었다.

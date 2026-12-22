@@ -450,8 +450,15 @@ pub fn unlock_file(
 }
 
 /// 화면에 보여 줄 열쇠. **인쇄해서 12단어와 같이 두라고 말한다.**
-#[tauri::command(async)]
-pub fn cloud_key_show() -> Result<Value, String> {
+#[tauri::command]
+pub async fn cloud_key_show(wallet_pass: String) -> Result<Value, String> {
+    // 🔴 인쇄처럼 노드가 꺼진 비상 때도 종이에 옮겨 적을 수 있어야 한다.
+    if let Ok(st) = crate::raven::wallet_lock_state().await {
+        if st["encrypted"].as_bool() == Some(true) {
+            crate::walletfile::reauth(&wallet_pass).await?;
+        }
+    }
+    drop(wallet_pass);
     let k = key_get_or_make()?;
     Ok(json!({
         "key": to_paper(&k),

@@ -67,9 +67,13 @@ after(async () => { await browser?.close(); server?.close(); rmSync(work, { recu
 /** 가짜 Rust: 잠금 상태 + 허용 목록 문지기 + 이벤트. 인자는 남기지 않는다(암호가 기록에 남지 않게). */
 function lockStub({ allowed, locked, reason, snap, encrypted = true, backupPass = true, fastHide = false }) {
   if (fastHide) {
-    // 복구 단어 자동 가림(180초)을 0.4초로 당긴다 — 다른 타이머는 그대로.
+    // 🔴 느린 컴퓨터에서 복사 시험 전에 단어가 사라지지 않도록 180초 타이머만 나중에 당긴다.
     const real = window.setTimeout.bind(window);
-    window.setTimeout = (fn, ms, ...a) => real(fn, ms === 180000 ? 400 : ms, ...a);
+    window.setTimeout = (fn, ms, ...a) => {
+      const id = real(fn, ms, ...a);
+      if (ms === 180000) window.__expireWords = () => { clearTimeout(id); fn(...a); };
+      return id;
+    };
   }
   const T = window.__TAURI_INTERNALS__;
   const base = T.invoke;
@@ -183,7 +187,7 @@ for (const dark of [false, true]) {
       const direct = await page.evaluate(async () => {
         const out = [];
         for (const c of ['send_rvn', 'sign_message', 'wallet_send_signed', 'reveal_seed', 'unlock_for', 'backup_zip', 'cloud_key_show', 'sales_account_reveal']) {
-          try { await window.__TAURI_INTERNALS__.invoke(c, {}); out.push(`${c}:통과`); } catch (e) { out.push(`${c}:${String(e).includes('잠겨') ? '거절' : e}`); }
+          try { await window.__TAURI_INTERNALS__.invoke(c, c === 'cloud_key_show' ? { walletPass: 'synthetic-correct-pass' } : {}); out.push(`${c}:통과`); } catch (e) { out.push(`${c}:${String(e).includes('잠겨') ? '거절' : e}`); }
         }
         return out;
       });
@@ -346,7 +350,7 @@ for (const dark of [true, false]) {
       });
       assert.ok(blocked.prevented, '복사 막음');
       assert.match(blocked.warn, /복사하지 마세요/);
-      // 자동 가림(시계 당김 0.4초) → 단어 사라지고 다시 암호 단계
+      await page.evaluate(() => window.__expireWords());
       await page.waitForFunction(() => document.getElementById('sdw-pass') && !document.querySelector('.sdw-words'), { timeout: 5000 });
       assert.doesNotMatch(await page.$eval('#sdw', (n) => n.innerText), /zulu|yankee/);
       assert.match(await page.$eval('#sdw', (n) => n.innerText), /시간이 지나 단어를 가렸어요/);
