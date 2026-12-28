@@ -406,7 +406,6 @@ pub(crate) async fn incoming_payments_deep(address: String, min_conf: u32, count
 
         let confirmations = tx.get("confirmations").and_then(Value::as_i64).unwrap_or(0);
         let rvn = tx.get("amount").and_then(Value::as_f64).unwrap_or(0.0).abs();
-        let _ = small_rvn;
         // 같은 돈을 쓴 다른 거래를 우리 지갑이 본 적 있는가. 0회 확인을 받아도
         // 되는지의 유일한 실제 근거다.
         //
@@ -450,7 +449,7 @@ pub(crate) async fn incoming_payments_deep(address: String, min_conf: u32, count
         }));
     }
 
-    Ok(json!({ "payments": received }))
+    Ok(json!({ "payments": received, "small_rvn": small_rvn }))
 }
 
 /// Below this, an output costs more in fees than it is worth and some nodes

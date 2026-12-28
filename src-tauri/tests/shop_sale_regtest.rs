@@ -202,6 +202,7 @@ async fn shop_sale_end_to_end_on_regtest() {
     let ((today, ymd), (later, _), (_, tomorrow)) = (day(0), day(7), day(1));
     let shop = json!({ "name": "모의 가게", "currency": "RVN", "pickup": true, "delivery": true, "menu": [
         { "name": "귤 5kg", "price": 100, "currency": "RVN" },
+        { "name": "한정 1개", "price": 50, "currency": "RVN", "stock": 1 },
         { "name": "사과 공동구매", "price": 200, "currency": "RVN", "stock": 3, "group": { "pickup": later, "deadline": today, "min": 2 } },
         { "name": "배 공동구매", "price": 300, "currency": "RVN", "stock": 50, "group": { "pickup": later, "deadline": today, "min": 5 } },
     ] });
@@ -257,16 +258,34 @@ async fn shop_sale_end_to_end_on_regtest() {
     sim.fee += 40.0 * 1.0 / 99.0;
     println!("  ✔ 받은 만큼만 1%");
 
+    let sent0 = h::fee_owed()["sent_total"].as_f64().unwrap();
     println!("\n[4] 늦게 온 돈 → 전액 환불");
     let late = sim.order("귤 5kg", 1, true).await;
     s.expire(&late.a);
     pay(&net, &late.a, 100.0); net.mine(1); s.sweep(false).await;
     println!("  상태 {}", sim.state(&late).await["state"]);
     assert_eq!(find(&desk(&s), "check", &late.a).expect("늦은 돈이 확인할 곳에 없다")["short"], false);
-    println!("  보낸 주소 찾기: {:?}", h::refund_payer(&late.a).await);
+    let owed = h::fee_owed()["owed"].as_f64().unwrap();
+    let back = net.b.cli(&["getnewaddress"]).as_str().unwrap().to_string();
+    h::refund(&late.a, &back, 100.0, None).await.unwrap();
+    assert!(near(h::fee_owed()["owed"].as_f64().unwrap() + h::fee_owed()["sent_total"].as_f64().unwrap(), owed + sent0), "받아 준 적 없는 돈을 환불했는데 다른 주문의 1% 가 깎였다");
+    net.mine(1); s.sweep(false).await;
+    assert!(find(&desk(&s), "check", &late.a).is_none(), "다 돌려준 돈이 목록에 남았다");
+    assert!(s.accept(&late.a).await.is_err(), "돌려준 돈을 받아 줬다");
+    println!("  ✔ 100 RVN 돌려줌 · 다른 주문의 1% 는 그대로");
 
     println!("\n[5] 공동구매 3개 한정: 네 번째는 거절, 대기 신청");
     let mut g = Vec::new();
+    let slow = sim.order("한정 1개", 1, true).await;
+    s.expire(&slow.a);
+    s.drop_hold(&slow.a);
+    let fast = sim.order("한정 1개", 1, true).await;
+    pay(&net, &fast.a, 50.0); net.mine(1); s.sweep(false).await;
+    assert_eq!(sim.state(&fast).await["state"], "paid");
+    sim.fee += 0.5;
+    pay(&net, &slow.a, 50.0); net.mine(1); s.sweep(false).await;
+    println!("  다 팔린 뒤 늦게 온 돈: {:?}", s.accept(&slow.a).await);
+    assert!(s.accept(&slow.a).await.is_err(), "하나뿐인 것을 두 번 팔았다");
     for _ in 0..3 { g.push(sim.order("사과 공동구매", 1, true).await); }
     let (c, v) = sim.try_order("사과 공동구매", 1, true).await;
     assert_eq!(c, 409, "넷째가 받아졌다: {v}");
@@ -290,7 +309,7 @@ async fn shop_sale_end_to_end_on_regtest() {
     let it = view["items"].as_array().unwrap().iter().find(|i| i["item"] == "배 공동구매").unwrap().clone();
     assert_eq!(it["refund_due"].as_array().unwrap().len(), 1, "{it}");
     let back = net.b.cli(&["getnewaddress"]).as_str().unwrap().to_string();
-    let r = h::refund(&back, 300.0, None).await.unwrap();
+    let r = h::refund(&o6.a, &back, 300.0, None).await.unwrap();
     assert!(h::group_refunded(&o6.a, "배 공동구매").unwrap());
     net.wait_mempool(r["txid"].as_str().unwrap()); net.mine(1);
     assert!(near(net.b.cli(&["getreceivedbyaddress", &back]).as_f64().unwrap(), 300.0));
@@ -332,23 +351,33 @@ async fn shop_sale_end_to_end_on_regtest() {
     println!("  ✔ 답이 보임");
 
     println!("\n[10] 대표 몫 1%");
-    let owed = h::fee_owed()["owed"].as_f64().unwrap();
+    let sent = h::fee_owed()["sent_total"].as_f64().unwrap();
+    let mut owed = h::fee_owed()["owed"].as_f64().unwrap();
+    println!("  환불할 때 같이 나간 몫 {sent}");
     println!("  장부 {owed} · 주문마다 센 합 {:.8}", sim.fee);
-    assert!((owed - sim.fee).abs() < 1e-6, "1% 합이 안 맞는다");
+    assert!((owed + sent - sim.fee).abs() < 1e-6, "1% 합이 안 맞는다");
+    // 앞선 보내기가 「나갔는지 모름」으로 남았는데 실제로는 나갔다 → 지갑 기록에서 찾아 그만큼 빼고 나머지만.
+    net.a.cli(&["sendtoaddress", &fee_addr, "0.5", "RavenVault Desktop 개발비"]);
+    let marker = net.a.home.join("payouts/devfee.pending");
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, format!("old\n{}", json!({ "owed": 0.5, "address": fee_addr }))).unwrap();
+    assert!(Command::new("touch").args(["-A", "-002000", marker.to_str().unwrap()]).status().unwrap().success());
+    net.mine(1);
+    owed -= 0.5;
     // 지갑을 잠근다 → 암호 없이 누르면 실패 → 그래도 다음에 암호를 넣으면 나간다.
     net.a.cli(&["encryptwallet", PASS]);
     std::thread::sleep(Duration::from_secs(4));
     net.a.start();
-    println!("  잠긴 채: {:?}", h::fee_pay(None).await.err());
-    assert!(near(h::fee_owed()["owed"].as_f64().unwrap(), owed), "안 나갔는데 장부가 줄었다");
+    println!("  잠긴 채(암호 없이): {:?}", h::fee_pay(None).await.err());
+    assert!(near(h::fee_owed()["owed"].as_f64().unwrap(), owed + 0.5), "안 나갔는데 장부가 줄었다");
     let before = net.b.cli(&["getreceivedbyaddress", &fee_addr]).as_f64().unwrap();
     let r = h::fee_pay(Some(PASS)).await.expect("암호를 넣었는데 안 나갔다");
     let t = Instant::now();
     while net.a.cli(&["getconnectioncount"]).as_i64() == Some(0) && t.elapsed() < Duration::from_secs(60) { std::thread::sleep(Duration::from_millis(500)); }
     net.mine(1);
     let got = net.b.cli(&["getreceivedbyaddress", &fee_addr]).as_f64().unwrap();
-    println!("  보냄 {r} · 대표 주소에 들어온 돈 {got} (그 자리에서 간 1 포함)");
-    assert!(near(got - before, owed) && near(before, 1.0));
+    println!("  보냄 {r} · 대표 주소에 들어온 돈 {got} (그 자리에서 간 1 · 앞서 간 것 포함)");
+    assert!(near(got - before, owed) && near(before, 1.5 + sent));
     assert!(near(h::fee_owed()["owed"].as_f64().unwrap(), 0.0));
     println!("\n모두 통과");
 }

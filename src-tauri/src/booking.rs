@@ -301,6 +301,14 @@ pub fn hold(addr: &str, at: i64, minutes: i64, now: i64, quote_until: i64) -> Re
     })
 }
 
+/// 이 주문이 잡으려던 시각을 그사이 다른 손님이 잡았나(늦게 온 돈을 받아 주기 전에 본다).
+pub fn taken_by_other(addr: &str, now: i64) -> bool {
+    let rows = read_rows();
+    let span = |b: &Value| { let a = b["at"].as_i64().unwrap_or(0); (a, a + b["minutes"].as_i64().unwrap_or(SLOT_MINUTES) * 60) };
+    let Some((a, z)) = rows.iter().find(|b| b["addr"].as_str() == Some(addr)).map(span) else { return false };
+    rows.iter().any(|b| b["addr"].as_str() != Some(addr) && holds_a_slot(b, now) && { let (x, y) = span(b); a < y && x < z })
+}
+
 /// 돈이 들어왔다. 이 자리는 이제 확정이다.
 ///
 /// 예약이 없는 주문이면 아무 일도 안 한다 — 커피는 자리를 안 잡는다.

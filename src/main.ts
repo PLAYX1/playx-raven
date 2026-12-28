@@ -16038,6 +16038,7 @@ async function doRefund(payAddress: string, suggested: number, boxId = "or-refun
       }
       const el = $("rf-to") as HTMLInputElement;
       if (!el.value.trim()) el.value = String(a);
+      if (r.told) { say.innerHTML = `<b>${copyHtml("손님이 적어 준 환불 주소입니다")}</b>`; return; }
       say.innerHTML =
         `<b>${copyHtml("이 돈을 보낸 주소입니다")}</b> — ` +
         t("맞는지 손님과 확인해 주세요. 거래소에서 보낸 돈이면 이 주소로 돌려주시면 안 됩니다.");
@@ -16083,14 +16084,13 @@ async function doRefund(payAddress: string, suggested: number, boxId = "or-refun
         amount,
         reason,
         passphrase: pass,
+        order: payAddress,
       });
       box.innerHTML =
         `<div class="card" style="margin-top:12px"><h3>${copyHtml("환불했습니다")}</h3>
          <div class="kv"><b>${copyHtml("금액")}</b><span>${escapeHtml(fmtRvn(Number(r.amount)))}</span></div>
          <div class="kv"><b>${copyHtml("거래 번호")}</b><code class="addr">${escapeHtml(String(r.txid))}</code></div></div>`;
       loadWallet();
-      // 받은 돈을 다 돌려줬으면 「확인이 필요한 돈」·「보낼 곳」에서 내린다(일부 환불은 그대로 둔다).
-      if (suggested > 0 && amount + 1e-8 >= suggested) await invoke("od_close", { order: payAddress }).catch(() => {});
       void orderDesk.refresh();
       try { await onDone?.(); } catch { /* 환불은 나갔다. 표시만 못 했으면 다음에 다시 보인다. */ }
     } catch (e) {

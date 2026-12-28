@@ -259,6 +259,14 @@ pub(crate) fn ip_key(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr
     format!("ip:{ip}")
 }
 
+/// 손님 한 집 — IPv6 는 주소를 얼마든지 바꿀 수 있어 앞 64비트로 묶는다.
+pub(crate) fn net_key(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) -> String {
+    match crate::relay::client_ip(Some(peer), headers).unwrap_or(peer.ip()) {
+        std::net::IpAddr::V6(v) if v.to_ipv4_mapped().is_none() => { let s = v.segments(); format!("net:{:x}:{:x}:{:x}:{:x}", s[0], s[1], s[2], s[3]) }
+        ip => format!("ip:{}", ip.to_canonical()),
+    }
+}
+
 pub(crate) fn client_key(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) -> String {
     let ip = ip_key(headers, peer);
     let tag = headers.get("x-rv-client").and_then(|v| v.to_str().ok()).map(str::trim);

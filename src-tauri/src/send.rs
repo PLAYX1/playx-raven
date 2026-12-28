@@ -123,6 +123,8 @@ pub async fn preview_send(
     }))
 }
 
+/// `with_unlocked` 와 같고, 본 송금이 **방송까지 끝난 뒤** 밀린 개발비 1% 를 같은 열림에 보낸다(「정보와 개발비」 화면에 적어 둔 그대로).
+/// 🔴 안에서 서명만 하고 방송은 밖에서 하는 곳(pay_qr·arcade_money·product_buy)은 쓰면 안 된다 — 개발비가 같은 동전을 먼저 쓴다.
 /// Runs `body` with the wallet unlocked, then locks it again.
 ///
 /// An unlocked wallet is a wallet whose keys are usable by anything running on
@@ -130,6 +132,21 @@ pub async fn preview_send(
 /// is scoped to the one send that needed it and reversed immediately — not held
 /// open "until the app closes", which is the same thing as not having a
 /// passphrase at all.
+pub(crate) async fn with_unlocked_then_fee<F, Fut, T>(passphrase: Option<String>, body: F) -> Result<T, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    with_unlocked(passphrase, || async {
+        let r = body().await;
+        if r.is_ok() {
+            crate::devfee::pay_while_open().await;
+        }
+        r
+    })
+    .await
+}
+
 pub(crate) async fn with_unlocked<F, Fut, T>(passphrase: Option<String>, body: F) -> Result<T, String>
 where
     F: FnOnce() -> Fut,
@@ -161,11 +178,6 @@ where
         })?;
 
     let result = body().await;
-
-    // 밀린 개발비 1% 는 지갑이 열린 이 순간에 같이 나간다(「정보와 개발비」 화면에 적어 둔 그대로). 실패해도 본 일은 그대로다.
-    if result.is_ok() {
-        crate::devfee::pay_while_open().await;
-    }
 
     // Lock again whether or not the send worked. A failed send that leaves the
     // wallet open is worse than the failure.
@@ -220,7 +232,7 @@ pub async fn move_owner_token(
         return Err("받는 주소가 올바르지 않습니다.".into());
     }
 
-    with_unlocked(passphrase, || async {
+    with_unlocked_then_fee(passphrase, || async {
         let result = call_rpc(
             "transfer",
             json!([asset, 1, to_address, "", 0, "", ""]),
@@ -266,7 +278,7 @@ pub async fn send_asset(
 
     let request_id = request_id.ok_or("지급 식별자가 없습니다. 앱을 새로 열어 주세요.")?;
     let intent = serde_json::to_vec(&json!(["asset", asset, qty, to_address])).map_err(|_| "지급 내용 오류")?;
-    with_unlocked(passphrase, || async {
+    with_unlocked_then_fee(passphrase, || async {
         let guard = match crate::payout_guard::begin(&crate::paths::app_file("payouts"), "send", &request_id, &intent)? {
             crate::payout_guard::Begin::Done(txid) => return Ok(txid),
             crate::payout_guard::Begin::New(guard) => guard,
@@ -316,7 +328,7 @@ pub async fn send_rvn(
 
     let request_id = request_id.ok_or("지급 식별자가 없습니다. 앱을 새로 열어 주세요.")?;
     let intent = serde_json::to_vec(&json!(["rvn", to_address, amount, comment])).map_err(|_| "지급 내용 오류")?;
-    with_unlocked(passphrase, || async {
+    with_unlocked_then_fee(passphrase, || async {
         let guard = match crate::payout_guard::begin(&crate::paths::app_file("payouts"), "send", &request_id, &intent)? {
             crate::payout_guard::Begin::Done(txid) => return Ok(txid),
             crate::payout_guard::Begin::New(guard) => guard,
@@ -376,7 +388,7 @@ pub async fn transfer_ownership(
         return Err("이 지갑의 주소입니다. 다른 지갑(코어 지갑이나 개인 지갑)의 주소를 넣으세요.".into());
     }
 
-    with_unlocked(passphrase, || async {
+    with_unlocked_then_fee(passphrase, || async {
         let r = crate::raven::call_rpc(
             "transfer",
             json!([asset.clone(), 1, to_address.clone(), "", 0, ""]),

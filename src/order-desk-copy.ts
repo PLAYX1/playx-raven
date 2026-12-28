@@ -3,6 +3,8 @@ export const ORDER_DESK_COPY: Record<string, [string, string, string]> = {
   "보낼 곳": ["To ship", "発送先", "待发货"],
   "보내지 않은 주문 {0}건": ["{0} orders to ship", "未発送の注文 {0}件", "{0}笔订单待发货"],
   "받는 곳 복사": ["Copy address", "発送先をコピー", "复制收件信息"],
+  "보낼 곳 모두 복사(엑셀에 붙이기)": ["Copy all addresses (paste into Excel)", "発送先をすべてコピー（Excelに貼り付け）", "复制全部收件信息（可粘贴到 Excel）"],
+  "손님이 적어 준 환불 주소입니다": ["Refund address given by the customer", "お客さまが書いた返金先アドレスです", "这是顾客填写的退款地址"],
   "복사했어요": ["Copied", "コピーしました", "已复制"],
   "보냈어요 · {0} {1}": ["Shipped · {0} {1}", "発送済み・{0} {1}", "已发货・{0} {1}"],
   "손님이 받았어요": ["Received by customer", "お客さまが受け取りました", "顾客已收货"],
@@ -21,7 +23,7 @@ export const ORDER_DESK_COPY: Record<string, [string, string, string]> = {
   "이 주문을 목록에서 내릴까요? 받는 곳은 90일 뒤 지워져요.": ["Remove this order? Its address is erased in 90 days.", "この注文を一覧から外しますか？発送先は90日後に消えます。", "要移除此订单吗？收件信息将在90天后删除。"],
   "송장 고치기": ["Fix tracking no.", "伝票番号を直す", "修改快递单号"],
   "주문 서랍 파일이 깨져서 따로 옮겨 두고 새로 시작했어요 · {0}": ["The order file was damaged; it was set aside and a new one started · {0}", "注文ファイルが壊れたため、別に保管して新しく始めました・{0}", "订单文件已损坏，已另存并重新开始 · {0}"],
-  "지갑을 여는 순간 쌓인 개발비가 저절로 같이 나가요.": ["Accrued development fees go out automatically whenever you unlock the wallet.", "たまった開発費は、ウォレットを開いたときに自動で一緒に送られます。", "累积的开发费会在您打开钱包时自动一并发送。"],
+  "지갑을 열어 보내거나 환불할 때 쌓인 개발비도 같이 나가요.": ["Accrued development fees go out together when you unlock the wallet to send or refund.", "ウォレットを開いて送金・返金するとき、たまった開発費も一緒に送られます。", "打开钱包发送或退款时，累积的开发费会一并发送。"],
   "지갑 암호를 넣고 다시 눌러 주세요.": ["Enter your wallet password and press again.", "ウォレットのパスワードを入れてもう一度押してください。", "请输入钱包密码后再按一次。"],
   "배달 · 택배": ["Delivery", "配達・宅配", "配送・快递"],
 };

@@ -374,7 +374,7 @@ pub async fn market_purchase_send(id: String, passphrase: Option<String>) -> Res
         return Err("네트워크가 바뀌어서 보내지 않았어요. 돈은 나가지 않았어요.".into());
     }
     let hex = p.hex.clone();
-    let result = crate::send::with_unlocked(passphrase, || async move {
+    let result = crate::send::with_unlocked_then_fee(passphrase, || async move {
         let signed = call_rpc("signrawtransaction", json!([hex])).await?;
         if !signed["complete"].as_bool().unwrap_or(false) {
             return Err("서명을 마치지 못했어요. 돈은 나가지 않았어요.".to_string());

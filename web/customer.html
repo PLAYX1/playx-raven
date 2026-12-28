@@ -477,6 +477,8 @@
           <input id="s-addr" autocomplete="street-address" maxlength="200" />
           <label for="s-memo" id="s-memol"></label>
           <input id="s-memo" autocomplete="off" maxlength="100" />
+          <label for="s-refund" id="s-refundl"></label>
+          <input id="s-refund" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="42" placeholder="R…" />
           <label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px">
             <input id="s-agree" type="checkbox" style="width:24px;min-height:24px;flex:none" /><span id="s-agreel"></span></label>
         </div>
@@ -661,6 +663,9 @@
           sh_phone: ["전화번호", "Phone number", "電話番号", "电话号码"],
           sh_addr: ["주소 (동·호수까지)", "Full address", "住所（部屋番号まで）", "详细地址"],
           sh_memo: ["배송 메모 (선택)", "Delivery note (optional)", "配送メモ（任意）", "配送备注（选填）"],
+          sh_refund: ["환불받을 RVN 주소 (거래소에서 보낸다면 꼭 적어 주세요)", "RVN address for refunds (please fill in if you pay from an exchange)", "返金を受け取るRVNアドレス（取引所から送る場合は必ずご記入ください）", "接收退款的 RVN 地址（从交易所付款请务必填写）"],
+          ol_copy: ["주문 링크 복사", "Copy order link", "注文リンクをコピー", "复制订单链接"],
+          ol_done: ["복사했어요. 다른 폰에서도 이 링크로 주문을 볼 수 있어요. 남에게 주지 마세요.", "Copied. Open it on any phone to see this order. Keep it to yourself.", "コピーしました。他のスマホでもこの注文を見られます。他人に渡さないでください。", "已复制。在其他手机上也能查看此订单，请勿转给他人。"],
           sh_agree: ["이름·전화번호·주소를 이 물건을 보내는 데 쓰도록 판매자에게 전해요. 판매자 컴퓨터에 저장되고, 보낸 뒤 90일이 지나면 지워져요. (필수)",
             "Share my name, phone and address with the seller to ship this order. Stored on the seller’s computer and erased 90 days after shipping. (Required)",
             "この商品の発送のため、氏名・電話番号・住所を販売者に伝えます。販売者のパソコンに保存され、発送から90日後に消去されます。（必須）",
@@ -1007,6 +1012,7 @@
         hideOffline();
         shop = r.shop || {};
         shopTalk = String(r.talk || "");
+        shopHome = String(r.home || "");
         // 꺼졌을 때 가게 이름이라도 보이게 이 주소 한정으로 기억해 둔다.
         try { store.setItem("rv-shop:" + HOST, JSON.stringify({ name: shop.name || "" })); } catch {}
         $("name").textContent = shop.name || "가게";
@@ -1145,6 +1151,16 @@
 
       function mineLoad() { return M.prune(M.load(store, HOST), Date.now()); }
       function mineSave(list) { M.save(store, HOST, list); }
+      let shopHome = ""; // 바뀌지 않는 가게 링크(/api/shop 의 home)
+      /* 주문 링크: <가게 링크>#o=<주문 주소>.<비밀 번호>. 조각(#)이라 서버 기록에 안 남는다. 열면 「내 주문」에 넣고 주소창에서 지운다. */
+      const orderLink = (e) => `${/^https:\/\/ravenvault\.ex\.erci\.se\/s\/[a-z0-9-]+$/.test(shopHome) ? shopHome : location.origin + location.pathname}#o=${e.a}.${e.k}`;
+      (() => {
+        const m = /^#o=([a-km-zA-HJ-NP-Z1-9]{26,42})\.([0-9a-f]{32})$/.exec(location.hash);
+        if (!m) return;
+        history.replaceState(null, "", location.pathname + location.search);
+        const list = M.load(store, HOST);
+        if (!KIOSK && !list.some((e) => e.a === m[1])) M.save(store, HOST, M.upsert(list, { a: m[1], k: m[2], made: Date.now(), checked: 0, state: "waiting", items: [] }));
+      })();
       function mineRecord(entry) { mineSave(M.upsert(mineLoad(), entry)); }
 
       const WAIT_KEY = "rv-waits";
@@ -1270,6 +1286,7 @@
               ${ship}
               ${a ? `<div class="mineago">${esc(a)}</div>` : ""}
               ${e.policy && (paidish || st.step === 0) ? `<div class="minepolicy">${esc(tr("policy_short"))}</div>` : ""}
+              ${e.k && M.live(e, nowSec) ? `<div class="minerow"><button data-ol="${esc(e.a)}">${esc(tr("ol_copy"))}</button></div>` : ""}
               ${M.canGot(e) ? `<div class="minerow"><button data-got="${esc(e.a)}" ${offline ? "disabled" : ""}>${esc(tr("got"))}</button></div>` : ""}
               ${M.removable(e, nowSec) ? `<div class="minerow"><button data-mx="${esc(e.a)}">${esc(tr("remove"))}</button></div>` : ""}
             </div>`;
@@ -1304,6 +1321,12 @@
             bump(i, w.qty);
           };
         });
+        box.querySelectorAll("[data-ol]").forEach((b) => { b.onclick = async () => {
+          const e = mineLoad().find((x) => x.a === b.dataset.ol);
+          if (!e) return;
+          try { await navigator.clipboard.writeText(orderLink(e)); b.closest(".minerow").insertAdjacentHTML("afterend", `<div class="mineago" role="status">${esc(tr("ol_done"))}</div>`); b.disabled = true; }
+          catch { prompt(tr("ol_copy"), orderLink(e)); }
+        }; });
         box.querySelectorAll("[data-got]").forEach((b) => {
           b.onclick = async () => {
             const e = mineLoad().find((x) => x.a === b.dataset.got);
@@ -1387,10 +1410,10 @@
         let courier = !both;
         $("shiphead").textContent = tr(both ? "sh_title" : "sh_courier");
         $("s-namel").textContent = tr("sh_name"); $("s-phonel").textContent = tr("sh_phone");
-        $("s-addrl").textContent = tr("sh_addr"); $("s-memol").textContent = tr("sh_memo");
+        $("s-addrl").textContent = tr("sh_addr"); $("s-memol").textContent = tr("sh_memo"); $("s-refundl").textContent = tr("sh_refund");
         $("s-agreel").textContent = tr("sh_agree"); $("s-ok").textContent = tr("sh_next"); $("s-no").textContent = tr("policy_no");
         // 앞사람이 적은 것이 남지 않게 열 때마다 비운다(가게 태블릿을 같이 쓴다).
-        ["s-name", "s-phone", "s-addr", "s-memo"].forEach((id) => { $(id).value = ""; }); $("s-agree").checked = false;
+        ["s-name", "s-phone", "s-addr", "s-memo", "s-refund"].forEach((id) => { $(id).value = ""; }); $("s-agree").checked = false;
         const paint = () => {
           $("s-how").innerHTML = both ? ["sh_store", "sh_courier"].map((k, i) => `<button type="button" aria-pressed="${courier === !!i}" data-how="${i}">${esc(tr(k))}</button>`).join("") : "";
           $("s-how").querySelectorAll("[data-how]").forEach((b) => { b.onclick = () => { courier = b.dataset.how === "1"; paint(); }; });
@@ -1406,7 +1429,7 @@
           $("shipform").onsubmit = (ev) => {
             ev.preventDefault();
             if (!courier) return close(null);
-            const v = { name: $("s-name").value.trim(), phone: $("s-phone").value.trim(), address: $("s-addr").value.trim(), memo: $("s-memo").value.trim(), agree: $("s-agree").checked };
+            const v = { name: $("s-name").value.trim(), phone: $("s-phone").value.trim(), address: $("s-addr").value.trim(), memo: $("s-memo").value.trim(), refund: $("s-refund").value.trim(), agree: $("s-agree").checked };
             if (!v.name || v.phone.replace(/\D/g, "").length < 8 || v.address.length < 5 || !v.agree) { $("s-say").textContent = tr("sh_need"); return; }
             close(v);
           };
@@ -1648,7 +1671,7 @@
           $("p-qrlink").href = uri;
           $("p-qr").innerHTML = qrSvg(uri);
           countdown(res.quote.expires_at);
-          watchOrder(res.address);
+          watchOrder(res.address, res.key);
           paying = true;
           if (KIOSK) {
             // 태블릿에는 지갑이 없다. 손님이 자기 폰으로 QR 을 찍는다.
@@ -1698,7 +1721,7 @@
         done: ["전달됨", "감사합니다", "hello"],
       };
 
-      function watchOrder(address) {
+      function watchOrder(address, key) {
         clearInterval(statePoll);
         // 새 주문이다. 앞 손님의 상태와 번호를 지우지 않으면, 같은 상태로 시작한
         // 두 번째 손님은 "바뀐 게 없다"로 걸러져 번호를 영영 못 본다.
@@ -1710,7 +1733,7 @@
         $("p-state").innerHTML = "";
         const tick = async () => {
           try {
-            const r = await fetch(`/api/order-state?a=${encodeURIComponent(address)}&k=${encodeURIComponent(mineLoad().find((e) => e.a === address)?.k || "")}`).then((x) => x.json());
+            const r = await fetch(`/api/order-state?a=${encodeURIComponent(address)}&k=${encodeURIComponent(key || mineLoad().find((e) => e.a === address)?.k || "")}`).then((x) => x.json());
             // 「내 예약」 쪽도 같은 값으로 맞춘다(바뀐 것이 있을 때만 다시 그린다).
             {
               const before = mineLoad().find((e) => e.a === address);

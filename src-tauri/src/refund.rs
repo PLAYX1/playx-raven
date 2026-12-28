@@ -59,6 +59,7 @@ pub async fn refund(
     amount: f64,
     reason: String,
     passphrase: Option<String>,
+    order: Option<String>,
 ) -> Result<Value, String> {
     if !amount.is_finite() || amount <= 0.0 || amount > 21_000_000_000.0 {
         return Err("환불 금액이 0보다 커야 합니다.".into());
@@ -101,6 +102,16 @@ pub async fn refund(
     )
     .await;
 
+    // 🔴 **여기를 안 부르면 함수만 있고 안 도는 코드가 된다.** 환불한 만큼 그 주문의 우리 몫도 되돌린다 —
+    //    취소된 장사에서 개발비를 받으면 안 된다. 되돌린 **뒤에** 밀린 몫을 보내고 지갑을 닫는다.
+    let mut back = 0.0;
+    if result.is_ok() {
+        if let Some(o) = order.as_deref() {
+            back = crate::devfee::refund_credit(o, amount);
+            crate::order_desk::note_refund(o, amount);
+        }
+        crate::devfee::pay_while_open().await;
+    }
     if locked {
         let _ = call_rpc("walletlock", json!([])).await;
     }
@@ -110,10 +121,6 @@ pub async fn refund(
         .map(str::to_string)
         .ok_or_else(|| "sendtoaddress did not return a txid".to_string())?;
     remember_ours(&txid);
-
-    // 🔴 **여기를 안 부르면 함수만 있고 안 도는 코드가 된다.** 환불한 만큼
-    //    우리 몫도 되돌린다 — 취소된 장사에서 개발비를 받으면 안 된다.
-    let back = crate::devfee::refund_credit(amount);
 
     Ok(json!({
         "txid": txid,
@@ -382,7 +389,7 @@ impl StaffBackend for LocalStaffBackend {
         verify_payer(sale,&payment,&previous,&owners,to)
     }) }
     fn pay<'a>(&'a self,to:&'a str,rvn:f64,reason:&'a str,passphrase:Option<String>)->RefundFuture<'a,Value> {
-        Box::pin(refund(to.to_string(),rvn,reason.to_string(),passphrase))
+        Box::pin(refund(to.to_string(),rvn,reason.to_string(),passphrase,None))
     }
 }
 const ERR_REFUND_PAYER:&str="돈을 보낸 주소를 이 컴퓨터에서 확인하지 못했어요. 거래를 보고 사장님이 직접 환불해 주세요.";
@@ -497,6 +504,7 @@ async fn staff_refund_locked(store:&impl JournalStore,backend:&impl StaffBackend
     let rvn=refund_sats as f64/1e8;
     let result=backend.pay(to,rvn,reason,passphrase).await.map_err(|_|format!("{}이 환불의 전송 결과를 확인하지 못했습니다. 예약 한도는 유지됩니다. 사장님이 거래를 확인하기 전에는 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
     let txid=result["txid"].as_str().filter(|s|txid_shape(s)).ok_or_else(||format!("{}환불 거래 번호를 확인하지 못했습니다. 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
+    crate::devfee::refund_credit(&journal.reservations[index].order_address,rvn);crate::order_desk::note_refund(&journal.reservations[index].order_address,rvn);
     journal.reservations[index].state="complete".into();journal.reservations[index].txid=Some(txid.into());
     store.save(&journal).map_err(|_|format!("{}환불 전송 뒤 기록 저장을 확인하지 못했습니다. 예약 기록은 유지됩니다. 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
     // Completion is durable before the append-only audit. An uncertain audit
@@ -658,6 +666,9 @@ mod tests {
 ///    조회했는지 모른다. 공개 조회처는 그것을 본다.
 #[tauri::command]
 pub async fn refund_payer(address: String) -> Result<Value, String> {
+    if let Some(a) = crate::order_desk::refund_to(&address) {
+        return Ok(json!({ "address": a, "told": true }));
+    }
     // 주문 주소로 들어온 **첫 거래**를 찾는다. 주문마다 주소가 따로 생기므로
     // 그 주소의 거래는 곧 그 주문의 결제다.
     let txid = match crate::raven::call_rpc(

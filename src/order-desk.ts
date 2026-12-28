@@ -12,7 +12,7 @@ for (const [source, values] of Object.entries(ORDER_DESK_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 
-type Ship = { name: string; phone: string; address: string; memo: string };
+type Ship = { name: string; phone: string; address: string; memo: string; refund?: string };
 type Order = { order: string; at: number; items: { name?: string; qty?: number }[]; ship: Ship; got_at: number; sent: { carrier: string; number: string } | null };
 /** 돈은 왔는데 모자라거나 늦은 주문 — 사장이 정한다. */
 type Check = { order: string; at: number; items: Order["items"]; ship: Ship | null; got: number; want: number; short: boolean };
@@ -29,6 +29,12 @@ export type OrderDeskDeps = {
 const nowUnix = () => Math.floor(Date.now() / 1000);
 /** 택배 접수 칸에 그대로 붙일 글. */
 export const shipText = (s: Ship): string => [s.name, s.phone, s.address, s.memo].filter(Boolean).join("\n");
+
+/** 엑셀·택배 접수표에 붙일 표(탭으로 나눔). 손님 글이 엑셀 식으로 읽히지 않게 앞에 ' 를 붙인다. */
+export const shipTable = (orders: Pick<Order, "items" | "ship">[]): string => {
+  const cell = (s: string) => { const v = s.replace(/[\t\r\n]+/g, " ").trim(); return /^[=+\-@]/.test(v) ? `'${v}` : v; };
+  return orders.map((o) => [o.ship.name, o.ship.phone, o.ship.address, o.items.map((i) => `${i.name || ""} x${i.qty ?? 1}`).join(", "), o.ship.memo].map((s) => cell(String(s || ""))).join("\t")).join("\n");
+};
 
 export function deskHtml(v: DeskView, esc: (s: string) => string): string {
   const what = (o: { items: Order["items"] }) => (o.items || []).map((i) => `${esc(String(i.name || ""))} × ${esc(String(i.qty ?? 1))}`).join(", ");
@@ -59,6 +65,7 @@ export function deskHtml(v: DeskView, esc: (s: string) => string): string {
     + (v.check.length ? `<div class="card"><h3>${esc(t("확인이 필요한 돈"))}</h3>${v.check.map(checkCard).join("")}</div>` : "")
     + (v.orders.length ? `<div class="card"><h3>${esc(t("보낼 곳"))}</h3>
       <p class="meta">${esc(tf("보내지 않은 주문 {0}건", wait.length))} · ${esc(t("보낸 뒤 90일이 지나면 받는 곳은 저절로 지워져요. 이 컴퓨터에만 있어요."))}</p>
+      ${wait.length > 1 ? `<button type="button" class="ghost" data-odall="1">${esc(t("보낼 곳 모두 복사(엑셀에 붙이기)"))}</button>` : ""}
       ${wait.map(orderCard).join("")}${sent.length ? `<details><summary>${esc(t("발송함"))} ${sent.length}</summary>${sent.map(orderCard).join("")}</details>` : ""}</div>` : "")
     + `<p class="meta" id="od-say" role="status"></p>`;
 }
@@ -109,6 +116,7 @@ export function wireOrderDesk(d: OrderDeskDeps): { refresh: () => Promise<void> 
       await d.invoke("od_close", { order });
       await refresh(true);
     });
+    on("odall", async () => { await navigator.clipboard.writeText(shipTable(v.orders.filter((o) => !o.sent))); say(t("복사했어요")); });
     on("odcopy", async (order) => {
       const o = v.orders.find((x) => x.order === order);
       if (o) { await navigator.clipboard.writeText(shipText(o.ship)); say(t("복사했어요")); }
