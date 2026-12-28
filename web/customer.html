@@ -651,6 +651,7 @@
           got: ["받았어요", "I received it", "受け取りました", "我收到了"],
           got_sure: ["물건을 받으셨나요? 누르면 이 주문이 끝나요.", "Did you receive it? This completes the order.", "商品を受け取りましたか？押すとこの注文は完了します。", "您收到商品了吗？点击后此订单完成。"],
           failed: ["지금은 안 돼요. 잠시 뒤에 다시 눌러 주세요.", "Not available right now. Please try again soon.", "今はできません。少し後でもう一度押してください。", "现在无法完成。请稍后再试。"],
+          sh_tag: ["배달 · 택배", "Delivery", "配達・宅配", "配送・快递"],
           sh_title: ["어떻게 받으시겠어요?", "How would you like to receive it?", "受け取り方法", "如何收货？"],
           sh_store: ["가게에서 받기", "Pick up", "お店で受け取る", "到店自取"],
           sh_courier: ["택배로 받기", "Delivery", "配送で受け取る", "快递配送"],
@@ -1018,7 +1019,7 @@
         }
         $("tags").innerHTML =
           (shop.pickup ? `<span class="tag">매장·포장</span>` : "") +
-          (shop.delivery ? `<span class="tag">배달 · 택배</span>` : "");
+          (shop.delivery ? `<span class="tag">${esc(tr("sh_tag"))}</span>` : "");
 
         // 노드가 켜져 있는 것과 가게가 열려 있는 것은 다르다. 새벽에도 노드는
         // 돌기 때문에, 여기서 말해 주지 않으면 아무도 만들지 않을 커피가
