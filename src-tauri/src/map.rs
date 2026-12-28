@@ -268,6 +268,12 @@ fn uses_free_link(cfg: &MapConfig) -> bool {
     fmt::is_shop_link_url(&cfg.shop_url) && own_link(cfg).is_some_and(|l| l == cfg.shop_url.trim().trim_end_matches('/'))
 }
 
+/// 손님 화면에 줄 고정 링크 — 무료 고정 링크를 쓰는 가게만.
+pub(crate) fn public_home() -> Option<String> {
+    let cfg = load();
+    uses_free_link(&cfg).then(|| cfg.shop_url.trim().trim_end_matches('/').to_string())
+}
+
 /// 고정 링크가 지금 가리킬 곳 — 순수 함수(시험).
 /// - 무료 고정 링크를 쓰면: 바뀌지 않는 주소(테일스케일 등)가 있으면 그것, 없으면 지금 임시 터널 주소.
 /// - 이름표에 임시 주소를 적었으면: 지금 임시 터널 주소.

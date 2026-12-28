@@ -134,6 +134,31 @@ fn load() -> Value {
         .unwrap_or_else(empty)
 }
 
+/// 고쳐 쓰기 전에 읽는다. 🔴 깨진 파일을 빈 것으로 보고 덮어쓰면 결제한 사람 명단과 송장이 사라진다 — 옆으로 옮겨 두고 새로 시작한다.
+fn load_to_edit() -> Result<Value, String> {
+    // 글자로 읽으면 한글 중간에서 잘린 파일이 「못 읽음」이 되어 결제 기록까지 멈춘다 — 바이트로 읽는다.
+    match std::fs::read(file()) {
+        Ok(t) => match serde_json::from_slice::<Value>(&t).ok().filter(Value::is_object) {
+            Some(v) => Ok(v),
+            None => {
+                let aside = file().with_extension(format!("json.corrupt-{:08x}", rand::random::<u32>()));
+                std::fs::rename(file(), &aside).map_err(|_| "공동구매 파일을 읽지 못했어요.".to_string())?;
+                let mut db = empty();
+                db["broken"] = json!(aside.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+                save(&db)?; // 이 요청이 뒤에서 실패해도 사장 화면이 알 수 있게
+                Ok(db)
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(empty()),
+        Err(_) => Err("공동구매 파일을 읽지 못했어요.".into()),
+    }
+}
+
+/// 깨져서 옮겨 둔 파일 이름. 사장 화면(주문 책상)이 알린다.
+pub fn broken() -> Value {
+    load()["broken"].clone()
+}
+
 fn save(v: &Value) -> Result<(), String> {
     let p = file();
     if let Some(d) = p.parent() {
@@ -146,7 +171,7 @@ fn save(v: &Value) -> Result<(), String> {
 
 fn with_db<T>(f: impl FnOnce(&mut Value) -> Result<T, String>) -> Result<T, String> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut db = load();
+    let mut db = load_to_edit()?;
     let out = f(&mut db)?;
     save(&db)?;
     Ok(out)
@@ -172,12 +197,19 @@ pub fn paid_rows(db: &mut Value, menu: &Value, row: &Value) {
     let rvn = row.get("rvn").and_then(Value::as_f64).unwrap_or(0.0);
     let items = row.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
     let total_qty: i64 = items.iter().map(|i| i.get("qty").and_then(Value::as_i64).unwrap_or(1).max(0)).sum();
+    // 같은 품목이 여러 줄이면(고른 것이 다르면) 합쳐서 한 번 적는다.
+    let mut names: Vec<String> = Vec::new();
     for it in &items {
-        let name = name_of(it).to_string();
+        let n = name_of(it).to_string();
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    for name in names {
         if find(menu, &name).and_then(spec_of).is_none() {
             continue;
         }
-        let qty = it.get("qty").and_then(Value::as_i64).unwrap_or(1).max(0);
+        let qty: i64 = items.iter().filter(|i| name_of(i) == name).map(|i| i.get("qty").and_then(Value::as_i64).unwrap_or(1).max(0)).sum();
         let paid = arr(db, "paid");
         if paid.iter().any(|p| p["order"] == order.as_str() && p["item"] == name.as_str()) {
             continue;
@@ -493,6 +525,21 @@ pub fn gb_ship_set(order: String, carrier: String, number: String, now_unix: i64
     with_db(|db| ship_set(db, &order, &carrier, &number, now_unix))
 }
 
+/// 송장 여러 장을 한 번에 적는다(파일은 한 번만 쓴다). 줄마다 됐는지 따로 답한다.
+/// 이번에 같이 온 줄끼리는 같은 번호를 쓸 수 있다(한 상자). 전에 다른 주문에 넣은 번호는 안 받는다 —
+/// 어제 엑셀의 옛 송장이 같은 손님의 새 주문에 들어가 「보냄」이 되면 물건이 안 나간다. 나중에 더한 한 상자는 한 건씩 넣는다.
+pub fn ship_set_many(rows: &[(String, String, String)], now: i64) -> Result<Vec<Result<(), String>>, String> {
+    let digits = |n: &str| n.chars().filter(char::is_ascii_digit).collect::<String>();
+    with_db(|db| {
+        let used: std::collections::HashSet<String> = db["ship"].as_object().into_iter().flatten().filter_map(|(_, s)| s["number"].as_str().map(digits)).collect();
+        Ok(rows.iter().map(|(order, carrier, number)| {
+        if ship_for(db, order.trim()).is_some() { return Err("이미 송장을 넣은 주문이에요.".into()); }
+        if used.contains(&digits(number)) { return Err("이미 다른 주문에 넣은 송장번호예요.".into()); }
+        ship_set(db, order, carrier, number, now).map(|_| ())
+        }).collect())
+    })
+}
+
 /// 손님 쪽(서버 경로)에서 쓰는 것들.
 pub fn public_wait_add(menu: &Value, item: &str, qty: i64, name: &str, contact: &str, today: i64, now: i64) -> Result<Value, String> {
     with_db(|db| {
@@ -511,6 +558,11 @@ pub fn public_wait_state(id: i64, key: &str) -> Option<Value> {
 
 pub fn public_wait_cancel(id: i64, key: &str) -> Result<(), String> {
     with_db(|db| wait_cancel(db, id, Some(key)))
+}
+
+/// 송장을 넣은 시각(주문 주소 → 시각). 받는 곳 보관 기간을 센다.
+pub fn ship_times() -> std::collections::HashMap<String, i64> {
+    load()["ship"].as_object().map(|m| m.iter().map(|(a, s)| (a.clone(), s["at"].as_i64().unwrap_or(0))).collect()).unwrap_or_default()
 }
 
 pub fn public_ship(order: &str) -> Option<Value> {

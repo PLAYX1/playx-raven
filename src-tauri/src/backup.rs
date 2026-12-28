@@ -88,6 +88,8 @@ fn manifest() -> Vec<(&'static str, PathBuf, &'static str)> {
         // 시간에 다른 예약을 받는다.
         ("bookings.json", app_dir().join("bookings.json"),
          "잡힌 예약 — 잃으면 손님은 오는데 가게가 모릅니다"),
+        ("groupbuy.json", app_dir().join("groupbuy.json"),
+         "공동구매에 결제한 사람과 대기 신청 — 잃으면 누구에게 줄지 모릅니다"),
         ("passes.json", app_dir().join("passes.json"),
          "회원 명단 — 공개 장부는 회원번호만 알고 이름도 기간도 모릅니다"),
         // 「만들기」 기록. 증명서 받는 사람 이름은 체인에 없고 여기에만 있다 — 잃으면

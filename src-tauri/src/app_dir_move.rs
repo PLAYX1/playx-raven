@@ -21,7 +21,7 @@ pub const DATA_MARKERS: &[&str] = &[
     "sessions.json", "orders.json", "fills.json", "sweep.json", "create_history.json",
     "shop-seal-key.json", "shop-seal-settings.json", "cloud-backup.key", "backup-key-envelope",
     "lock-keys", "talkkey.json", "devfee.json", "tokens.json", "member_groups.json",
-    "groupbuy.json", "map.json", "peers.json", "order-state.json", "raven-datadir.txt",
+    "groupbuy.json", "order-desk.json", "map.json", "peers.json", "order-state.json", "raven-datadir.txt",
     "backups", "create-photos", "payouts", "remote-sales", "pairing",
 ];
 

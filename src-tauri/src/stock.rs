@@ -101,7 +101,8 @@ pub fn hold(address: &str, menu: &Value, want: &Value, now: i64) -> Result<(), S
         let Some(Some(total)) = d.get(&name) else {
             continue;
         };
-        let left = total - h.get(&name).copied().unwrap_or(0);
+        // 같은 품목이 두 줄이면(고른 것이 다르면) 앞줄에서 잡은 것까지 뺀다.
+        let left = total - h.get(&name).copied().unwrap_or(0) - take.get(&name).copied().unwrap_or(0);
         if qty > left {
             return Err(if left <= 0 {
                 format!("「{name}」이 방금 다 나갔습니다. 다른 것을 골라 주세요.")
@@ -126,6 +127,28 @@ pub fn hold(address: &str, menu: &Value, want: &Value, now: i64) -> Result<(), S
 /// 결제가 확인됐다. 메뉴에서 진짜로 뺀다.
 ///
 /// 잡아 둔 것을 푸는 것과 다르다 — 여기서 `stock` 숫자 자체가 줄어든다.
+/// 잡아 둔 것이 사라진 주문(8분이 지났거나 앱을 다시 켬)도 결제되면 수량에서 빠지게 다시 잡는다.
+/// 🔴 안 하면 늦게 확인된 결제만큼 남은 수량이 안 줄어 더 팔린다.
+pub fn hold_again(address: &str, items: &Value, now: i64) {
+    let mut take: HashMap<String, i64> = HashMap::new();
+    for it in items.as_array().into_iter().flatten() {
+        let (name, qty) = (it["name"].as_str().unwrap_or(""), it["qty"].as_i64().unwrap_or(0));
+        if !name.is_empty() && qty > 0 {
+            *take.entry(name.to_string()).or_insert(0) += qty;
+        }
+    }
+    with(|v| {
+        if !take.is_empty() && !v.iter().any(|(a, _, _)| a == address) {
+            v.push((address.to_string(), take, now));
+        }
+    });
+}
+
+/// 이 주문 몫이 아직 잡혀 있나.
+pub fn holding(address: &str, now: i64) -> bool {
+    with(|v| v.iter().any(|(a, _, at)| a == address && now - *at < HOLD_SECS))
+}
+
 pub fn commit(address: &str, menu: &mut Value) {
     let taken = with(|v| {
         let i = v.iter().position(|(a, _, _)| a == address)?;

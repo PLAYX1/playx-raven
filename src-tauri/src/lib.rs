@@ -105,6 +105,7 @@ mod stock;
 mod booking;
 mod groupbuy;
 mod groupbuy_pub;
+mod order_desk;
 mod trade;
 mod walletx;
 mod wiring;
@@ -241,6 +242,7 @@ mod song_payto;
 mod arcade_invoice;
 // 11-28 판매자 상태판: 「지금 열려 있다」 신호(kind 31407) 5분마다.
 mod seller_status;
+mod ship_box;
 mod single;
 mod dm_relays;
 
@@ -598,6 +600,16 @@ pub fn run() {
             groupbuy::gb_wait_cancel,
             groupbuy::gb_refund_mark,
             groupbuy::gb_ship_set,
+            order_desk::od_list,
+            order_desk::od_ship,
+            order_desk::od_ship_many,
+            ship_box::ship_box_open,
+            ship_box::ship_box_close,
+            order_desk::od_answer,
+            order_desk::od_ask_delete,
+            order_desk::od_ask_clear,
+            order_desk::od_close,
+            server::order_accept,
             booking::booking_cancel,
             trade::trade_list,
             trade::trade_get,
@@ -1148,6 +1160,11 @@ pub fn run() {
             }
             ai::migrate_keys_on_start();
             tauri::async_runtime::spawn(member_privacy::run_cleanup());
+            // 주문 결제 확인(1분) · 받는 곳 보관 기간(1시간) — 화면을 안 열어도 돈다.
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move { server::order_clock(&handle.state::<server::ServerState>()).await });
+            }
             // 체인 POS ③ — 매장이면 10분마다 본점으로 매출 보내기, 본점이면 꺼짐 확인(한 끊김에 쪽지 한 통).
             tauri::async_runtime::spawn(chain_sales::run_loop());
             // 「만들기」 기록 정리 — 보관 기간 지난 받는 사람 이름, 7일 지난 인쇄 파일,

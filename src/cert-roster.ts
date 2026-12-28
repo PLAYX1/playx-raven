@@ -220,6 +220,19 @@ function tableFrom(grid: string[][], useHeader: boolean | ((first: string[]) => 
   return { headers, rows: body.map(fit) };
 }
 
+function gridOf(ext: string, data: Uint8Array): string[][] {
+  if (!TEXT_EXT.has(ext)) return sheetGrid(data);
+  const text = decodeText(data);
+  return splitDelimited(text, pickDelimiter(text, ext));
+}
+/** 머리글을 따지지 않고 표만 읽는다(택배 송장 파일 — src/ship-preview.ts). */
+export function readGridFile(fileName: string, bytes: ArrayBuffer): string[][] {
+  const ext = /\.([^./\\]+)$/.exec(String(fileName ?? "").trim())?.[1].toLowerCase() ?? "";
+  if ((!SHEET_EXT.has(ext) && !TEXT_EXT.has(ext)) || !bytes.byteLength) throw new Error("엑셀(.xlsx·.xls)이나 CSV(.csv) 파일로 올려 주세요.");
+  if (bytes.byteLength > 20_000_000) throw new Error("파일이 너무 커요(20MB까지).");
+  return gridOf(ext, new Uint8Array(bytes));
+}
+
 /**
  * 올린 파일 → 표. 첫 번째 비어 있지 않은 줄이 머리글.
  * 받는 것: .xlsx .xlsm .xls .ods(SheetJS) · .csv .tsv .txt(직접 읽음).
@@ -231,12 +244,7 @@ export function readRosterFile(fileName: string, bytes: ArrayBuffer | Uint8Array
   }
   const data = ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
   if (!data.byteLength) throw new Error("파일이 비어 있어요. 샘플 파일에 명단을 채워서 올려 주세요.");
-  let grid: string[][];
-  if (TEXT_EXT.has(ext)) {
-    const text = decodeText(data);
-    grid = splitDelimited(text, pickDelimiter(text, ext));
-  } else grid = sheetGrid(data);
-  const table = tableFrom(grid);
+  const table = tableFrom(gridOf(ext, data));
   if (!table.headers.length) throw new Error("파일이 비어 있어요. 샘플 파일에 명단을 채워서 올려 주세요.");
   if (!table.rows.length) throw new Error("첫 줄(머리글) 말고는 명단이 없어요. 둘째 줄부터 한 사람씩 적어 주세요.");
   return table;

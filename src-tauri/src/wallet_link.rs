@@ -349,7 +349,7 @@ fn open(my: &[u8; 32], gift: &Value) -> Option<(String, String, Value)> {
     let (from, text) = unwrap(my, gift)?;
     let v: Value = serde_json::from_str(&text).ok()?;
     let t = v.get("rvwl1")?.as_str()?;
-    if !["accept", "request", "result", "revoke", "sell", "unsell", "pkey", "keepers"].contains(&t) || !v.get("s")?.is_object() { return None; }
+    if !["accept", "request", "result", "revoke", "sell", "unsell", "pkey", "keepers", "ship"].contains(&t) || !v.get("s")?.is_object() { return None; }
     Some((from, t.into(), v["s"].clone()))
 }
 
@@ -714,6 +714,10 @@ fn process(dir: &Path, sk: &[u8; 32], gifts: &[Value], now: i64, session: Option
                 let me = pubkey_of(sk).unwrap_or_default();
                 let _ = crate::keepers::accept_designation(b, &me);
             }
+            "ship" => {
+                // 12-29 「송장 찍기」 — 연결된 내 폰이 송장 전용 문(ship_box.rs)의 주소를 묻는다. 돈·지갑 권한 없음. 답은 저장하지 않는다(폰이 다시 물으면 된다).
+                if let Some(answer) = ship_answer(&s, sk, &msg, &from, now, |t, l| crate::ship_box::door_url(t, Some(l))) { out.push((from.clone(), "shipdoor", answer)); }
+            }
             "sell" => sell::on_sell(&mut s, sk, &msg, &from, now, &mut out)?,
             "unsell" => sell::on_unsell(&mut s, sk, &msg, &from, now)?,
             "revoke" => {
@@ -762,12 +766,22 @@ fn process(dir: &Path, sk: &[u8; 32], gifts: &[Value], now: i64, session: Option
     save(dir, &s)?;
     Ok(out)
 }
+/// 5분 안에 서명된, 끊기지 않은 연결의 물음에만 답한다. 밖에서 열리는 가게 주소가 없으면 빈 주소로 답한다(폰이 까닭을 말한다).
+fn ship_answer(s: &State, sk: &[u8; 32], msg: &Value, from: &str, now: i64, door: impl Fn(i64, &str) -> Result<Option<(String, i64)>, String>) -> Option<Value> {
+    let b = msg.get("body")?;
+    let (lid, id) = (b.get("linkId")?.as_str()?, b.get("id")?.as_str().filter(|i| hex64(i))?);
+    if b.as_object()?.len() != 4 || b["v"] != 1 || now.abs_diff(b["at"].as_i64()?) > 5 * 60_000 { return None; }
+    if !s.links.iter().any(|l| l.link_id == lid && l.phone_key == from && !l.revoked) || !verify_body("ship", msg, from) { return None; }
+    let (url, until) = door(now / 1000, lid).ok()?.unwrap_or_default();
+    sign_body("shipdoor", json!({ "v": 1, "linkId": lid, "id": id, "at": now, "until": until * 1000, "url": url }), sk).ok()
+}
 fn cancel_pending(s: &mut State, link_id: &str) {
     for r in s.requests.values_mut().filter(|r| r.link_id == link_id && r.status == "pending") {
         r.status = "refused".into();
         r.refused = Some("revoked".into());
         r.result = None;
     }
+    crate::ship_box::close_for_link(link_id);
     // 끊으면 판매 허용도 꺼지고 올리기 전 판매 일은 멈춘다. 이미 올라간 글은 화면이 「내리기」를 권한다.
     let _ = sell::stop_link(s, None, link_id, "revoked", now_ms());
 }
@@ -1248,6 +1262,29 @@ mod tests {
         d
     }
     fn offer_of(v: &Value) -> Offer { serde_json::from_value(v["offer"].clone()).unwrap() }
+
+    #[test]
+    fn 송장_찍기_문은_끊기지_않은_내_폰의_방금_서명에만_알려_준다() {
+        let v = vectors();
+        let (desk, phone) = (key(&v, "deskSecret"), key(&v, "phoneSecret"));
+        let (pk, lid) = (v["phoneKey"].as_str().unwrap(), v["linkId"].as_str().unwrap());
+        let mut s = State::default();
+        s.links.push(Link { link_id: lid.into(), phone_key: pk.into(), phone_addresses: vec![], name: "폰".into(), daily_sats: 1, created: 1, revoked: false,
+            revoked_at: None, revoke_out: None, sell: Default::default(), phone_talk_pub: None, talk_out: None });
+        let now = 1_900_000_000_000i64;
+        let door = |t: i64, _: &str| Ok(Some((format!("https://shop.example/ship#t={}&k={}", "1a".repeat(32), "2b".repeat(32)), t + 7200)));
+        let ask = |at: i64, sk: &[u8; 32]| sign_body("ship", json!({ "v": 1, "linkId": lid, "id": "ab".repeat(32), "at": at }), sk).unwrap();
+        let got = ship_answer(&s, &desk, &ask(now, &phone), pk, now, door).expect("답한다");
+        assert!(verify_body("shipdoor", &got, v["deskKey"].as_str().unwrap()));
+        assert_eq!((got["body"]["id"].as_str().unwrap(), got["body"]["until"].as_i64().unwrap()), ("ab".repeat(32).as_str(), now + 7_200_000));
+        assert_eq!(ship_answer(&s, &desk, &ask(now, &phone), pk, now, |_, _| Ok(None)).unwrap()["body"]["url"], "", "가게 링크가 꺼져 있으면 빈 주소");
+        assert!(ship_answer(&s, &desk, &ask(now - 301_000, &phone), pk, now, door).is_none(), "오래된 물음");
+        assert!(ship_answer(&s, &desk, &ask(now, &desk), pk, now, door).is_none(), "남의 서명");
+        let mut extra = json!({ "v": 1, "linkId": lid, "id": "ab".repeat(32), "at": now, "x": 1 });
+        assert!(ship_answer(&s, &desk, &sign_body("ship", extra.take(), &phone).unwrap(), pk, now, door).is_none(), "모르는 칸");
+        s.links[0].revoked = true;
+        assert!(ship_answer(&s, &desk, &ask(now, &phone), pk, now, door).is_none(), "끊긴 폰");
+    }
 
     #[test]
     fn digests_signatures_ids_and_codes_match_the_phone_typescript() {

@@ -379,7 +379,12 @@ pub(crate) fn accept_now(confirmations: i64, conflicts: usize, online: bool, rvn
 /// order", which is what the shop screen wants.
 #[tauri::command]
 pub async fn incoming_payments(address: String, min_conf: u32) -> Result<Value, String> {
-    let txs = call_rpc("listtransactions", json!(["*", 100, 0, true])).await?;
+    incoming_payments_deep(address, min_conf, 100).await
+}
+
+/// 지갑 기록을 `count` 줄까지 거슬러 본다.
+pub(crate) async fn incoming_payments_deep(address: String, min_conf: u32, count: u32) -> Result<Value, String> {
+    let txs = call_rpc("listtransactions", json!(["*", count, 0, true])).await?;
     let (online, small_rvn) = accept_context().await;
     let list = txs.as_array().cloned().unwrap_or_default();
 
@@ -401,7 +406,6 @@ pub async fn incoming_payments(address: String, min_conf: u32) -> Result<Value, 
 
         let confirmations = tx.get("confirmations").and_then(Value::as_i64).unwrap_or(0);
         let rvn = tx.get("amount").and_then(Value::as_f64).unwrap_or(0.0).abs();
-        let _ = small_rvn;
         // 같은 돈을 쓴 다른 거래를 우리 지갑이 본 적 있는가. 0회 확인을 받아도
         // 되는지의 유일한 실제 근거다.
         //
@@ -445,7 +449,7 @@ pub async fn incoming_payments(address: String, min_conf: u32) -> Result<Value, 
         }));
     }
 
-    Ok(json!({ "payments": received }))
+    Ok(json!({ "payments": received, "small_rvn": small_rvn }))
 }
 
 /// Below this, an output costs more in fees than it is worth and some nodes
@@ -1556,12 +1560,24 @@ pub fn only_menu_items(menu: &Value, items: &Value) -> Value {
         .as_array()
         .map(|m| m.iter().filter_map(|i| i.get("name").and_then(Value::as_str).map(str::to_string)).collect())
         .unwrap_or_default();
-    Value::Array(
-        items
-            .as_array()
-            .map(|a| a.iter().filter(|it| it.get("name").and_then(Value::as_str).is_some_and(|n| names.contains(n))).cloned().collect())
-            .unwrap_or_default(),
-    )
+    // 🔴 아는 칸(이름·개수·고른 것)만 옮겨 담고 같은 줄은 합친다. 모르는 칸을 그대로 두면 2MB 짜리 글이 장부로 들어가고,
+    //    같은 품목을 두 줄로 나누면 재고·공동구매 수를 한 줄만 세었다.
+    let mut out: Vec<Value> = Vec::new();
+    for it in items.as_array().into_iter().flatten().take(200) {
+        let Some(name) = it.get("name").and_then(Value::as_str).filter(|n| names.contains(*n)) else { continue };
+        let qty = it.get("qty").and_then(Value::as_i64).unwrap_or(0).clamp(0, 999);
+        let options: Vec<String> = it.get("options").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(Value::as_str).take(10).map(|o| o.chars().take(60).collect()).collect();
+        let mut row = json!({ "name": name, "qty": qty });
+        if !options.is_empty() {
+            row["options"] = json!(options);
+        }
+        match out.iter_mut().find(|r| r["name"] == row["name"] && r["options"] == row["options"]) {
+            Some(r) => r["qty"] = json!((r["qty"].as_i64().unwrap_or(0) + qty).min(999)),
+            None => out.push(row),
+        }
+    }
+    Value::Array(out)
 }
 
 pub fn price_of(menu: &Value, items: &Value) -> f64 {

@@ -159,7 +159,7 @@ pub async fn maju_pay(reservation_id: String, pay_to: Value, quote_atoms: String
         return Err("받는 곳이 확인되지 않아 보내지 않았어요.".into());
     }
     let intent = intent_for(&reservation_id, &pay)?;
-    crate::send::with_unlocked(passphrase, || async {
+    crate::send::with_unlocked_then_fee(passphrase, || async {
         let guard = match crate::payout_guard::begin(&crate::paths::app_file("payouts"), "maju", &reservation_id, &intent)? {
             crate::payout_guard::Begin::Done(txid) => return Ok(json!({ "txid": txid, "replayed": true })),
             crate::payout_guard::Begin::New(guard) => guard,

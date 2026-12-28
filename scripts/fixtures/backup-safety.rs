@@ -107,7 +107,8 @@ mod safety_tests {
         assert_eq!(first["locked"], true);
         // 앱 파일 전부(0.4.5부터 만든 기록 create_history.json 포함) + 지갑 하나
         assert_eq!(first["inside"].as_array().unwrap().len(), manifest().len() + 1);
-        assert_eq!(manifest().len(), 10);
+        assert_eq!(manifest().len(), 11);
+        assert!(first["inside"].to_string().contains("groupbuy.json"));
         assert!(first["inside"].to_string().contains("create_history.json"));
         let path = PathBuf::from(first["path"].as_str().unwrap());
         let first_bytes = std::fs::read(&path).unwrap();

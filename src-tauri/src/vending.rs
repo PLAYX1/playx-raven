@@ -151,32 +151,34 @@ pub async fn fulfil_sale(
     if !confirmed || !matches { return Err("결제 출력이 주문과 다르거나 미확정입니다.".into()); }
     let intent = serde_json::to_vec(&json!([order, payment, vout, paid, asset, qty, to_address])).map_err(|_| "주문 기록 오류")?;
     let id = format!("{}-{}", payment.to_lowercase(), vout);
-    let txid = crate::send::with_unlocked(passphrase, || async {
+    // 🔴 자산 판매도 가게 결제와 같은 1% 다. **자산을 실제로 보낸 뒤에** 적는다 —
+    //    보내기가 실패했는데 개발비만 쌓이면 우리가 훔치는 것이다. 주문 주소로 중복을 막는다.
+    //    12-03: 수량형 자산 판매는 이용료 0(적지 않는다). 한 점(#, 1개)만 1%.
+    //    이미 보낸 판매를 다시 눌러도 적는다 — 보낸 직후 꺼져 빠진 몫을 메운다.
+    let rate = crate::auction_desk::asset_trade_fee_rate(&asset, qty, crate::shop::fee_config().0);
+    let fee = (paid * rate * 1e8).round() / 1e8;
+    let note_fee = || {
+        if fee >= crate::swap::MIN_DEV_FEE {
+            crate::devfee::defer(order, &[payment.clone()], fee, paid, paid - fee);
+        }
+    };
+    let txid = crate::send::with_unlocked_then_fee(passphrase, || async {
         let guard = match crate::payout_guard::begin(&crate::paths::app_file("payouts"), "sale", &id, &intent)? {
-            crate::payout_guard::Begin::Done(txid) => return Ok(txid),
+            crate::payout_guard::Begin::Done(txid) => {
+                note_fee();
+                return Ok(txid);
+            }
             crate::payout_guard::Begin::New(g) => g,
         };
         let result = call_rpc("transfer", json!([asset, qty, to_address, "", 0, "", ""])).await?;
         let txid = result.as_array().and_then(|a| a.first()).and_then(Value::as_str).unwrap_or("").to_string();
         guard.complete(&txid)?;
+        note_fee();
         Ok(txid)
     }).await?;
     crate::refund::remember_ours(&txid);
 
-    // 🔴 자산 판매도 가게 결제와 같은 1% 다. **자산을 실제로 보낸 뒤에** 적는다 —
-    //    보내기가 실패했는데 개발비만 쌓이면 우리가 훔치는 것이다. 주문 주소로 중복을
-    //    막으므로(`accrue`) 같은 판매를 두 번 눌러도 한 번만 쌓인다.
-    //    화면이 금액·주소를 안 넘기면(옛 호출) 아무것도 적지 않는다.
-    if let (Some(paid), Some(addr)) = (paid_rvn, order_addr.as_deref()) {
-        if paid.is_finite() && paid > 0.0 && !addr.trim().is_empty() {
-            // 12-03: 수량형 자산 판매는 이용료 0(적지 않는다). 한 점(#, 1개)만 1%.
-            let (rate, _) = crate::shop::fee_config();
-            let rate = crate::auction_desk::asset_trade_fee_rate(&asset, qty, rate);
-            let fee = (paid * rate * 1e8).round() / 1e8;
-            if fee >= crate::swap::MIN_DEV_FEE {
-                crate::devfee::accrue(addr.trim(), fee).await;
-            }
-        }
-    }
+    // 「지갑을 닫는 사이 앱이 꺼져 1% 가 빠지는」 틈이 없게 위에서 바로 적었다. 여기서는 장부로 옮긴다.
+    crate::devfee::settle_deferred().await;
     Ok(txid)
 }

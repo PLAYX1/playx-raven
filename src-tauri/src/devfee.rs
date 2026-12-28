@@ -51,6 +51,114 @@ fn write(v: &Value) -> Result<(), String> {
     crate::payout_guard::atomic_write(&ledger_file(), &bytes)
 }
 
+/// 고쳐 쓰려고 읽는다(자물쇠를 쥔 채). 🔴 깨진 파일을 0 으로 읽고 그 위에 쓰면 쌓인 몫이 통째로 사라진다 — 옆에 옮겨 둔다.
+/// 파일이 있는데 못 읽으면(권한·디스크) None — 그 위에 쓰지 않는다.
+fn read_to_edit() -> Option<Value> {
+    let f = ledger_file();
+    match std::fs::read(&f) {
+        Ok(b) => {
+            if let Ok(v) = serde_json::from_slice::<Value>(&b) {
+                return Some(v);
+            }
+            std::fs::rename(&f, f.with_extension(format!("json.corrupt-{}", now()))).ok()?;
+            eprintln!("개발비 장부가 깨져 옆에 옮겨 두었습니다 — 확인 필요");
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => {
+            eprintln!("개발비 장부를 읽지 못했습니다 — 확인 필요");
+            return None;
+        }
+    }
+    Some(json!({ "owed": 0.0, "sent_total": 0.0, "history": [] }))
+}
+
+fn has_order(v: &Value, order: &str) -> bool {
+    v["history"].as_array().is_some_and(|h| h.iter().any(|e| e["order"].as_str() == Some(order)))
+}
+
+/// 결제가 확인된 주문의 몫을 **그 자리에서** 적어 둔다(체인을 보기 전).
+/// 🔴 전에는 확인을 뒤에서 했다 — 그 몇 초 사이 앱이 꺼지면 주문은 「결제됨」인데 우리 몫만 영영 안 적혔다.
+///    파일을 잠깐 못 읽거나 못 쓰면 쥐고 있다가 1분마다(`settle_deferred`) 다시 적는다.
+pub(crate) fn defer(order: &str, txids: &[String], fee: f64, got: f64, want: f64) {
+    if fee > 0.0 && !order.is_empty() && !defer_now(order, txids, fee, got, want) {
+        eprintln!("개발비 적립 저장 실패 — 잠시 뒤 다시 적습니다");
+        UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner()).push((order.to_string(), txids.to_vec(), fee, got, want));
+    }
+}
+
+/// 아직 파일에 못 적은 몫.
+#[allow(clippy::type_complexity)]
+static UNWRITTEN: std::sync::Mutex<Vec<(String, Vec<String>, f64, f64, f64)>> = std::sync::Mutex::new(Vec::new());
+
+/// 적었으면(이미 적혀 있어도) true.
+fn defer_now(order: &str, txids: &[String], fee: f64, got: f64, want: f64) -> bool {
+    let _g = LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut v) = read_to_edit() else { return false };
+    let waiting = v["pending"].as_array().is_some_and(|p| p.iter().any(|e| e["order"].as_str() == Some(order)));
+    if waiting || has_order(&v, order) {
+        return true;
+    }
+    if !v["pending"].is_array() {
+        v["pending"] = json!([]);
+    }
+    if let Some(p) = v["pending"].as_array_mut() {
+        p.push(json!({ "order": order, "txids": txids, "fee": round8(fee), "got": got, "want": want, "at": now() }));
+    }
+    write(&v).is_ok()
+}
+
+/// 미뤄 둔 몫을 체인과 맞춰 장부로 옮긴다. 이미 우리 주소로 간 것은 적지 않는다(두 번 떼지 않는다).
+/// 노드가 답을 못 하면 하루까지 다시 묻는다. 두 번 돌아도 `accrue` 가 같은 주문을 한 번만 적는다.
+pub(crate) async fn settle_deferred() {
+    let again = std::mem::take(&mut *UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner()));
+    for (order, txids, fee, got, want) in again {
+        defer(&order, &txids, fee, got, want);
+    }
+    for e in read()["pending"].as_array().cloned().unwrap_or_default() {
+        let order = e["order"].as_str().unwrap_or("").to_string();
+        let (fee, got, want) = (e["fee"].as_f64().unwrap_or(0.0), e["got"].as_f64().unwrap_or(0.0), e["want"].as_f64().unwrap_or(0.0));
+        let mut txids: Vec<String> = e["txids"].as_array().map(|a| a.iter().filter_map(|t| t.as_str()).filter(|t| !t.is_empty()).map(str::to_string).collect()).unwrap_or_default();
+        if txids.is_empty() {
+            txids = crate::shop::incoming_payments(order.clone(), 1).await.ok()
+                .and_then(|v| v["payments"].as_array().map(|l| l.iter().filter_map(|p| p["txid"].as_str().map(str::to_string)).collect())).unwrap_or_default();
+        }
+        if fee <= 0.0 {
+            // 환불로 0 이 된 줄. 남겨 두면 1분마다 노드에 묻기만 한다.
+            drop_pending(&order);
+            continue;
+        }
+        let mut answer = if txids.is_empty() { None } else { Some(false) };
+        for t in &txids {
+            match fee_in_tx(t, fee).await {
+                Some(true) => { answer = Some(true); break; }
+                Some(false) => {}
+                None => answer = None,
+            }
+        }
+        let paid = match answer {
+            Some(v) => v,
+            None if now() - e["at"].as_i64().unwrap_or(0) < 86_400 => continue,
+            None => got + 1e-8 >= want && already_on_chain(got, want, fee),
+        };
+        if !paid {
+            accrue(&order, fee).await;
+        }
+        if !paid && !has_order(&read(), &order) {
+            continue; // 못 적었다. 다음에 다시.
+        }
+        drop_pending(&order);
+    }
+}
+
+fn drop_pending(order: &str) {
+    let _g = LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut v) = read_to_edit() else { return };
+    if let Some(p) = v["pending"].as_array_mut() {
+        p.retain(|x| x["order"].as_str() != Some(order));
+    }
+    let _ = write(&v);
+}
+
 fn read_checked() -> Result<Value, String> {
     let bytes = std::fs::read(ledger_file()).map_err(|_| "개발비 장부를 확인할 수 없습니다.")?;
     serde_json::from_slice(&bytes).map_err(|_| "개발비 장부가 손상되었습니다. 정산을 보류합니다.".into())
@@ -135,11 +243,15 @@ pub async fn fee_in_tx(txid: &str, fee_rvn: f64) -> Option<bool> {
         return None;
     }
     let (_rate, addr) = crate::shop::fee_config();
-    let tx = crate::raven::call_rpc("getrawtransaction", json!([txid, 1]))
-        .await
-        .ok()?;
-    let vouts = tx.get("vout")?.as_array()?;
-    Some(tx_pays_us(vouts, fee_rvn, &addr))
+    // 거래 색인(txindex)이 없는 노드도 우리 지갑에 들어온 거래는 안다.
+    let tx = match crate::raven::call_rpc("getrawtransaction", json!([txid, 1])).await {
+        Ok(tx) => tx,
+        Err(_) => {
+            let w = crate::raven::call_rpc("gettransaction", json!([txid, true])).await.ok()?;
+            crate::raven::call_rpc("decoderawtransaction", json!([w["hex"].as_str()?])).await.ok()?
+        }
+    };
+    Some(tx_pays_us(tx.get("vout")?.as_array()?, fee_rvn, &addr))
 }
 
 /// 이 결제에서 1% 가 **이미 체인으로** 나갔는가.
@@ -164,31 +276,39 @@ pub fn already_on_chain(got: f64, want: f64, fee: f64) -> bool {
 /// 뒤에도 그 매출의 1% 는 가게가 우리에게 빚진 채로 남았다 —
 /// **취소된 장사에서 우리가 돈을 받는 것**이고, 그건 받으면 안 되는 돈이다.
 ///
-/// 건별로 못 되돌린다. 환불은 주문 주소가 아니라 **손님 주소와 금액**만
-/// 받기 때문이다. 그래서 남은 빚에서 1% 만큼 깎는다. 총액으로는 맞고,
-/// 낱건으로는 어긋날 수 있다 — 어긋나는 방향은 **가게에게 유리한 쪽**이다.
-///
-/// 이미 체인으로 나간 몫(우리 지갑 결제)은 못 되돌린다. 빚이 0 이면
-/// 아무 일도 안 하고 0 을 돌려준다 — 깎았다고 거짓말하지 않는다.
-pub fn refund_credit(refunded_rvn: f64) -> f64 {
-    if refunded_rvn <= 0.0 {
-        return 0.0;
-    }
+/// 🔴 **그 주문에 적힌 몫 안에서만** 되돌린다. 전에는 환불 금액만 보고 남은 빚에서 깎아서,
+/// 받아 준 적 없는 늦은 돈을 돌려줘도 다른 손님 판매에서 쌓인 우리 몫이 줄었다.
+/// - 장부에 있는 주문: 그 주문의 몫 − 이미 되돌린 것 까지.
+/// - 체인을 확인하는 중(pending)인 주문: 거기서 줄인다.
+/// - 그 밖(1% 가 체인으로 이미 나갔거나, 받아 준 적이 없는 돈): 0.
+pub fn refund_credit(order: &str, refunded_rvn: f64) -> f64 {
     let (rate, _addr) = crate::shop::fee_config();
-    if rate <= 0.0 {
+    if refunded_rvn <= 0.0 || rate <= 0.0 || order.is_empty() {
         return 0.0;
     }
     let _g = LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut v = read();
+    let Some(mut v) = read_to_edit() else { return 0.0 };
+    let back = round8(refunded_rvn * rate);
+    if let Some(e) = v["pending"].as_array_mut().and_then(|p| p.iter_mut().find(|e| e["order"].as_str() == Some(order))) {
+        let fee = e["fee"].as_f64().unwrap_or(0.0);
+        let back = back.min(fee);
+        e["fee"] = json!(round8(fee - back));
+        return if write(&v).is_ok() { back } else { 0.0 };
+    }
+    let (mut fee, mut done) = (0.0, 0.0);
+    for e in v["history"].as_array().into_iter().flatten() {
+        if e["order"].as_str() == Some(order) && e.get("direct").is_none() { fee += e["rvn"].as_f64().unwrap_or(0.0); }
+        if e["for"].as_str() == Some(order) { done -= e["rvn"].as_f64().unwrap_or(0.0); }
+    }
     let owed = v["owed"].as_f64().unwrap_or(0.0);
-    if owed <= 0.0 {
+    // 빚보다 많이 깎지 않는다. 마이너스 장부는 다음 매출을 공짜로 만든다.
+    let back = round8(back.min(fee - done).min(owed));
+    if back <= 0.0 {
         return 0.0;
     }
-    // 빚보다 많이 깎지 않는다. 마이너스 장부는 다음 매출을 공짜로 만든다.
-    let back = round8((refunded_rvn * rate).min(owed));
     v["owed"] = json!(round8(owed - back));
     if let Some(h) = v["history"].as_array_mut() {
-        h.push(json!({ "order": "refund", "rvn": -back, "at": now() }));
+        h.push(json!({ "order": "refund", "for": order, "rvn": -back, "at": now() }));
     }
     if write(&v).is_err() { return 0.0; }
     back
@@ -273,7 +393,9 @@ pub async fn accrue(order_addr: &str, fee_rvn: f64) {
 
 
     let _g = LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut v = read();
+    let Some(mut v) = read_to_edit() else { return };
+    // 기다리는 사이 환불로 줄었으면 줄어든 만큼만.
+    let fee_rvn = v["pending"].as_array().and_then(|p| p.iter().find(|e| e["order"].as_str() == Some(order_addr))).and_then(|e| e["fee"].as_f64()).unwrap_or(fee_rvn);
     // 같은 주문을 두 번 적지 않는다. sweep 은 주기적으로 도는 함수라
     // 같은 주소를 다시 볼 수 있고, 그때마다 더하면 장부가 부풀어 오른다.
     let already = v["history"]
@@ -318,8 +440,8 @@ pub(crate) fn record_direct(order: &str, rvn: f64, txid: &str) {
         return;
     }
     let _g = LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut v = read();
-    let already = v["history"].as_array().map(|h| h.iter().any(|e| e.get("order").and_then(Value::as_str) == Some(order))).unwrap_or(false);
+    let Some(mut v) = read_to_edit() else { return };
+    let already = has_order(&v, order);
     if already {
         return;
     }
@@ -376,6 +498,8 @@ pub fn fee_owed() -> Value {
         // 🔴 주소가 안 정해졌으면 「보낼 수 있다」고 말하면 안 된다. 눌렀다가
         // 실패하는 것보다 왜 못 누르는지 먼저 보이는 편이 낫다.
         "ready": looks_like_address(&addr),
+        // 보내다 멈춘 기록이 다른 지갑 것이라 이어서 못 보낸다.
+        "other_wallet": OTHER_WALLET.load(std::sync::atomic::Ordering::Relaxed),
     })
 }
 
@@ -411,6 +535,11 @@ pub fn start_auto_pay() {
             let arcade = arcade_owed();
             tokio::time::sleep(std::time::Duration::from_secs(if arcade { 15 } else { 180 })).await;
             let arcade = arcade_owed();
+            // 🔴 막힌 표지는 지갑이 잠겨 있어도 읽기만으로 풀 수 있다. 보낼 때만 보면, 켤 때마다 한 번만 보내는 가게는
+            //    「두 번 봐야 푼다」의 첫 번째에서 늘 끝나 우리 몫이 영영 막혔다.
+            if let Some(_pay) = PayGuard::take() {
+                clear_stuck(&crate::paths::app_file("payouts")).await;
+            }
             // 쌓인 것이 보낼 값어치가 되나. 0.01 RVN 미만이면 보내는 데
             // 드는 값이 더 크다. (오락실 수수료는 대표 결정으로 예외 — 판마다 보낸다.)
             if read()["owed"].as_f64().unwrap_or(0.0) < 0.01 && !arcade {
@@ -433,7 +562,7 @@ pub fn start_auto_pay() {
             if !spendable {
                 continue;
             }
-            let _ = fee_pay().await;
+            let _ = fee_pay(None).await;
         }
     });
 }
@@ -444,9 +573,131 @@ pub fn start_auto_pay() {
 //    끄고 싶은 사람은 소스가 열려 있으니 포크하면 된다 — 그게 우리 주장이다.
 
 #[tauri::command]
-pub async fn fee_pay() -> Result<Value, String> {
-    fee_pay_min(0.01).await
+pub async fn fee_pay(passphrase: Option<String>) -> Result<Value, String> {
+    crate::send::with_unlocked(passphrase.filter(|p| !p.is_empty()).or_else(crate::auto::armed_pass), || fee_pay_min(0.01)).await
 }
+
+/// 지갑이 방금 열렸을 때 밀린 몫이 있으면 한 번 보낸다. 적거나 이미 보내는 중이면 아무것도 안 한다.
+/// (3분마다 보는 자동 송금은 30초만 열리는 지갑을 거의 못 만났다.)
+pub(crate) fn pay_while_open() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+    Box::pin(async {
+        if read()["owed"].as_f64().unwrap_or(0.0) >= 0.01 {
+            let _ = fee_pay_min(0.01).await;
+        }
+    })
+}
+
+/// 한 거래로 보내는 가장 큰 금액. 넘는 몫은 다음 바퀴에 이어 보낸다.
+/// 🔴 전에는 이 금액을 **넘으면 아예 안 보냈다** — 많이 판 가게일수록 우리 몫이 영영 안 왔다.
+const ONE_PAY_MAX: f64 = 1_000.0;
+fn pay_amount(owed: f64, min_rvn: f64) -> Option<f64> {
+    (owed.is_finite() && owed >= min_rvn.max(ARCADE_MIN_RVN)).then(|| round8(owed.min(ONE_PAY_MAX)))
+}
+
+/// 장부에서 보낸 만큼 뺀다(같은 거래는 한 번만).
+fn mark_sent(sent: f64, txid: &str) -> Result<f64, String> {
+    let _g = LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut fresh = read_checked()?;
+    let owed = fresh["owed"].as_f64().unwrap_or(0.0);
+    if fresh["history"].as_array().is_some_and(|h| h.iter().any(|e| e.get("sent").is_some() && e["txid"].as_str() == Some(txid))) {
+        return Ok(owed);
+    }
+    let left = round8((owed - sent).max(0.0));
+    fresh["owed"] = json!(left);
+    fresh["sent_total"] = json!(round8(fresh["sent_total"].as_f64().unwrap_or(0.0) + sent));
+    if let Some(h) = fresh["history"].as_array_mut() {
+        h.push(json!({ "sent": sent, "txid": txid, "at": now() }));
+    }
+    write(&fresh)?;
+    Ok(left)
+}
+
+const FEE_COMMENT: &str = "RavenVault Desktop 개발비";
+
+/// 남은 「보냈는지 모름」 표지를 지갑 기록으로 판정한다. Some(Some(txid)) = 나갔다 · Some(None) = 안 나갔다 · None = 모른다.
+/// - 같은 주소로 가는 다른 송금(오락실·마주)과 섞이지 않게 **우리가 적은 메모**가 있는 줄만 본다.
+/// - 이미 장부에 뺀 거래(`known`)는 그 송금이 아니다. 버려지거나 충돌한 거래도 아니다.
+/// - `whole` = 표지 시각보다 앞까지 다 읽었다. 아니면 「안 나갔다」고 말하지 않는다.
+fn stuck_verdict(rows: &[Value], sent: f64, addr: &str, since: i64, known: &[String], whole: bool) -> Option<Option<String>> {
+    let hit = rows.iter().find(|r| r["category"] == "send" && r["address"].as_str() == Some(addr)
+        && r["comment"].as_str() == Some(FEE_COMMENT)
+        && (r["amount"].as_f64().unwrap_or(0.0) + sent).abs() < 5e-9 && r["time"].as_i64().unwrap_or(0) >= since - 600
+        && r["abandoned"] != true && r["confirmations"].as_i64().unwrap_or(0) >= 0
+        && r["txid"].as_str().is_some_and(|t| !known.iter().any(|k| k == t)));
+    if let Some(r) = hit {
+        return r["txid"].as_str().map(|t| Some(t.to_string()));
+    }
+    whole.then_some(None)
+}
+
+/// 이 지갑의 표시 — 표지를 남긴 지갑과 지금 지갑이 다르면 판정하지 않는다.
+async fn wallet_mark() -> String {
+    crate::raven::call_rpc("getwalletinfo", json!([])).await.ok()
+        .and_then(|v| ["hdseedid", "hdmasterkeyid"].iter().find_map(|k| v[*k].as_str().map(str::to_string))).unwrap_or_default()
+}
+
+/// 「안 나갔다」를 처음 본 때(표지 시각, 본 시각). 30초 넘게 띄워 두 번 봐야 표지를 내린다.
+static NOT_SEEN: std::sync::Mutex<(i64, i64)> = std::sync::Mutex::new((0, 0));
+
+/// 멈춘 표지를 남긴 지갑이 지금 지갑과 다르다(개발비 칸에 한 줄로 알린다).
+static OTHER_WALLET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 🔴 예전 판은 지갑이 잠겨서 거절된 것까지 「모름」으로 남겨 그 뒤 모든 보내기를 막았다. 지갑 기록을 보고 푼다.
+async fn clear_stuck(dir: &std::path::Path) {
+    let marker = dir.join("devfee.pending");
+    let Ok(bytes) = std::fs::read(&marker) else {
+        OTHER_WALLET.store(false, std::sync::atomic::Ordering::Relaxed);
+        return;
+    };
+    let since = std::fs::metadata(&marker).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or_else(now);
+    if now() - since < 600 {
+        return;
+    }
+    let intent: Value = bytes.iter().position(|b| *b == b'\n').and_then(|i| serde_json::from_slice(&bytes[i + 1..]).ok()).unwrap_or(Value::Null);
+    let (Some(sent), Some(addr)) = (intent["owed"].as_f64(), intent["address"].as_str()) else { return };
+    // 다른 지갑이면 「나갔다」는 믿어도 「안 나갔다」는 말하지 않는다. 노드가 답을 못 했으면(빈 값) 다음에 다시 본다.
+    let mark = wallet_mark().await;
+    let was = intent["wallet"].as_str().unwrap_or("");
+    if !was.is_empty() && mark.is_empty() {
+        return;
+    }
+    let same = was.is_empty() || was == mark;
+    OTHER_WALLET.store(!same, std::sync::atomic::Ordering::Relaxed);
+    let known: Vec<String> = read()["history"].as_array().map(|h| h.iter().filter_map(|e| e["txid"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+    // 많이 파는 가게는 표지 뒤로 줄이 수천 개 쌓인다 — 표지 시각보다 앞이 나올 때까지 넘겨 본다.
+    let mut verdict = None;
+    for page in 0..200 {
+        let Ok(rows) = crate::raven::call_rpc("listtransactions", json!(["*", 1_000, page * 1_000, true])).await else { return };
+        let rows = rows.as_array().cloned().unwrap_or_default();
+        let oldest = rows.iter().filter_map(|r| r["time"].as_i64()).min().unwrap_or(0);
+        let whole = !(page == 0 && rows.is_empty()) && (rows.len() < 1_000 || oldest < since - 600);
+        verdict = stuck_verdict(&rows, sent, addr, since, &known, whole && same);
+        if verdict.is_some() || whole || rows.is_empty() {
+            break;
+        }
+    }
+    match verdict {
+        None => {}
+        Some(Some(txid)) => {
+            if mark_sent(sent, &txid).is_ok() {
+                let _ = std::fs::remove_file(&marker);
+                OTHER_WALLET.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        Some(None) => {
+            let mut seen = NOT_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.0 != since {
+                *seen = (since, now());
+            } else if now() - seen.1 >= 30 {
+                let _ = std::fs::remove_file(&marker);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "regtest-harness")]
+pub(crate) async fn look_at_stuck() { let _pay = PayGuard::take().expect("보내는 중"); clear_stuck(&crate::paths::app_file("payouts")).await }
 
 /// `fee_pay` 와 같다 — 보낼 바닥만 다르다(오락실 수수료가 밀렸을 때 `ARCADE_MIN_RVN`).
 pub(crate) async fn fee_pay_min(min_rvn: f64) -> Result<Value, String> {
@@ -454,57 +705,77 @@ pub(crate) async fn fee_pay_min(min_rvn: f64) -> Result<Value, String> {
     let Some(_pay) = PayGuard::take() else {
         return Err("이미 개발비를 보내는 중입니다. 잠시 뒤에 다시 확인해 주세요.".into());
     };
-    let v = read_checked()?;
-    let owed = round8(v["owed"].as_f64().unwrap_or(0.0));
+    // 🔴 막힌 표지를 **먼저** 푼다. 금액을 읽은 뒤에 풀면 이미 나간 만큼을 또 보낸다.
+    let dir = crate::paths::app_file("payouts");
+    clear_stuck(&dir).await;
+    let owed = round8(read_checked()?["owed"].as_f64().unwrap_or(0.0));
     let (_rate, addr) = crate::shop::fee_config();
 
-    if !looks_like_address(&addr) {
+    // regtest 시험(기본 빌드에는 없다)의 주소는 R 로 시작하지 않는다.
+    if !cfg!(feature = "regtest-harness") && !looks_like_address(&addr) {
         return Err("보낼 주소가 아직 정해지지 않았습니다.".into());
     }
     // 수수료보다 적은 돈을 보내면 보내는 값보다 드는 값이 크다.
-    if !owed.is_finite() || owed < min_rvn.max(ARCADE_MIN_RVN) || owed > 1_000.0 {
+    let Some(amount) = pay_amount(owed, min_rvn) else {
         return Err("아직 보낼 만큼 쌓이지 않았습니다.".into());
-    }
+    };
 
-    let intent = serde_json::to_vec(&json!({"owed": owed, "address": addr})).map_err(|_| "정산 기록 오류")?;
+    let intent = serde_json::to_vec(&json!({"owed": amount, "address": addr, "wallet": wallet_mark().await})).map_err(|_| "정산 기록 오류")?;
     let id = format!("{:032x}", rand::random::<u128>());
-    let guard = match crate::payout_guard::begin(&crate::paths::app_file("payouts"), "devfee", &id, &intent)? {
+    let guard = match crate::payout_guard::begin(&dir, "devfee", &id, &intent)? {
         crate::payout_guard::Begin::New(g) => g,
         crate::payout_guard::Begin::Done(_) => return Err("이미 처리한 정산입니다.".into()),
     };
-    let txid = crate::raven::call_rpc(
-        "sendtoaddress",
-        json!([addr, owed, "RavenVault Desktop 개발비", "", false]),
-    )
-    .await?;
-    let txid = txid.as_str().unwrap_or_default().to_string();
+    let sent = crate::raven::call_rpc_detailed("sendtoaddress", json!([addr, amount, FEE_COMMENT, "", false])).await;
+    let txid = match sent {
+        Ok(v) => v.as_str().unwrap_or_default().to_string(),
+        // 노드가 거절했다(잠김·잔액 부족) · 닿지도 못했다 — 안 나간 것이 확실하니 표지를 거둔다. 남기면 다음부터 영영 못 보낸다.
+        Err(f) if f.code.is_some() || !f.message.starts_with(crate::raven::SENT_UNKNOWN) => {
+            let _ = guard.abandon_unsent();
+            return Err(f.message);
+        }
+        Err(f) => return Err(f.message),
+    };
     if txid.is_empty() {
         // 노드가 거래 번호를 안 줬으면 나갔는지 알 수 없다. 장부를 안 줄인다.
         return Err("보내지 못했습니다. 지갑이 잠겨 있는지 확인해 주세요.".into());
     }
+    crate::refund::remember_ours(&txid);
 
-    // 나간 것을 확인했다. 이제 줄인다. 그 사이 새로 쌓인 것이 있을 수 있으니
-    // 다시 읽어서 **보낸 만큼만** 뺀다 — 통째로 0 으로 만들면 그 사이의
-    // 결제 한 건이 조용히 사라진다.
-    let _g = LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut fresh = read_checked()?;
-    let left = round8((fresh["owed"].as_f64().unwrap_or(0.0) - owed).max(0.0));
-    fresh["owed"] = json!(left);
-    fresh["sent_total"] = json!(round8(
-        fresh["sent_total"].as_f64().unwrap_or(0.0) + owed
-    ));
-    if let Some(h) = fresh["history"].as_array_mut() {
-        h.push(json!({ "sent": owed, "txid": txid, "at": now() }));
-    }
-    write(&fresh)?;
+    // 나간 것을 확인했다. 이제 **보낸 만큼만** 뺀다 — 그 사이 새로 쌓인 것은 남는다.
+    let left = mark_sent(amount, &txid)?;
     guard.complete(&txid)?;
 
-    Ok(json!({ "txid": txid, "sent": owed, "left": left }))
+    Ok(json!({ "txid": txid, "sent": amount, "left": left }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 많이_쌓여도_나눠서_보낸다() {
+        assert_eq!(pay_amount(0.005, 0.01), None);
+        assert_eq!(pay_amount(12.5, 0.01), Some(12.5));
+        assert_eq!(pay_amount(25_000.0, 0.01), Some(1_000.0), "1,000 을 넘는다고 안 보내면 우리 몫이 영영 안 온다");
+        assert_eq!(pay_amount(f64::NAN, 0.01), None);
+    }
+
+    #[test]
+    fn 막힌_표지는_지갑_기록으로만_푼다() {
+        let row = |amount: f64, time: i64| json!({ "category": "send", "address": "Rus", "comment": FEE_COMMENT, "amount": amount, "time": time, "txid": "t1", "confirmations": 3 });
+        let v = |r: Value, known: &[String], whole| stuck_verdict(&[r], 5.0, "Rus", 1_000, known, whole);
+        assert_eq!(v(row(-5.0, 1_000), &[], false), Some(Some("t1".into())), "나갔다");
+        assert_eq!(v(row(-4.0, 1_000), &[], true), Some(None), "안 나갔다");
+        assert_eq!(v(row(-4.0, 1_000), &[], false), None, "그때까지 다 못 봤으면 모른다");
+        assert_eq!(v(row(-5.0, 1_000), &["t1".into()], true), Some(None), "앞서 뺀 송금을 이번 것으로 보지 않는다");
+        let mut other = row(-5.0, 1_000);
+        other["comment"] = json!("RavenVault 오락실 수수료");
+        assert_eq!(v(other, &[], true), Some(None), "다른 몫과 섞지 않는다");
+        let mut dead = row(-5.0, 1_000);
+        dead["abandoned"] = json!(true);
+        assert_eq!(v(dead, &[], true), Some(None));
+    }
 
     /// 🔴 `fee.json` 에 실제로 들어 있던 자리 표시 글자다. 이게 통과하면
     /// 우리 수수료가 존재하지 않는 주소로 나간다 — 체인은 되돌리지 않는다.
@@ -633,13 +904,37 @@ mod tests {
             tauri::async_runtime::block_on(accrue("Rorder1", 1.0)); // 100 RVN 매출의 1%
             assert_eq!(fee_owed()["owed"].as_f64().unwrap(), 1.0);
             // 50 RVN 을 환불하면 0.5 를 깎는다.
-            assert_eq!(refund_credit(50.0), 0.5);
+            assert_eq!(refund_credit("Rorder1", 50.0), 0.5);
             assert_eq!(fee_owed()["owed"].as_f64().unwrap(), 0.5);
             // 빚보다 많이 환불해도 마이너스로 안 간다.
-            assert_eq!(refund_credit(10_000.0), 0.5);
+            assert_eq!(refund_credit("Rorder1", 10_000.0), 0.5);
             assert_eq!(fee_owed()["owed"].as_f64().unwrap(), 0.0);
             // 빚이 0 이면 깎았다고 거짓말하지 않는다.
-            assert_eq!(refund_credit(50.0), 0.0);
+            assert_eq!(refund_credit("Rorder1", 50.0), 0.0);
+            // 받아 준 적 없는 돈을 돌려줘도 다른 주문의 몫은 그대로다.
+            tauri::async_runtime::block_on(accrue("Rorder2", 3.0));
+            assert_eq!(refund_credit("Rlate", 10_000.0), 0.0);
+            assert_eq!(fee_owed()["owed"].as_f64().unwrap(), 3.0);
+            // 체인을 확인하는 중인 주문은 기다리는 몫에서 줄고, 줄어든 만큼만 적힌다.
+            defer("Rorder3", &["t".into()], 2.0, 200.0, 198.0);
+            assert_eq!(refund_credit("Rorder3", 100.0), 1.0);
+            tauri::async_runtime::block_on(accrue("Rorder3", 2.0));
+            assert_eq!(fee_owed()["owed"].as_f64().unwrap(), 4.0);
+            // 다 돌려줘서 0 이 된 줄은 지운다(1분마다 묻기만 하는 줄이 쌓이지 않게).
+            defer("Rorder4", &["t".into()], 2.0, 200.0, 198.0);
+            assert_eq!(refund_credit("Rorder4", 200.0), 2.0);
+            tauri::async_runtime::block_on(settle_deferred());
+            assert!(!read()["pending"].as_array().unwrap().iter().any(|e| e["order"] == "Rorder4"));
+            // 장부를 잠깐 못 읽어도 몫을 잃지 않는다.
+            let kept = std::fs::read(ledger_file()).unwrap();
+            std::fs::remove_file(ledger_file()).unwrap();
+            std::fs::create_dir(ledger_file()).unwrap();
+            defer("Rorder5", &["t".into()], 5.0, 500.0, 495.0);
+            std::fs::remove_dir(ledger_file()).unwrap();
+            std::fs::write(ledger_file(), kept).unwrap();
+            tauri::async_runtime::block_on(settle_deferred());
+            let v = read();
+            assert!(has_order(&v, "Rorder5") || v["pending"].as_array().unwrap().iter().any(|e| e["order"] == "Rorder5" && e["fee"] == 5.0));
         }
         let _ = std::fs::remove_dir_all(&d);
         std::env::remove_var("PLAYX_RAVEN_HOME");
@@ -701,8 +996,8 @@ mod tests {
             "자판기 판매가 우리 몫을 안 적는다 — auto.rs 에 accrue 호출이 없다.\n             화면에는 1% 라고 적히는데 장부에는 한 줄도 안 남는다."
         );
         assert!(
-            server.contains("devfee::accrue"),
-            "가게 주문이 우리 몫을 안 적는다 — server.rs 에 accrue 호출이 없다."
+            server.contains("devfee::defer(") && server.contains("devfee::settle_deferred()"),
+            "가게 주문이 우리 몫을 안 적는다 — server.rs 에 defer 호출이 없다."
         );
 
         // 물건이 나가기 **전에** 적으면, 전송이 실패한 주문의 1% 를 가게에 물린다.

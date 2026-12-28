@@ -331,3 +331,26 @@ pub fn arcade_lane(b: &ArcadeBill) -> String { b.lane() }
 pub fn app_lock_cycle() { crate::app_lock::lock_cycle_for_harness() }
 pub async fn pay_qr_check(pay_to: &str, price: u64, pay_ref: &str, asset: &str) -> Result<Value, String> { crate::pay_qr::pay_qr_rvn_check(pay_to.into(), price.to_string(), pay_ref.into(), Some(asset.into())).await }
 pub async fn pay_qr(pay_to: &str, price: u64, pay_ref: &str, asset: &str) -> Result<Value, String> { crate::pay_qr::pay_qr_rvn(pay_to.into(), price.to_string(), pay_ref.into(), Some(asset.into()), None).await }
+
+// ── 12-28 가게 판매 모의 시험(tests/shop_sale_regtest.rs) ──
+pub struct Shop { st: crate::server::ServerState, pub url: String }
+impl Shop {
+    pub async fn open(shop: Value) -> Self { let (st, url) = crate::server::harness_shop(shop).await; Self { st, url } }
+    /// 1분마다 도는 결제 확인 한 번.
+    pub async fn sweep(&self, deep: bool) { crate::server::harness_sweep(&self.st, deep).await }
+    pub async fn accept(&self, order: &str) -> Result<(), String> { crate::server::accept_money(&self.st, order.into()).await }
+    pub fn expire(&self, order: &str) { crate::server::harness_expire(&self.st, order) }
+    /// 8분이 지나 잡아 둔 수량이 풀린 것처럼.
+    pub fn drop_hold(&self, order: &str) { crate::stock::release(order) }
+    pub fn desk(&self) -> Result<Value, String> { crate::order_desk::desk_for(&self.st) }
+}
+pub fn desk_ship(order: &str, carrier: &str, number: &str, now: i64) -> Result<Value, String> { crate::order_desk::od_ship(order.into(), carrier.into(), number.into(), now) }
+pub fn desk_answer(id: i64, text: &str, now: i64) -> Result<(), String> { crate::order_desk::od_answer(id, text.into(), now) }
+pub fn group_view(today: i64, now: i64) -> Result<Value, String> { crate::groupbuy::gb_overview(today, now) }
+pub fn group_refunded(order: &str, item: &str) -> Result<bool, String> { crate::groupbuy::gb_refund_mark(order.into(), item.into()) }
+pub async fn refund(order: &str, to: &str, amount: f64, pass: Option<&str>) -> Result<Value, String> { crate::refund::refund(to.into(), amount, "모의 환불".into(), pass.map(str::to_string), Some(order.into())).await }
+pub async fn staff_pay(order: &str, to: &str, amount: f64) -> Result<Value, String> { crate::refund::staff_pay(order, to, amount).await }
+pub async fn look_at_stuck() { crate::devfee::look_at_stuck().await }
+pub async fn refund_payer(order: &str) -> Result<Value, String> { crate::refund::refund_payer(order.into()).await }
+pub fn fee_owed() -> Value { crate::devfee::fee_owed() }
+pub async fn fee_pay(pass: Option<&str>) -> Result<Value, String> { crate::devfee::fee_pay(pass.map(str::to_string)).await }

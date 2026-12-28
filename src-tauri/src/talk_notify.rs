@@ -25,6 +25,7 @@ pub fn text_of(kind: &str, room: &str, from: &str, count: u32, locale: &str) -> 
         "reply" if n > 1 => if en { format!("{n} new messages for you") } else { format!("연락 {n}개가 왔어요") },
         "reply" => if en { format!("{from} replied to you") } else { format!("{from}님이 답글을 달았어요") },
         "dm" => if en { format!("New message from {from}") } else { format!("{from}님의 새 쪽지") },
+        "shop" => if en { format!("{n} new customer question(s)") } else { format!("손님 질문이 {n}개 왔어요") },
         _ => return None,
     };
     if title.trim().is_empty() { return None; }

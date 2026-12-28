@@ -74,7 +74,7 @@ impl MutationGuard {
         // 10분 넘게 남아 있으면 앞 프로세스가 그 사이 죽은 것이다(확인: 파일 시각). 지우고 한 번만 다시 잡는다.
         // 12-17 오락실(한 판 `arcplay-` · 예전 `arcade` · 게임 안 물건 `arcitem-`)도 같은 까닭으로. 두 번 보내기는 이 표지가 아니라 `.pending` 이 막는다.
         // 다른 칸은 예전대로 닫힌 채 둔다(사람이 본다).
-        if (lane == "arcade" || ["payqr-", "btcpay-", "arcitem-", "arcplay-"].iter().any(|p| lane.starts_with(p))) && stale_guard(&path) { let _ = fs::remove_file(&path); }
+        if (lane == "arcade" || lane == "devfee" || ["payqr-", "btcpay-", "arcitem-", "arcplay-"].iter().any(|p| lane.starts_with(p))) && stale_guard(&path) { let _ = fs::remove_file(&path); }
         let f = private_new(&path).map_err(|_| BLOCKED)?;
         f.sync_all().map_err(|_| BLOCKED)?;
         sync_parent(&path)?;

@@ -113,6 +113,7 @@ async function animateRavi(hasKey: boolean): Promise<void> {
   if (hello) hello.textContent = previous;
 }
 import { setStyledSrcdoc } from "./srcdoc-style";
+import { COVER_HOLD, EDIT_CSS, openTextEdit, settleCover, swapCover, swapName } from "./page-edit";
 import { wirePhoneTransaction } from "./phone-transaction";
 import { wirePairing } from "./pairing-ui";
 import { wireNodeKeeper, openNodeKeeper } from "./node-keeper-ui";
@@ -129,6 +130,7 @@ import { paintWalletNotes, walletWelcome } from "./wallet-notes";
 import { wireSeedCheck } from "./seed-check";
 import { wireWordsRestore } from "./words-restore";
 import { confirmSeedLeak } from "./seed-leak";
+import { wireOrderDesk } from "./order-desk";
 import { walletOriginLine } from "./wallet-origin";
 import { wireMapCard } from "./map-card";
 import { wirePostHelp } from "./ravi-post-help";
@@ -5109,7 +5111,9 @@ async function paintOwed() {
     const btn = $("fee-send") as HTMLButtonElement;
     // 🔴 못 보내는 이유를 눌러 보고 알게 하지 않는다. 미리 말한다.
     btn.disabled = !o.ready || owed < 0.01;
-    setCopyText($("fee-sendsay"), () => !o.ready
+    setCopyText($("fee-sendsay"), () => o.other_wallet
+      ? t("보내다 멈춘 기록이 다른 지갑 것이에요. 그때 쓰던 지갑으로 열면 이어서 보내요.")
+      : !o.ready
       ? t("보낼 주소가 아직 정해지지 않았습니다.")
       : owed < 0.01
         ? t("아직 보낼 만큼 쌓이지 않았습니다.")
@@ -5122,15 +5126,24 @@ async function paintOwed() {
 async function sendOwed() {
   const btn = $("fee-send") as HTMLButtonElement;
   const say = $("fee-sendsay");
+  const pass = $("fee-pass") as HTMLInputElement;
+  const lock = await invoke<any>("wallet_lock_state").catch(() => null);
+  if (lock?.encrypted && !lock?.unlocked && !pass.value) {
+    pass.hidden = false; pass.focus();
+    setCopyText(say, () => t("지갑 암호를 넣고 다시 눌러 주세요."));
+    return;
+  }
   btn.disabled = true;
   setCopyText(say, () => t("보내는 중…"));
   try {
-    const r = await invoke<any>("fee_pay");
+    const r = await invoke<any>("fee_pay", { passphrase: pass.value || null });
+    pass.hidden = true;
     say.innerHTML = `<span class="ok">${copyHtml("보냈습니다")} — ${r.sent} RVN</span>`;
   } catch (e) {
     // 실패해도 장부는 안 줄어든다. 다시 누르면 된다고 말해 준다.
     say.innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
   }
+  pass.value = "";
   await paintOwed();
 }
 
@@ -6471,6 +6484,7 @@ async function onDropped(paths: string[]) {
     await openWizard();
     wizPendingFile = { name: one.split(/[\\/]/).pop() || "file", path: one };
     wizPaintPending();
+    표지바뀜();
     return;
   }
 
@@ -9663,6 +9677,8 @@ async function renderKinds() {
       if ((c as HTMLElement).classList.contains("blocked")) return; // 못 내는 것은 고를 수 없다
       const id = (c as HTMLElement).dataset.kind as string;
       const 고른것 = wizKindList.find((k) => k.id === id);
+      // 노래에서 고친 글이 티켓에 새겨지지 않게, 종류를 바꾸면 고친 글을 비운다.
+      if (id !== wizPresetId) 고친글비우기();
       wizPreset = 고른것?.preset || null;
       wizPresetId = id;
       // 프리셋이 있으면 **안쪽 종류**로 바꾼다. 「노래」는 결국 하위 자산이다.
@@ -9708,6 +9724,7 @@ async function openWizard() {
   document.querySelectorAll("#wz-kinds [data-kind]").forEach((c) => c.classList.remove("on"));
   ["i-name", "i-ipfs", "i-confirm"].forEach((id) => (($(id) as HTMLInputElement).value = ""));
   wizClearPending();
+  고친글비우기(); // 지난번에 고친 글에는 지난 자산 이름이 들어 있다
   ($("i-qty") as HTMLInputElement).value = "1";
   ($("i-units") as HTMLInputElement).value = "0";
   ($("i-reissuable") as HTMLInputElement).checked = true;
@@ -9958,7 +9975,7 @@ function pickIssueFile() {
     ($("i-ipfs") as HTMLInputElement).value = "";
     wizPendingFile = { name: file.name, file, previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined };
     wizPaintPending();
-    곡미리보기();
+    표지바뀜();
   };
   input.click();
 }
@@ -10392,7 +10409,8 @@ async function doIssue() {
     const 만든이 = ($("i-artist") as HTMLInputElement)?.value.trim() || "";
     const 들을곳 = ($("i-listen") as HTMLInputElement)?.value.trim() || "";
     const 한줄안내 = ($("i-note") as HTMLInputElement)?.value.trim() || "";
-    const 손댄html = ($("i-html") as HTMLTextAreaElement)?.value.trim() || "";
+    // 고칠 때는 표지가 아직 안 올라가 있었다 — 그 자리를 방금 올린 주소로 바꾼다.
+    const 손댄html = settleCover(($("i-html") as HTMLTextAreaElement)?.value.trim() || "", cid ? ipfsPublicUrl(cid) : "");
     if (종류말[wizPresetId] && (가사 || 만든이 || 들을곳 || 한줄안내 || 손댄html)) {
       const up = await invoke<any>("ipfs_add_bundle", {
         files: [],
@@ -15612,6 +15630,7 @@ function 곡페이지그리기(): string {
   const 들을곳 = v("i-listen");
   const 자산 = v("i-name");
   const cid = v("i-ipfs");
+  const 표지 = (cid && ipfsPublicUrl(cid)) || 기다리는표지();
   const e = (x: string) => escapeHtml(x);
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(제목)}</title>
@@ -15627,7 +15646,7 @@ h2{font-size:15px;color:${dim};margin:26px 0 8px;letter-spacing:.04em}
 .go{margin-top:26px;padding-top:18px;border-top:1px solid ${dim}44}
 .go a{color:${accent};font-size:16px}
 .go small{color:${dim};opacity:.8;font-size:13px;display:block;margin-top:8px}</style></head><body><main>
-${cid && ipfsPublicUrl(cid) ? `<img class="cv" src="${e(ipfsPublicUrl(cid))}" alt="">` : ""}
+${표지 ? `<img class="cv" src="${e(표지)}" alt="">` : ""}
 <h1>${e(제목)}</h1>${만든이 ? `<p class="ar">${e(만든이)}</p>` : ""}
 ${자산 ? `<p class="as">${e(자산)}</p>` : ""}
 ${한줄 ? `<p class="nt">${e(한줄)}</p>` : ""}
@@ -15636,14 +15655,46 @@ ${들을곳 ? `<p class="go"><a href="${e(들을곳)}">노래 듣기 · 악보 �
 </main></body></html>`;
 }
 
+/** 골랐지만 아직 안 올린 표지 — 미리보기에만 쓰고, 발행할 때 진짜 주소로 바뀐다. */
+const 기다리는표지 = () => (wizPendingFile ? wizPendingFile.previewUrl || (/\.(png|jpe?g|webp|gif|avif|svg)$/i.test(wizPendingFile.name) ? COVER_HOLD : "") : "");
+const 고친글칸 = () => document.getElementById("i-html") as HTMLTextAreaElement | null;
+let 글고치는중 = false;
+
+function 고치기단추() {
+  const 숨김 = (id: string, off: boolean) => { const el = document.getElementById(id); if (el) el.hidden = off; };
+  숨김("i-edit-html", 글고치는중);
+  숨김("i-edit-say", !글고치는중);
+  숨김("i-edit-reset", !글고치는중 && !고친글칸()?.value);
+}
+function 고친글비우기() {
+  const 칸 = 고친글칸(); if (칸) 칸.value = "";
+  글고치는중 = false;
+  const f = document.getElementById("i-songview"); if (f) f.style.height = "420px";
+  고치기단추();
+}
+function 표지바뀜() {
+  const 칸 = 고친글칸(), src = 기다리는표지();
+  if (칸?.value && src) 칸.value = swapCover(칸.value, src);
+  곡미리보기();
+}
+/** 미리보기 글자를 눌러 고치게 연다. 코드는 보이지 않는다. */
+function 글고치기열기(focus: boolean) {
+  const f = document.getElementById("i-songview") as HTMLIFrameElement | null;
+  const box = f && openTextEdit(f, (html) => { const 칸 = 고친글칸(); if (칸) 칸.value = html; 고치기단추(); });
+  if (!f || !box) return;
+  // 큰 표지 아래로 글자가 숨지 않게 화면을 끝까지 펼치고, 고칠 첫 줄로 데려간다.
+  f.style.height = `${Math.min(2400, Math.max(420, f.contentDocument?.documentElement.scrollHeight ?? 0))}px`;
+  if (focus) { f.focus(); box.focus(); box.scrollIntoView({ block: "center" }); }
+}
+
 function 곡미리보기(){
   const f = document.getElementById("i-songview") as HTMLIFrameElement | null;
-  if (f) setStyledSrcdoc(f, 곡페이지그리기());
+  if (f) setStyledSrcdoc(f, 곡페이지그리기(), EDIT_CSS);
 }
 
 (() => {
   const 잇기 = () => {
-    for (const id of ["i-songtitle","i-artist","i-lyrics","i-listen","i-ipfs","i-name"]) {
+    for (const id of ["i-songtitle","i-artist","i-note","i-lyrics","i-listen","i-ipfs","i-name"]) {
       const el = document.getElementById(id);
       if (el) el.addEventListener("input", 곡미리보기);
     }
@@ -15651,32 +15702,15 @@ function 곡미리보기(){
        태우는 일은 절대 없어야 한다.
        ⚠️ 답을 그대로 칸에 넣고, 사람이 고쳐 쓸 수 있게 둔다. 지어낸 것을
           그대로 체인에 새기면 되돌릴 수 없다. */
-    /* 「직접 고치기」 — 템플릿을 시작점으로 열어 준다. 빈 종이를 주면
-       대부분 그 자리에서 멈춘다. */
-    {
-      const 열기 = document.getElementById("i-edit-html");
-      const 되돌리기 = document.getElementById("i-edit-reset");
-      const 칸 = document.getElementById("i-html") as HTMLTextAreaElement | null;
-      if (열기 && 칸) {
-        열기.addEventListener("click", () => {
-          if (!칸.value.trim()) 칸.value = 곡페이지그리기();  // 지금 모양을 그대로 담아 준다
-          칸.hidden = false;
-          (열기 as HTMLElement).hidden = true;
-          if (되돌리기) (되돌리기 as HTMLElement).hidden = false;
-          곡미리보기();
-        });
-        칸.addEventListener("input", 곡미리보기);
-      }
-      if (되돌리기 && 칸) {
-        되돌리기.addEventListener("click", () => {
-          칸.value = "";
-          칸.hidden = true;
-          (되돌리기 as HTMLElement).hidden = true;
-          const 열 = document.getElementById("i-edit-html"); if (열) (열 as HTMLElement).hidden = false;
-          곡미리보기();
-        });
-      }
-    }
+    // 글을 고친 뒤에 앞으로 돌아가 이름을 바꾸면 고친 글 속 이름도 따라간다.
+    document.getElementById("i-name")?.addEventListener("input", (e) => {
+      const 칸 = 고친글칸(); if (!칸?.value) return;
+      칸.value = swapName(칸.value, escapeHtml((e.target as HTMLInputElement).value.trim())); 곡미리보기();
+    });
+    /* 「직접 고치기」 — 미리보기의 글자를 눌러 바로 고친다. 코드는 내놓지 않는다. */
+    document.getElementById("i-songview")?.addEventListener("load", () => { if (글고치는중) 글고치기열기(false); });
+    document.getElementById("i-edit-html")?.addEventListener("click", () => { 글고치는중 = true; 고치기단추(); 글고치기열기(true); });
+    document.getElementById("i-edit-reset")?.addEventListener("click", () => { 고친글비우기(); 곡미리보기(); });
 
     document.querySelectorAll("#i-ravi-help [data-ravi]").forEach((b) => {
       (b as HTMLElement).onclick = async () => {
@@ -15685,9 +15719,9 @@ function 곡미리보기(){
         const v = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null)?.value.trim() || "";
         const 제목 = v("i-songtitle") || v("i-name");
         if (무엇 === "html") {
-          const 칸 = document.getElementById("i-html") as HTMLTextAreaElement | null;
+          const 칸 = 고친글칸();
           if (!칸) return;
-          if (!칸.value.trim()) 칸.value = 곡페이지그리기();
+          const 지금 = 곡페이지그리기();
           const 바람 = await ask("어떻게 고칠까요?", "예: 글자를 크게 · 표지를 둥글게 · 가사를 가운데로", {});
           if (!바람) return;
           if (말) 말.textContent = "라비가 고치는 중…";
@@ -15698,7 +15732,7 @@ function 곡미리보기(){
               question:
                 "아래 HTML 한 장을 요청대로 고쳐 주세요. **완성된 HTML 한 장만** 주세요 — 설명·코드표시(```)를 붙이지 마세요. " +
                 "바깥 파일을 부르지 마세요(스크립트·글꼴·CDN 금지). 글자 내용은 바꾸지 마세요.\n\n요청: " +
-                바람 + "\n\n---\n" + 칸.value,
+                바람 + "\n\n---\n" + 지금,
             });
             let 답 = String(r?.text || "").trim().replace(/^```[a-z]*\n?|```$/g, "").trim();
             /* 🔴 바깥 것을 부르는 코드는 잘라낸다. 이 페이지는 남의 지갑에서
@@ -15708,9 +15742,8 @@ function 곡미리보기(){
             } else if (!/<html|<body|<main/i.test(답)) {
               if (말) 말.textContent = "온전한 화면이 아니어서 쓰지 않았습니다. 다시 부탁해 보세요.";
             } else {
-              칸.value = 답; 칸.hidden = false;
-              const 열 = document.getElementById("i-edit-html"); if (열) (열 as HTMLElement).hidden = true;
-              const 되 = document.getElementById("i-edit-reset"); if (되) (되 as HTMLElement).hidden = false;
+              칸.value = 답;
+              고치기단추();
               곡미리보기();
               if (말) 말.textContent = "고쳤습니다. 마음에 안 들면 「템플릿으로 되돌리기」를 누르세요.";
             }
@@ -16028,6 +16061,7 @@ async function doRefund(payAddress: string, suggested: number, boxId = "or-refun
       }
       const el = $("rf-to") as HTMLInputElement;
       if (!el.value.trim()) el.value = String(a);
+      if (r.told) { say.innerHTML = `<b>${copyHtml("손님이 적어 준 환불 주소입니다")}</b>`; return; }
       say.innerHTML =
         `<b>${copyHtml("이 돈을 보낸 주소입니다")}</b> — ` +
         t("맞는지 손님과 확인해 주세요. 거래소에서 보낸 돈이면 이 주소로 돌려주시면 안 됩니다.");
@@ -16073,12 +16107,14 @@ async function doRefund(payAddress: string, suggested: number, boxId = "or-refun
         amount,
         reason,
         passphrase: pass,
+        order: payAddress,
       });
       box.innerHTML =
         `<div class="card" style="margin-top:12px"><h3>${copyHtml("환불했습니다")}</h3>
          <div class="kv"><b>${copyHtml("금액")}</b><span>${escapeHtml(fmtRvn(Number(r.amount)))}</span></div>
          <div class="kv"><b>${copyHtml("거래 번호")}</b><code class="addr">${escapeHtml(String(r.txid))}</code></div></div>`;
       loadWallet();
+      void orderDesk.refresh();
       try { await onDone?.(); } catch { /* 환불은 나갔다. 표시만 못 했으면 다음에 다시 보인다. */ }
     } catch (e) {
       b.disabled = false;
@@ -18250,6 +18286,7 @@ async function openShopTalk() {
         errText,
         escapeHtml,
         seedGuard: (text: string) => confirmSeedLeak(text),
+        sure: (q: string) => sure(q),
         shopName: async () => { try { const sh = await invoke<any>("shop_load"); return String(sh?.name || sh?.name_en || ""); } catch { return ""; } },
       });
     }
@@ -20152,7 +20189,7 @@ function 방알림단추그리기() {
 }
 
 /** 컴퓨터 알림(macOS·Windows). 실패는 조용히 — 앱 안 소리·배지가 남는다. */
-function tkOsNotify(kind: "room" | "reply" | "dm", room: string, from: string, count: number) {
+function tkOsNotify(kind: "room" | "reply" | "dm" | "shop", room: string, from: string, count: number) {
   // 11-18 소리는 「레볼!」 하나만 — 컴퓨터 알림의 기본음(Ping·Default)은 끄고 앱이 직접 낸다(두 번 울리지 않게).
   // 0.9.46: 컴퓨터 알림은 창이 앞에 없을 때만. 소리는 부르는 쪽이 대화 소리 스위치를 보고 낸다.
   if (document.hidden || !document.hasFocus()) void invoke("talk_os_notify", { kind, room, from, count, locale: lang, sound: false }).catch(() => {});
@@ -20386,6 +20423,18 @@ function 대화알림배선() {
 }
 
 // ── 주문 ──
+/** 보낼 곳 · 손님 질문(order_desk.rs). 1분마다 새 질문이 있나 본다(이 컴퓨터 파일만 읽는다). */
+const orderDesk = wireOrderDesk({ invoke, errText, escapeHtml, sure: (q) => sure(q), refund: (order, got) => { void doRefund(order, got); $("or-refund").scrollIntoView({ behavior: "smooth", block: "center" }); } });
+setInterval(() => { if (!document.hidden) void orderDesk.refresh(); }, 60_000);
+// 손님 질문이 왔다는 알림(본문 없음). 1분마다 이 컴퓨터 것, 3분마다 이야기 쪽지도 받아 온다 — 가게가 없으면 바깥에 묻지 않는다.
+let shopAsked = -1, shopBeat = 0;
+setInterval(() => {
+  const far = shopBeat++ % 3 === 0;
+  void import("./shop-talk").then((m) => m.shopUnreadNow((cmd, args) => invoke(cmd, args), far)).then((n) => {
+    if (shopAsked >= 0 && n > shopAsked) tkOsNotify("shop", "", "", n - shopAsked);
+    shopAsked = n;
+  }).catch(() => {});
+}, 60_000);
 async function loadOrders() {
   // 주문마다 주소가 다르므로 가게 주소 하나로는 못 찾는다. 빈 주소를 넘기면
   // 주문 라벨이 붙은 입금만 골라 온다 — 4년 전 채굴 기록이 오늘 주문 자리에
@@ -20402,6 +20451,7 @@ async function loadOrders() {
     //    ⚠️ 실패해도 주문 목록은 그려야 한다. 정산이 안 됐다고 화면이
     //       비면 사장은 주문이 사라진 줄 안다.
     await invoke<any>("ledger_sweep", { minConf: 1 }).catch(() => null);
+    void orderDesk.refresh();
 
     const res = await invoke<any>("incoming_payments", { address: "", minConf: 1 });
     const list: any[] = res.payments || [];
