@@ -16,7 +16,7 @@ export const SHIP_COPY: Record<string, readonly [string, string, string]> = {
   "맞는 이름을 찾지 못했어요": ["No matching name", "一致する名前がありません", "没有匹配的姓名"],
   "맞는 주문이 여럿이에요": ["More than one order fits", "当てはまる注文が複数あります", "有多个订单符合"],
   "이름은 같은데 전화번호가 달라요": ["Same name, different phone number", "名前は同じですが電話番号が違います", "姓名相同但电话不同"],
-  "전화번호는 같은데 이름이 달라요": ["Same phone number, different name", "電話番号は同じですが名前が違います", "电话相同但姓名不同"],
+  "전화번호는 같은데 이름을 확인해 주세요": ["Phone matches, please check the name", "電話番号は同じです。名前を確認してください", "电话相同，请核对姓名"],
   "한 줄에 번호가 둘이에요. 송장인 쪽만 골라 주세요": ["Two numbers on one line. Choose only the tracking number", "一行に番号が二つあります。送り状の方だけ選んでください", "一行有两个号码，请只选运单号"],
   "이름이 번호 앞인지 뒤인지 헷갈려요": ["Not sure if the name goes with the number above or below", "名前が前の番号のものか後の番号のものか分かりません", "无法确定姓名属于上方还是下方的号码"],
   "이름만 보고 맞췄어요": ["Matched by name only", "名前だけで合わせました", "仅按姓名匹配"],

@@ -136,14 +136,16 @@ fn load() -> Value {
 
 /// 고쳐 쓰기 전에 읽는다. 🔴 깨진 파일을 빈 것으로 보고 덮어쓰면 결제한 사람 명단과 송장이 사라진다 — 옆으로 옮겨 두고 새로 시작한다.
 fn load_to_edit() -> Result<Value, String> {
-    match std::fs::read_to_string(file()) {
-        Ok(t) => match serde_json::from_str::<Value>(&t).ok().filter(Value::is_object) {
+    // 글자로 읽으면 한글 중간에서 잘린 파일이 「못 읽음」이 되어 결제 기록까지 멈춘다 — 바이트로 읽는다.
+    match std::fs::read(file()) {
+        Ok(t) => match serde_json::from_slice::<Value>(&t).ok().filter(Value::is_object) {
             Some(v) => Ok(v),
             None => {
                 let aside = file().with_extension(format!("json.corrupt-{:08x}", rand::random::<u32>()));
                 std::fs::rename(file(), &aside).map_err(|_| "공동구매 파일을 읽지 못했어요.".to_string())?;
                 let mut db = empty();
                 db["broken"] = json!(aside.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+                save(&db)?; // 이 요청이 뒤에서 실패해도 사장 화면이 알 수 있게
                 Ok(db)
             }
         },

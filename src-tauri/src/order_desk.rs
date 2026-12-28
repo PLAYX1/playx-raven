@@ -623,10 +623,12 @@ mod tests {
         assert_eq!(one_box["done"], json!(["Rb", "Rf"]), "같이 넣은 한 상자는 된다");
         // 깨진 공동구매 파일은 덮어쓰지 않고 옆에 남긴다.
         let gb = crate::paths::app_file("groupbuy.json");
-        std::fs::write(&gb, "{깨짐").unwrap();
+        let cut = &"{\"paid\":\"깨짐".as_bytes()[..13]; // 한글 중간에서 잘린 파일
+        assert!(std::str::from_utf8(cut).is_err());
+        std::fs::write(&gb, cut).unwrap();
         assert_eq!(ship_many(vec![row("Rb", "우체국", "7012345678902")], 13).unwrap()["done"], json!(["Rb"]));
         let name = crate::groupbuy::broken().as_str().unwrap().to_string();
-        assert_eq!(std::fs::read_to_string(gb.with_file_name(name)).unwrap(), "{깨짐");
+        assert_eq!(std::fs::read(gb.with_file_name(name)).unwrap(), cut);
         assert!(ship_many(vec![], 1).is_err() && ship_many(vec![row("Rb", "우체국", "111122223333"); 501], 1).is_err());
     }
 

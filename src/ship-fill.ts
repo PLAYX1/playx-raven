@@ -46,7 +46,7 @@ export const carrierFor = (number: string, chosen: string): string => number.len
 
 type Num = { at: number; end: number; digits: string };
 /** 번호 바로 앞에 이런 말이 있으면 송장이 아니다. */
-const NOT_TRACK = /(주문|사업자|계좌|고객|회원|상품|order)\s*(등록)?\s*(번호|no|id)?\s*[:：#.|]*\s*$/i;
+const NOT_TRACK = /(?:(?:주문|고객|회원|상품|order)[ \t]*(?:번호|no|id)|사업자[ \t]*(?:등록)?[ \t]*(?:번호)?|계좌[ \t]*(?:번호)?)[ \t:：#.|]*$/i;
 /** 글에서 송장번호로 보이는 것. 전화·날짜시각은 뺀다. */
 export function trackingIn(text: string): Num[] {
   const out: Num[] = [];
@@ -68,7 +68,7 @@ function clue(raw: string): Clue {
   const words = text.split(/[^\p{L}\p{N}*○●]+/u).filter(Boolean);
   return { text, words, phones, last4, masked: words.map(bare).filter((w) => /[*○●]/.test(w) && /\p{L}/u.test(w)) };
 }
-const bare = (w: string) => w.replace(/(고객님|손님|님|씨|귀하)$/u, "") || w;
+const bare = (w: string) => w.replace(/(고객님|손님|님|씨|귀하)(의|께|께서|은|이|을)?$/u, "") || w;
 
 function hasName(c: Clue, name: string): boolean {
   const want = key(name);
@@ -86,7 +86,7 @@ const maskedName = (c: Clue, name: string) => {
 };
 
 /** 이름일 수도 있는 낱말이 하나라도 있나. 택배사·칸 이름은 이름이 아니다. */
-const LABEL = /^(받는|받으|수하|수화|수취|고객|연락|전화|휴대|핸드폰|번호|송장|운송|등기|택배|배송|발송|접수|tel|phone|no$|x$)/;
+const LABEL = /^(받는|받으|수하|수화|수취|고객|연락|전화|휴대|핸드폰|번호|송장|운송|등기|택배|배송|발송|접수|완료|님$|tel|phone|no$|x$)/;
 const hasWords = (c: Clue) => c.words.some((w) => /\p{L}/u.test(w) && !LABEL.test(w) && !carrierIn(w));
 
 type Hit = { order: string; points: number; ok: boolean; clash: boolean; named: boolean; byName: boolean };
@@ -127,26 +127,31 @@ function tidy(fills: Fill[]): Fill[] {
 const short = (s: string) => { const v = s.replace(/\s+/g, " ").trim(); return v.length > 80 ? v.slice(0, 79) + "…" : v; };
 
 const H_TRACK = /운송장|송장|등기번호|tracking|waybill/, H_SENDER = /보내는|보낸|송하인|송화인|발송인|발송자|발송처|의뢰인|화주|주문자|구매자|sender|shipper/;
+const H_OTHER = /받는|받으|수하|수화|수취|수령|이름|성명|고객|전화|연락|휴대|핸드폰|주소|택배사|상품|품목|수량|주문|name|phone|address/;
 /** 엑셀·표. 첫 줄들에 머리글이 있으면 그 칸을 믿고, 보내는 사람 칸은 보지 않는다. */
 export function fillFromGrid(grid: readonly (readonly string[])[], orders: readonly WaitOrder[], chosen: string, used: ReadonlySet<string> = NONE): FillResult {
   const rows = grid.map((r) => r.map((c) => String(c ?? "").replace(/^'/, "").trim()));
-  let head = -1, col = -1, numbered = false;
-  for (let r = 0; r < Math.min(rows.length, 15) && head < 0; r++) {
-    // 번호가 들어 있는 줄은 머리글이 아니다(맨 위의 사업자번호 줄일 수 있으니 아래는 더 본다). 「송장번호」가 「송장 출력일」보다 먼저다.
-    if (rows[r].some((c) => trackingIn(c).length)) { numbered = true; continue; }
+  let head = -1, col = -1, best = 0;
+  const wide = rows.some((r) => r.filter(Boolean).length > 1);
+  for (let r = 0; r < Math.min(rows.length, 15); r++) {
+    // 번호가 들어 있는 줄은 머리글이 아니다. 칸이 하나뿐인 줄은 「송장 출력 내역」 같은 제목이다. 「송장번호」가 「송장 출력일」보다 먼저다.
+    if (rows[r].some((c) => trackingIn(c).length) || (wide && rows[r].filter(Boolean).length < 2)) continue;
     const score = (c: string) => { const k = key(c); return H_TRACK.test(k) ? (/번호|number|no$/.test(k) ? 2 : 1) : 0; };
-    const best = Math.max(0, ...rows[r].map(score));
-    // 번호가 든 줄 아래에서는 「송장번호」처럼 또렷하고 칸이 여럿인 줄만 머리글로 본다 — 메모 속의 「송장」에 속지 않게.
-    if (best && (!numbered || (best === 2 && rows[r].filter(Boolean).length > 1))) { head = r; col = rows[r].findIndex((c) => score(c) === best); }
+    const top = Math.max(0, ...rows[r].map(score));
+    if (!top) continue;
+    // 다른 칸 이름(받는분·전화…)이 많은 줄이 머리글이다. 메모 속의 「송장」 한마디에 속지 않는다.
+    const total = top * 2 + rows[r].filter((c) => H_OTHER.test(key(c)) && c.length < 20).length;
+    if (total > best && (top === 2 || total > 2)) { best = total; head = r; col = rows[r].findIndex((c) => score(c) === top); }
   }
-  const skip = new Set(head < 0 ? [] : rows[head].flatMap((c, i) => (H_SENDER.test(key(c)) ? [i] : [])));
+  // 보내는 사람 칸(합친 칸이면 그 옆 빈 칸까지)과, 다른 사람 이름이 섞일 수 있는 주소(「김하늘 빌딩」)·메모 칸은 보지 않는다.
+  const skip = new Set(head < 0 ? [] : rows[head].flatMap((c, i, all) => { if (/주소|메모|메시지|요청|비고|address|memo/.test(key(c))) return [i]; if (!H_SENDER.test(key(c))) return []; const out = [i]; while (i + 1 < all.length && !all[i + 1]) out.push(++i); return out; }));
   const carrierCol = head < 0 ? -1 : rows[head].findIndex((c) => /택배사|운송사|배송사|배송업체|carrier|courier/.test(key(c)));
   const fills: Fill[] = [];
   let cut = 0;
   for (const cells of rows.slice(head + 1)) {
     const cell = col >= 0 ? cells[col] || "" : "", own = /^\d{1,3}(,\d{3})+$/.test(cell) ? digits(cell) : cell;
     if (/^\d[.,]?\d*e\+?\d+$/i.test(own) || (col < 0 && cells.some((c) => /^\d[.,]\d+e\+?1\d$/i.test(c)))) { cut++; continue; }
-    const seen = col >= 0 ? (/^[\d\s-]+$/.test(own) && digits(own).length >= 8 && digits(own).length <= 20 ? [digits(own)] : trackingIn(own).slice(0, 1).map((n) => n.digits)) : [...new Set(trackingIn(cells.join(" | ")).map((n) => n.digits))];
+    const seen = col >= 0 ? (/^[\d\s-]+$/.test(own) && digits(own).length >= 9 && digits(own).length <= 14 ? [digits(own)] : trackingIn(own).slice(0, 1).map((n) => n.digits)) : [...new Set(trackingIn(cells.join(" | ")).map((n) => n.digits))];
     if (!seen.length) continue;
     const rest = cells.filter((_, i) => i !== col && !skip.has(i));
     // 칸 사이는 이어지지 않게 끊는다(앞 칸 끝 글자와 뒤 칸 첫 글자가 한 이름이 되지 않게).
@@ -170,43 +175,59 @@ function decideCells(cells: string[], orders: readonly WaitOrder[]) {
   return decide(cells.join(" \u0001x\u0001 "), orders);
 }
 
-/** 문자·카톡처럼 그냥 적힌 글. 이름이 번호와 같은 줄에 있는지, 앞에 있는지, 뒤에 있는지 셋 중 가장 많이 맞는 쪽으로 읽는다. */
+/** 이름이 없는 것이 분명한 줄(머리말·인사). 여기 들지 않으면 모르는 사람의 이름일 수 있다고 본다. */
+const HEADER = /내역|결과|목록|안내|명단|완료|출력|안녕|감사|니다|세요|해요|문의|고객센터|대표번호|발송분|오늘|어제|\d\s*[건월일]/;
+/** 이 글에 받는 사람이 적혀 있을 수 있나. */
+const mayName = (text: string, orders: readonly WaitOrder[]) => text.split("\n").some((l) => { const c = clue(l); return (hasWords(c) || c.last4.size > 0) && (!HEADER.test(l) || hits(c, orders).length > 0); });
+/** 문자 속 「보내는분: …」은 받는 사람이 아니다. 그 안에 송장번호가 있으면 번호만 남긴다. */
+const noSender = (text: string) => text.replace(/(?:보내는|보낸)\s*(?:분|사람)|송하인|송화인|발송인/g, "\u0002").replace(/\u0002(?:(?!받는|받으|수하인|수화인|수취인|수령)[^\n\u0002])*/g, (m) => trackingIn(m).map((n) => ` ${n.digits} `).join(""));
+
+type Pick1 = ReturnType<typeof decide> & { seen: string; near1: string };
+/**
+ * 번호와 이름이 다른 자리에 번갈아 적힌 글. gaps[i] 는 i 번째 번호 앞, gaps[i+1] 은 뒤의 글이다.
+ * 🔴 앞으로 읽나 뒤로 읽나는 양 끝만 다르다: 첫 번호 앞에 이름이 있으면 이름이 먼저인 글, 마지막 번호 뒤에 있으면 번호가 먼저인 글이다.
+ *    양쪽 다이거나 둘 다 아니면 알 수 없다 — 맞힌 수가 많은 쪽을 고르면 송장이 한 칸씩 밀려 남에게 갈 수 있으므로 묻는다.
+ */
+function readRun(count: number, gaps: readonly string[], orders: readonly WaitOrder[]): Pick1[] {
+  const lead = mayName(gaps[0], orders), trail = mayName(gaps[count], orders);
+  return Array.from({ length: count }, (_, i) => {
+    if (lead !== trail) {
+      const near1 = gaps[lead ? i : i + 1], d = decide(near1, orders);
+      // 맨 앞·맨 뒤의 글에는 인사말·꼬리말이 섞인다(「…김하늘님은 내일」). 번호에 가장 가까운 이름 줄의 사람일 때만 믿는다.
+      if (d.orders.length && i === (lead ? 0 : count - 1)) {
+        const named = near1.split("\n").filter((l) => mayName(l, orders)), closest = named[lead ? named.length - 1 : 0] || "";
+        if (!hits(clue(closest), orders).some((h) => h.order === d.orders[0])) return { orders: [], why: "side" as const, near: d.near, seen: near1, near1 };
+      }
+      return { ...d, seen: near1, near1 };
+    }
+    const near = [...new Set([gaps[i], gaps[i + 1]].flatMap((g) => decide(g, orders).near))];
+    return { orders: [], why: near.length ? "side" as const : "none" as const, near, seen: `${gaps[i]} … ${gaps[i + 1]}`, near1: "" };
+  });
+}
+
+/** 문자·카톡처럼 그냥 적힌 글. 이름이 번호와 같은 줄에 있으면 그 줄만 믿고, 아니면 번갈아 적힌 글로 읽는다. */
 export function fillFromText(raw: string, orders: readonly WaitOrder[], chosen: string, used: ReadonlySet<string> = NONE): FillResult {
-  const text = homePhone(raw.replace(/\r\n?/g, "\n"));
-  const lines = text.split("\n").filter((l) => l.trim());
-  if (lines.filter((l) => l.includes("\t")).length * 2 >= lines.length && lines.length) return fillFromGrid(unquote(text), orders, chosen, used);
-  const nums = trackingIn(text);
+  const all = homePhone(raw.replace(/\r\n?/g, "\n")), full = all.split("\n").filter((l) => l.trim());
+  if (full.length && full.filter((l) => l.includes("\t")).length * 2 >= full.length) return fillFromGrid(unquote(all), orders, chosen, used);
+  const text = noSender(all), lines = text.split("\n").filter((l) => l.trim());
   // 번호와 다른 줄(「[롯데택배]」 같은 머리말)에 택배사가 하나만 적혀 있으면 글 전체의 택배사다.
   const heads = lines.filter((l) => !trackingIn(l).length).join("\n"), oneCarrier = CARRIER.filter(([re]) => re.test(heads)).length === 1 ? carrierIn(heads) : "";
-  const part = (i: number, mode: "line" | "before" | "after") => {
-    const n = nums[i], before = text.slice(nums[i - 1]?.end ?? 0, n.at), after = text.slice(n.end, nums[i + 1]?.at ?? text.length);
-    if (mode === "before") return before;
-    if (mode === "after") return after;
-    const left = before.slice(before.lastIndexOf("\n") + 1), stop = after.indexOf("\n");
-    // 한 줄에 번호가 여럿이면 번호 앞의 글만 그 번호의 것이다.
-    const alone = stop >= 0 || i === nums.length - 1;
-    return left.trim() && !alone ? left : left + " \u0001 " + (alone ? after.slice(0, stop < 0 ? undefined : stop) : after);
-  };
-  const reads = (["line", "before", "after"] as const).map((mode) => {
-    const fills = nums.map((n, i): Fill => { const near = part(i, mode); return { number: n.digits, ...ship(carrierIn(near) || oneCarrier, n.digits, chosen), seen: short(near.replace(/\u0001/g, " ")), ...decide(near, orders) }; });
-    return { mode, fills, got: new Set(fills.flatMap((f) => f.orders)).size };
-  });
-  const top = Math.max(...reads.map((r) => r.got)), tied = reads.filter((r) => r.got === top);
-  let best = tied[0].fills;
-  // 번호와 이름이 한 줄에 있으면 그것이 답이다. 아니면 앞으로 읽어도 뒤로 읽어도 똑같이 맞는 글이 있다
-  // (마지막 사람이 보낼 곳에 없을 때). 그때 하나를 고르면 송장이 한 칸씩 밀려 남에게 간다 — 엇갈리는 줄은 묻는다.
-  const inline = tied[0].mode === "line" && lines.every((l) => trackingIn(l).length < 2);
-  if (top > 0 && !inline && tied.length > 1) {
-    const numberOf = new Map<string, Set<string>>(), orderOf = new Map<string, Set<string>>();
-    const add = (m: Map<string, Set<string>>, k: string, v: string) => { m.set(k, (m.get(k) || new Set()).add(v)); };
-    for (const r of tied) for (const f of r.fills) for (const o of f.orders) { add(numberOf, o, f.number); add(orderOf, f.number, o); }
-    best = best.map((f, i) => {
-      const all = [...(orderOf.get(f.number) || [])];
-      if (all.length < 2 && all.every((o) => numberOf.get(o)!.size < 2)) return f.orders.length || !all.length ? f : tied.find((r) => r.fills[i].orders.length)!.fills[i];
-      return { ...f, orders: [], why: "side" as const, byName: false, near: [...new Set([...all, ...f.near])], seen: short(`${part(i, "before")} … ${part(i, "after")}`.replace(/\u0001/g, " ")) };
-    });
+  const fills: Fill[] = [];
+  const push = (number: string, line: string, p: Pick1) => { const { near1, seen, ...rest } = p; fills.push({ number, ...ship(carrierIn(line) || carrierIn(near1) || oneCarrier, number, chosen), ...rest, seen: short(seen) }); };
+  let run: { number: string; line: string }[] = [], gaps = [""];
+  const flush = () => { if (run.length) readRun(run.length, gaps, orders).forEach((p, i) => push(run[i].number, run[i].line, p)); run = []; gaps = [""]; };
+  for (const line of lines) {
+    const nums = trackingIn(line);
+    if (!nums.length) { gaps[gaps.length - 1] += line + "\n"; continue; }
+    const parts = [...nums, null].map((n, i) => line.slice(nums[i - 1]?.end ?? 0, n?.at)), rest = parts.join(" \u0001 "), c = clue(rest);
+    if (!hasWords(c) && !c.last4.size) { for (const n of nums) { run.push({ number: n.digits, line: rest }); gaps.push(""); } continue; }
+    // 이름 같은 말이 번호와 한 줄에 있다 — 앞뒤 줄의 이름을 가져오지 않는다.
+    flush();
+    if (nums.length === 1) push(nums[0].digits, rest, { ...decide(rest, orders), seen: rest.replace(/\u0001/g, " "), near1: rest });
+    else readRun(nums.length, parts, orders).forEach((p, i) => push(nums[i].digits, "", p));
   }
-  return finish(best, (text.match(/\b\d[.,]\d+e\+1\d\b/gi) || []).length, used);
+  flush();
+  return finish(fills, (text.match(/\b\d[.,]\d+e\+1\d\b/gi) || []).length, used);
 }
 
 /** 엑셀에서 복사한 탭 글 — 따옴표로 감싼 칸 안의 줄바꿈을 지킨다. */

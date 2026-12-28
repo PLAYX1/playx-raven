@@ -59,12 +59,13 @@ test('끝 네 자리만 아는 폰에서도 이름과 함께 맞춘다', () => {
 });
 // 12-29 독립 검토에서 나온 것들
 const whose = (r) => got(r).map((x) => x[2]);
-test('번호가 먼저인 글에서 마지막 사람이 보낼 곳에 없으면 한 칸 밀리지 않고 묻는다', () => {
-  for (const s of ['601111111111\n홍길동\n602222222222\n김하늘\n603333333333\n박다른', '송장번호 601111111111\n받는분 홍길동 010-1234-5678\n송장번호 602222222222\n받는분 박다른 010-9876-0000', '박다른\n601111111111\n홍길동\n602222222222', '601111111111 홍길동, 602222222222 김하늘, 603333333333 박다른']) {
-    const r = m.fillFromText(s, O, CJ);
-    assert.ok(r.fills.every((f) => !f.orders.length), s + JSON.stringify(got(r)));
-    assert.ok(r.fills.some((f) => f.why === 'side' && f.near.length), s);
-  }
+test('번호가 먼저든 이름이 먼저든, 모르는 사람이 끝에 있어도 한 칸 밀리지 않는다', () => {
+  for (const [s, want] of [['601111111111\n홍길동\n602222222222\n김하늘\n603333333333\n박다른', ['A', 'B', 'none']], ['송장번호 601111111111\n받는분 홍길동 010-1234-5678\n송장번호 602222222222\n받는분 박다른 010-9876-0000', ['A', 'none']],
+    ['박다른\n601111111111\n홍길동\n602222222222', ['none', 'A']], ['601111111111 홍길동, 602222222222 김하늘, 603333333333 박다른', ['A', 'B', 'none']],
+    ['601111111111 박다른 고객\n602222222222 홍길동 고객', ['none', 'A']], ['601111111111 박다른\n아직 안 보낸 분 홍길동', ['none']],
+    ['보내는분: 홍길동\n받는분: 박다른\n송장번호: 601111111111', ['none']], ['홍길동님의 상품이 접수되었습니다.\n운송장번호: 601111111111', ['A']]]) assert.deepEqual(whose(m.fillFromText(s, O, CJ)), want, s);
+  const both = m.fillFromText('김하늘 대표님 발송내역\n601111111111\n홍길동\n602222222222\n박다른', O, CJ);
+  assert.deepEqual(whose(both), ['side', 'side'], '앞뒤에 다 이름이 있으면 묻는다'); assert.deepEqual(both.fills[0].near.sort(), ['A', 'B']);
   assert.deepEqual(whose(m.fillFromText('601111111111 홍길동\n602222222222 김하늘\n603333333333 박다른', O, CJ)), ['A', 'B', 'none'], '한 줄에 같이 있으면 그대로 맞춘다');
   assert.deepEqual(whose(m.fillFromText('601111111111\n홍길동\n602222222222\n김하늘', O, CJ)), ['A', 'B']);
 });
@@ -90,3 +91,30 @@ test('주문번호·사업자번호를 송장으로 읽지 않는다', () => {
 });
 test('쉼표가 찍힌 숫자 칸도 읽는다', () => assert.deepEqual(got(m.fillFromGrid([['운송장번호', '받는분'], ['601,111,111,111', '홍길동']], O, CJ)), [['601111111111', CJ, 'A']]));
 test('고른 택배사를 쓴 줄만 표시한다', () => assert.deepEqual(m.fillFromText('홍길동 한진택배 601111111111\n김하늘 602222222222\n김하 6890123456789', O, CJ).fills.map((f) => f.guess), [false, true, false]));
+test('제목 줄이 있는 엑셀에서 주문번호·날짜를 송장으로 읽지 않는다, 주소 속 남의 이름에 속지 않는다', () => {
+  for (const [title, first, a] of [['송장 출력 내역', '주문번호', '2026122912345671'], ['운송장번호 조회 결과', '접수일', '2026-12-29'], ['운송장 목록', 'No', '1']])
+    assert.deepEqual(got(m.fillFromGrid([[title], [first, '운송장번호', '받는분', '주소'], [a, '601111111111', '홍길동', '김하늘 빌딩'], [a, '602222222222', '박다른', '김하늘 빌딩']], O, CJ)), [['601111111111', CJ, 'A'], ['602222222222', CJ, 'none']], title);
+});
+test('마구 만든 글과 표 4천 가지에서 남의 송장이 저절로 들어가지 않는다', () => {
+  let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); }, one = (l) => l[rnd(l.length)];
+  const known = [...'가나다라마바사'].map((c, i) => ({ order: 'K' + i, name: '손' + c + '람', phone: '010123400' + (10 + i), items: [{ name: '귤', qty: 1 }] }));
+  const strangers = [...'아자차카타파'].map((c, i) => ({ order: '', name: '남' + c + '림', phone: '010987600' + (10 + i) }));
+  let right = 0, total = 0;
+  for (let k = 0; k < 4000; k++) {
+    const pool = [...known, ...strangers].sort(() => rnd(3) - 1).slice(0, 1 + rnd(5)), rows = pool.map((p, i) => ({ ...p, n: String(601000000000 + k * 10 + i) }));
+    const tail = one(['', '', ' 고객', ' 귤', ' 상품', ' 주문']), nim = one(['', '님', ' 고객님']), tel = one([(p) => '', (p) => ' ' + p.phone, (p) => ' 010-****-' + p.phone.slice(-4)]);
+    const head = one(['', '', '[CJ대한통운] 접수 결과\n', '오늘 주문\n', one(known).name + ' 대표님 발송내역\n', '안녕하세요\n']), foot = one(['', '', '\n감사합니다', '\n아직 안 보낸 분 ' + one(known).name, '\n문의 1588-1255', '\n' + one(known).name + '님은 내일']);
+    const who = (p) => p.name + nim + tel(p) + tail, shape = rnd(6);
+    let r;
+    if (shape === 5) {
+      const cols = [['주문번호', (p) => '20261229' + p.n.slice(-8)], ['운송장번호', (p) => p.n], ['받는분', (p) => p.name], ['전화', (p) => p.phone.slice(rnd(2))], ['보내는분', () => one(known).name], ['주소', () => one(known).name + ' 빌딩']].sort(() => rnd(3) - 1);
+      r = m.fillFromGrid([...(rnd(2) ? [['송장 출력 내역']] : []), cols.map((c) => c[0]), ...rows.map((p) => cols.map((c) => c[1](p)))], known, CJ);
+    } else r = m.fillFromText(head + rows.map((p) => [`${p.n} ${who(p)}`, `${who(p)} ${p.n}`, `${p.n}\n${who(p)}`, `${who(p)}\n${p.n}`, `송장번호: ${p.n}\n보내는분: ${one(known).name}\n받는분: ${who(p)}`][shape]).join(one(['\n', '\n\n'])) + foot, known, CJ);
+    const truth = new Map(rows.map((p) => [p.n, p.order]));
+    for (const f of r.fills) { if (f.orders.length) assert.deepEqual([f.number, f.orders], [f.number, [truth.get(f.number)]], JSON.stringify({ shape, head, foot, rows: rows.map((p) => p.name), tail, nim, tel: tel(rows[0]) })); }
+    assert.equal(r.fills.length, rows.length, '말없이 사라지는 번호가 없다 ' + shape + head + foot + tail);
+    total += rows.filter((p) => p.order).length; right += r.fills.filter((f) => f.orders.length).length;
+  }
+  assert.ok(right / total > 0.8, `저절로 맞춘 비율 ${right}/${total}`);
+  console.log('저절로 맞춘 비율', Math.round((right / total) * 100) + '%');
+});
