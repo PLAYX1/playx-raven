@@ -94,9 +94,12 @@ const LABEL = /^(?:(?:받는|받으시는|받으실|수하|수화|수취|수령|
 const nameish = (w: string) => /\p{L}/u.test(w) && !LABEL.test(w) && !carrierIn(w);
 const hasWords = (c: Clue) => c.words.some(nameish);
 
+/** 괄호 없이 「한진」만 적힌 줄은 택배사인지 한진 씨인지 모른다. */
+const SHORT = /^(?:한진|롯데|로젠|우체국)님?$/;
+
 type Hit = { order: string; points: number; ok: boolean; clash: boolean; named: boolean; byName: boolean };
 function hits(c: Clue, orders: readonly WaitOrder[]): Hit[] {
-  const out: Hit[] = [], words = hasWords(c);
+  const out: Hit[] = [], words = hasWords(c) || c.words.some((w) => SHORT.test(w));
   for (const o of orders) {
     const p = digits(homePhone(o.phone || ""));
     const full = p.length >= 8 && c.phones.includes(p), tail = p.length >= 4 && c.last4.has(p.slice(-4));
@@ -156,7 +159,7 @@ export function fillFromGrid(grid: readonly (readonly string[])[], orders: reado
   // 보내는 사람 칸(합친 칸이면 그 옆 빈 칸까지)과, 다른 사람 이름이 섞일 수 있는 주소(「김하늘 빌딩」)·메모 칸은 보지 않는다.
   // 「받는분」 칸이 따로 있으면 이름은 그 칸(과 전화·물건 칸)에서만 본다 — 배송기사·담당자 이름에 속지 않게.
   const H_PHONE = /전화|연락|휴대|핸드폰|tel|phone|mobile/, H_TO = /받는|받으|수하|수화|수취|수령|recipient|receiver|consignee/;
-  const named = head >= 0 && rows[head].some((c) => H_TO.test(key(c)) && !H_PHONE.test(key(c)) && !/주소|우편|번호|address/.test(key(c)));
+  const named = head >= 0 && rows[head].some((c) => H_TO.test(key(c)) && !H_PHONE.test(key(c)) && !/주소|우편|번호|address|(?:곳|지|방법|일|일자|시간)$/.test(key(c)));
   const skip = new Set(head < 0 ? [] : rows[head].flatMap((c, i, all) => { const k = key(c); if (/주소|메모|메시지|요청|비고|기사|담당|대리점|영업소|address|memo/.test(k) || (named && k && !H_TO.test(k) && !H_PHONE.test(k) && !H_SENDER.test(k) && !/상품|품목|품명|옵션|물건|item|product/.test(k))) return [i]; if (!H_SENDER.test(key(c))) return []; const out = [i]; while (i + 1 < all.length && !all[i + 1]) out.push(++i); return out; }));
   const carrierCol = head < 0 ? -1 : rows[head].findIndex((c) => /택배사|운송사|배송사|배송업체|carrier|courier/.test(key(c)));
   const fills: Fill[] = [];
@@ -190,8 +193,6 @@ function decideCells(cells: string[], orders: readonly WaitOrder[]) {
 
 /** 머리말·인사에만 쓰는 낱말. 하나라도 다른 낱말이 있으면 모르는 사람의 이름일 수 있다고 본다. */
 const HEADER = /^(?:내역|결과|목록|안내|명단|출력|문의|주문|출고|오늘|어제|내일|감사|\S{2,}(?:내역|결과|목록|안내|명단|완료|출력|문의|주문|출고|센터|번호|발송분)|\S+(?:세요|해요))$/;
-/** 괄호 없이 「한진」만 적힌 줄은 택배사인지 한진 씨인지 모른다. */
-const SHORT = /^(?:한진|롯데|로젠|우체국)님?$/;
 /** 이 글에 받는 사람이 적혀 있을 수 있나. */
 const mayName = (text: string, orders: readonly WaitOrder[]) => text.split("\n").some((l) => { const c = clue(l); return c.words.some((w) => (nameish(w) && !HEADER.test(w)) || (SHORT.test(w) && !/[[\]【】]/.test(l))) || (c.last4.size > 0 && !/문의|센터|대표/.test(l)) || hits(c, orders).length > 0; });
 
@@ -209,6 +210,7 @@ function noSender(text: string): string {
     return `${line.slice(0, m.index)} ${trackingIn(gone).map((n) => n.digits).join(" ")} ${to < 0 ? "" : after.slice(to)}`;
   }).join("\n");
 }
+const TO_LINE = /(?:받는|받으시는|받으실)[ \t]*(?:분|사람)(?![ \t]*(?:전화|연락|주소|번호|휴대))[ \t:：]*|(?:수령|수취|수하|수화)인(?![ \t]*(?:전화|연락|주소|번호|휴대))[ \t:：]*/;
 /** 송장으로 쓰지는 않지만 송장일 수 있는 번호(해외 우편·14자리·점으로 끊은 것). 글을 끊는 자리로는 쓴다. */
 const unread = (line: string) => /(?<![a-z\d])[a-z]{2}\d{9}[a-z]{2}(?![a-z\d])/i.test(line)
   || [...line.matchAll(/\d+(?:[-.]\d+)*/g)].some((m) => { const d = digits(m[0]); return d.length >= 9 && !isPhone(zero(d)) && !NOT_TRACK.test(line.slice(0, m.index)); });
@@ -248,6 +250,12 @@ export function fillFromText(raw: string, orders: readonly WaitOrder[], chosen: 
   const oneCarrier = edge && CARRIER.filter(([re]) => heads.some((l) => re.test(l))).length === 1 ? edge : "";
   const fills: Fill[] = [];
   const push = (number: string, line: string, p: Pick1) => { if (!number) return; const { near1, seen, ...rest } = p; fills.push({ number, ...ship(carrierIn(line) || carrierIn(near1) || oneCarrier, number, chosen), ...rest, seen: short(seen) }); };
+  // 한 건짜리 접수 문자: 송장이 하나뿐이고 「받는 분: 홍길동」이 한 줄이면 다른 줄은 볼 것 없이 그 사람이다.
+  const only = lines.flatMap((l) => trackingIn(l)), to = lines.filter((l) => TO_LINE.test(l));
+  if (only.length === 1 && to.length === 1 && !lines.some((l) => !trackingIn(l).length && unread(l))) {
+    const mine = to[0].replace(TO_LINE, " ").replace(only[0].digits, " "), tel = lines.filter((l) => l !== to[0] && RECEIVER.test(l) && clue(l).last4.size).join("\n"), near1 = `${mine}\n${tel}`;
+    if (hasWords(clue(mine))) { push(only[0].digits, lines.find((l) => trackingIn(l).length)!, { ...decide(near1, orders), seen: near1, near1: lines.find((l) => /택배사|배송사/.test(l)) || "" }); return finish(fills, 0, used); }
+  }
   let run: { number: string; line: string }[] = [], gaps = [""];
   const flush = () => { if (run.length) readRun(run.length, gaps, orders).forEach((p, i) => push(run[i].number, run[i].line, p)); run = []; gaps = [""]; };
   for (const line of lines) {

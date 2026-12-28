@@ -137,3 +137,11 @@ test('상호·상태·주소가 붙고 이름이 택배사·칸 이름과 닮아
   }
   console.log('저절로 맞춘 비율', Math.round((ok / all) * 100) + '%');
 });
+test('한 건짜리 접수 문자는 받는 분 줄을 믿는다', () => {
+  const sms = (to, more = '') => `고객님의 상품이 접수되었습니다\n운송장번호: 601111111111\n보내는 분: 김하늘\n받는 분: ${to}\n${more}상품명: 귤 1박스\n담당기사: 김하\n한진택배`;
+  assert.deepEqual(got(m.fillFromText(sms('홍길동'), O, CJ)), [['601111111111', '한진택배', 'A']]);
+  assert.deepEqual(whose(m.fillFromText(sms('박다른'), O, CJ)), ['none']);
+  assert.deepEqual(whose(m.fillFromText(sms('홍길동', '받는 분 연락처: 010-9999-0000\n'), O, CJ)), ['phone']);
+  assert.deepEqual(whose(m.fillFromText('받는분: 홍길동\n상품: 귤\n운송장번호: 601111111111\n받는분: 박다른\n상품: 귤\n운송장번호: 602222222222', O, CJ)).filter((x) => x === 'B'), []);
+});
+test('「받는곳」 칸이 있어도 「이름」 칸을 본다', () => assert.deepEqual(whose(m.fillFromGrid([['이름', '받는곳', '송장번호'], ['홍길동', '의왕시 1', '601111111111'], ['박다른', '의왕시 2', '602222222222']], O, CJ)), ['A', 'none']));
