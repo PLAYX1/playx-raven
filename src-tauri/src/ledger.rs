@@ -311,10 +311,13 @@ pub fn open_order(
         }),
     );
 
-    // 결제하지 않고 떠난 주문이 계속 쌓인다. 하루 지난 것은 버린다 — 그날
-    // 결제되지 않은 주문은 다음 날 결제되지 않는다.
-    let cutoff = at - 86_400;
-    map.retain(|_, v| v["quoted_at"].as_i64().unwrap_or(0) >= cutoff);
+    // 결제하지 않고 떠난 주문이 계속 쌓인다. 사흘 지난 것은 버린다(화면에는 하루치만 보인다).
+    // 🔴 돈이 들어온 주문은 사장이 정할 때까지 남긴다 — 여기서 지우면 매출에 적을 길이 없다.
+    let cutoff = at - 3 * 86_400;
+    if map.values().any(|v| v["quoted_at"].as_i64().unwrap_or(0) < cutoff) {
+        let money = crate::order_desk::money_orders();
+        map.retain(|a, v| v["quoted_at"].as_i64().unwrap_or(0) >= cutoff || money.contains(a));
+    }
 
     pending_save(&p)
 }
@@ -741,70 +744,25 @@ pub fn ledger_export(from_ymd: i64, to_ymd: i64, tz_offset_min: i64) -> Result<V
 /// ⚠️ 두 번 적히면 매출이 부풀고 **그건 아무도 못 알아챈다.** `settle()` 은
 ///    적기 전에 pending 에서 먼저 지우므로 두 번째 호출은 쓸 것을 못 찾는다.
 ///    그 성질에 기댄다 — 여기서 따로 중복 검사를 하지 않는다.
+/// 🔴 12-28: 여기서 따로 판정하지 않는다. 금액·만료를 안 보고 매출로 적던 자리였다 —
+///    판정은 `server::sweep_payments` 한 곳이고, 이 명령은 「지금 한 번 봐 달라」는 뜻이다.
 #[tauri::command]
-pub async fn ledger_sweep(min_conf: u32) -> Result<Value, String> {
-    let p = pending_load();
-    let addrs: Vec<String> = p
-        .as_object()
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default();
-
-    // 🔴 **가볍게 해야 한다.** 이 함수는 주문 화면을 그릴 때마다 도는데,
-    //    주소 하나마다 `incoming_payments` 를 부르면 그 안에서
-    //    `listtransactions` + `getconnectioncount` + 시세 조회가 붙는다.
-    //    대기 주문 40건이면 30초마다 RPC 왕복 80~120회 — 저사양 컴퓨터에서
-    //    이건 「장사하는 사람은 속도가 생명」의 정반대다.
-    //
-    //    그래서 **한 번에 조금씩** 한다. 못 본 것은 다음 번에 본다 —
-    //    장부는 몇 초 늦어도 되지만 화면이 느린 것은 사장이 바로 느낀다.
-    const 한번에: usize = 5;
-
-    let mut 적음 = 0usize;
-    let mut 기다림 = 0usize;
-    let 전체 = addrs.len();
-    for addr in addrs.into_iter().take(한번에) {
-        // 체인에 물어본다. 못 물어보면 **넘어간다** — 모르는 것을 결제로
-        // 치면 안 된다.
-        let Ok(v) = crate::shop::incoming_payments(addr.clone(), min_conf).await else {
-            기다림 += 1;
-            continue;
-        };
-        let rows = v.get("payments").and_then(Value::as_array).cloned().unwrap_or_default();
-        let done = rows.iter().find(|r| {
-            r.get("settled").and_then(Value::as_bool).unwrap_or(false)
-        });
-        match done {
-            Some(r) => {
-                let txid = r.get("txid").and_then(Value::as_str).unwrap_or("");
-                let at = r.get("at").and_then(Value::as_i64).unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
-                let conf = r.get("confirmations").and_then(Value::as_i64).unwrap_or(0);
-                if let Some(row) = settle(&addr, txid, at, conf) {
-                    // 손님 폰이 다시 묻지 않아도 공동구매 확정 수와 보낼 곳이 맞게(둘 다 두 번 불러도 한 번만 적힌다).
-                    let menu = crate::shop::shop_load().get("menu").cloned().unwrap_or(Value::Null);
-                    crate::groupbuy::record_paid(&menu, &row);
-                    crate::order_desk::mark_paid(&addr);
-                    적음 += 1;
-                }
-            }
-            None => 기다림 += 1,
-        }
-    }
-    // 남은 것이 있으면 알려 준다 — 다음 새로고침에서 이어 본다.
-    Ok(json!({
-        "settled": 적음,
-        "waiting": 기다림,
-        "left": 전체.saturating_sub(한번에),
-    }))
+pub async fn ledger_sweep(state: tauri::State<'_, crate::server::ServerState>, min_conf: u32) -> Result<Value, String> {
+    let _ = min_conf;
+    crate::server::sweep_payments(&state).await;
+    Ok(json!({ "waiting": ledger_pending()["count"] }))
 }
 
 /// Orders taken but not paid. Shown so nobody wonders where an order went.
 #[tauri::command(async)]
 pub fn ledger_pending() -> Value {
     let p = pending_load();
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) - 86_400;
     let rows: Vec<Value> = p
         .as_object()
         .map(|m| {
             m.values()
+                .filter(|o| o["quoted_at"].as_i64().unwrap_or(0) >= since)
                 .cloned()
                 .map(|mut o| {
                     // 앱을 껐다 켜기 전에 받아 둔 주문에는 이 칸이 없다.

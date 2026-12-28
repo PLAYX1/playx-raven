@@ -8,6 +8,15 @@ export const SHOP_TALK_COPY: Record<string, [string, string, string]> = {
     "Regulars open this room on their phones and read it themselves (pull). Posting costs nothing, and there is no bulk messaging.",
     "常連さんがスマホでこのルームを開いて読みます（取りに来る方式）。投稿は無料で、一斉送信のメッセージはありません。",
     "常客在手机上自己打开这个房间阅读（拉取）。发布免费，也没有群发私信。"],
+  "이야기 채팅과 주문 화면에서 온 손님 질문이 여기 모여요. 먼저 말을 건 손님에게만 답할 수 있어요.": [
+    "Customer questions from chat and from your order page are gathered here. You can reply only to customers who wrote first.",
+    "トークと注文画面から届いたお客さんの質問がここに集まります。先に話しかけてきたお客さんにだけ返信できます。",
+    "来自聊天和下单页面的顾客提问都汇总在这里。只能回复先来联系的顾客。"],
+  "주문 화면 손님 {0}": ["Order page customer {0}", "注文画面のお客さん {0}", "下单页面顾客 {0}"],
+  "답은 손님이 물어본 주문 화면에 보여요.": ["Your reply appears on the order page where they asked.", "返事は質問があった注文画面に表示されます。", "回复会显示在顾客提问的下单页面上。"],
+  "주문 화면 질문 모두 지우기": ["Delete all order-page questions", "注文画面の質問をすべて削除", "删除所有下单页面提问"],
+  "주문 화면에서 온 질문을 모두 지울까요? 되돌릴 수 없어요.": ["Delete all questions from the order page? This can't be undone.", "注文画面から届いた質問をすべて削除しますか？元に戻せません。", "要删除下单页面的所有提问吗？此操作无法撤销。"],
+  "이 질문을 지울까요?": ["Delete this question?", "この質問を削除しますか？", "要删除此提问吗？"],
   "가게 쪽지": ["Shop messages", "ショップのメッセージ", "店铺私信"],
   "손님이 가게 이름(간판 열쇠)으로 보낸 쪽지예요. 내 개인 쪽지와 섞이지 않아요. 먼저 말을 건 손님에게만 가게 이름으로 답할 수 있어요.": [
     "Messages customers sent to your shop (its sign key). They never mix with your personal messages. You can reply as the shop only to customers who wrote first.",

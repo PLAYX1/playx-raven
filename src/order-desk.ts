@@ -1,6 +1,6 @@
-/* 「들어온 주문」 위 칸 — 택배 보낼 곳 · 손님 질문(12-28 · src-tauri/src/order_desk.rs).
+/* 「들어온 주문」 위 칸 — 확인이 필요한 돈 · 택배 보낼 곳(12-28 · src-tauri/src/order_desk.rs). 손님 질문은 「손님 쪽지」 탭(shop-talk.ts) 한 곳에 모인다.
  *
- * 🔴 받는 곳과 질문은 이 컴퓨터 파일에만 있다. 라비·진단·콘솔에 넘기지 않는다.
+ * 🔴 받는 곳은 이 컴퓨터 파일에만 있다. 라비·진단·콘솔에 넘기지 않는다.
  * 🔴 손님 글은 남이 쓴 글이다 — 전부 escape 하고 링크로 만들지 않는다.
  * 🔴 1분마다 다시 읽어도 적던 답·송장번호를 지우지 않는다(적는 중이면 다시 그리지 않는다).
  */
@@ -14,46 +14,52 @@ for (const [source, values] of Object.entries(ORDER_DESK_COPY)) {
 
 type Ship = { name: string; phone: string; address: string; memo: string };
 type Order = { order: string; at: number; items: { name?: string; qty?: number }[]; ship: Ship; got_at: number; sent: { carrier: string; number: string } | null };
-type Ask = { id: number; item: string; last: number; open: boolean; msgs: { who: "c" | "s"; text: string; at: number }[] };
-export type DeskView = { orders: Order[]; asks: Ask[]; carriers: string[] };
+/** 돈은 왔는데 모자라거나 늦은 주문 — 사장이 정한다. */
+type Check = { order: string; at: number; items: Order["items"]; ship: Ship | null; got: number; want: number; short: boolean };
+export type DeskView = { orders: Order[]; check: Check[]; carriers: string[]; broken?: string | null };
 export type OrderDeskDeps = {
   invoke: <T = any>(name: string, args?: Record<string, unknown>) => Promise<T>;
   errText: (e: unknown) => string;
   escapeHtml: (s: string) => string;
   sure: (question: string) => Promise<boolean>;
-  seedGuard: (text: string) => Promise<boolean>;
+  /** 환불 칸을 연다(받은 돈이 채워진다). 보내는 것은 사장이 누른다. */
+  refund: (order: string, got: number) => void;
 };
 
 const nowUnix = () => Math.floor(Date.now() / 1000);
-export const openAsks = (v: DeskView): number => v.asks.filter((q) => q.open).length;
 /** 택배 접수 칸에 그대로 붙일 글. */
 export const shipText = (s: Ship): string => [s.name, s.phone, s.address, s.memo].filter(Boolean).join("\n");
 
 export function deskHtml(v: DeskView, esc: (s: string) => string): string {
-  const what = (o: Order) => (o.items || []).map((i) => `${esc(String(i.name || ""))} × ${esc(String(i.qty ?? 1))}`).join(", ");
+  const what = (o: { items: Order["items"] }) => (o.items || []).map((i) => `${esc(String(i.name || ""))} × ${esc(String(i.qty ?? 1))}`).join(", ");
+  const form = (o: Order, hidden: boolean) => `<span data-odform="${esc(o.order)}" ${hidden ? "hidden" : ""} style="display:${hidden ? "none" : "contents"}">
+           <select data-odc="${esc(o.order)}" aria-label="${esc(t("택배사"))}">${v.carriers.map((c) => `<option ${o.sent?.carrier === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+           <input data-odn="${esc(o.order)}" inputmode="numeric" placeholder="${esc(t("송장번호"))}" aria-label="${esc(t("송장번호"))}" style="width:170px" />
+           <button type="button" data-ods="${esc(o.order)}">${esc(t("송장 넣기"))}</button></span>`;
+  const checkCard = (o: Check) => `<div class="od-row" style="border-top:1px solid var(--line);padding:12px 0">
+      <b>${what(o)}</b>
+      <div class="warn">${esc(t(o.short ? "돈이 모자라게 왔어요" : "정한 시간이 지난 뒤 돈이 왔어요"))}</div>
+      <div>${esc(tf("받은 돈 {0} RVN", o.got))}${o.want > 0 ? ` · ${esc(tf("받을 돈 {0} RVN", o.want))}` : ""}</div>
+      ${o.ship ? `<div style="white-space:pre-wrap;overflow-wrap:anywhere;user-select:text">${esc(shipText(o.ship))}</div>` : ""}
+      <div class="row" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-odok="${esc(o.order)}">${esc(t("이대로 받기"))}</button>
+      <button type="button" class="ghost" data-odrefund="${esc(o.order)}">${esc(t("환불"))}</button>
+      <button type="button" class="ghost" data-odclose="${esc(o.order)}">${esc(t("목록에서 내리기"))}</button></div>
+    </div>`;
   const orderCard = (o: Order) => `<div class="od-row" style="border-top:1px solid var(--line);padding:12px 0">
       <b>${what(o)}</b>
       <div style="white-space:pre-wrap;overflow-wrap:anywhere;user-select:text">${esc(shipText(o.ship))}</div>
       <div class="row" style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${o.sent
         ? `<span class="meta">${esc(tf("보냈어요 · {0} {1}", o.sent.carrier, o.sent.number))}${o.got_at ? ` · ${esc(t("손님이 받았어요"))}` : ""}</span>`
-        : `<select data-odc="${esc(o.order)}" aria-label="${esc(t("택배사"))}">${v.carriers.map((c) => `<option>${esc(c)}</option>`).join("")}</select>
-           <input data-odn="${esc(o.order)}" inputmode="numeric" placeholder="${esc(t("송장번호"))}" aria-label="${esc(t("송장번호"))}" style="width:170px" />
-           <button type="button" data-ods="${esc(o.order)}">${esc(t("송장 넣기"))}</button>`}
-        <button type="button" class="ghost" data-odcopy="${esc(o.order)}">${esc(t("받는 곳 복사"))}</button></div>
-    </div>`;
-  const askCard = (q: Ask) => `<div class="od-row" style="border-top:1px solid var(--line);padding:12px 0">
-      ${q.item ? `<b>${esc(q.item)}</b>` : ""}
-      ${q.msgs.map((m) => `<div style="white-space:pre-wrap;overflow-wrap:anywhere"><span class="meta">${esc(t(m.who === "s" ? "판매자" : "손님"))}</span> ${esc(m.text)}</div>`).join("")}
-      <div class="row" style="margin-top:8px;display:flex;gap:8px;align-items:center"><input data-oda="${q.id}" maxlength="500" placeholder="${esc(t("답을 적어 주세요"))}" aria-label="${esc(t("답을 적어 주세요"))}" style="flex:1;min-width:0" />
-      <button type="button" data-odgo="${q.id}">${esc(t("답하기"))}</button><button type="button" class="ghost" data-oddel="${q.id}">${esc(t("삭제"))}</button></div>
+        + `<button type="button" class="ghost" data-odfix="${esc(o.order)}">${esc(t("송장 고치기"))}</button>` + form(o, true)
+        : form(o, false)}
+        <button type="button" class="ghost" data-odcopy="${esc(o.order)}">${esc(t("받는 곳 복사"))}</button>${o.sent ? "" : `<button type="button" class="ghost" data-odclose="${esc(o.order)}">${esc(t("목록에서 내리기"))}</button>`}</div>
     </div>`;
   const wait = v.orders.filter((o) => !o.sent), sent = v.orders.filter((o) => o.sent);
-  const open = v.asks.filter((q) => q.open), old = v.asks.filter((q) => !q.open);
-  return (v.orders.length ? `<div class="card"><h3>${esc(t("보낼 곳"))}</h3>
+  return (v.broken ? `<p class="warnbox">${esc(tf("주문 서랍 파일이 깨져서 따로 옮겨 두고 새로 시작했어요 · {0}", v.broken))}</p>` : "")
+    + (v.check.length ? `<div class="card"><h3>${esc(t("확인이 필요한 돈"))}</h3>${v.check.map(checkCard).join("")}</div>` : "")
+    + (v.orders.length ? `<div class="card"><h3>${esc(t("보낼 곳"))}</h3>
       <p class="meta">${esc(tf("보내지 않은 주문 {0}건", wait.length))} · ${esc(t("보낸 뒤 90일이 지나면 받는 곳은 저절로 지워져요. 이 컴퓨터에만 있어요."))}</p>
       ${wait.map(orderCard).join("")}${sent.length ? `<details><summary>${esc(t("발송함"))} ${sent.length}</summary>${sent.map(orderCard).join("")}</details>` : ""}</div>` : "")
-    + (v.asks.length ? `<div class="card"><h3>${esc(t("손님 질문"))}</h3>${open.map(askCard).join("")}
-      ${old.length ? `<details><summary>${esc(tf("지난 질문 {0}개", old.length))}</summary>${old.map(askCard).join("")}</details>` : ""}</div>` : "")
     + `<p class="meta" id="od-say" role="status"></p>`;
 }
 
@@ -66,11 +72,11 @@ export function wireOrderDesk(d: OrderDeskDeps): { refresh: () => Promise<void> 
     const box = document.getElementById("od-box");
     if (!box) return;
     let v: DeskView;
-    try { v = await d.invoke<DeskView>("od_list", { nowUnix: nowUnix() }); }
+    try { v = await d.invoke<DeskView>("od_list"); }
     catch (e) { if (!typing(box)) { drawn = ""; box.innerHTML = `<p class="warnbox">${d.escapeHtml(d.errText(e))}</p>`; } return; }
     const badge = document.getElementById("od-badge");
-    if (badge) { const n = openAsks(v); badge.hidden = !n; badge.textContent = `? ${n}`; }
-    const html = v.orders.length || v.asks.length ? deskHtml(v, d.escapeHtml) : "";
+    if (badge) { const n = v.check.length; badge.hidden = !n; badge.textContent = `! ${n}`; }
+    const html = v.orders.length || v.check.length || v.broken ? deskHtml(v, d.escapeHtml) : "";
     if (!force && (html === drawn || typing(box))) return;
     drawn = html;
     const opened = [...box.querySelectorAll("details")].map((x) => x.open);
@@ -87,21 +93,25 @@ export function wireOrderDesk(d: OrderDeskDeps): { refresh: () => Promise<void> 
       await d.invoke("od_ship", { order, carrier: field<HTMLSelectElement>("odc", order)?.value || "", number: field<HTMLInputElement>("odn", order)?.value || "", nowUnix: nowUnix() });
       await refresh(true);
     });
+    on("odfix", async (order) => {
+      const el = box.querySelector<HTMLElement>(`[data-odform="${CSS.escape(order)}"]`);
+      if (el) { el.hidden = false; el.style.display = "contents"; field<HTMLInputElement>("odn", order)?.focus(); }
+    });
+    on("odok", async (order) => {
+      const o = v.check.find((x) => x.order === order);
+      if (!o || !(await d.sure(tf("받은 돈 {0} RVN으로 이 주문을 받을까요?", o.got)))) return;
+      await d.invoke("order_accept", { address: order });
+      await refresh(true);
+    });
+    on("odrefund", async (order) => { const o = v.check.find((x) => x.order === order); if (o) d.refund(order, o.got); });
+    on("odclose", async (order) => {
+      if (!(await d.sure(t("이 주문을 목록에서 내릴까요? 받는 곳은 90일 뒤 지워져요.")))) return;
+      await d.invoke("od_close", { order });
+      await refresh(true);
+    });
     on("odcopy", async (order) => {
       const o = v.orders.find((x) => x.order === order);
       if (o) { await navigator.clipboard.writeText(shipText(o.ship)); say(t("복사했어요")); }
-    });
-    on("odgo", async (id) => {
-      const text = field<HTMLInputElement>("oda", id)?.value.trim() || "";
-      if (!text) { say(t("답을 적어 주세요")); return; }
-      if (!(await d.seedGuard(text))) return;
-      await d.invoke("od_answer", { id: Number(id), text, nowUnix: nowUnix() });
-      await refresh(true);
-    });
-    on("oddel", async (id) => {
-      if (!(await d.sure(t("이 질문을 지울까요?")))) return;
-      await d.invoke("od_ask_delete", { id: Number(id) });
-      await refresh(true);
     });
   }
   return { refresh: () => refresh() };

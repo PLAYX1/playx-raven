@@ -26,6 +26,7 @@ export type ShopTalkDeps = {
   escapeHtml: (s: unknown) => string;
   /** 보내기 전 복구 단어 경고. false 면 보내지 않는다. */
   seedGuard: (text: string) => Promise<boolean>;
+  sure: (question: string) => Promise<boolean>;
   /** 가게 이름(공지 방 이름 기본값). */
   shopName: () => Promise<string>;
 };
@@ -34,7 +35,9 @@ type Room = { id: string; name: string; about: string; created_at: number };
 type Notice = { id: string; at: number; text: string };
 type RoomView = { none?: boolean; shop?: string; npub?: string; fingerprint?: string; room?: Room | null; link?: string; notices?: Notice[]; recent?: number; per_day?: number; reached?: boolean; existed?: boolean };
 type Msg = { id: string; from: string; to: string; at: number; text: string; photo?: boolean };
-type Thread = { key: string; with: string; with_fp?: string; last: Msg; count: number; unread: number };
+type Thread = { key: string; with: string; with_fp?: string; last: Msg; count: number; unread: number; item?: string };
+/** 주문 화면(web/customer.html)에서 온 질문 — order_desk.rs. 이야기 쪽지와 **한 목록**에 모은다. */
+type Ask = { id: number; item: string; last: number; open: boolean; msgs: { who: "c" | "s"; text: string; at: number }[] };
 type ThreadsView = { none?: boolean; shop?: string; fingerprint?: string; threads: Thread[]; reached?: boolean; why?: string };
 
 const READ_KEY = "rv.shop.dmread";
@@ -60,11 +63,22 @@ export function shopUnread(threads: readonly Pick<Thread, "unread">[]): number {
   return threads.reduce((n, th) => n + Math.max(0, th.unread || 0), 0);
 }
 
-/** 12-02 「내 가게」를 열 때 탭 배지만 맞춘다(화면을 그리지 않는다 · 이 컴퓨터 저장분만 · 바깥 묻기 없음). */
-export async function shopUnreadNow(invoke: Invoke): Promise<number> {
+const WEB = "w:";
+const readAsks = async (invoke: Invoke): Promise<Ask[]> => { try { return (await invoke<{ asks: Ask[] }>("od_list"))?.asks || []; } catch { return []; } };
+/** 주문 화면 질문 → 쪽지 목록 줄. 답을 기다리면 안 읽음 1. */
+export function askThreads(asks: readonly Ask[]): Thread[] {
+  return asks.filter((q) => q.msgs.length).map((q) => {
+    const m = q.msgs[q.msgs.length - 1];
+    return { key: WEB + q.id, with: "c", last: { id: "", from: m.who, to: "", at: m.at, text: m.text }, count: q.msgs.length, unread: q.open ? 1 : 0, item: q.item };
+  });
+}
+
+/** 12-02 「내 가게」를 열 때 탭 배지만 맞춘다(화면을 그리지 않는다). 기본은 이 컴퓨터 저장분만 — `far` 면 바깥에서도 받아 온다. */
+export async function shopUnreadNow(invoke: Invoke, far = false): Promise<number> {
   try {
-    const v = await invoke<ThreadsView>("shop_dm_threads", { local: true, read: loadRead() });
-    const n = v?.none ? 0 : shopUnread(v?.threads || []);
+    const args = (local: boolean) => ({ local, read: loadRead() });
+    const v = far ? await invoke<ThreadsView>("shop_dm_threads", args(false)) : await invoke<ThreadsView>("shop_dm_threads", { local: true, read: loadRead() });
+    const n = (v?.none ? 0 : shopUnread(v?.threads || [])) + shopUnread(askThreads(await readAsks(invoke)));
     const b = document.getElementById("st-tab-n");
     if (b) { b.textContent = n > 99 ? "99+" : String(n); b.hidden = n <= 0; }
     return n;
@@ -89,13 +103,14 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
   let read = loadRead();
   let room: RoomView = {};
   let threads: Thread[] = [];
+  let asks: Ask[] = [];
   let openKey = "";
   let busy = false;
 
   host.innerHTML = `
     <div class="card st-card" id="st-inbox">
       <h3>${esc(t("손님 쪽지"))}<span class="st-badge" id="st-inbox-n" hidden></span></h3>
-      <p class="meta">${esc(t("손님이 가게로 보낸 쪽지예요. 먼저 말을 건 손님에게만 답할 수 있어요."))}</p>
+      <p class="meta">${esc(t("이야기 채팅과 주문 화면에서 온 손님 질문이 여기 모여요. 먼저 말을 건 손님에게만 답할 수 있어요."))}</p>
       <p class="st-safe">${esc(t(NEVER_ASKS + "."))}</p>
       <div class="st-inbox-grid">
         <ul class="st-threads" id="st-threads" aria-label="${esc(t("손님 쪽지"))}"><li class="meta">${esc(t("읽는 중…"))}</li></ul>
@@ -241,6 +256,8 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     } catch (e) { say(d.errText(e)); } finally { busy = false; }
   }
 
+  const nameOf = (th: Thread) => th.key.startsWith(WEB) ? tf("주문 화면 손님 {0}", th.key.slice(WEB.length)) : customerName(th.with_fp || th.with);
+
   // ── 가게 쪽지 ───────────────────────────────────────────────────
   function paintThreads(why = "") {
     const ul = $("st-threads");
@@ -250,25 +267,74 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     }
     ul.innerHTML = threads.map((th) => `
       <li><button type="button" class="st-th${th.key === openKey ? " on" : ""}" data-key="${esc(th.key)}">
-        <span class="st-who" translate="no">${esc(customerName(th.with_fp || th.with))}</span>
+        <span class="st-who" translate="no">${esc(nameOf(th))}</span>
         <span class="st-last" translate="no">${esc((th.last.from !== th.with ? t("가게") + ": " : "") + (th.last.photo ? t("사진") : oneLine(th.last.text)))}</span>
         <span class="st-time">${esc(when(th.last.at))}</span>
         ${th.unread > 0 ? `<span class="st-badge">${th.unread > 99 ? "99+" : th.unread}</span>` : ""}
       </button></li>`).join("");
-    ul.querySelectorAll<HTMLElement>("[data-key]").forEach((b) => { b.onclick = () => void openThread(b.dataset.key!); });
+    if (asks.length >= 5) {
+      ul.insertAdjacentHTML("beforeend", `<li><button type="button" class="ghost" id="st-asks-clear">${esc(t("주문 화면 질문 모두 지우기"))}</button></li>`);
+      $("st-asks-clear").onclick = async () => {
+        if (!(await d.sure(t("주문 화면에서 온 질문을 모두 지울까요? 되돌릴 수 없어요.")))) return;
+        try { await d.invoke("od_ask_clear"); if (openKey.startsWith(WEB)) closeThread(); await loadThreads(true); } catch (e) { $("st-chat").textContent = d.errText(e); }
+      };
+    }
+    ul.querySelectorAll<HTMLElement>("[data-key]").forEach((b) => { b.onclick = () => {
+      const ta = host.querySelector<HTMLTextAreaElement>("#st-reply");
+      if (ta && b.dataset.key !== openKey) ta.value = "";
+      void openThread(b.dataset.key!);
+    }; });
   }
 
+  function closeThread() { openKey = ""; $("st-chat").innerHTML = `<p class="meta">${esc(t("손님을 고르세요."))}</p>`; }
+
   async function loadThreads(local: boolean) {
+    asks = await readAsks(d.invoke);
+    const web = askThreads(asks);
     try {
       const v = (await d.invoke<ThreadsView>("shop_dm_threads", { local, read })) || { threads: [] };
-      if (v.none) { threads = []; paintThreads(t("아직 가게를 열지 않았어요. 「가게 정보」에서 가게를 먼저 열어 주세요.")); badge(); return; }
-      threads = v.threads || [];
+      if (v.none) { threads = web; paintThreads(t("아직 가게를 열지 않았어요. 「가게 정보」에서 가게를 먼저 열어 주세요.")); badge(); return; }
+      threads = [...(v.threads || []), ...web].sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0));
       paintThreads(v.reached === false ? t("인터넷에 닿지 못했어요. 이 컴퓨터에 있는 것만 보여요.") : "");
       badge();
-    } catch (e) { paintThreads(d.errText(e)); }
+    } catch (e) { threads = web; paintThreads(d.errText(e)); badge(); }
+  }
+
+  /** 주문 화면 질문 하나. 답은 손님의 그 화면에 보인다. */
+  function openAsk(key: string) {
+    const q = asks.find((x) => WEB + x.id === key);
+    if (!q) { closeThread(); return; }
+    openKey = key;
+    paintThreads();
+    const typed = host.querySelector<HTMLTextAreaElement>("#st-reply")?.value ?? "";
+    $("st-chat").innerHTML = `
+      <div class="st-chathead"><b translate="no">${esc(tf("주문 화면 손님 {0}", q.id))}</b>${q.item ? `<span class="meta" translate="no"> · ${esc(q.item)}</span>` : ""}</div>
+      <div class="st-msgs" id="st-msgs">${q.msgs.map((m) => `
+        <div class="st-msg${m.who === "s" ? " mine" : ""}"><div class="st-bubble" translate="no">${esc(m.text)}</div><div class="st-when">${esc(when(m.at))}</div></div>`).join("")}</div>
+      <textarea id="st-reply" rows="3" maxlength="500" placeholder="${esc(t("가게 이름으로 답하기"))}"></textarea>
+      <div class="row st-row st-sendrow"><span class="meta" id="st-send-say" role="status"></span><button type="button" class="ghost" id="st-ask-del">${esc(t("삭제"))}</button><button type="button" id="st-send">${esc(t("답장 보내기"))}</button></div>
+      <p class="meta">${esc(t("답은 손님이 물어본 주문 화면에 보여요."))}</p>`;
+    const msgs = $("st-msgs"); msgs.scrollTop = msgs.scrollHeight;
+    const ta = $("st-reply") as HTMLTextAreaElement, send = $("st-send") as HTMLButtonElement;
+    ta.value = typed;
+    const sync = () => { send.disabled = !ta.value.trim(); };
+    ta.addEventListener("input", sync); sync();
+    send.onclick = async () => {
+      const text = ta.value.trim();
+      if (!text || busy || !(await d.seedGuard(text))) return;
+      busy = true; send.disabled = true;
+      try { await d.invoke("od_answer", { id: q.id, text, nowUnix: Math.floor(Date.now() / 1000) }); ta.value = ""; await loadThreads(true); openAsk(key); }
+      catch (e) { $("st-send-say").textContent = d.errText(e); }
+      finally { busy = false; sync(); }
+    };
+    $("st-ask-del").onclick = async () => {
+      if (!(await d.sure(t("이 질문을 지울까요?")))) return;
+      try { await d.invoke("od_ask_delete", { id: q.id }); closeThread(); await loadThreads(true); } catch (e) { $("st-send-say").textContent = d.errText(e); }
+    };
   }
 
   async function openThread(key: string, local = true) {
+    if (key.startsWith(WEB)) { openAsk(key); return; }
     openKey = key;
     paintThreads();
     const chat = $("st-chat");

@@ -920,6 +920,9 @@ async fn admin_set_state(
     prune_old(&mut m, 500);
     drop(m);
     persist_order_state(&st);
+    if body.state == "done" {
+        crate::order_desk::close(&body.address);
+    }
 
     (StatusCode::OK, Json(json!({ "ok": true, "ticket": ticket })))
 }
@@ -932,10 +935,15 @@ fn prune_old(m: &mut std::collections::HashMap<String, (String, i64, u32)>, keep
     if m.len() <= keep {
         return;
     }
-    let mut times: Vec<i64> = m.values().map(|(_, t, _)| *t).collect();
+    // 🔴 안 낸 주문·끝난 주문부터 버린다. 가짜 주문을 잔뜩 넣으면 돈 낸 주문이 밀려나던 길이었다.
+    let idle = |s: &str| s == WAITING || s == "done";
+    let mut times: Vec<i64> = m.values().filter(|(s, _, _)| idle(s)).map(|(_, t, _)| *t).collect();
     times.sort_unstable();
-    let cutoff = times[m.len() - keep];
-    m.retain(|_, (_, t, _)| *t >= cutoff);
+    let drop = (m.len() - keep).min(times.len());
+    if drop > 0 {
+        let cutoff = times.get(drop).copied().unwrap_or(i64::MAX);
+        m.retain(|_, (s, t, _)| !idle(s) || *t >= cutoff);
+    }
 }
 
 /// Every order with a state, for the shop screen.
@@ -1018,7 +1026,198 @@ fn next_ticket(st: &ServerState) -> u32 {
     t
 }
 
-async fn sweep_payments(st: &ServerState) {
+/// 한 주문 주소에 들어온 돈의 판정.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Money { None, Short, Late, Paid }
+
+/// 🔴 결제인가 아닌가를 정하는 **유일한 자리**. 화면마다 따로 정하면 1,183 RVN 짜리에 1 RVN 을 보내도
+/// 「결제됨」이 되는 길이 다시 생긴다(12-28 검토: 주문 화면 쪽 길이 금액을 안 봤다).
+/// - 나눠 보낸 돈은 시간 순으로 더해, 받을 금액이 찬 순간의 시각으로 만료를 본다(사장이 늦게 봐도 제때 낸 돈은 제때 낸 돈이다).
+/// - 받을 금액을 모르면(기록이 없으면) 자동으로 확인하지 않는다.
+fn judge_payment(receipts: &[(i64, f64)], want: f64, until: i64, now: i64) -> Money {
+    let mut list: Vec<(i64, f64)> = receipts.iter().copied().filter(|r| r.1 > 0.0).collect();
+    if list.is_empty() {
+        return Money::None;
+    }
+    if want <= 0.0 {
+        return Money::Late;
+    }
+    list.sort_by_key(|r| r.0);
+    let mut sum = 0.0;
+    for (at, amount) in list {
+        sum += amount;
+        // 1사토시 오차는 봐준다. 8자리 반올림이 양쪽에서 일어난다.
+        if sum + 1e-8 >= want {
+            let at = if at > 0 { at } else { now };
+            // 블록이 늦게 잡히는 것까지 만료로 치면 정상 결제가 막힌다. 2분 봐준다.
+            return if until > 0 && at > until + 120 { Money::Late } else { Money::Paid };
+        }
+    }
+    Money::Short
+}
+
+/// 공동구매 장부에 적을 금액 — 모자란 돈을 사장이 받아 준 주문은 **실제로 받은 만큼만**(환불 미리보기가 이 값을 쓴다).
+fn paid_row(row: &Value, got: f64, want: f64) -> Value {
+    let mut row = row.clone();
+    if got + 1e-8 < want {
+        row["rvn"] = json!(got);
+    }
+    row
+}
+
+/// (주문, 거래들, 우리 몫, 받은 돈, 받을 돈)
+type FeeLater = Vec<(String, Vec<String>, f64, f64, f64)>;
+
+/// 결제가 확인된 주문에 해야 할 일 전부(번호·매출·예약·이용권·재고·공동구매·보낼 곳). 두 번 불러도 한 번만 적힌다.
+#[allow(clippy::too_many_arguments)]
+fn confirm_paid(st: &ServerState, m: &mut std::collections::HashMap<String, (String, i64, u32)>, addr: &str, txids: &[String], confirmations: i64, got: f64, want: f64, fee_later: &mut FeeLater) {
+    let txid = txids.last().map(String::as_str).unwrap_or("");
+    // 번호는 돈이 들어온 순간에 준다. 주문할 때 주면 결제하지 않고 떠난
+    // 사람들이 번호를 가져가서, 카운터에서 부르는 번호가 띄엄띄엄해진다.
+    let ticket = next_ticket(st);
+    m.insert(addr.to_string(), ("paid".into(), now_unix(), ticket));
+    if let Ok(mut p) = st.order_paid_at.lock() {
+        p.insert(addr.to_string(), now_unix());
+    }
+
+    // 여기가 매출이 생기는 순간이고, 장부에 적히는 유일한 순간이다.
+    // 주문했을 때가 아니라 돈이 들어왔을 때 — 결제하지 않고 떠난 주문까지
+    // 매출로 적으면 그건 장부가 아니라 희망사항이다.
+    // 🔴 반환값을 받는다. 여기에 **손님이 실제로 주문한 품목**이 들어 있고,
+    // 이용권을 발급하려면 그게 필요하다. 버리면 다시 찾을 곳이 없다 —
+    // `settle` 은 pending 에서 지우면서 옮기기 때문에 두 번 못 읽는다.
+    let settled = crate::ledger::settle(
+        addr,
+        txid,
+        now_unix(),
+        confirmations,
+    )
+    // 🔴 사장이 주문 화면을 열어 두면 `ledger_sweep` 이 먼저 장부에 적는다. 그때 여기는 `None` 이라
+    //    공동구매 확정 수·이용권 발급이 통째로 빠졌다(정한 수량보다 더 팔린다). 이미 적힌 줄을 다시 읽는다.
+    .or_else(|| crate::ledger::settled_order(addr, now_unix()));
+
+    // 🔴 우리 몫도 여기서 적는다 — **돈이 들어온 것이 확인된 이 순간에만.**
+    // 주문이 들어왔을 때 적으면 결제하지 않고 떠난 손님의 1% 를 가게에
+    // 물리는 셈이고, 그건 우리가 훔치는 것이다.
+    //
+    // 적기만 하고 보내지는 않는다. 보내려면 지갑이 열려 있어야 하고,
+    // 가게 컴퓨터의 지갑을 24시간 풀어 두는 것보다 며칠 늦게 받는 편이
+    // 낫다. 사장이 편할 때 「개발비 보내기」를 한 번 누른다.
+    // 예약이 걸린 주문이면 그 자리를 확정한다. 없으면 아무 일도 안 한다.
+    crate::booking::confirm(addr);
+
+    let fee = st
+        .order_fee
+        .lock()
+        .ok()
+        .and_then(|f| f.get(addr).copied())
+        .unwrap_or(0.0);
+    // 🔴 **두 번 떼면 안 된다.** 손님이 내는 길이 둘인데 1% 가 나가는
+    //    방식이 서로 다르다.
+    //
+    //    ① 다른 지갑(`raven:주소?amount=총액`) — 출력이 하나뿐이라
+    //       **총액이 전부 가게로** 들어온다. 우리 몫은 여기 장부에만 남고,
+    //       사장이 나중에 「개발비 보내기」로 한 번에 보낸다.
+    //    ② 우리 지갑(`#pay`) — 같은 거래에 출력을 하나 더 달아
+    //       **1% 를 체인에서 곧바로** 우리 주소로 보낸다. 그래서 가게
+    //       주소에는 99% 만 들어온다.
+    //
+    //    ②인데도 장부에 또 적으면 가게가 **2% 를 낸다.** 우리 지갑을 쓴
+    //    손님일수록 가게가 손해를 보는, 거꾸로 된 일이 벌어진다.
+    //
+    //    들어온 금액으로 갈린다: 총액이 다 왔으면 아직 안 받은 것이고,
+    //    가게 몫(99%)만 왔으면 이미 체인에서 받은 것이다.
+    // 🔴 여기서 체인에 물어볼 수는 없다. 이 루프는 주문 상태 자물쇠를
+    //    쥐고 돌기 때문에, 그 안에서 `.await` 를 하면 이 함수가 서버
+    //    핸들러로 쓸 수 없는 물건이 된다(실제로 컴파일이 막았다).
+    //    모아 뒀다가 자물쇠를 놓은 뒤에 확인한다.
+    // 모자란 돈을 사장이 받아 준 주문은 받은 만큼만 1% 다.
+    let fee = if want > 0.0 && got + 1e-8 < want { fee * got / want } else { fee };
+    if fee > 0.0 {
+        fee_later.push((addr.to_string(), txids.to_vec(), fee, got, want));
+    }
+
+    // 기간 이용권을 샀으면 표가 여기서 나온다. 결제 확인과 같은 순간이라
+    // 손님은 카운터에서 기다리지 않는다 — 화면이 바로 표로 바뀐다.
+    //
+    // 🔴 며칠짜리인지는 **메뉴에 적힌 값**을 쓴다. 손님이 보낸 주문에도
+    // 항목 이름이 들어 있지만, 거기 적힌 숫자를 믿으면 폰에서 값을 고쳐
+    // 한 달권을 하루권 값에 살 수 있다. 가격에서 이미 배운 것이다.
+    {
+        let items = settled
+            .as_ref()
+            .map(|r| r["items"].clone())
+            .unwrap_or(Value::Null);
+        let menu = st
+            .shop
+            .lock()
+            .ok()
+            .and_then(|s| s.get("menu").cloned())
+            .unwrap_or(Value::Null);
+        let made = crate::ticket::issue_for_order(addr, &items, &menu, now_unix());
+        // 🔴 표가 나왔다고 무조건 「받아 가세요」로 넘기지 않는다.
+        //    커피와 이용권을 같이 산 손님이 있다 — 그때 주문을 바로
+        //    `ready` 로 만들면 **커피가 카운터 흐름에서 통째로 빠진다.**
+        //    직원 화면에서 사라지고, 아무도 안 만든다.
+        //
+        //    표만 샀을 때만 넘긴다. 그때는 만들 것이 정말 없다.
+        let only_passes = items
+            .as_array()
+            .map(|a| {
+                !a.is_empty()
+                    && a.iter().all(|it| {
+                        let n = it.get("name").and_then(Value::as_str).unwrap_or("");
+                        made.iter()
+                            .any(|t| t.get("item").and_then(Value::as_str) == Some(n))
+                    })
+            })
+            .unwrap_or(false);
+        if !made.is_empty() && only_passes {
+            m.insert(addr.to_string(), ("ready".into(), now_unix(), ticket));
+        }
+    }
+
+    // 잡아 둔 것을 진짜로 뺀다. 여기서 빼야 손님 화면의 "남은 수량" 이
+    // 실제와 맞는다. 주문할 때 빼면 결제 안 한 사람 때문에 품절이 된다.
+    let committed = if let Ok(mut sh) = st.shop.lock() {
+        if let Some(menu) = sh.get_mut("menu") {
+            crate::stock::commit(addr, menu);
+        }
+        sh.get("menu").cloned()
+    } else {
+        None
+    };
+    // 앱을 다시 켜도 줄어든 수량이 남게 디스크에도 적는다.
+    if let Some(menu) = committed.as_ref() {
+        crate::stock::persist_counts(menu);
+    }
+    // 공동구매 확정자 명단에 적는다(같은 주문은 두 번 안 적힌다).
+    if let Some(row) = settled.as_ref() {
+        let menu = st.shop.lock().ok().and_then(|s| s.get("menu").cloned()).unwrap_or(Value::Null);
+        crate::groupbuy::record_paid(&menu, &paid_row(row, got, want));
+    }
+    crate::order_desk::mark_paid(addr);
+}
+
+/// 우리 몫을 먼저 파일에 적고, 체인 확인은 뒤에서 한다(여기서 `.await` 를 하면 서버 손잡이로 못 쓴다).
+/// 그 사이 앱이 꺼져도 `order_clock` 이 이어서 한다.
+fn settle_fees(fee_later: FeeLater) {
+    if fee_later.is_empty() {
+        return;
+    }
+    for (addr, txids, fee, got, want) in &fee_later {
+        crate::devfee::defer(addr, txids, *fee, *got, *want);
+    }
+    tokio::spawn(crate::devfee::settle_deferred());
+}
+
+pub(crate) async fn sweep_payments(st: &ServerState) {
+    sweep_payments_deep(st, 100).await;
+}
+
+/// `count` = 지갑 기록을 몇 줄까지 거슬러 보나. 보통은 100줄, 켰을 때와 1시간마다는 길게 —
+/// 앱이 꺼져 있던 사이나 한꺼번에 몰린 결제가 100줄 밖으로 밀리면 그 손님은 영영 「기다리는 중」이었다.
+async fn sweep_payments_deep(st: &ServerState, count: u32) {
     {
         // 창구를 먼저 닫고 조회한다. 열어 둔 채 기다리면 그 사이 도착한 요청이
         // 전부 같은 조회를 또 시작한다 — 아끼려던 부하가 그대로 돌아온다.
@@ -1042,7 +1241,7 @@ async fn sweep_payments(st: &ServerState) {
         return;
     }
 
-    let Ok(v) = crate::shop::incoming_payments(String::new(), 1).await else {
+    let Ok(v) = crate::shop::incoming_payments_deep(String::new(), 1, count).await else {
         return;
     };
     let payments = v["payments"].as_array().cloned().unwrap_or_default();
@@ -1052,186 +1251,55 @@ async fn sweep_payments(st: &ServerState) {
         Err(_) => return,
     };
     // 자물쇠를 놓은 뒤에 체인에 물어볼 것들.
-    let mut fee_later: Vec<(String, String, f64, f64, f64)> = Vec::new();
+    let mut fee_later: FeeLater = Vec::new();
+    // 🔴 한 주소에 나눠 보낸 돈은 합쳐서 본다. 판정은 `judge_payment` 한 곳뿐이다.
+    let mut by_addr: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
     for p in payments {
         // 지금 내줘도 되는 돈만 확인으로 친다. 충돌이 있거나 노드가 끊겨 있으면
         // accept_now 가 false 고, 그때는 손님 화면도 기다린다고 말해야 한다.
-        if !p["accept_now"].as_bool().unwrap_or(false) {
+        // 자산(토큰)은 RVN 이 아니다 — 수량이 금액으로 읽히면 안 된다.
+        if !p["accept_now"].as_bool().unwrap_or(false) || p["asset_name"].as_str().is_some_and(|a| a != "RVN") {
             continue;
         }
-        let Some(addr) = p["address"].as_str() else {
-            continue;
-        };
+        if let Some(addr) = p["address"].as_str() {
+            by_addr.entry(addr.to_string()).or_default().push(p);
+        }
+    }
+    for (addr, rows) in &by_addr {
+        let addr = addr.as_str();
         let Some(slot) = m.get(addr) else { continue };
         if slot.0 != WAITING && slot.0 != SHORT && slot.0 != EXPIRED {
             continue;
         }
-
-        // 🔴 여태 금액을 대조하지 않았다. 그 주소로 **뭐라도** 들어오면
-        // 「결제 확인됨」이었다 — 1,183 RVN 짜리 커피에 1 RVN 을 보내도.
-        // 체인은 보낸 만큼만 보내 준다. 모자란 것을 알아채는 것은 우리 몫이다.
-        //
         // 기대값은 총액이 아니라 **가게 몫**이다(수수료를 뗀 뒤). 다른 지갑으로
         // 전액이 오면 그건 기대값보다 많으니 당연히 통과한다.
-        // 만료된 견적으로 온 돈은 자동으로 확인하지 않는다. 시세가 움직인
-        // 뒤라 그 금액이 지금 얼마인지 모른다 — 사장이 보고 정할 일이다.
-        // 돈을 돌려보내지도 않는다. 지갑에 들어와 있고, 화면이 말해 준다.
-        let until = st
-            .order_until
-            .lock()
-            .ok()
-            .and_then(|u| u.get(addr).copied())
-            .unwrap_or(0);
-        // 블록이 늦게 잡히는 것까지 만료로 치면 정상 결제가 막힌다. 2분 봐준다.
-        if until > 0 && now_unix() > until + 120 {
-            m.insert(addr.to_string(), (EXPIRED.into(), now_unix(), 0));
-            continue;
-        }
-
-        let got = p["amount"].as_f64().unwrap_or(0.0).abs();
-        let want = st
-            .order_expect
-            .lock()
-            .ok()
-            .and_then(|e| e.get(addr).copied())
-            .unwrap_or(0.0);
-        // 1사토시 오차는 봐준다. 8자리 반올림이 양쪽에서 일어난다.
-        if want > 0.0 && got + 1e-8 < want {
-            // 한 푼도 안 왔으면 아직 기다리는 것이고, 왔는데 모자라면 말해 준다.
-            if got > 0.0 {
-                m.insert(addr.to_string(), (SHORT.into(), now_unix(), 0));
-            }
-            continue;
-        }
-        // 번호는 돈이 들어온 순간에 준다. 주문할 때 주면 결제하지 않고 떠난
-        // 사람들이 번호를 가져가서, 카운터에서 부르는 번호가 띄엄띄엄해진다.
-        let ticket = next_ticket(st);
-        m.insert(addr.to_string(), ("paid".into(), now_unix(), ticket));
-        if let Ok(mut p) = st.order_paid_at.lock() {
-            p.insert(addr.to_string(), now_unix());
-        }
-
-        // 여기가 매출이 생기는 순간이고, 장부에 적히는 유일한 순간이다.
-        // 주문했을 때가 아니라 돈이 들어왔을 때 — 결제하지 않고 떠난 주문까지
-        // 매출로 적으면 그건 장부가 아니라 희망사항이다.
-        // 🔴 반환값을 받는다. 여기에 **손님이 실제로 주문한 품목**이 들어 있고,
-        // 이용권을 발급하려면 그게 필요하다. 버리면 다시 찾을 곳이 없다 —
-        // `settle` 은 pending 에서 지우면서 옮기기 때문에 두 번 못 읽는다.
-        let settled = crate::ledger::settle(
-            addr,
-            p["txid"].as_str().unwrap_or(""),
-            now_unix(),
-            p["confirmations"].as_i64().unwrap_or(0),
-        )
-        // 🔴 사장이 주문 화면을 열어 두면 `ledger_sweep` 이 먼저 장부에 적는다. 그때 여기는 `None` 이라
-        //    공동구매 확정 수·이용권 발급이 통째로 빠졌다(정한 수량보다 더 팔린다). 이미 적힌 줄을 다시 읽는다.
-        .or_else(|| crate::ledger::settled_order(addr, now_unix()));
-
-        // 🔴 우리 몫도 여기서 적는다 — **돈이 들어온 것이 확인된 이 순간에만.**
-        // 주문이 들어왔을 때 적으면 결제하지 않고 떠난 손님의 1% 를 가게에
-        // 물리는 셈이고, 그건 우리가 훔치는 것이다.
-        //
-        // 적기만 하고 보내지는 않는다. 보내려면 지갑이 열려 있어야 하고,
-        // 가게 컴퓨터의 지갑을 24시간 풀어 두는 것보다 며칠 늦게 받는 편이
-        // 낫다. 사장이 편할 때 「개발비 보내기」를 한 번 누른다.
-        // 예약이 걸린 주문이면 그 자리를 확정한다. 없으면 아무 일도 안 한다.
-        crate::booking::confirm(addr);
-
-        let fee = st
-            .order_fee
-            .lock()
-            .ok()
-            .and_then(|f| f.get(addr).copied())
-            .unwrap_or(0.0);
-        // 🔴 **두 번 떼면 안 된다.** 손님이 내는 길이 둘인데 1% 가 나가는
-        //    방식이 서로 다르다.
-        //
-        //    ① 다른 지갑(`raven:주소?amount=총액`) — 출력이 하나뿐이라
-        //       **총액이 전부 가게로** 들어온다. 우리 몫은 여기 장부에만 남고,
-        //       사장이 나중에 「개발비 보내기」로 한 번에 보낸다.
-        //    ② 우리 지갑(`#pay`) — 같은 거래에 출력을 하나 더 달아
-        //       **1% 를 체인에서 곧바로** 우리 주소로 보낸다. 그래서 가게
-        //       주소에는 99% 만 들어온다.
-        //
-        //    ②인데도 장부에 또 적으면 가게가 **2% 를 낸다.** 우리 지갑을 쓴
-        //    손님일수록 가게가 손해를 보는, 거꾸로 된 일이 벌어진다.
-        //
-        //    들어온 금액으로 갈린다: 총액이 다 왔으면 아직 안 받은 것이고,
-        //    가게 몫(99%)만 왔으면 이미 체인에서 받은 것이다.
-        // 🔴 여기서 체인에 물어볼 수는 없다. 이 루프는 주문 상태 자물쇠를
-        //    쥐고 돌기 때문에, 그 안에서 `.await` 를 하면 이 함수가 서버
-        //    핸들러로 쓸 수 없는 물건이 된다(실제로 컴파일이 막았다).
-        //    모아 뒀다가 자물쇠를 놓은 뒤에 확인한다.
-        if fee > 0.0 {
-            fee_later.push((
-                addr.to_string(),
-                p["txid"].as_str().unwrap_or("").to_string(),
-                fee,
-                got,
-                want,
-            ));
-        }
-
-        // 기간 이용권을 샀으면 표가 여기서 나온다. 결제 확인과 같은 순간이라
-        // 손님은 카운터에서 기다리지 않는다 — 화면이 바로 표로 바뀐다.
-        //
-        // 🔴 며칠짜리인지는 **메뉴에 적힌 값**을 쓴다. 손님이 보낸 주문에도
-        // 항목 이름이 들어 있지만, 거기 적힌 숫자를 믿으면 폰에서 값을 고쳐
-        // 한 달권을 하루권 값에 살 수 있다. 가격에서 이미 배운 것이다.
-        {
-            let items = settled
-                .as_ref()
-                .map(|r| r["items"].clone())
-                .unwrap_or(Value::Null);
-            let menu = st
-                .shop
-                .lock()
-                .ok()
-                .and_then(|s| s.get("menu").cloned())
-                .unwrap_or(Value::Null);
-            let made = crate::ticket::issue_for_order(addr, &items, &menu, now_unix());
-            // 🔴 표가 나왔다고 무조건 「받아 가세요」로 넘기지 않는다.
-            //    커피와 이용권을 같이 산 손님이 있다 — 그때 주문을 바로
-            //    `ready` 로 만들면 **커피가 카운터 흐름에서 통째로 빠진다.**
-            //    직원 화면에서 사라지고, 아무도 안 만든다.
-            //
-            //    표만 샀을 때만 넘긴다. 그때는 만들 것이 정말 없다.
-            let only_passes = items
-                .as_array()
-                .map(|a| {
-                    !a.is_empty()
-                        && a.iter().all(|it| {
-                            let n = it.get("name").and_then(Value::as_str).unwrap_or("");
-                            made.iter()
-                                .any(|t| t.get("item").and_then(Value::as_str) == Some(n))
-                        })
-                })
-                .unwrap_or(false);
-            if !made.is_empty() && only_passes {
-                m.insert(addr.to_string(), ("ready".into(), now_unix(), ticket));
+        let until = st.order_until.lock().ok().and_then(|u| u.get(addr).copied()).unwrap_or(0);
+        let want = st.order_expect.lock().ok().and_then(|e| e.get(addr).copied()).unwrap_or(0.0);
+        let receipts: Vec<(i64, f64)> = rows.iter()
+            .map(|p| (p["time"].as_i64().unwrap_or(0), p["amount"].as_f64().unwrap_or(0.0).abs())).collect();
+        // 이미 매출로 적힌 주문이면(옛 버전·저장 직전에 꺼짐) 늦었다고 되돌리지 않는다.
+        let verdict = judge_payment(&receipts, want, until, now_unix());
+        let got: f64 = receipts.iter().map(|r| r.1).sum();
+        match verdict {
+            Money::None => continue,
+            Money::Paid => {}
+            // 만료된 견적으로 온 돈은 자동으로 확인하지 않는다. 시세가 움직인
+            // 뒤라 그 금액이 지금 얼마인지 모른다 — 사장이 보고 정할 일이다.
+            // 돈을 돌려보내지도 않는다. 지갑에 들어와 있고, 화면이 말해 준다.
+            Money::Late | Money::Short => {
+                let state = if verdict == Money::Late { EXPIRED } else { SHORT };
+                if slot.0 != state {
+                    m.insert(addr.to_string(), (state.into(), now_unix(), 0));
+                }
+                crate::order_desk::note_money(addr, got, want);
+                continue;
             }
         }
-
-        // 잡아 둔 것을 진짜로 뺀다. 여기서 빼야 손님 화면의 "남은 수량" 이
-        // 실제와 맞는다. 주문할 때 빼면 결제 안 한 사람 때문에 품절이 된다.
-        let committed = if let Ok(mut sh) = st.shop.lock() {
-            if let Some(menu) = sh.get_mut("menu") {
-                crate::stock::commit(addr, menu);
-            }
-            sh.get("menu").cloned()
-        } else {
-            None
-        };
-        // 앱을 다시 켜도 줄어든 수량이 남게 디스크에도 적는다.
-        if let Some(menu) = committed.as_ref() {
-            crate::stock::persist_counts(menu);
-        }
-        // 공동구매 확정자 명단에 적는다(같은 주문은 두 번 안 적힌다).
-        if let Some(row) = settled.as_ref() {
-            let menu = st.shop.lock().ok().and_then(|s| s.get("menu").cloned()).unwrap_or(Value::Null);
-            crate::groupbuy::record_paid(&menu, row);
-            crate::order_desk::mark_paid(addr);
-        }
+        let mut order: Vec<(i64, String)> = rows.iter().filter_map(|p| Some((p["time"].as_i64().unwrap_or(0), p["txid"].as_str()?.to_string()))).collect();
+        order.sort();
+        let txids: Vec<String> = order.into_iter().map(|x| x.1).collect();
+        let confirmations = rows.iter().filter_map(|p| p["confirmations"].as_i64()).min().unwrap_or(0);
+        confirm_paid(st, &mut m, addr, &txids, confirmations, got, want, &mut fee_later);
     }
     // 자물쇠를 놓았다. 이제 체인에 물어본다.
     //
@@ -1240,23 +1308,8 @@ async fn sweep_payments(st: &ServerState) {
     //    흉내 낼 수 있지만 **우리 주소로 간 출력은 흉내 낼 수 없다.**
     //    노드가 못 답할 때만 금액으로 어림잡는다.
     drop(m);
+    settle_fees(fee_later); // 「결제됨」을 저장하기 전에 우리 몫부터 적는다.
     persist_order_state(st);
-    if !fee_later.is_empty() {
-        // 🔴 이 함수 안에서 `.await` 를 하면 서버 손잡이로 못 쓴다(컴파일이
-        //    막았다). 떼어 내서 따로 돌린다 — 손님을 기다리게 할 이유도 없다.
-        //    `accrue` 는 같은 주문을 두 번 안 적으므로 늦게 돌아도 안전하다.
-        tokio::spawn(async move {
-            for (addr, txid, fee, got, want) in fee_later {
-                let on_chain = match crate::devfee::fee_in_tx(&txid, fee).await {
-                    Some(v) => v,
-                    None => crate::devfee::already_on_chain(got, want, fee),
-                };
-                if !on_chain {
-                    crate::devfee::accrue(&addr, fee).await;
-                }
-            }
-        });
-    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1319,10 +1372,65 @@ async fn api_wait_cancel(Json(b): Json<WaitCancel>) -> impl IntoResponse {
 /// 택배 송장. 주문 주소가 곧 열쇠다(`api_order_state` 와 같은 규칙).
 async fn api_ship(Query(q): Query<std::collections::HashMap<String, String>>) -> impl IntoResponse {
     let a = q.get("a").cloned().unwrap_or_default();
-    match crate::groupbuy::public_ship(a.trim()) {
+    let seen = crate::order_desk::may_see(a.trim(), q.get("k").map(String::as_str).unwrap_or(""));
+    match crate::groupbuy::public_ship(a.trim()).filter(|_| seen) {
         Some(v) => (StatusCode::OK, Json(v)),
         None => (StatusCode::NOT_FOUND, Json(json!({ "error": "아직 발송 전이에요." }))),
     }
+}
+
+/// 모자라거나 늦게 온 돈을 사장이 보고 받아 준다. 노드에서 실제로 들어온 돈을 다시 읽는다.
+#[tauri::command]
+pub async fn order_accept(state: tauri::State<'_, ServerState>, address: String) -> Result<(), String> {
+    accept_money(&state, address).await
+}
+
+pub(crate) async fn accept_money(st: &ServerState, address: String) -> Result<(), String> {
+    let current = st.order_state.lock().map_err(|_| "잠금 실패")?.get(&address).map(|x| x.0.clone());
+    if current.as_deref().is_some_and(|s| STATES.contains(&s)) {
+        return Err("이미 결제로 받은 주문이에요.".into());
+    }
+    let got = crate::raven::call_rpc("getreceivedbyaddress", json!([address, 1])).await?.as_f64().unwrap_or(0.0);
+    if got <= 0.0 || !crate::order_desk::has_money(&address) {
+        return Err("아직 확인된 돈이 없어요. 잠시 뒤에 다시 눌러 주세요.".into());
+    }
+    let txids: Vec<String> = crate::shop::incoming_payments(address.clone(), 1).await.ok()
+        .and_then(|v| v["payments"].as_array().map(|l| l.iter().filter(|p| p["settled"] == true).filter_map(|p| p["txid"].as_str().map(str::to_string)).collect()))
+        .unwrap_or_default();
+    let want = st.order_expect.lock().ok().and_then(|e| e.get(&address).copied()).unwrap_or(0.0);
+    let mut fee_later: FeeLater = Vec::new();
+    {
+        let mut m = st.order_state.lock().map_err(|_| "잠금 실패")?;
+        // 기다리는 사이 다른 길로 확인됐으면 두 번 하지 않는다.
+        if m.get(&address).is_some_and(|x| STATES.contains(&x.0.as_str())) {
+            return Ok(());
+        }
+        confirm_paid(st, &mut m, &address, &txids, 1, got, want, &mut fee_later);
+    }
+    settle_fees(fee_later);
+    persist_order_state(st);
+    Ok(())
+}
+
+/// 앱이 켜져 있는 동안 1분마다 결제를 확인하고, 1시간마다 보관 기간이 지난 받는 곳을 지운다.
+/// 🔴 손님이 창을 닫아도, 사장이 주문 화면을 안 열어도 돌아야 한다.
+pub(crate) async fn order_clock(st: &ServerState) {
+    let mut n: u32 = 0;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        sweep_payments_deep(st, if n % 60 == 0 { 3_000 } else { 100 }).await;
+        crate::devfee::settle_deferred().await;
+        if n % 60 == 0 {
+            crate::order_desk::housekeep(now_unix()).await;
+        }
+        n = n.wrapping_add(1);
+    }
+}
+
+/// 결제가 확인된(장부와 맞는) 주문 주소들.
+pub(crate) fn paid_orders(st: &ServerState) -> std::collections::HashSet<String> {
+    let unverified = st.unverified_paid.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    st.order_state.lock().map(|m| m.iter().filter(|(a, (s, _, _))| STATES.contains(&s.as_str()) && !unverified.contains(*a)).map(|(a, _)| a.clone()).collect()).unwrap_or_default()
 }
 
 #[derive(serde::Deserialize)]
@@ -1334,9 +1442,6 @@ struct GotBody {
 /// 손님이 「받았어요」를 눌렀다. 판매자가 송장을 넣었거나 「나옴」으로 둔 결제 주문만 끝낸다.
 async fn api_order_got(State(st): State<ServerState>, Json(b): Json<GotBody>) -> impl IntoResponse {
     let state_now = st.order_state.lock().ok().and_then(|m| m.get(&b.a).map(|x| x.0.clone())).unwrap_or_default();
-    if state_now == WAITING || state_now == SHORT || state_now == EXPIRED {
-        return (StatusCode::CONFLICT, Json(json!({ "error": "결제가 확인된 뒤에 누를 수 있어요." })));
-    }
     let handed = state_now == "ready" || state_now == "done" || crate::groupbuy::public_ship(&b.a).is_some();
     match crate::order_desk::public_got(&b.a, &b.k, handed, now_unix()) {
         Ok(_) => {
@@ -1365,8 +1470,8 @@ struct QuestionBody {
 }
 
 /// 판매자에게 묻기. AI 가 아니라 사람이 이 컴퓨터에서 답한다.
-async fn api_question_add(Json(b): Json<QuestionBody>) -> impl IntoResponse {
-    match crate::order_desk::public_ask(&b.item, &b.text, b.id.map(|id| (id, b.k.as_str())), now_unix()) {
+async fn api_question_add(axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, headers: HeaderMap, Json(b): Json<QuestionBody>) -> impl IntoResponse {
+    match crate::order_desk::public_ask(&crate::arcade_invoice::ip_key(&headers, peer), &b.item, &b.text, b.id.map(|id| (id, b.k.as_str())), now_unix()) {
         Ok(v) => (StatusCode::OK, Json(v)),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
     }
@@ -1404,6 +1509,8 @@ async fn api_order_state(
     if st.unverified_paid.lock().unwrap_or_else(|e| e.into_inner()).contains(&addr) {
         found = None;
     }
+    // 🔴 주문 주소는 체인에 공개된다. 송장·이용권·예약 시각은 주문할 때 받은 비밀 번호가 맞아야 준다.
+    let mine = crate::order_desk::may_see(&addr, q.get("k").map(String::as_str).unwrap_or(""));
     match found {
         Some((s, at, t)) => (
             StatusCode::OK,
@@ -1417,10 +1524,10 @@ async fn api_order_state(
                 //
                 // 주소로만 찾는다. 이 주소는 이 손님의 폰에만 있고, 남이
                 // 알아낼 방법이 없다 — 주문마다 새로 만들기 때문이다.
-                "passes": crate::ticket::for_order(&addr, now_unix())["tickets"],
+                "passes": if mine { crate::ticket::for_order(&addr, now_unix())["tickets"].clone() } else { Value::Null },
                 // 예약한 시각. 손님이 「몇 시였더라」를 다시 볼 곳은 여기뿐이다.
-                "booking": crate::booking::for_order(&addr),
-                "ship": crate::groupbuy::public_ship(&addr),
+                "booking": if mine { json!(crate::booking::for_order(&addr)) } else { Value::Null },
+                "ship": if mine { crate::groupbuy::public_ship(&addr) } else { None },
             })),
         ),
         // 모르는 주소다. 예전에는 여기서 "paid" 라고 답했고, 그건 한 푼도 내지
@@ -2071,6 +2178,12 @@ async fn api_shop(State(state): State<ServerState>) -> impl IntoResponse {
     Json(json!({
         "shop": shown,
         "ai": ai_on,
+        // 「이야기로 묻기」 — 가게 간판 열쇠와의 1:1 쪽지(데스크탑 「손님 쪽지」로 온다). 조각(#)이라 어느 가게에 묻는지 서버 기록에 안 남는다.
+        "talk": crate::shopkey::key_on_disk().and_then(|mut sk| {
+            let pk = crate::shopkey::pubkey_of(&sk).ok();
+            crate::words::wipe_bytes(&mut sk);
+            pk
+        }).map(|pk| format!("https://ravenvault.ex.erci.se/wallet/#ask={pk}")),
         // 지금 몇 개 남았나. 수량을 안 적은 품목은 null(무제한)로 온다 —
         // 0 으로 보내면 화면이 전부 품절로 그린다.
         // 사장이 고른 색. 손님 화면이 :root 에 얹는다 — CSS 파일을 바꾸지
@@ -2645,6 +2758,18 @@ async fn api_order(
         .and_then(|s| s.get("name").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default();
 
+    // 🔴 받는 곳을 못 적었으면 결제 화면을 주지 않는다. 돈만 받고 부칠 곳을 모르게 된다.
+    //    재고·예약을 잡기 **전에** 적는다(실패해도 잡아 둔 것이 안 남게). 가게에서 받는 주문은 못 적어도 판다.
+    let has_ship = ship_to.is_some();
+    let desk_key = match crate::order_desk::public_order_add(&address, &body.items, ship_to, now) {
+        Ok(k) => k,
+        Err(e) if has_ship => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))),
+        Err(e) => {
+            eprintln!("[order_desk] {e}");
+            String::new()
+        }
+    };
+
     // 주문을 기록한다. 이 한 줄이 없어서 주문은 만들어지되 어디에도 남지 않았고,
     // 손님 폰이 상태를 물으면 서버가 모르는 주소라며 「결제 확인됨」을 답했다.
     // 기다리는 상태로 넣어 두면 `sweep_payments` 가 돈이 들어온 순간 올려 준다.
@@ -2780,7 +2905,7 @@ async fn api_order(
                 .lock()
                 .map(|m| {
                     m.iter()
-                        .filter(|(_, (st, _, _))| st == WAITING || st == SHORT)
+                        .filter(|(_, (st, _, _))| st == WAITING || st == SHORT || st == EXPIRED)
                         .map(|(k, _)| k.clone())
                         .collect()
                 })
@@ -2851,7 +2976,7 @@ async fn api_order(
                 .lock()
                 .map(|m| {
                     m.iter()
-                        .filter(|(_, (st, _, _))| st == WAITING || st == SHORT)
+                        .filter(|(_, (st, _, _))| st == WAITING || st == SHORT || st == EXPIRED)
                         .map(|(k, _)| k.clone())
                         .collect()
                 })
@@ -2861,11 +2986,6 @@ async fn api_order(
     }
 
     persist_order_state(&state);
-    // 🔴 받는 곳을 못 적었으면 결제 화면을 주지 않는다. 돈만 받고 부칠 곳을 모르게 된다.
-    let desk_key = match crate::order_desk::public_order_add(&address, &body.items, ship_to, now) {
-        Ok(k) => k,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))),
-    };
     crate::ravi_companion::notify("order");
     (
         StatusCode::OK,
@@ -3898,6 +4018,30 @@ pub fn shop_seal_block_set(on: bool) -> Result<Value, String> {
 ///
 /// 함수로 두면 시험이 이걸 한 번 만들어 볼 수 있다 — 그러면 다음 사람은
 /// 배포가 아니라 시험에서 걸린다.
+/// regtest 판매 모의 시험 전용 — 손님 화면과 같은 라우터를 임의 포트에 띄운다.
+#[cfg(feature = "regtest-harness")]
+pub(crate) async fn harness_shop(shop: Value) -> (ServerState, String) {
+    let st = ServerState::default();
+    if let Ok(mut s) = st.shop.lock() { *s = shop; }
+    restore_order_state(&st);
+    let app = build_phone_router(st.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("포트");
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { let _ = axum::serve(l, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await; });
+    (st, url)
+}
+#[cfg(feature = "regtest-harness")]
+pub(crate) async fn harness_sweep(st: &ServerState, deep: bool) {
+    if let Ok(mut l) = st.last_sweep.lock() { *l = 0; }
+    if let Ok(mut t) = st.order_times.lock() { t.clear(); }
+    sweep_payments_deep(st, if deep { 3_000 } else { 100 }).await;
+    crate::devfee::settle_deferred().await;
+}
+#[cfg(feature = "regtest-harness")]
+pub(crate) fn harness_expire(st: &ServerState, address: &str) {
+    if let Ok(mut u) = st.order_until.lock() { u.insert(address.into(), now_unix() - 3_600); }
+}
+
 fn build_phone_router(st: ServerState) -> axum::Router {
     let chain = crate::companion::router()
         .route("/api/chain/address", get(chain_address_route))
@@ -3939,7 +4083,7 @@ fn build_phone_router(st: ServerState) -> axum::Router {
         .route("/api/shop", get(api_shop))
         .route("/api/ask", post(api_ask))
         .route("/api/owner-ask", post(api_owner_ask))
-        .route("/api/order", post(api_order))
+        .route("/api/order", post(api_order).layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .route("/api/qr", get(api_qr))
         .route("/i18n.js", get(api_i18n))
         .route("/ravi.js", get(api_ravi_js))
@@ -4876,8 +5020,12 @@ pub fn set_order_state(
     }
     let mut m = state.order_state.lock().map_err(|_| "잠금 실패")?;
     let ticket = m.get(&address).map(|(_, _, t)| *t).unwrap_or_else(|| next_ticket(&state));
+    let done = (new_state == "done").then(|| address.clone());
     m.insert(address, (new_state, now_unix(), ticket));
     drop(m);
+    if let Some(a) = done {
+        crate::order_desk::close(&a);
+    }
     persist_order_state(&state);
     Ok(ticket)
 }
@@ -5783,6 +5931,60 @@ mod order_persistence_tests {
             Some("12"),
         )
         .unwrap();
+    }
+
+    /// 12-28 검토: 결제 판정은 한 곳 — 모자란 돈·늦은 돈·기록 없는 주문은 자동으로 결제가 되지 않는다.
+    #[test]
+    fn 결제_판정은_금액과_시각을_본다() {
+        let j = |r: &[(i64, f64)], want| judge_payment(r, want, 1000, 9_999);
+        assert_eq!(j(&[], 100.0), Money::None);
+        assert_eq!(j(&[(900, 0.01)], 100.0), Money::Short);
+        assert_eq!(j(&[(900, 100.0)], 100.0), Money::Paid, "사장이 나중에 봐도 제때 낸 돈이다");
+        assert_eq!(j(&[(900, 60.0), (950, 40.0)], 100.0), Money::Paid, "나눠 보낸 돈은 합친다");
+        assert_eq!(j(&[(900, 60.0), (5000, 40.0)], 100.0), Money::Late, "나머지가 늦었다");
+        assert_eq!(j(&[(1121, 100.0)], 100.0), Money::Late);
+        assert_eq!(j(&[(900, 100.0)], 0.0), Money::Late, "받을 금액을 모르면 사장이 정한다");
+    }
+
+    #[test]
+    fn 결제_확인은_장부와_보낼_곳에_한_번만_적는다() {
+        let _home = TestHome::new();
+        let st = ServerState::default();
+        let at = now_unix();
+        open("Rpay", at);
+        insert(&st, "Rpay", WAITING, at);
+        crate::order_desk::public_order_add("Rpay", &json!([]), Some(json!({ "name": "가" })), at).unwrap();
+        crate::order_desk::note_money("Rpay", 1.0, 3000.0);
+        assert!(crate::order_desk::has_money("Rpay"));
+        let mut fees: FeeLater = Vec::new();
+        for _ in 0..2 {
+            let mut m = st.order_state.lock().unwrap();
+            confirm_paid(&st, &mut m, "Rpay", &["tx".to_string()], 1, 3000.0, 3000.0, &mut fees);
+        }
+        assert_eq!(st.order_state.lock().unwrap()["Rpay"].0, "paid");
+        assert_eq!(fees[0].2, 30.0, "우리 몫이 빠졌다");
+        let mut short: FeeLater = Vec::new();
+        open("Rshort", at);
+        insert(&st, "Rshort", SHORT, at);
+        confirm_paid(&st, &mut st.order_state.lock().unwrap(), "Rshort", &[], 1, 1500.0, 3000.0, &mut short);
+        assert_eq!(short[0].2, 15.0, "모자라게 받아 준 주문은 받은 만큼만 1%");
+        assert!(!crate::order_desk::has_money("Rpay"), "결제된 주문은 확인할 곳에서 빠진다");
+        assert!(crate::ledger::was_sold_near("Rpay", at));
+        assert!(crate::ledger::pending_order("Rpay").is_none());
+        assert_eq!(paid_row(&json!({ "rvn": 100.0 }), 1.0, 99.0)["rvn"], 1.0, "모자란 돈을 받아 준 주문의 환불은 받은 만큼");
+        assert_eq!(paid_row(&json!({ "rvn": 100.0 }), 99.0, 99.0)["rvn"], 100.0);
+    }
+
+    #[test]
+    fn 안_낸_주문이_많아도_돈_낸_주문은_안_밀려난다() {
+        let mut m = std::collections::HashMap::new();
+        m.insert("old-paid".to_string(), ("paid".to_string(), 1, 1u32));
+        for i in 0..50 {
+            m.insert(format!("w{i}"), (WAITING.to_string(), 100 + i, 0));
+        }
+        prune_old(&mut m, 10);
+        assert!(m.contains_key("old-paid") && m.contains_key("w49") && !m.contains_key("w0"));
+        assert!(m.len() <= 11);
     }
 
     fn sale(address: &str, at: i64) {

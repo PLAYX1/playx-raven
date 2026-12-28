@@ -162,6 +162,11 @@ where
 
     let result = body().await;
 
+    // 밀린 개발비 1% 는 지갑이 열린 이 순간에 같이 나간다(「정보와 개발비」 화면에 적어 둔 그대로). 실패해도 본 일은 그대로다.
+    if result.is_ok() {
+        crate::devfee::pay_while_open().await;
+    }
+
     // Lock again whether or not the send worked. A failed send that leaves the
     // wallet open is worse than the failure.
     let _ = call_rpc("walletlock", json!([])).await;

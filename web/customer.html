@@ -489,6 +489,8 @@
     <div class="slotwrap" id="qswrap" role="dialog" aria-modal="true" aria-labelledby="qshead">
       <form class="slotsheet waitsheet" id="qsform">
         <div class="slothead" id="qshead"></div>
+        <a class="walletbtn" id="qs-talk" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none;margin-bottom:6px" hidden></a>
+        <div class="fiat" id="qs-talksay" style="margin-bottom:14px" hidden></div>
         <textarea id="qs-text" maxlength="500" rows="4" aria-labelledby="qshead" style="width:100%;box-sizing:border-box;font:inherit;font-size:17px;padding:12px;border-radius:12px;border:1px solid var(--line, #ddd)"></textarea>
         <div class="fiat" id="qs-hint"></div>
         <div class="fiat" id="qs-say" role="alert"></div>
@@ -671,6 +673,8 @@
             "此页面无法安全发送地址。请用店铺的 https 链接重新打开。"],
           qs_title: ["판매자에게 묻기", "Ask the seller", "販売者に質問", "询问卖家"],
           qs_more: ["이어서 묻기", "Reply", "続けて質問", "继续提问"],
+          qs_talk: ["이야기 채팅으로 묻기", "Ask in chat", "トークで質問する", "用聊天询问"],
+          qs_talksay: ["레이븐볼트 지갑이 있으면 답이 채팅으로 와요. 없으면 아래에 적어 주세요.", "With a RavenVault wallet, the reply comes to your chat. Without one, write below.", "RavenVaultウォレットがあれば返事はトークに届きます。なければ下に書いてください。", "如有 RavenVault 钱包，回复会发到聊天中。没有的话请写在下面。"],
           qs_hint: ["판매자가 직접 답해요. 답은 이 화면에 보여요. 지갑 단어 12개는 누구에게도 적지 마세요.",
             "The seller answers personally, right here. Never write your 12 wallet words to anyone.",
             "販売者が直接答えます。返事はこの画面に出ます。ウォレットの12単語は誰にも書かないでください。",
@@ -792,7 +796,11 @@
             .map(function (k) { return tr(k, lang); });
         }
         /** 다시 물어볼 필요가 있나. 끝난 것(전달됨·찾지 못함·안 낸 것)은 묻지 않는다. */
-        function live(e, nowSec) { return !stageOf(e, nowSec).end; }
+        function live(e, nowSec) {
+          // 늦게 낸 것처럼 보여도 실제로는 냈을 수 있다 — 두 주 동안은 가게에 다시 묻는다.
+          var st = stageOf(e, nowSec);
+          return !st.end || (st.key === "st_unpaid_late" && nowSec * 1000 - (e.made || 0) < 14 * 86400000);
+        }
         /** 손님이 목록에서 뺄 수 있나. **결제한 진행 중 예약은 못 뺀다** — 취소로 오해한다. */
         function removable(e, nowSec) { return stageOf(e, nowSec).end; }
         /** 오래된 끝난 것만 치운다: 전달됨 30일, 안 낸 것·찾지 못함 3일. 진행 중은 그대로. */
@@ -802,7 +810,7 @@
             var st = stageOf(e, nowSec);
             if (!st.end) return true;
             var age = nowMs - (e.made || 0);
-            return age < (st.key === "st_done" ? 30 : 3) * 86400000;
+            return age < (st.key === "st_done" ? 30 : st.key === "st_unpaid_late" ? 14 : 3) * 86400000;
           });
         }
 
@@ -915,6 +923,8 @@
         clearInterval(statePoll);
         clearInterval(timer);
         try { $("paydlg").close(); } catch {}
+        $("shipform").reset(); $("qsform").reset();
+        if ($("shipwrap").classList.contains("on")) $("s-no").click();
         window.scrollTo(0, 0);
       }
 
@@ -996,6 +1006,7 @@
         }
         hideOffline();
         shop = r.shop || {};
+        shopTalk = String(r.talk || "");
         // 꺼졌을 때 가게 이름이라도 보이게 이 주소 한정으로 기억해 둔다.
         try { store.setItem("rv-shop:" + HOST, JSON.stringify({ name: shop.name || "" })); } catch {}
         $("name").textContent = shop.name || "가게";
@@ -1174,7 +1185,7 @@
         for (let i = 0; i < list.length; i++) {
           if (!M.live(list[i], nowSec)) continue;
           try {
-            const res = await fetch(`/api/order-state?a=${encodeURIComponent(list[i].a)}`, { cache: "no-store" });
+            const res = await fetch(`/api/order-state?a=${encodeURIComponent(list[i].a)}&k=${encodeURIComponent(list[i].k || "")}`, { cache: "no-store" });
             if (!res.ok) throw new Error(String(res.status));
             list[i] = M.applyState(list[i], await res.json(), now);
             reached = true;
@@ -1370,6 +1381,7 @@
       /* 받는 방법. 그만두면 false, 가게에서 받으면 null, 택배면 받는 곳. 받는 곳은 이 브라우저에 저장하지 않는다. */
       function askShip(chosen) {
         if (!shop.delivery || !M.hasGoods(chosen, items)) return Promise.resolve(null);
+        if (KIOSK && shop.pickup !== false) return Promise.resolve(null); // 가게 태블릿은 가게에서 받는 주문만
         const both = shop.pickup !== false;
         const safe = location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname);
         let courier = !both;
@@ -1377,6 +1389,8 @@
         $("s-namel").textContent = tr("sh_name"); $("s-phonel").textContent = tr("sh_phone");
         $("s-addrl").textContent = tr("sh_addr"); $("s-memol").textContent = tr("sh_memo");
         $("s-agreel").textContent = tr("sh_agree"); $("s-ok").textContent = tr("sh_next"); $("s-no").textContent = tr("policy_no");
+        // 앞사람이 적은 것이 남지 않게 열 때마다 비운다(가게 태블릿을 같이 쓴다).
+        ["s-name", "s-phone", "s-addr", "s-memo"].forEach((id) => { $(id).value = ""; }); $("s-agree").checked = false;
         const paint = () => {
           $("s-how").innerHTML = both ? ["sh_store", "sh_courier"].map((k, i) => `<button type="button" aria-pressed="${courier === !!i}" data-how="${i}">${esc(tr(k))}</button>`).join("") : "";
           $("s-how").querySelectorAll("[data-how]").forEach((b) => { b.onclick = () => { courier = b.dataset.how === "1"; paint(); }; });
@@ -1387,7 +1401,7 @@
         paint();
         $("shipwrap").classList.add("on");
         return new Promise((done) => {
-          const close = (v) => { $("shipwrap").classList.remove("on"); done(v); };
+          const close = (v) => { $("shipwrap").classList.remove("on"); $("shipform").reset(); done(v); };
           $("s-no").onclick = () => close(false);
           $("shipform").onsubmit = (ev) => {
             ev.preventDefault();
@@ -1400,12 +1414,14 @@
       }
 
       // ── 판매자에게 묻기 ── 질문 번호와 비밀 번호만 이 브라우저에 둔다.
+      let shopTalk = ""; // 이야기 채팅 주소(/api/shop 의 talk)
       const ASK_KEY = "rv-asks:" + HOST;
       const asksLoad = () => { try { const v = JSON.parse(store.getItem(ASK_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
       const asksSave = (v) => { try { store.setItem(ASK_KEY, JSON.stringify(v.slice(-10))); } catch {} };
       const asksSeen = new Map();
       function paintAsks() {
         const box = $("qs");
+        if (KIOSK) { box.hidden = true; return; } // 여럿이 쓰는 태블릿에는 질문을 남기지 않는다
         box.hidden = offline && !asksSeen.size;
         box.innerHTML = `<h2 id="qs-h" ${asksSeen.size ? "" : "hidden"}>${esc(tr("qs_title"))}</h2>` + asksLoad().slice().reverse().filter((q) => asksSeen.has(q.id)).map((q) => {
           const v = asksSeen.get(q.id), last = v.msgs[v.msgs.length - 1];
@@ -1434,6 +1450,11 @@
         $("qshead").textContent = tr(prev ? "qs_more" : "qs_title");
         $("qs-hint").textContent = tr("qs_hint"); $("qs-ok").textContent = tr("qs_send"); $("qs-no").textContent = tr("policy_no");
         $("qs-say").textContent = "";
+        // 이어서 묻기는 물었던 자리에서. 새 질문만 이야기 채팅을 먼저 권한다.
+        const talk = !prev && /^https:\/\/ravenvault\.ex\.erci\.se\/wallet\/#ask=[0-9a-f]{64}$/.test(shopTalk) ? shopTalk : "";
+        $("qs-talk").hidden = $("qs-talksay").hidden = !talk;
+        $("qs-talk").style.display = talk ? "block" : "none";
+        if (talk) { $("qs-talk").href = talk; $("qs-talk").textContent = tr("qs_talk"); $("qs-talksay").textContent = tr("qs_talksay"); }
         $("qswrap").classList.add("on");
         $("qs-text").focus();
         $("qs-no").onclick = () => $("qswrap").classList.remove("on");
@@ -1689,7 +1710,7 @@
         $("p-state").innerHTML = "";
         const tick = async () => {
           try {
-            const r = await fetch(`/api/order-state?a=${encodeURIComponent(address)}`).then((x) => x.json());
+            const r = await fetch(`/api/order-state?a=${encodeURIComponent(address)}&k=${encodeURIComponent(mineLoad().find((e) => e.a === address)?.k || "")}`).then((x) => x.json());
             // 「내 예약」 쪽도 같은 값으로 맞춘다(바뀐 것이 있을 때만 다시 그린다).
             {
               const before = mineLoad().find((e) => e.a === address);

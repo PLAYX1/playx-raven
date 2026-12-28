@@ -5123,15 +5123,24 @@ async function paintOwed() {
 async function sendOwed() {
   const btn = $("fee-send") as HTMLButtonElement;
   const say = $("fee-sendsay");
+  const pass = $("fee-pass") as HTMLInputElement;
+  const lock = await invoke<any>("wallet_lock_state").catch(() => null);
+  if (lock?.encrypted && !lock?.unlocked && !pass.value) {
+    pass.hidden = false; pass.focus();
+    setCopyText(say, () => t("지갑 암호를 넣고 다시 눌러 주세요."));
+    return;
+  }
   btn.disabled = true;
   setCopyText(say, () => t("보내는 중…"));
   try {
-    const r = await invoke<any>("fee_pay");
+    const r = await invoke<any>("fee_pay", { passphrase: pass.value || null });
+    pass.hidden = true;
     say.innerHTML = `<span class="ok">${copyHtml("보냈습니다")} — ${r.sent} RVN</span>`;
   } catch (e) {
     // 실패해도 장부는 안 줄어든다. 다시 누르면 된다고 말해 준다.
     say.innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
   }
+  pass.value = "";
   await paintOwed();
 }
 
@@ -16080,6 +16089,9 @@ async function doRefund(payAddress: string, suggested: number, boxId = "or-refun
          <div class="kv"><b>${copyHtml("금액")}</b><span>${escapeHtml(fmtRvn(Number(r.amount)))}</span></div>
          <div class="kv"><b>${copyHtml("거래 번호")}</b><code class="addr">${escapeHtml(String(r.txid))}</code></div></div>`;
       loadWallet();
+      // 받은 돈을 다 돌려줬으면 「확인이 필요한 돈」·「보낼 곳」에서 내린다(일부 환불은 그대로 둔다).
+      if (suggested > 0 && amount + 1e-8 >= suggested) await invoke("od_close", { order: payAddress }).catch(() => {});
+      void orderDesk.refresh();
       try { await onDone?.(); } catch { /* 환불은 나갔다. 표시만 못 했으면 다음에 다시 보인다. */ }
     } catch (e) {
       b.disabled = false;
@@ -18251,6 +18263,7 @@ async function openShopTalk() {
         errText,
         escapeHtml,
         seedGuard: (text: string) => confirmSeedLeak(text),
+        sure: (q: string) => sure(q),
         shopName: async () => { try { const sh = await invoke<any>("shop_load"); return String(sh?.name || sh?.name_en || ""); } catch { return ""; } },
       });
     }
@@ -20153,7 +20166,7 @@ function 방알림단추그리기() {
 }
 
 /** 컴퓨터 알림(macOS·Windows). 실패는 조용히 — 앱 안 소리·배지가 남는다. */
-function tkOsNotify(kind: "room" | "reply" | "dm", room: string, from: string, count: number) {
+function tkOsNotify(kind: "room" | "reply" | "dm" | "shop", room: string, from: string, count: number) {
   // 11-18 소리는 「레볼!」 하나만 — 컴퓨터 알림의 기본음(Ping·Default)은 끄고 앱이 직접 낸다(두 번 울리지 않게).
   // 0.9.46: 컴퓨터 알림은 창이 앞에 없을 때만. 소리는 부르는 쪽이 대화 소리 스위치를 보고 낸다.
   if (document.hidden || !document.hasFocus()) void invoke("talk_os_notify", { kind, room, from, count, locale: lang, sound: false }).catch(() => {});
@@ -20388,8 +20401,17 @@ function 대화알림배선() {
 
 // ── 주문 ──
 /** 보낼 곳 · 손님 질문(order_desk.rs). 1분마다 새 질문이 있나 본다(이 컴퓨터 파일만 읽는다). */
-const orderDesk = wireOrderDesk({ invoke, errText, escapeHtml, sure: (q) => sure(q), seedGuard: (text) => confirmSeedLeak(text) });
+const orderDesk = wireOrderDesk({ invoke, errText, escapeHtml, sure: (q) => sure(q), refund: (order, got) => { void doRefund(order, got); $("or-refund").scrollIntoView({ behavior: "smooth", block: "center" }); } });
 setInterval(() => { if (!document.hidden) void orderDesk.refresh(); }, 60_000);
+// 손님 질문이 왔다는 알림(본문 없음). 1분마다 이 컴퓨터 것, 3분마다 이야기 쪽지도 받아 온다 — 가게가 없으면 바깥에 묻지 않는다.
+let shopAsked = -1, shopBeat = 0;
+setInterval(() => {
+  const far = shopBeat++ % 3 === 0;
+  void import("./shop-talk").then((m) => m.shopUnreadNow((cmd, args) => invoke(cmd, args), far)).then((n) => {
+    if (shopAsked >= 0 && n > shopAsked) tkOsNotify("shop", "", "", n - shopAsked);
+    shopAsked = n;
+  }).catch(() => {});
+}, 60_000);
 async function loadOrders() {
   // 주문마다 주소가 다르므로 가게 주소 하나로는 못 찾는다. 빈 주소를 넘기면
   // 주문 라벨이 붙은 입금만 골라 온다 — 4년 전 채굴 기록이 오늘 주문 자리에

@@ -399,7 +399,7 @@ mod tests {
         "sign_message", "phone_transaction_review", "phone_transaction_send", "abandon_tx", "fee_rate_set",
         "fee_pay", "pay_order", "refund", "refund_payer", "staff_refund", "reward_distribute", "reward_now",
         "swap_make_lot", "swap_offer", "swap_take", "fulfil_sale", "deliver_remote_sale", "auto_fulfil",
-        "auto_deliver_web", "auto_enable", "sweep_run", "sweep_configure", "ledger_sweep", "split_payment",
+        "auto_deliver_web", "auto_enable", "sweep_run", "sweep_configure", "ledger_sweep", "order_accept", "split_payment",
         "mark_sent", "publish_offer", "gb_refund_mark",
         // 12-17 오락실 한 판 · 게임 안 아이템 사기 · 값표 쓰기
         "arcade_quote", "arcade_pay", "arcade_give", "arcade_set_aside", "arcade_picked_items",

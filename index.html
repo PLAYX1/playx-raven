@@ -5250,7 +5250,7 @@
         <div class="tabs">
           <!-- 12-07 판매자 「오늘」(src/seller-today.ts) — 판매자 기능을 켠 사람만 · 그때는 처음 여는 탭. 이 컴퓨터 자료만. -->
           <button class="tab" data-shoptab="today" data-seller-only hidden inert>오늘</button>
-          <button class="tab on" data-shoptab="orders">들어온 주문<span class="ordbadge" id="or-badge" hidden>0</span><span class="ordbadge" id="od-badge" hidden aria-label="답을 기다리는 손님 질문">0</span></button>
+          <button class="tab on" data-shoptab="orders">들어온 주문<span class="ordbadge" id="or-badge" hidden>0</span><span class="ordbadge" id="od-badge" hidden aria-label="확인이 필요한 돈">0</span></button>
           <button class="tab" data-shoptab="menu">메뉴판</button>
           <button class="tab" data-shoptab="group">공동구매</button>
           <!-- 🔴 손님 QR 은 **장사의 전부**인데 「이 컴퓨터」 안쪽에 있었다.
@@ -6222,6 +6222,8 @@
                 <div class="feebox" id="fee-owedbox" style="display:none">
                   <div class="kv"><b>쌓인 개발비</b><span id="fee-owed">0 RVN</span></div>
                   <div class="kv"><b>여태 보낸 것</b><span id="fee-sent">0 RVN</span></div>
+                  <div class="meta">지갑을 여는 순간 쌓인 개발비가 저절로 같이 나가요.</div>
+                  <input id="fee-pass" type="password" autocomplete="off" placeholder="지갑 암호" aria-label="지갑 암호" hidden />
                   <button class="ghost" id="fee-send">개발비 보내기</button>
                   <div class="meta" id="fee-sendsay"></div>
                 </div>

@@ -4,7 +4,9 @@
 //! 🔴 받는 곳(이름·전화·주소)과 질문은 **이 컴퓨터의 `order-desk.json` 에만** 있다. 공개 장부·릴레이·진단·라비에
 //!    싣지 않는다. 손님 화면으로도 돌려주지 않는다(주문 주소는 체인에 공개되므로 열쇠가 아니다).
 //! 🔴 손님이 바꾸는 일(받았어요·질문 이어 쓰기)은 주문·질문마다 만든 비밀 번호(`key`)가 맞아야 한다.
-//! 🔴 오래 두지 않는다: 결제하지 않은 주문의 받는 곳은 3일, 받았거나 보낸 지 90일이 지나면 받는 곳을 지운다.
+//! 🔴 오래 두지 않는다: 결제하지 않은 주문의 받는 곳은 3일, 보냈거나 받았거나 끝낸 지 90일이 지나면 받는 곳을 지운다.
+//!    단, **돈이 한 푼이라도 들어온 주문은 사장이 정할 때까지 안 지운다**(지우기 전에 노드에 물어본다).
+//! 결제인지 아닌지는 여기서 정하지 않는다 — `server::judge_payment` 한 곳이다.
 
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -16,11 +18,12 @@ const ASK_KEEP: i64 = 90 * DAY;
 const MAX_ASKS: usize = 500;
 const MAX_MSGS: usize = 40;
 const MAX_TEXT: usize = 500;
-const ASKS_PER_MIN: usize = 10;
-const ASKS_PER_DAY: usize = 300;
+/// 한 접속(IP)마다. 한 사람이 도배해도 다른 손님 질문은 막히지 않는다.
+const ASKS_PER_MIN: usize = 5;
+const ASKS_PER_DAY: usize = 40;
 
 static LOCK: Mutex<()> = Mutex::new(());
-static ASK_TIMES: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+static ASK_TIMES: Mutex<Vec<(String, i64)>> = Mutex::new(Vec::new());
 
 fn file() -> std::path::PathBuf {
     crate::paths::app_file("order-desk.json")
@@ -30,10 +33,20 @@ fn empty() -> Value {
     json!({ "orders": {}, "asks": [], "next_id": 1 })
 }
 
-/// 없으면 빈 서랍. 🔴 있는데 못 읽으면 오류다 — 빈 것으로 덮어쓰면 보낼 주소가 사라진다.
+/// 없으면 빈 서랍. 🔴 깨졌으면 지우지 않고 옆으로 옮겨 둔 뒤 새로 시작하고, 사장 화면에 알린다(장사를 멈추지 않는다).
 fn load() -> Result<Value, String> {
     match std::fs::read_to_string(file()) {
-        Ok(t) => serde_json::from_str::<Value>(&t).ok().filter(Value::is_object).ok_or_else(|| "주문 서랍 파일을 읽지 못했어요.".to_string()),
+        Ok(t) => match serde_json::from_str::<Value>(&t).ok().filter(Value::is_object) {
+            Some(v) => Ok(v),
+            None => {
+                let aside = file().with_extension(format!("json.corrupt-{:08x}", rand::random::<u32>()));
+                std::fs::rename(file(), &aside).map_err(|_| "주문 서랍 파일을 읽지 못했어요.".to_string())?;
+                let mut db = empty();
+                db["broken"] = json!(aside.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+                save(&db)?;
+                Ok(db)
+            }
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(empty()),
         Err(_) => Err("주문 서랍 파일을 읽지 못했어요.".into()),
     }
@@ -101,8 +114,11 @@ pub fn clean_ship(raw: &Value) -> Result<Value, String> {
 fn has_goods(menu: &Value, items: &Value) -> bool {
     items.as_array().is_some_and(|l| {
         l.iter().any(|it| {
-            let kind = menu.as_array().and_then(|m| m.iter().find(|x| x["name"] == it["name"])).and_then(|x| x["kind"].as_str()).unwrap_or("");
-            kind != "pass" && kind != "book"
+            let row = menu.as_array().and_then(|m| m.iter().find(|x| x["name"] == it["name"]));
+            let kind = row.and_then(|x| x["kind"].as_str()).unwrap_or("");
+            let n = |k: &str| row.and_then(|x| x[k].as_f64()).unwrap_or(0.0);
+            // 옛 메뉴에는 kind 가 없는 이용권·예약이 있다 — 기간·시간 칸으로도 본다.
+            kind != "pass" && kind != "book" && n("pass_days") <= 0.0 && n("pass_months") <= 0.0 && n("minutes") <= 0.0
         })
     })
 }
@@ -118,7 +134,7 @@ pub fn ship_for_order(shop: &Value, items: &Value, raw: Option<&Value>) -> Resul
     match raw.filter(|v| !v.is_null()) {
         Some(_) if !courier => Err("이 가게는 택배를 보내지 않아요. 가게에서 받아 주세요.".into()),
         Some(v) => clean_ship(v).map(Some),
-        None if !store => Err("택배 받는 곳을 적어 주세요.".into()),
+        None if !store => Err("택배 받는 곳을 적어 주세요. 적는 칸이 안 보이면 새로고침해 주세요.".into()),
         None => Ok(None),
     }
 }
@@ -130,23 +146,107 @@ fn order_add(db: &mut Value, order: &str, items: &Value, ship: Option<Value>, no
     if !db["orders"].is_object() {
         db["orders"] = json!({});
     }
-    db["orders"][order] = json!({ "key": key, "at": now, "items": items, "ship": ship, "paid": false, "got_at": 0 });
+    db["orders"][order] = json!({ "key": key, "at": now, "items": items, "ship": ship, "paid": false, "got_at": 0, "closed_at": 0, "money": 0.0, "want": 0.0 });
     key
 }
 
-fn purge(db: &mut Value, now: i64) {
+/// 보관 기간이 지난 받는 곳·질문을 지운다. 돈이 안 들어온 주문은 여기서 지우지 않고 `unpaid_old` 로 넘긴다.
+fn purge(db: &mut Value, shipped: &std::collections::HashMap<String, i64>, now: i64) {
     if let Some(m) = db["orders"].as_object_mut() {
-        m.retain(|_, o| o["paid"] == true || now - o["at"].as_i64().unwrap_or(0) < UNPAID_KEEP);
-        for o in m.values_mut() {
-            let end = [o["got_at"].as_i64(), o["sent_at"].as_i64()].into_iter().flatten().max().unwrap_or(0);
+        for (a, o) in m.iter_mut() {
+            let end = [o["got_at"].as_i64().unwrap_or(0), o["closed_at"].as_i64().unwrap_or(0), shipped.get(a).copied().unwrap_or(0)].into_iter().max().unwrap_or(0);
             if end > 0 && now - end >= SHIPPED_KEEP {
                 o["ship"] = Value::Null;
+                o["over"] = json!(true);
             }
         }
-        m.retain(|_, o| !(o["ship"].is_null() && now - o["at"].as_i64().unwrap_or(0) >= 2 * SHIPPED_KEEP));
+        m.retain(|_, o| !(o["over"] == true && now - o["at"].as_i64().unwrap_or(0) >= 2 * SHIPPED_KEEP));
     }
     if let Some(a) = db["asks"].as_array_mut() {
         a.retain(|q| now - q["last"].as_i64().unwrap_or(0) < ASK_KEEP);
+    }
+}
+
+fn unpaid_old(db: &Value, now: i64) -> Vec<String> {
+    db["orders"].as_object().map(|m| {
+        m.iter().filter(|(_, o)| o["paid"] != true && o["money"].as_f64().unwrap_or(0.0) <= 0.0 && now - o["at"].as_i64().unwrap_or(0) >= UNPAID_KEEP)
+            .map(|(a, _)| a.clone()).collect()
+    }).unwrap_or_default()
+}
+
+/// 1시간마다(`server::order_clock`). 안 낸 주문은 노드에 「정말 0 인가」를 물어본 것만 지운다. 노드가 답을 못 하면 남긴다.
+pub async fn housekeep(now: i64) {
+    let shipped = crate::groupbuy::ship_times();
+    let Ok(old) = with_db(|db| {
+        purge(db, &shipped, now);
+        Ok(unpaid_old(db, now))
+    }) else { return };
+    let mut empty_orders = Vec::new();
+    for a in old.into_iter().take(500) {
+        match crate::raven::call_rpc("getreceivedbyaddress", json!([a, 0])).await.ok().and_then(|v| v.as_f64()) {
+            Some(got) if got > 0.0 => note_money(&a, got, 0.0),
+            Some(_) => empty_orders.push(a),
+            None => break,
+        }
+    }
+    if !empty_orders.is_empty() {
+        let _ = with_db(|db| {
+            if let Some(m) = db["orders"].as_object_mut() {
+                m.retain(|a, o| !(empty_orders.contains(a) && o["paid"] != true && o["money"].as_f64().unwrap_or(0.0) <= 0.0));
+            }
+            Ok(())
+        });
+    }
+}
+
+/// 돈은 왔는데 모자라거나 늦은 주문 — 사장이 정하게 적어 둔다. 바뀐 것이 있을 때만 쓴다.
+pub fn note_money(order: &str, got: f64, want: f64) {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(mut db) = load() else { return };
+    let Some(o) = db["orders"].as_object_mut().and_then(|m| m.get_mut(order)) else { return };
+    if o["paid"] == true || (o["money"].as_f64() == Some(got) && (want <= 0.0 || o["want"].as_f64() == Some(want))) {
+        return;
+    }
+    o["money"] = json!(got);
+    if want > 0.0 {
+        o["want"] = json!(want);
+    }
+    if let Err(e) = save(&db) {
+        eprintln!("[order_desk] {e}");
+    }
+}
+
+pub fn money_orders() -> std::collections::HashSet<String> {
+    load().ok().and_then(|db| db["orders"].as_object().map(|m| {
+        m.iter().filter(|(_, o)| o["paid"] != true && o["closed_at"].as_i64().unwrap_or(0) == 0 && o["money"].as_f64().unwrap_or(0.0) > 0.0).map(|(a, _)| a.clone()).collect()
+    })).unwrap_or_default()
+}
+
+pub fn has_money(order: &str) -> bool {
+    money_orders().contains(order)
+}
+
+/// 이 주문의 송장·이용권을 보여도 되나. 서랍에 없는 옛 주문은 예전처럼 주소만으로 본다.
+pub fn may_see(order: &str, key: &str) -> bool {
+    match load() {
+        Ok(db) => db["orders"].get(order).is_none_or(|o| same_key(&o["key"], key)),
+        Err(_) => false,
+    }
+}
+
+/// 끝난 주문(전달 완료·환불·사장이 내림). 보낼 곳에서 빠지고 90일 뒤 받는 곳이 지워진다.
+pub fn close(order: &str) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let r = with_db(|db| {
+        if let Some(o) = db["orders"].as_object_mut().and_then(|m| m.get_mut(order)) {
+            if o["closed_at"].as_i64().unwrap_or(0) == 0 {
+                o["closed_at"] = json!(now);
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = r {
+        eprintln!("[order_desk] {e}");
     }
 }
 
@@ -168,10 +268,7 @@ fn got(db: &mut Value, order: &str, key: &str, handed: bool, now: i64) -> Result
 }
 
 pub fn public_order_add(order: &str, items: &Value, ship: Option<Value>, now: i64) -> Result<String, String> {
-    with_db(|db| {
-        purge(db, now);
-        Ok(order_add(db, order, items, ship, now))
-    })
+    with_db(|db| Ok(order_add(db, order, items, ship, now)))
 }
 
 pub fn mark_paid(order: &str) {
@@ -245,20 +342,19 @@ fn answer(db: &mut Value, id: i64, text: &str, now: i64) -> Result<(), String> {
     Ok(())
 }
 
-pub fn public_ask(item: &str, text: &str, prev: Option<(i64, &str)>, now: i64) -> Result<Value, String> {
+pub fn public_ask(who: &str, item: &str, text: &str, prev: Option<(i64, &str)>, now: i64) -> Result<Value, String> {
+    clean_text(text)?;
     {
-        // 질문만 따로 센다 — 질문 도배로 주문까지 막히면 안 된다.
         let mut t = ASK_TIMES.lock().unwrap_or_else(|e| e.into_inner());
-        t.retain(|x| now - x < DAY);
-        if t.iter().filter(|x| now - **x < 60).count() >= ASKS_PER_MIN || t.len() >= ASKS_PER_DAY {
-            return Err("질문이 너무 몰렸어요. 잠시 뒤에 다시 남겨 주세요.".into());
+        t.retain(|(_, x)| now - x < DAY);
+        let mine = t.iter().filter(|(w, _)| w == who);
+        if mine.clone().filter(|(_, x)| now - x < 60).count() >= ASKS_PER_MIN || mine.count() >= ASKS_PER_DAY {
+            return Err("질문을 너무 자주 보냈어요. 잠시 뒤에 다시 남겨 주세요.".into());
         }
-        t.push(now);
     }
-    with_db(|db| {
-        purge(db, now);
-        ask(db, item, text, prev, now)
-    })
+    let out = with_db(|db| ask(db, item, text, prev, now))?;
+    ASK_TIMES.lock().unwrap_or_else(|e| e.into_inner()).push((who.to_string(), now));
+    Ok(out)
 }
 
 pub fn public_ask_view(id: i64, key: &str) -> Option<Value> {
@@ -269,49 +365,72 @@ pub fn public_ask_view(id: i64, key: &str) -> Option<Value> {
 
 // ── 판매자 화면(이 컴퓨터) ──────────────────────────────────────────────
 
-/// 결제된 주문과 질문. 손님 비밀 번호는 화면에도 내보내지 않는다.
+/// 돈이 온 주문과 질문. 손님 비밀 번호는 화면에도 내보내지 않는다.
+/// - `orders` = 결제된 택배 주문 · `check` = 모자라거나 늦게 온 돈(사장이 정할 것).
 fn desk_view(db: &Value, ship_of: impl Fn(&str) -> Option<Value>) -> Value {
-    let mut orders: Vec<Value> = db["orders"].as_object().map(|m| {
-        m.iter().filter(|(_, o)| o["paid"] == true && !o["ship"].is_null())
-            .map(|(a, o)| json!({ "order": a, "at": o["at"], "items": o["items"], "ship": o["ship"], "got_at": o["got_at"], "sent": ship_of(a) }))
-            .collect()
-    }).unwrap_or_default();
+    let open = |o: &Value| o["closed_at"].as_i64().unwrap_or(0) == 0;
+    let all = || db["orders"].as_object().into_iter().flatten();
+    let mut orders: Vec<Value> = all().filter(|(_, o)| o["paid"] == true && !o["ship"].is_null())
+        .map(|(a, o)| (o, json!({ "order": a, "at": o["at"], "items": o["items"], "ship": o["ship"], "got_at": o["got_at"], "sent": ship_of(a) })))
+        .filter(|(o, v)| open(o) || !v["sent"].is_null()).map(|(_, v)| v).collect();
     // 아직 안 보낸 것 먼저, 그 안에서는 먼저 산 사람 먼저.
     orders.sort_by_key(|o| (!o["sent"].is_null(), o["at"].as_i64().unwrap_or(0)));
+    let mut check: Vec<Value> = all().filter(|(_, o)| o["paid"] != true && open(o) && o["money"].as_f64().unwrap_or(0.0) > 0.0)
+        .map(|(a, o)| {
+            let (got, want) = (o["money"].as_f64().unwrap_or(0.0), o["want"].as_f64().unwrap_or(0.0));
+            json!({ "order": a, "at": o["at"], "items": o["items"], "ship": o["ship"], "got": got, "want": want, "short": want > 0.0 && got + 1e-8 < want })
+        }).collect();
+    check.sort_by_key(|o| o["at"].as_i64().unwrap_or(0));
     let mut asks: Vec<Value> = db["asks"].as_array().map(|l| {
         l.iter().map(|q| json!({ "id": q["id"], "item": q["item"], "last": q["last"], "open": q["open"], "msgs": q["msgs"] })).collect()
     }).unwrap_or_default();
     asks.sort_by_key(|q| (q["open"] != true, -q["last"].as_i64().unwrap_or(0)));
-    json!({ "orders": orders, "asks": asks, "carriers": crate::groupbuy::CARRIERS })
+    json!({ "orders": orders, "check": check, "asks": asks, "broken": db["broken"], "carriers": crate::groupbuy::CARRIERS })
 }
 
 #[tauri::command(async)]
-pub fn od_list(now_unix: i64) -> Result<Value, String> {
-    let db = with_db(|db| {
-        // 앱이 꺼진 사이 확인된 결제는 매출 장부에만 있다 — 여기서도 맞춘다.
-        if let Some(m) = db["orders"].as_object_mut() {
-            for (a, o) in m.iter_mut() {
-                if o["paid"] != true && crate::ledger::was_sold_near(a, o["at"].as_i64().unwrap_or(0)) {
-                    o["paid"] = json!(true);
-                }
+pub fn od_list(state: tauri::State<'_, crate::server::ServerState>) -> Result<Value, String> {
+    desk_for(&state)
+}
+
+pub(crate) fn desk_for(state: &crate::server::ServerState) -> Result<Value, String> {
+    // 결제 표시를 적기 직전에 앱이 꺼졌을 때를 맞춘다. 주문 상태만 본다(매출 장부만 보면 모자란 돈도 결제가 된다).
+    let paid = crate::server::paid_orders(state);
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut db = load()?;
+    let mut changed = false;
+    if let Some(m) = db["orders"].as_object_mut() {
+        for (a, o) in m.iter_mut() {
+            if o["paid"] != true && paid.contains(a) {
+                o["paid"] = json!(true);
+                changed = true;
             }
         }
-        purge(db, now_unix);
-        Ok(db.clone())
-    })?;
+    }
+    if changed {
+        save(&db)?;
+    }
     Ok(desk_view(&db, crate::groupbuy::public_ship))
 }
 
 #[tauri::command(async)]
 pub fn od_ship(order: String, carrier: String, number: String, now_unix: i64) -> Result<Value, String> {
-    let sent = crate::groupbuy::gb_ship_set(order.clone(), carrier, number, now_unix)?;
+    crate::groupbuy::gb_ship_set(order, carrier, number, now_unix)
+}
+
+#[tauri::command(async)]
+pub fn od_close(order: String) -> Result<(), String> {
+    close(&order);
+    Ok(())
+}
+
+/// 질문을 한꺼번에 지운다(도배를 받았을 때).
+#[tauri::command(async)]
+pub fn od_ask_clear() -> Result<(), String> {
     with_db(|db| {
-        if let Some(o) = db["orders"].as_object_mut().and_then(|m| m.get_mut(&order)) {
-            o["sent_at"] = json!(now_unix);
-        }
+        db["asks"] = json!([]);
         Ok(())
-    })?;
-    Ok(sent)
+    })
 }
 
 #[tauri::command(async)]
@@ -333,6 +452,24 @@ pub fn od_ask_delete(id: i64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestHome { dir: std::path::PathBuf, _lock: std::sync::MutexGuard<'static, ()> }
+    impl TestHome {
+        fn new() -> Self {
+            let lock = crate::paths::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = crate::paths::test_fixture_root().join(format!("test-order-desk-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::env::set_var("PLAYX_RAVEN_HOME", &dir);
+            Self { dir, _lock: lock }
+        }
+    }
+    impl Drop for TestHome {
+        fn drop(&mut self) {
+            std::env::remove_var("PLAYX_RAVEN_HOME");
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
 
     fn place() -> Value {
         json!({ "name": " 홍길동 ", "phone": "010-0000-0000", "address": "시험시 시험로 1,\n 101호", "memo": "", "agree": true })
@@ -382,20 +519,59 @@ mod tests {
     }
 
     #[test]
-    fn 오래된_받는_곳은_지운다() {
+    fn 오래된_받는_곳은_지우되_돈이_온_주문은_남긴다() {
         let mut db = empty();
-        for a in ["unpaid", "sent", "waiting"] {
+        for a in ["unpaid", "money", "sent", "closed", "waiting"] {
             order_add(&mut db, a, &json!([]), Some(json!({ "name": "가" })), 0);
+            db["orders"][a]["paid"] = json!(a != "unpaid" && a != "money");
         }
-        db["orders"]["sent"]["paid"] = json!(true);
-        db["orders"]["sent"]["sent_at"] = json!(DAY);
-        db["orders"]["waiting"]["paid"] = json!(true);
-        purge(&mut db, 4 * DAY);
-        assert!(db["orders"].get("unpaid").is_none());
-        assert!(!db["orders"]["sent"]["ship"].is_null());
-        purge(&mut db, 92 * DAY);
-        assert!(db["orders"]["sent"]["ship"].is_null());
-        assert!(!db["orders"]["waiting"]["ship"].is_null(), "아직 못 보낸 결제 주문은 남긴다");
+        db["orders"]["money"]["money"] = json!(0.5);
+        db["orders"]["closed"]["closed_at"] = json!(DAY);
+        let shipped = std::collections::HashMap::from([("sent".to_string(), DAY)]);
+        assert_eq!(unpaid_old(&db, 2 * DAY), Vec::<String>::new());
+        assert_eq!(unpaid_old(&db, 4 * DAY), vec!["unpaid".to_string()]);
+        purge(&mut db, &shipped, 4 * DAY);
+        assert!(["unpaid", "money", "sent", "closed", "waiting"].iter().all(|a| !db["orders"][*a]["ship"].is_null()));
+        purge(&mut db, &shipped, 92 * DAY);
+        assert!(db["orders"]["sent"]["ship"].is_null() && db["orders"]["closed"]["ship"].is_null());
+        assert!(!db["orders"]["waiting"]["ship"].is_null() && !db["orders"]["money"]["ship"].is_null());
+    }
+
+    #[test]
+    fn 모자란_돈은_보낼_곳이_아니라_확인할_곳에_뜬다() {
+        let mut db = empty();
+        order_add(&mut db, "Rshort", &json!([]), Some(json!({ "name": "가" })), 1);
+        db["orders"]["Rshort"]["money"] = json!(0.01);
+        db["orders"]["Rshort"]["want"] = json!(100.0);
+        let v = desk_view(&db, |_| None);
+        assert!(v["orders"].as_array().unwrap().is_empty());
+        assert_eq!((v["check"][0]["short"].clone(), v["check"][0]["got"].clone()), (json!(true), json!(0.01)));
+        db["orders"]["Rshort"]["closed_at"] = json!(5);
+        assert!(desk_view(&db, |_| None)["check"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn 한_사람이_도배해도_다른_손님은_물을_수_있다() {
+        let _home = TestHome::new();
+        for _ in 0..3 {
+            assert!(public_ask("ip:a", "", "  ", None, 10).is_err(), "빈 글은 세지 않는다");
+        }
+        for _ in 0..ASKS_PER_MIN {
+            public_ask("ip:a", "", "질문", None, 10).unwrap();
+        }
+        assert!(public_ask("ip:a", "", "질문", None, 11).is_err());
+        assert!(public_ask("ip:b", "", "질문", None, 11).is_ok());
+    }
+
+    #[test]
+    fn 깨진_파일은_옆에_두고_새로_시작한다() {
+        let _home = TestHome::new();
+        std::fs::create_dir_all(file().parent().unwrap()).unwrap();
+        std::fs::write(file(), "{깨짐").unwrap();
+        let k = public_order_add("Rnew", &json!([]), None, 1).unwrap();
+        assert!(may_see("Rnew", &k) && !may_see("Rnew", "") && may_see("Rold", ""));
+        assert!(!load().unwrap()["broken"].as_str().unwrap().is_empty());
+        assert!(std::fs::read_dir(file().parent().unwrap()).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("corrupt-")));
     }
 
     #[test]

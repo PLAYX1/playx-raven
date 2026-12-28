@@ -101,7 +101,8 @@ pub fn hold(address: &str, menu: &Value, want: &Value, now: i64) -> Result<(), S
         let Some(Some(total)) = d.get(&name) else {
             continue;
         };
-        let left = total - h.get(&name).copied().unwrap_or(0);
+        // 같은 품목이 두 줄이면(고른 것이 다르면) 앞줄에서 잡은 것까지 뺀다.
+        let left = total - h.get(&name).copied().unwrap_or(0) - take.get(&name).copied().unwrap_or(0);
         if qty > left {
             return Err(if left <= 0 {
                 format!("「{name}」이 방금 다 나갔습니다. 다른 것을 골라 주세요.")

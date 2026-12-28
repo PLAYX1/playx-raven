@@ -172,12 +172,19 @@ pub fn paid_rows(db: &mut Value, menu: &Value, row: &Value) {
     let rvn = row.get("rvn").and_then(Value::as_f64).unwrap_or(0.0);
     let items = row.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
     let total_qty: i64 = items.iter().map(|i| i.get("qty").and_then(Value::as_i64).unwrap_or(1).max(0)).sum();
+    // 같은 품목이 여러 줄이면(고른 것이 다르면) 합쳐서 한 번 적는다.
+    let mut names: Vec<String> = Vec::new();
     for it in &items {
-        let name = name_of(it).to_string();
+        let n = name_of(it).to_string();
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    for name in names {
         if find(menu, &name).and_then(spec_of).is_none() {
             continue;
         }
-        let qty = it.get("qty").and_then(Value::as_i64).unwrap_or(1).max(0);
+        let qty: i64 = items.iter().filter(|i| name_of(i) == name).map(|i| i.get("qty").and_then(Value::as_i64).unwrap_or(1).max(0)).sum();
         let paid = arr(db, "paid");
         if paid.iter().any(|p| p["order"] == order.as_str() && p["item"] == name.as_str()) {
             continue;
@@ -511,6 +518,11 @@ pub fn public_wait_state(id: i64, key: &str) -> Option<Value> {
 
 pub fn public_wait_cancel(id: i64, key: &str) -> Result<(), String> {
     with_db(|db| wait_cancel(db, id, Some(key)))
+}
+
+/// 송장을 넣은 시각(주문 주소 → 시각). 받는 곳 보관 기간을 센다.
+pub fn ship_times() -> std::collections::HashMap<String, i64> {
+    load()["ship"].as_object().map(|m| m.iter().map(|(a, s)| (a.clone(), s["at"].as_i64().unwrap_or(0))).collect()).unwrap_or_default()
 }
 
 pub fn public_ship(order: &str) -> Option<Value> {
