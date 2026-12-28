@@ -944,12 +944,12 @@ fn prune_old(m: &mut std::collections::HashMap<String, (String, i64, u32)>, keep
     if extra == 0 {
         return;
     }
-    // 🔴 끝난 주문·하루 지난 안 낸 주문부터, 그다음 30일 지난 것. 가짜 주문을 잔뜩 넣으면 돈 낸 주문이 밀려나던 길이었다.
+    // 🔴 끝난 주문·하루 지난 안 낸 주문부터, 그다음 30일(돈 낸 주문은 90일 — 공동구매는 한 달 넘게 걸린다) 지난 것. 가짜 주문을 잔뜩 넣으면 돈 낸 주문이 밀려나던 길이었다.
     // 하루가 안 된 주문은 넘쳐도 안 버린다 — 지금 결제하려는 손님의 주문이 만들자마자 사라진다.
     let now = now_unix();
     let mut old: Vec<(bool, i64, String)> = m.iter().filter_map(|(a, (s, t, _))| {
         let first = s == "done" || (s == WAITING && now - t > 86_400);
-        (first || (s != WAITING && now - t > 30 * 86_400)).then(|| (!first, *t, a.clone()))
+        (first || (s != WAITING && now - t > (if STATES.contains(&s.as_str()) { 90 } else { 30 }) * 86_400)).then(|| (!first, *t, a.clone()))
     }).collect();
     old.sort();
     for (_, _, a) in old.into_iter().take(extra) {
@@ -1290,6 +1290,9 @@ async fn sweep_payments_deep(st: &ServerState, count: u32) {
             by_addr.entry(addr.to_string()).or_default().push(p);
         }
     }
+    // 먼저 낸 손님부터. 마지막 하나를 둘이 냈으면 늦게 낸 쪽이 사장 확인으로 간다.
+    let mut by_addr: Vec<(String, Vec<Value>)> = by_addr.into_iter().collect();
+    by_addr.sort_by_key(|(_, rows)| rows.iter().filter_map(|p| p["time"].as_i64()).max().unwrap_or(0));
     for (addr, rows) in &by_addr {
         let addr = addr.as_str();
         let Some(slot) = m.get(addr) else { continue };
@@ -1310,7 +1313,12 @@ async fn sweep_payments_deep(st: &ServerState, count: u32) {
         let mut verdict = judge_payment(&receipts, want, until, now_unix());
         let got: f64 = receipts.iter().map(|r| r.1).sum();
         // 이미 일부를 돌려준 주문은 저절로 결제됨이 되지 않는다. 사장이 정한다.
-        if verdict == Money::Paid && crate::order_desk::refunded(addr) > 0.0 {
+        if verdict == Money::Paid && (crate::order_desk::refunded(addr) > 0.0 || crate::order_desk::left_to_owner(addr)) {
+            verdict = Money::Late;
+        }
+        // 블록이 늦어 잡아 둔 시간이 지난 사이 자리나 마지막 물건이 다른 손님에게 갔으면 둘 다 팔지 않는다.
+        if verdict == Money::Paid && room_left(st, addr).is_err() {
+            crate::order_desk::leave_to_owner(addr);
             verdict = Money::Late;
         }
         match verdict {
@@ -1418,6 +1426,26 @@ pub async fn order_accept(state: tauri::State<'_, ServerState>, address: String)
     accept_money(&state, address).await
 }
 
+/// 이 주문을 지금 받아도 되나 — 예약한 자리와 물건이 아직 남아 있나. 남아 있으면 물건을 다시 잡는다.
+/// 이미 매출로 적힌 주문(적은 직후 꺼짐)은 수량도 이미 뺐으니 다시 보지 않는다.
+fn room_left(st: &ServerState, address: &str) -> Result<(), String> {
+    let now = now_unix();
+    if crate::ledger::settled_order(address, now).is_some() {
+        return Ok(());
+    }
+    if crate::booking::taken_by_other(address, now) {
+        return Err("그 시각은 다른 손님이 잡았어요. 이 돈은 환불해 주세요.".into());
+    }
+    // 그사이 다 팔렸으면 받지 않는다 — 받으면 정한 수량보다 더 판다.
+    if !crate::stock::holding(address, now) {
+        let items = crate::ledger::pending_order(address).map(|o| o["items"].clone()).unwrap_or(json!([]));
+        let menu = st.shop.lock().ok().and_then(|s| s.get("menu").cloned()).unwrap_or(json!([]));
+        crate::stock::hold(address, &crate::groupbuy::adjusted_menu(&menu), &items, now)
+            .map_err(|_| "그사이 다 팔려서 받을 수 없어요. 이 돈은 환불해 주세요.".to_string())?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn accept_money(st: &ServerState, address: String) -> Result<(), String> {
     let current = st.order_state.lock().map_err(|_| "잠금 실패")?.get(&address).map(|x| x.0.clone());
     if current.as_deref().is_some_and(|s| STATES.contains(&s)) {
@@ -1433,16 +1461,7 @@ pub(crate) async fn accept_money(st: &ServerState, address: String) -> Result<()
     let txids: Vec<String> = crate::shop::incoming_payments(address.clone(), 1).await.ok()
         .and_then(|v| v["payments"].as_array().map(|l| l.iter().filter(|p| p["settled"] == true).filter_map(|p| p["txid"].as_str().map(str::to_string)).collect()))
         .unwrap_or_default();
-    if crate::booking::taken_by_other(&address, now_unix()) {
-        return Err("그 시각은 다른 손님이 잡았어요. 이 돈은 환불해 주세요.".into());
-    }
-    // 그사이 다 팔렸으면 받지 않는다 — 받으면 정한 수량보다 더 판다.
-    if !crate::stock::holding(&address, now_unix()) {
-        let items = crate::ledger::pending_order(&address).map(|o| o["items"].clone()).unwrap_or(json!([]));
-        let menu = st.shop.lock().ok().and_then(|s| s.get("menu").cloned()).unwrap_or(json!([]));
-        crate::stock::hold(&address, &crate::groupbuy::adjusted_menu(&menu), &items, now_unix())
-            .map_err(|_| "그사이 다 팔려서 받을 수 없어요. 이 돈은 환불해 주세요.".to_string())?;
-    }
+    room_left(st, &address)?;
     let want = st.order_expect.lock().ok().and_then(|e| e.get(&address).copied()).unwrap_or(0.0);
     let mut fee_later: FeeLater = Vec::new();
     {

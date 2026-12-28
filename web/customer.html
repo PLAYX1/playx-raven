@@ -688,6 +688,7 @@
           qs_wait: ["판매자 답을 기다리고 있어요", "Waiting for the seller’s reply", "販売者の返事を待っています", "正在等待卖家回复"],
           qs_me: ["나", "Me", "自分", "我"],
           qs_seller: ["판매자", "Seller", "販売者", "卖家"],
+          wait_ok: ["신청했어요. 차례가 오면 가게가 알려 드려요.", "You're on the list. The shop will contact you when it's your turn.", "申し込みました。順番が来たらお店から連絡します。", "已登记。轮到您时店家会联系您。"],
           wait_word: ["대기 신청", "Waitlist", "キャンセル待ち", "候补申请"],
         };
         var LANGS = ["ko", "en", "ja", "zh"];
@@ -929,6 +930,7 @@
         clearInterval(timer);
         try { $("paydlg").close(); } catch {}
         $("shipform").reset(); $("qsform").reset();
+        $("w-name").value = $("w-contact").value = $("w-say").textContent = ""; $("waitwrap").classList.remove("on");
         if ($("shipwrap").classList.contains("on")) $("s-no").click();
         window.scrollTo(0, 0);
       }
@@ -1149,24 +1151,29 @@
       let offline = false;      // 가게 컴퓨터에 닿지 못하는 중
       let offTimer = null;
 
-      function mineLoad() { return M.prune(M.load(store, HOST), Date.now()); }
-      function mineSave(list) { M.save(store, HOST, list); }
+      // 🔴 여럿이 쓰는 가게 태블릿에는 주문을 남기지 않는다. 다음 손님이 앞사람 주문 링크를 복사할 수 있었다.
+      function mineLoad() { return KIOSK ? [] : M.prune(M.load(store, HOST), Date.now()); }
+      function mineSave(list) { if (!KIOSK) M.save(store, HOST, list); }
+      if (KIOSK) { M.save(store, HOST, []); try { store.removeItem("rv-waits"); } catch {} }
       let shopHome = ""; // 바뀌지 않는 가게 링크(/api/shop 의 home)
       /* 주문 링크: <가게 링크>#o=<주문 주소>.<비밀 번호>. 조각(#)이라 서버 기록에 안 남는다. 열면 「내 주문」에 넣고 주소창에서 지운다. */
       const orderLink = (e) => `${/^https:\/\/ravenvault\.ex\.erci\.se\/s\/[a-z0-9-]+$/.test(shopHome) ? shopHome : location.origin + location.pathname}#o=${e.a}.${e.k}`;
-      (() => {
+      function takeOrderLink() {
         const m = /^#o=([a-km-zA-HJ-NP-Z1-9]{26,42})\.([0-9a-f]{32})$/.exec(location.hash);
         if (!m) return;
         history.replaceState(null, "", location.pathname + location.search);
         const list = M.load(store, HOST);
         if (!KIOSK && !list.some((e) => e.a === m[1])) M.save(store, HOST, M.upsert(list, { a: m[1], k: m[2], made: Date.now(), checked: 0, state: "waiting", items: [] }));
-      })();
+      }
+      takeOrderLink();
+      // 이미 열린 화면에 주문 링크를 붙여 넣으면 페이지가 다시 열리지 않는다.
+      window.addEventListener("hashchange", () => { takeOrderLink(); void refreshMine(); });
       function mineRecord(entry) { mineSave(M.upsert(mineLoad(), entry)); }
 
       const WAIT_KEY = "rv-waits";
       let waitPay = null; // 결제 차례를 받아 주문할 때 붙이는 {id,key}
-      function waitsLoad() { try { return JSON.parse(store.getItem(WAIT_KEY) || "[]"); } catch { return []; } }
-      function waitsSave(v) { try { store.setItem(WAIT_KEY, JSON.stringify(v.slice(-10))); } catch {} }
+      function waitsLoad() { if (KIOSK) return []; try { return JSON.parse(store.getItem(WAIT_KEY) || "[]"); } catch { return []; } }
+      function waitsSave(v) { if (KIOSK) return; try { store.setItem(WAIT_KEY, JSON.stringify(v.slice(-10))); } catch {} }
       function waitAsk(it) {
         if (!it) return;
         $("waithead").textContent = `${it.name} · ${tr("wait_word")}`;
@@ -1180,6 +1187,7 @@
             const r = await fetch("/api/wait", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
             if (r.error) throw new Error(r.error);
             waitsSave([...waitsLoad(), { id: r.id, key: r.key, item: it.name, qty: body.qty, state: "waiting", checked: Date.now() }]);
+            if (KIOSK) { $("w-qty").value = 1; $("w-name").value = $("w-contact").value = ""; $("w-say").textContent = tr("wait_ok"); return; } // 태블릿엔 순번을 남기지 않는다
             $("waitwrap").classList.remove("on");
             void refreshMine();
           } catch (e) { $("w-say").textContent = e.message || "신청하지 못했어요."; }

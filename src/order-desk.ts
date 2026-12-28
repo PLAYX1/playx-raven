@@ -32,8 +32,11 @@ export const shipText = (s: Ship): string => [s.name, s.phone, s.address, s.memo
 
 /** 엑셀·택배 접수표에 붙일 표(탭으로 나눔). 손님 글이 엑셀 식으로 읽히지 않게 앞에 ' 를 붙인다. */
 export const shipTable = (orders: Pick<Order, "items" | "ship">[]): string => {
-  const cell = (s: string) => { const v = s.replace(/[\t\r\n]+/g, " ").trim(); return /^[=+\-@]/.test(v) ? `'${v}` : v; };
-  return orders.map((o) => [o.ship.name, o.ship.phone, o.ship.address, o.items.map((i) => `${i.name || ""} x${i.qty ?? 1}`).join(", "), o.ship.memo].map((s) => cell(String(s || ""))).join("\t")).join("\n");
+  // 엑셀은 `"` 로 시작하는 칸을 다음 `"` 까지 한 칸으로 읽어 여러 손님 줄이 섞인다 — 감싸고 안의 것은 두 번 쓴다.
+  const cell = (s: string) => { const v = s.replace(/[\t\r\n]+/g, " ").trim(), w = /^[=+\-@]/.test(v) ? `'${v}` : v; return w.includes('"') ? `"${w.replace(/"/g, '""')}"` : w; };
+  // 숫자만 적은 번호는 엑셀이 수로 바꿔 앞의 0 을 지운다. 줄표를 넣어 글자로 둔다.
+  const phone = (s: string) => { const v = s.replace(/\s+/g, ""); if (!/^\d{8,}$/.test(v)) return s; const n = v.length === 8 ? 4 : /^02\d{7,8}$/.test(v) ? 2 : 3; return [v.slice(0, n), v.slice(n, -4), v.slice(-4)].filter(Boolean).join("-"); };
+  return orders.map((o) => [o.ship.name, phone(String(o.ship.phone || "")), o.ship.address, o.items.map((i) => `${i.name || ""} x${i.qty ?? 1}`).join(", "), o.ship.memo].map((s) => cell(String(s || ""))).join("\t")).join("\n");
 };
 
 export function deskHtml(v: DeskView, esc: (s: string) => string): string {

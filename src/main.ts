@@ -5110,7 +5110,9 @@ async function paintOwed() {
     const btn = $("fee-send") as HTMLButtonElement;
     // 🔴 못 보내는 이유를 눌러 보고 알게 하지 않는다. 미리 말한다.
     btn.disabled = !o.ready || owed < 0.01;
-    setCopyText($("fee-sendsay"), () => !o.ready
+    setCopyText($("fee-sendsay"), () => o.other_wallet
+      ? t("보내다 멈춘 기록이 다른 지갑 것이에요. 그때 쓰던 지갑으로 열면 이어서 보내요.")
+      : !o.ready
       ? t("보낼 주소가 아직 정해지지 않았습니다.")
       : owed < 0.01
         ? t("아직 보낼 만큼 쌓이지 않았습니다.")

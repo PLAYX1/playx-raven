@@ -1313,6 +1313,7 @@ export const DESKTOP_COPY: Record<string, [string, string, string]> = {
   "아직 못 냅니다 — 이 지갑에": ["Cannot issue yet — this wallet is missing", "まだ発行できません — このウォレットに", "暂时无法发行 — 此钱包中"],
   "아직 못 본 팬이 있을 수 있으니 잠시 뒤 한 번 더 눌러 주세요.": ["Some fans may not have seen it yet, so press it once more in a moment.", "まだ見ていないファンがいるかもしれないので、少ししてからもう一度押してください。", "可能还有粉丝没看到，请稍后再点一次。"],
   "아직 방이 없습니다. 「방 만들기」를 누르면 「이야기」로 가고, 이 자산이 골라져 있습니다.": ["No rooms yet. Press “Create a room” to go to “Chat” with this asset already selected.", "まだルームがありません。「ルームを作る」を押すと「トーク」に移動し、このアセットが選ばれた状態になります。", "还没有房间。点击“创建房间”会跳转到“聊天”，并已选好此资产。"],
+  "보내다 멈춘 기록이 다른 지갑 것이에요. 그때 쓰던 지갑으로 열면 이어서 보내요.": ["A send that stopped partway belongs to another wallet. Open the wallet you used then and it will carry on.", "途中で止まった送金は別のウォレットのものです。そのとき使っていたウォレットを開くと続けて送ります。", "中途停止的发送属于另一个钱包。打开当时使用的钱包即可继续发送。"],
   "아직 보낼 만큼 쌓이지 않았습니다.": ["Not enough has built up to send yet.", "まだ送るほどたまっていません。", "尚未累积到可发送的数量。"],
   "아직 예약이 없습니다.": ["No bookings yet.", "まだ予約がありません。", "还没有预约。"],
   "아직 이 컴퓨터에만 있습니다 — 손님은 QR 로 옵니다.": ["Still only on this computer — customers come via QR.", "まだこのパソコンにだけあります — お客様はQRで来ます。", "目前仅在这台电脑上 — 顾客通过二维码进店。"],

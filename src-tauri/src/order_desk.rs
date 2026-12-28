@@ -236,6 +236,8 @@ pub fn note_money(order: &str, got: f64, want: f64) {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(mut db) = load() else { return };
     let Some(o) = db["orders"].as_object_mut().and_then(|m| m.get_mut(order)) else { return };
+    // 받은 돈은 줄지 않는다. 짧은 확인(최근 100줄)이 나눠 낸 돈의 앞부분을 못 보면 적게 보일 뿐이다.
+    let got = got.max(o["money"].as_f64().unwrap_or(0.0));
     if o["paid"] == true || (o["money"].as_f64() == Some(got) && (want <= 0.0 || o["want"].as_f64() == Some(want))) {
         return;
     }
@@ -250,6 +252,22 @@ pub fn note_money(order: &str, got: f64, want: f64) {
     if let Err(e) = save(&db) {
         eprintln!("[order_desk] {e}");
     }
+}
+
+/// 자리나 물건이 다른 손님에게 가서 사장이 정해야 하는 주문. 나중에 물건을 채워도 저절로 팔리지 않는다.
+pub fn leave_to_owner(order: &str) {
+    let r = with_db(|db| {
+        if let Some(o) = db["orders"].as_object_mut().and_then(|m| m.get_mut(order)) {
+            o["ask"] = json!(true);
+        }
+        Ok(())
+    });
+    if let Err(e) = r {
+        eprintln!("[order_desk] {e}");
+    }
+}
+pub fn left_to_owner(order: &str) -> bool {
+    load().ok().is_some_and(|db| db["orders"][order]["ask"] == true)
 }
 
 /// 이 주문에서 이미 돌려준 돈.

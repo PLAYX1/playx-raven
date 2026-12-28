@@ -349,6 +349,8 @@ pub fn desk_answer(id: i64, text: &str, now: i64) -> Result<(), String> { crate:
 pub fn group_view(today: i64, now: i64) -> Result<Value, String> { crate::groupbuy::gb_overview(today, now) }
 pub fn group_refunded(order: &str, item: &str) -> Result<bool, String> { crate::groupbuy::gb_refund_mark(order.into(), item.into()) }
 pub async fn refund(order: &str, to: &str, amount: f64, pass: Option<&str>) -> Result<Value, String> { crate::refund::refund(to.into(), amount, "모의 환불".into(), pass.map(str::to_string), Some(order.into())).await }
+pub async fn staff_pay(order: &str, to: &str, amount: f64) -> Result<Value, String> { crate::refund::staff_pay(order, to, amount).await }
+pub async fn look_at_stuck() { crate::devfee::look_at_stuck().await }
 pub async fn refund_payer(order: &str) -> Result<Value, String> { crate::refund::refund_payer(order.into()).await }
 pub fn fee_owed() -> Value { crate::devfee::fee_owed() }
 pub async fn fee_pay(pass: Option<&str>) -> Result<Value, String> { crate::devfee::fee_pay(pass.map(str::to_string)).await }

@@ -203,6 +203,7 @@ async fn shop_sale_end_to_end_on_regtest() {
     let shop = json!({ "name": "모의 가게", "currency": "RVN", "pickup": true, "delivery": true, "menu": [
         { "name": "귤 5kg", "price": 100, "currency": "RVN" },
         { "name": "한정 1개", "price": 50, "currency": "RVN", "stock": 1 },
+        { "name": "마지막 1개", "price": 50, "currency": "RVN", "stock": 1 },
         { "name": "사과 공동구매", "price": 200, "currency": "RVN", "stock": 3, "group": { "pickup": later, "deadline": today, "min": 2 } },
         { "name": "배 공동구매", "price": 300, "currency": "RVN", "stock": 50, "group": { "pickup": later, "deadline": today, "min": 5 } },
     ] });
@@ -286,6 +287,14 @@ async fn shop_sale_end_to_end_on_regtest() {
     pay(&net, &slow.a, 50.0); net.mine(1); s.sweep(false).await;
     println!("  다 팔린 뒤 늦게 온 돈: {:?}", s.accept(&slow.a).await);
     assert!(s.accept(&slow.a).await.is_err(), "하나뿐인 것을 두 번 팔았다");
+    // 둘 다 제때 냈지만 먼저 주문한 쪽의 확인이 늦어 잡아 둔 것이 풀렸다 → 저절로 둘 다 팔리지 않는다.
+    let (x, y) = { let x = sim.order("마지막 1개", 1, true).await; s.drop_hold(&x.a); (x, sim.order("마지막 1개", 1, true).await) };
+    pay(&net, &x.a, 50.0); pay(&net, &y.a, 50.0); net.mine(1); s.sweep(false).await;
+    println!("  마지막 하나를 둘이 냄: {} · {}", sim.state(&x).await["state"], sim.state(&y).await["state"]);
+    assert_eq!(sim.state(&y).await["state"], "paid");
+    assert_ne!(sim.state(&x).await["state"], "paid", "하나뿐인 것을 저절로 두 번 팔았다");
+    assert!(find(&desk(&s), "check", &x.a).is_some());
+    sim.fee += 0.5;
     for _ in 0..3 { g.push(sim.order("사과 공동구매", 1, true).await); }
     let (c, v) = sim.try_order("사과 공동구매", 1, true).await;
     assert_eq!(c, 409, "넷째가 받아졌다: {v}");
@@ -317,6 +326,16 @@ async fn shop_sale_end_to_end_on_regtest() {
     sim.fee -= 3.0;
     println!("  ✔ 손님이 300 RVN 돌려받음");
 
+    println!("\n[6-2] 직원 환불도 그 판매의 1% 를 되돌린다");
+    let os = sim.order("귤 5kg", 1, true).await;
+    pay(&net, &os.a, 100.0); net.mine(1); s.sweep(false).await;
+    assert_eq!(sim.state(&os).await["state"], "paid");
+    let back = net.b.cli(&["getnewaddress"]).as_str().unwrap().to_string();
+    let r = h::staff_pay(&os.a, &back, 100.0).await.unwrap();
+    assert!(near(r["dev_fee_back"].as_f64().unwrap(), 1.0), "직원 환불에서 판매자가 취소된 판매의 1% 를 냈다: {r}");
+    net.mine(1);
+    println!("  ✔ 되돌림");
+
     println!("\n[7] 앱을 껐다 켠 사이 결제 + 다른 입금 120건");
     let o7 = sim.order("귤 5kg", 1, true).await;
     pay(&net, &o7.a, 100.0);
@@ -329,7 +348,8 @@ async fn shop_sale_end_to_end_on_regtest() {
     s2.sweep(true).await;
     assert_eq!(sim.state(&o7).await["state"], "paid", "꺼져 있던 사이 낸 손님을 잃었다");
     sim.fee += 1.0;
-    println!("  ✔ 찾아냄");
+    assert_ne!(sim.state(&x).await["state"], "paid", "사장이 정할 주문이 물건을 채우자 저절로 팔렸다");
+    println!("  ✔ 찾아냄 · 물건을 채워도 사장이 정할 주문은 그대로");
 
     println!("\n[8] 1% 가 이미 같은 거래로 간 결제 · 99% 만 보내 건너뛰려는 결제");
     let o8 = sim.order("귤 5kg", 1, true).await;
@@ -379,5 +399,22 @@ async fn shop_sale_end_to_end_on_regtest() {
     println!("  보냄 {r} · 대표 주소에 들어온 돈 {got} (그 자리에서 간 1 · 앞서 간 것 포함)");
     assert!(near(got - before, owed) && near(before, 1.5 + sent));
     assert!(near(h::fee_owed()["owed"].as_f64().unwrap(), 0.0));
+
+    println!("\n[11] 안 나간 보내기 표지: 지갑이 잠겨 있어도 풀린다 · 다른 지갑 것은 두고 알린다");
+    assert_eq!(net.a.cli(&["getwalletinfo"])["unlocked_until"].as_i64(), Some(0), "잠긴 지갑이어야 한다");
+    let old = |v: Value| {
+        std::fs::write(&marker, format!("old\n{v}")).unwrap();
+        assert!(Command::new("touch").args(["-A", "-002000", marker.to_str().unwrap()]).status().unwrap().success());
+    };
+    old(json!({ "owed": 0.777, "address": fee_addr, "wallet": "other" }));
+    h::look_at_stuck().await;
+    assert!(marker.exists() && h::fee_owed()["other_wallet"] == true);
+    old(json!({ "owed": 0.777, "address": fee_addr }));
+    h::look_at_stuck().await;
+    assert!(marker.exists(), "한 번 보고 풀었다");
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    h::look_at_stuck().await;
+    assert!(!marker.exists() && h::fee_owed()["other_wallet"] == false);
+    println!("  ✔ 풀림");
     println!("\n모두 통과");
 }

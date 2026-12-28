@@ -105,7 +105,9 @@ pub async fn refund(
     // 🔴 **여기를 안 부르면 함수만 있고 안 도는 코드가 된다.** 환불한 만큼 그 주문의 우리 몫도 되돌린다 —
     //    취소된 장사에서 개발비를 받으면 안 된다. 되돌린 **뒤에** 밀린 몫을 보내고 지갑을 닫는다.
     let mut back = 0.0;
-    if result.is_ok() {
+    if let Ok(sent) = &result {
+        // 보낸 직후에 적는다. 아래에서 개발비를 보내는 사이 「이 앱이 보내지 않은 출금」 경보가 뜨지 않게.
+        remember_ours(sent.as_str().unwrap_or(""));
         if let Some(o) = order.as_deref() {
             back = crate::devfee::refund_credit(o, amount);
             crate::order_desk::note_refund(o, amount);
@@ -120,7 +122,6 @@ pub async fn refund(
         .as_str()
         .map(str::to_string)
         .ok_or_else(|| "sendtoaddress did not return a txid".to_string())?;
-    remember_ours(&txid);
 
     Ok(json!({
         "txid": txid,
@@ -354,7 +355,8 @@ trait StaffBackend: Sync {
     #[allow(clippy::too_many_arguments)]
     fn audit(&self,to:&str,amount:f64,currency:&str,rvn:f64,rate:f64,reason:&str,txid:&str,now:i64)->Result<(),String>;
     fn verify<'a>(&'a self,sale:&'a Value,to:&'a str)->RefundFuture<'a,()>;
-    fn pay<'a>(&'a self,to:&'a str,rvn:f64,reason:&'a str,passphrase:Option<String>)->RefundFuture<'a,Value>;
+    /// `order` 의 우리 몫도 여기서 되돌린다(보낸 뒤, 밀린 개발비를 보내기 전).
+    fn pay<'a>(&'a self,order:&'a str,to:&'a str,rvn:f64,reason:&'a str,passphrase:Option<String>)->RefundFuture<'a,Value>;
 }
 struct LocalStaffBackend;
 impl StaffBackend for LocalStaffBackend {
@@ -388,10 +390,12 @@ impl StaffBackend for LocalStaffBackend {
         }
         verify_payer(sale,&payment,&previous,&owners,to)
     }) }
-    fn pay<'a>(&'a self,to:&'a str,rvn:f64,reason:&'a str,passphrase:Option<String>)->RefundFuture<'a,Value> {
-        Box::pin(refund(to.to_string(),rvn,reason.to_string(),passphrase,None))
+    fn pay<'a>(&'a self,order:&'a str,to:&'a str,rvn:f64,reason:&'a str,passphrase:Option<String>)->RefundFuture<'a,Value> {
+        Box::pin(refund(to.to_string(),rvn,reason.to_string(),passphrase,Some(order.to_string())))
     }
 }
+#[cfg(feature = "regtest-harness")]
+pub(crate) async fn staff_pay(order:&str,to:&str,rvn:f64)->Result<Value,String> { LocalStaffBackend.pay(order,to,rvn,"모의 직원 환불",None).await }
 const ERR_REFUND_PAYER:&str="돈을 보낸 주소를 이 컴퓨터에서 확인하지 못했어요. 거래를 보고 사장님이 직접 환불해 주세요.";
 /// owners = 이전 거래 대신 주소 색인으로 확인한 입력(입력 번호 → 주소).
 fn verify_payer(sale:&Value,payment:&Value,previous:&std::collections::HashMap<String,Value>,owners:&std::collections::HashMap<usize,String>,to:&str)->Result<(),String> {
@@ -502,9 +506,8 @@ async fn staff_refund_locked(store:&impl JournalStore,backend:&impl StaffBackend
     }
     journal.reservations[index].state="dispatching".into();store.save(&journal)?;
     let rvn=refund_sats as f64/1e8;
-    let result=backend.pay(to,rvn,reason,passphrase).await.map_err(|_|format!("{}이 환불의 전송 결과를 확인하지 못했습니다. 예약 한도는 유지됩니다. 사장님이 거래를 확인하기 전에는 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
+    let result=backend.pay(&journal.reservations[index].order_address,to,rvn,reason,passphrase).await.map_err(|_|format!("{}이 환불의 전송 결과를 확인하지 못했습니다. 예약 한도는 유지됩니다. 사장님이 거래를 확인하기 전에는 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
     let txid=result["txid"].as_str().filter(|s|txid_shape(s)).ok_or_else(||format!("{}환불 거래 번호를 확인하지 못했습니다. 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
-    crate::devfee::refund_credit(&journal.reservations[index].order_address,rvn);crate::order_desk::note_refund(&journal.reservations[index].order_address,rvn);
     journal.reservations[index].state="complete".into();journal.reservations[index].txid=Some(txid.into());
     store.save(&journal).map_err(|_|format!("{}환불 전송 뒤 기록 저장을 확인하지 못했습니다. 예약 기록은 유지됩니다. 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
     // Completion is durable before the append-only audit. An uncertain audit
@@ -760,7 +763,7 @@ mod staff_security_tests {
         }
         fn quote<'a>(&'a self,currency:&'a str)->RefundFuture<'a,Value>{Box::pin(async move {if self.quote_missing {return Err("synthetic missing quote".into());}Ok(json!({"rate":self.rate,"currency":self.quote_currency.as_deref().unwrap_or(currency)}))})}
         fn verify<'a>(&'a self,_sale:&'a Value,to:&'a str)->RefundFuture<'a,()> {Box::pin(async move {self.verifies.fetch_add(1,Ordering::SeqCst);if to!=self.bound {return Err("recipient mismatch".into());}Ok(())})}
-        fn pay<'a>(&'a self,to:&'a str,rvn:f64,_reason:&'a str,_pass:Option<String>)->RefundFuture<'a,Value>{Box::pin(async move{
+        fn pay<'a>(&'a self,_order:&'a str,to:&'a str,rvn:f64,_reason:&'a str,_pass:Option<String>)->RefundFuture<'a,Value>{Box::pin(async move{
             self.pays.fetch_add(1,Ordering::SeqCst);tokio::task::yield_now().await;
             if self.unknown{return Err(format!("{}synthetic timeout",crate::raven::SENT_UNKNOWN));}
             self.credits.fetch_add(1,Ordering::SeqCst);
