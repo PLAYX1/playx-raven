@@ -1,5 +1,29 @@
 # 변경 기록
 
+## 0.9.87
+
+### 한국어
+
+- 택배로 팔 수 있어요. 손님이 주문할 때 받는 곳을 적고, 판매자는 「들어온 주문」에서 보고 송장을 넣어요. 손님은 받은 뒤 「받았어요」를 눌러요. 받는 곳은 판매자 컴퓨터에만 남고, 보낸 뒤 90일이 지나면 저절로 지워져요.
+- 송장을 한꺼번에 넣을 수 있어요. 택배사에서 온 문자나 표를 통째로 붙여 넣거나 엑셀 파일을 고르면 이름과 전화번호로 주문을 찾아 줘요. 확실하지 않으면 넣지 않고 물어봐요. 맞추는 일은 이 컴퓨터 안에서만 해요.
+- 폰으로 송장을 찍을 수 있어요. 컴퓨터의 QR을 폰으로 열고 송장을 연달아 찍으면 돼요. 앱이 없어도 되고, 가게 링크가 켜져 있어야 해요. 폰에는 손님 이름, 전화 끝 네 자리, 물건만 보여요.
+- 손님이 판매자에게 물어볼 수 있어요. 질문은 「손님 쪽지」에 모이고 거기서 답해요. 이야기로 이어서 묻는 링크도 있어요.
+- 「직접 고치기」가 코드를 열지 않아요. 미리보기의 글자를 눌러 바로 고쳐요.
+- 모자라거나 늦게 온 돈은 「확인이 필요한 돈」에 모여요. 받을지 돌려줄지는 판매자가 정해요.
+- 고친 것: 공동구매에서 결제한 사람이 확정 수에 빠지던 것, 다 팔린 물건이 더 팔릴 수 있던 것, 직접 고칠 때 표지가 빠진 채 새겨지던 것. 공동구매 명단도 이제 백업에 들어가요.
+- 알아 두세요: 해외 주소는 한 칸에 적고, 택배사는 CJ대한통운·우체국·롯데·한진·로젠만 고를 수 있어요. 배송비를 따로 받는 칸은 아직 없어요.
+
+### English
+
+- Sell with delivery. Buyers enter a delivery address when they order, and you see it under incoming orders and add the tracking number. Buyers confirm when it arrives. Addresses stay on the seller's computer only and are deleted 90 days after you ship.
+- Add tracking numbers in bulk. Paste the whole message or table from your courier, or choose a spreadsheet, and orders are matched by name and phone number. If a match is not certain, the app asks instead of filling it in. Matching happens on this computer only.
+- Scan tracking labels with your phone. Open the QR shown on your computer and scan labels one after another. No app is needed, but your shop link must be on. The phone shows only the buyer's name, the last four digits of their phone number and the items.
+- Buyers can ask the seller a question. Questions are collected in one place where you can answer, and there is a link to continue in Chats.
+- Editing a page no longer opens code. Tap the text in the preview and change it directly.
+- Payments that are short or late are collected for review, and the seller decides whether to accept or refund.
+- Fixed: paid buyers missing from a group buy's confirmed count, sold-out items that could still be sold, and a cover image left out when editing a page by hand. Group-buy lists are now included in backups.
+- Good to know: overseas addresses go in a single box, only five Korean couriers can be selected, and there is no separate shipping-cost field yet.
+
 ## 0.9.86
 
 ### 한국어
