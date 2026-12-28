@@ -500,6 +500,14 @@ pub fn gb_ship_set(order: String, carrier: String, number: String, now_unix: i64
     with_db(|db| ship_set(db, &order, &carrier, &number, now_unix))
 }
 
+/// 송장 여러 장을 한 번에 적는다(파일은 한 번만 쓴다). 줄마다 됐는지 따로 답한다.
+pub fn ship_set_many(rows: &[(String, String, String)], now: i64) -> Result<Vec<Result<(), String>>, String> {
+    with_db(|db| Ok(rows.iter().map(|(order, carrier, number)| {
+        if ship_for(db, order.trim()).is_some() { return Err("이미 송장을 넣은 주문이에요.".into()); }
+        ship_set(db, order, carrier, number, now).map(|_| ())
+    }).collect()))
+}
+
 /// 손님 쪽(서버 경로)에서 쓰는 것들.
 pub fn public_wait_add(menu: &Value, item: &str, qty: i64, name: &str, contact: &str, today: i64, now: i64) -> Result<Value, String> {
     with_db(|db| {

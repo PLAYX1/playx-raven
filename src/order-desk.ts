@@ -7,6 +7,7 @@
 import { DICT } from "./dict";
 import { t, tf } from "./i18n";
 import { ORDER_DESK_COPY } from "./order-desk-copy";
+import { mountShipBulk } from "./ship-bulk";
 
 for (const [source, values] of Object.entries(ORDER_DESK_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
@@ -75,6 +76,7 @@ export function deskHtml(v: DeskView, esc: (s: string) => string): string {
 
 export function wireOrderDesk(d: OrderDeskDeps): { refresh: () => Promise<void> } {
   let drawn = "";
+  const bulk = mountShipBulk({ invoke: d.invoke, errText: d.errText, escapeHtml: d.escapeHtml, refresh: () => refresh() });
   const say = (text: string) => { const el = document.getElementById("od-say"); if (el) el.textContent = text; };
   const typing = (box: HTMLElement) => [...box.querySelectorAll<HTMLInputElement>("input")].some((i) => i.value.trim() !== "" || i === document.activeElement);
 
@@ -84,6 +86,7 @@ export function wireOrderDesk(d: OrderDeskDeps): { refresh: () => Promise<void> 
     let v: DeskView;
     try { v = await d.invoke<DeskView>("od_list"); }
     catch (e) { if (!typing(box)) { drawn = ""; box.innerHTML = `<p class="warnbox">${d.escapeHtml(d.errText(e))}</p>`; } return; }
+    bulk.show(v);
     const badge = document.getElementById("od-badge");
     if (badge) { const n = v.check.length; badge.hidden = !n; badge.textContent = `! ${n}`; }
     const html = v.orders.length || v.check.length || v.broken ? deskHtml(v, d.escapeHtml) : "";

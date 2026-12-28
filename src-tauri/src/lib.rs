@@ -242,6 +242,7 @@ mod song_payto;
 mod arcade_invoice;
 // 11-28 판매자 상태판: 「지금 열려 있다」 신호(kind 31407) 5분마다.
 mod seller_status;
+mod ship_box;
 mod single;
 mod dm_relays;
 
@@ -601,6 +602,9 @@ pub fn run() {
             groupbuy::gb_ship_set,
             order_desk::od_list,
             order_desk::od_ship,
+            order_desk::od_ship_many,
+            ship_box::ship_box_open,
+            ship_box::ship_box_close,
             order_desk::od_answer,
             order_desk::od_ask_delete,
             order_desk::od_ask_clear,

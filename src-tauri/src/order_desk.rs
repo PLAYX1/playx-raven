@@ -502,6 +502,47 @@ pub fn od_ship(order: String, carrier: String, number: String, now_unix: i64) ->
     crate::groupbuy::gb_ship_set(order, carrier, number, now_unix)
 }
 
+#[derive(serde::Deserialize, Clone)]
+pub struct ShipRow { pub order: String, pub carrier: String, pub number: String }
+
+/// 보낼 곳에 있는 주문인가 — 돈이 확인됐고, 택배 받는 곳이 있고, 목록에서 내리지 않았다.
+fn may_ship(db: &Value, order: &str) -> bool {
+    db["orders"].get(order).is_some_and(|o| o["paid"] == true && !o["ship"].is_null() && o["closed_at"].as_i64().unwrap_or(0) == 0)
+}
+
+/// 송장 여러 장(엑셀·붙여 넣기·폰으로 찍기). 이미 보낸 주문은 덮어쓰지 않는다 — 고치기는 한 건씩.
+pub fn ship_many(rows: Vec<ShipRow>, now: i64) -> Result<Value, String> {
+    if rows.is_empty() || rows.len() > 500 {
+        return Err("송장은 한 번에 1건에서 500건까지 넣을 수 있어요.".into());
+    }
+    let db = { let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner()); load()? };
+    let mut seen = std::collections::HashSet::new();
+    let (mut good, mut failed) = (Vec::new(), Vec::new());
+    for r in rows {
+        let order = r.order.trim().to_string();
+        let why = if !may_ship(&db, &order) { Some("보낼 곳에 없는 주문이에요.") }
+            else if !crate::groupbuy::CARRIERS.contains(&r.carrier.trim()) { Some("택배사를 골라 주세요.") }
+            else if !seen.insert(order.clone()) { Some("같은 주문이 두 번 들어 있어요.") }
+            else { None };
+        match why {
+            Some(w) => failed.push(json!({ "order": order, "why": w })),
+            None => good.push((order, r.carrier, r.number)),
+        }
+    }
+    let mut done = Vec::new();
+    if !good.is_empty() {
+        for ((order, ..), r) in good.iter().zip(crate::groupbuy::ship_set_many(&good, now)?) {
+            match r { Ok(()) => done.push(json!(order)), Err(w) => failed.push(json!({ "order": order, "why": w })) }
+        }
+    }
+    Ok(json!({ "done": done, "failed": failed }))
+}
+
+#[tauri::command(async)]
+pub fn od_ship_many(rows: Vec<ShipRow>, now_unix: i64) -> Result<Value, String> {
+    ship_many(rows, now_unix)
+}
+
 #[tauri::command(async)]
 pub fn od_close(order: String) -> Result<(), String> {
     close(&order);
@@ -553,6 +594,29 @@ mod tests {
             std::env::remove_var("PLAYX_RAVEN_HOME");
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn 송장_여러_장은_보낼_곳에만_한_번씩_들어간다() {
+        let _h = TestHome::new();
+        with_db(|db| {
+            db["orders"] = json!({
+                "Ra": { "paid": true, "ship": { "name": "가" }, "items": [] }, "Rb": { "paid": true, "ship": { "name": "나" }, "items": [] },
+                "Rc": { "paid": false, "ship": { "name": "다" }, "items": [] }, "Rd": { "paid": true, "ship": null, "items": [] },
+                "Re": { "paid": true, "ship": { "name": "마" }, "items": [], "closed_at": 5 } });
+            Ok(())
+        }).unwrap();
+        let row = |o: &str, c: &str, n: &str| ShipRow { order: o.into(), carrier: c.into(), number: n.into() };
+        let v = ship_many(vec![row("Ra", "우체국", "6012-3456-78901"), row("Ra", "우체국", "111122223333"), row("Rb", "우체국", "12"), row("Rc", "우체국", "111122223333"),
+            row("Rd", "우체국", "111122223333"), row("Re", "우체국", "111122223333"), row("없음", "우체국", "111122223333")], 9).unwrap();
+        assert_eq!(v["done"], json!(["Ra"]));
+        assert_eq!(v["failed"].as_array().unwrap().len(), 6);
+        assert_eq!(crate::groupbuy::public_ship("Ra").unwrap()["number"], "6012345678901");
+        assert!(crate::groupbuy::public_ship("Rb").is_none());
+        let again = ship_many(vec![row("Ra", "한진택배", "999988887777"), row("Rb", "아무 택배", "999988887777")], 10).unwrap();
+        assert_eq!(again["done"], json!([]), "이미 보낸 것은 덮어쓰지 않고, 모르는 택배사는 안 받는다");
+        assert_eq!(crate::groupbuy::public_ship("Ra").unwrap()["carrier"], "우체국");
+        assert!(ship_many(vec![], 1).is_err() && ship_many(vec![row("Rb", "우체국", "111122223333"); 501], 1).is_err());
     }
 
     fn place() -> Value {

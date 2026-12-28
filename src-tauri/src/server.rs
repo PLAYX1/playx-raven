@@ -619,7 +619,7 @@ fn outside_blocked(state: &ServerState, headers: &HeaderMap, path: &str) -> bool
     if path.starts_with("/lan/") || path == "/lan" {
         return lan_from_outside(headers);
     }
-    if !from_outside(headers) || customer_path(path) || arcade_invoice_path(path) || lock_door_path(path) {
+    if !from_outside(headers) || customer_path(path) || arcade_invoice_path(path) || lock_door_path(path) || crate::ship_box::door_path(path) {
         return false;
     }
     !state.remote_admin.lock().map(|v| *v).unwrap_or(false)
@@ -3585,6 +3585,20 @@ async fn admin_issue(
     }
 }
 
+async fn ship_page() -> impl IntoResponse {
+    ([
+        ("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+        ("referrer-policy", "no-referrer"), ("cache-control", "no-store"), ("x-content-type-options", "nosniff"),
+        ("permissions-policy", "camera=(self), microphone=(), geolocation=()"),
+    ], Html(include_str!("../../web/ship.html")))
+}
+
+async fn ship_box_route(State(state): State<ServerState>, body: axum::body::Bytes) -> impl IntoResponse {
+    let (code, v) = tokio::task::spawn_blocking(move || crate::ship_box::answer(&state, &body, now_unix())).await
+        .unwrap_or((500, json!({ "code": "internal" })));
+    (StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), [("cache-control", "no-store")], Json(v))
+}
+
 async fn staff_page() -> impl IntoResponse {
     (StatusCode::OK, Html(include_str!("../../web/staff.html")))
 }
@@ -4104,6 +4118,11 @@ fn build_phone_router(st: ServerState) -> axum::Router {
         // 12-02 사장 앱 안 「손님이 보는 화면」 미리보기 전용 길. 앱 창(CSP frame-src)은 이 길만 품는다 —
         // 「/」를 품으면 같은 출처의 /wallet(복구 단어를 넣는 웹 지갑)까지 앱 창 안으로 끌려올 수 있었다.
         .route("/preview/", get(preview_page))
+        // 12-29 폰으로 송장 찍기(ship_box.rs). 화면은 빈 껍데기, 자료는 /ship/box 봉함 안에서만.
+        .route("/ship", get(ship_page))
+        .route("/ship.bundle.js", get(|| async { ([("content-type", "application/javascript; charset=utf-8")], include_str!("../../web/ship.bundle.js")) }))
+        .route("/ship-sheet.bundle.js", get(|| async { ([("content-type", "application/javascript; charset=utf-8")], include_str!("../../web/ship-sheet.bundle.js")) }))
+        .route("/ship/box", post(ship_box_route).layer(axum::extract::DefaultBodyLimit::max(crate::shopseal::MAX_ENVELOPE)))
         // 사진을 우리가 대신 내준다.
         //
         // IPFS 게이트웨이는 기본이 127.0.0.1 에만 묶여 있어서, 손님 폰이
@@ -7916,5 +7935,69 @@ mod arcade_gw_range_tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(h[header::CONTENT_LENGTH], n.to_string());
         assert_eq!(b.len(), n);
+    }
+}
+
+/// 12-29 폰으로 송장 찍기 — 진짜 라우터로, 터널에서 온 것처럼. 이 문의 열쇠로는 송장 말고 아무것도 못 한다.
+#[cfg(test)]
+mod ship_box_route_tests {
+    use super::order_persistence_tests::TestHome;
+    use super::*;
+    use crate::shopseal::{install_key_for_test, open_response, seal_request_for_test};
+    use tower::ServiceExt;
+
+    const DESK: [u8; 32] = [9u8; 32];
+    async fn call(st: &ServerState, method: &str, path: &str, token: Option<&str>, body: String) -> (u16, String) {
+        let mut req = axum::http::Request::builder().uri(path).method(method).header("host", "shop.example.com").header("cf-ray", "x").header("content-type", "application/json");
+        if let Some(t) = token { req = req.header("x-playx-token", t); }
+        let r = build_phone_router(st.clone()).oneshot(req.body(axum::body::Body::from(body)).unwrap()).await.unwrap();
+        let status = r.status().as_u16();
+        (status, String::from_utf8_lossy(&axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()).into_owned())
+    }
+    async fn sealed(st: &ServerState, door: &str, key: &str, method: &str, path: &str, body: Value, seed: u8) -> (u16, Value) {
+        let (env, ctx) = seal_request_for_test(&DESK, key, method, path, body, now_unix(), seed);
+        let (code, text) = call(st, "POST", door, None, env.to_string()).await;
+        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        (code, open_response(&ctx, &v).unwrap_or(v))
+    }
+
+    #[tokio::test]
+    async fn 송장_열쇠는_송장만_넣고_닫으면_끝난다() {
+        let _home = TestHome::new();
+        let st = ServerState::default();
+        install_key_for_test(DESK);
+        crate::ship_box::ship_box_close();
+        assert_eq!(call(&st, "GET", "/ship", None, String::new()).await.0, 200, "빈 껍데기 화면은 밖에서 열린다");
+        assert_eq!(sealed(&st, "/ship/box", &"ab".repeat(32), "GET", "/api/ship-box/list", Value::Null, 1).await.0, 404, "QR 을 띄우기 전에는 닫혀 있다");
+
+        std::fs::write(crate::paths::app_file("order-desk.json"), json!({ "orders": {
+            "Ra": { "paid": true, "at": 1, "ship": { "name": "홍길동", "phone": "010-1234-5678", "address": "비밀 주소", "memo": "비밀 메모" }, "items": [{ "name": "귤", "qty": 1 }] },
+            "Rb": { "paid": false, "at": 2, "ship": { "name": "안낸사람", "phone": "01000000000", "address": "x" }, "items": [] } }, "asks": [] }).to_string()).unwrap();
+        let key = crate::ship_box::open_for_test(now_unix());
+        let (code, v) = sealed(&st, "/ship/box", &key, "GET", "/api/ship-box/list", Value::Null, 2).await;
+        assert_eq!((code, &v["status"]), (200, &json!(200)), "{v}");
+        assert_eq!(v["body"]["orders"], json!([{ "order": "Ra", "name": "홍길동", "phone": "5678", "items": [{ "name": "귤", "qty": 1 }] }]), "주소·메모·전체 전화·돈 안 낸 주문은 안 나간다");
+
+        // 같은 봉투를 다시 보내면 거절, 다른 길·다른 문은 전부 닫혀 있다.
+        assert_eq!(sealed(&st, "/ship/box", &key, "GET", "/api/ship-box/list", Value::Null, 2).await.1["status"], 409);
+        for (i, path) in ["/api/admin/orders", "/api/admin/status", "/api/staff/refund", "/api/scan/member-search", "/api/ship-box/list?x=1"].iter().enumerate() {
+            assert_eq!(sealed(&st, "/ship/box", &key, "GET", path, Value::Null, 10 + i as u8).await.1["status"], 404, "{path}");
+            let (code, _) = call(&st, "GET", path, Some(&key), String::new()).await;
+            assert!([401, 403, 404].contains(&code), "{path} {code}");
+        }
+        assert_eq!(sealed(&st, crate::shopseal::SEAL_PATH, &key, "GET", "/api/admin/orders", Value::Null, 20).await.0, 401, "직원용 봉함 문은 이 열쇠로 안 열린다");
+        *st.remote_admin.lock().unwrap() = true;
+        assert_eq!(sealed(&st, crate::shopseal::SEAL_PATH, &key, "GET", "/api/admin/orders", Value::Null, 21).await.0, 401, "원격 관리를 켜도 마찬가지");
+        let owner = st.token.lock().unwrap().clone();
+        assert_eq!(sealed(&st, "/ship/box", &owner, "GET", "/api/ship-box/list", Value::Null, 22).await.0, 404, "사장 열쇠도 이 문에서는 모르는 열쇠다");
+
+        let rows = json!({ "rows": [{ "order": "Ra", "carrier": "우체국", "number": "6012345678901" }, { "order": "Rb", "carrier": "우체국", "number": "6012345678902" }] });
+        let v = sealed(&st, "/ship/box", &key, "POST", "/api/ship-box/set", rows.clone(), 30).await.1;
+        assert_eq!((&v["body"]["done"], v["body"]["failed"].as_array().map(Vec::len)), (&json!(["Ra"]), Some(1)), "{v}");
+        assert_eq!(crate::groupbuy::public_ship("Ra").unwrap()["number"], "6012345678901");
+        assert_eq!(sealed(&st, "/ship/box", &key, "POST", "/api/ship-box/set", json!({ "rows": "x" }), 31).await.1["status"], 400);
+
+        crate::ship_box::ship_box_close();
+        assert_eq!(sealed(&st, "/ship/box", &key, "POST", "/api/ship-box/set", rows, 32).await.0, 404, "QR 을 닫으면 끝");
     }
 }
