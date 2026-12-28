@@ -778,7 +778,11 @@ pub async fn ledger_sweep(min_conf: u32) -> Result<Value, String> {
                 let txid = r.get("txid").and_then(Value::as_str).unwrap_or("");
                 let at = r.get("at").and_then(Value::as_i64).unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
                 let conf = r.get("confirmations").and_then(Value::as_i64).unwrap_or(0);
-                if settle(&addr, txid, at, conf).is_some() {
+                if let Some(row) = settle(&addr, txid, at, conf) {
+                    // 손님 폰이 다시 묻지 않아도 공동구매 확정 수와 보낼 곳이 맞게(둘 다 두 번 불러도 한 번만 적힌다).
+                    let menu = crate::shop::shop_load().get("menu").cloned().unwrap_or(Value::Null);
+                    crate::groupbuy::record_paid(&menu, &row);
+                    crate::order_desk::mark_paid(&addr);
                     적음 += 1;
                 }
             }

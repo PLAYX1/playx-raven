@@ -5250,7 +5250,7 @@
         <div class="tabs">
           <!-- 12-07 판매자 「오늘」(src/seller-today.ts) — 판매자 기능을 켠 사람만 · 그때는 처음 여는 탭. 이 컴퓨터 자료만. -->
           <button class="tab" data-shoptab="today" data-seller-only hidden inert>오늘</button>
-          <button class="tab on" data-shoptab="orders">들어온 주문<span class="ordbadge" id="or-badge" hidden>0</span></button>
+          <button class="tab on" data-shoptab="orders">들어온 주문<span class="ordbadge" id="or-badge" hidden>0</span><span class="ordbadge" id="od-badge" hidden aria-label="답을 기다리는 손님 질문">0</span></button>
           <button class="tab" data-shoptab="menu">메뉴판</button>
           <button class="tab" data-shoptab="group">공동구매</button>
           <!-- 🔴 손님 QR 은 **장사의 전부**인데 「이 컴퓨터」 안쪽에 있었다.
@@ -5513,7 +5513,7 @@
 
               <div class="row" style="margin-top:8px">
                 <label class="check"><input type="checkbox" id="sh-pickup" checked /><span>매장·포장</span></label>
-                <label class="check"><input type="checkbox" id="sh-delivery" /><span>배달</span></label>
+                <label class="check"><input type="checkbox" id="sh-delivery" /><span>배달 · 택배</span></label>
               </div>
 
               <!-- 노드는 새벽에도 돈다. 손님 화면이 그때도 주문을 받으면
@@ -5638,6 +5638,8 @@
             <span class="meta" id="or-note"></span>
           </div>
           <div id="or-refund"></div>
+          <!-- 12-28 보낼 곳 · 손님 질문(src/order-desk.ts · order_desk.rs). 없으면 안 보인다. 이 컴퓨터 자료만. -->
+          <div id="od-box"></div>
           <div class="card" id="pos-pay-card"><h3>결제 기록</h3></div>
           <div class="warnbox" style="font-size: 13px">
             확인 수가 0이면 아직 <b>결제가 아니에요.</b> 보낸 사람이 같은 돈을 다시 쓸 수 있어요.

@@ -105,6 +105,7 @@ mod stock;
 mod booking;
 mod groupbuy;
 mod groupbuy_pub;
+mod order_desk;
 mod trade;
 mod walletx;
 mod wiring;
@@ -598,6 +599,10 @@ pub fn run() {
             groupbuy::gb_wait_cancel,
             groupbuy::gb_refund_mark,
             groupbuy::gb_ship_set,
+            order_desk::od_list,
+            order_desk::od_ship,
+            order_desk::od_answer,
+            order_desk::od_ask_delete,
             booking::booking_cancel,
             trade::trade_list,
             trade::trade_get,

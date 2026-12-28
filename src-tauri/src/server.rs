@@ -466,6 +466,9 @@ fn customer_path(path: &str) -> bool {
             | "/api/wait"
             | "/api/wait/cancel"
             | "/api/ship"
+            // 택배 받는 곳을 적은 주문의 「받았어요」, 판매자에게 묻기(order_desk.rs).
+            | "/api/order/got"
+            | "/api/question"
             // 릴레이는 열려 있어야 한다. 닫으면 이 컴퓨터가 릴레이가 아니다.
             | "/api/relay"
             // 11-28 우체국 건강 상태(개수뿐 · 사람 정보 없음).
@@ -1119,7 +1122,10 @@ async fn sweep_payments(st: &ServerState) {
             p["txid"].as_str().unwrap_or(""),
             now_unix(),
             p["confirmations"].as_i64().unwrap_or(0),
-        );
+        )
+        // 🔴 사장이 주문 화면을 열어 두면 `ledger_sweep` 이 먼저 장부에 적는다. 그때 여기는 `None` 이라
+        //    공동구매 확정 수·이용권 발급이 통째로 빠졌다(정한 수량보다 더 팔린다). 이미 적힌 줄을 다시 읽는다.
+        .or_else(|| crate::ledger::settled_order(addr, now_unix()));
 
         // 🔴 우리 몫도 여기서 적는다 — **돈이 들어온 것이 확인된 이 순간에만.**
         // 주문이 들어왔을 때 적으면 결제하지 않고 떠난 손님의 1% 를 가게에
@@ -1224,6 +1230,7 @@ async fn sweep_payments(st: &ServerState) {
         if let Some(row) = settled.as_ref() {
             let menu = st.shop.lock().ok().and_then(|s| s.get("menu").cloned()).unwrap_or(Value::Null);
             crate::groupbuy::record_paid(&menu, row);
+            crate::order_desk::mark_paid(addr);
         }
     }
     // 자물쇠를 놓았다. 이제 체인에 물어본다.
@@ -1315,6 +1322,61 @@ async fn api_ship(Query(q): Query<std::collections::HashMap<String, String>>) ->
     match crate::groupbuy::public_ship(a.trim()) {
         Some(v) => (StatusCode::OK, Json(v)),
         None => (StatusCode::NOT_FOUND, Json(json!({ "error": "아직 발송 전이에요." }))),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct GotBody {
+    a: String,
+    k: String,
+}
+
+/// 손님이 「받았어요」를 눌렀다. 판매자가 송장을 넣었거나 「나옴」으로 둔 결제 주문만 끝낸다.
+async fn api_order_got(State(st): State<ServerState>, Json(b): Json<GotBody>) -> impl IntoResponse {
+    let state_now = st.order_state.lock().ok().and_then(|m| m.get(&b.a).map(|x| x.0.clone())).unwrap_or_default();
+    if state_now == WAITING || state_now == SHORT || state_now == EXPIRED {
+        return (StatusCode::CONFLICT, Json(json!({ "error": "결제가 확인된 뒤에 누를 수 있어요." })));
+    }
+    let handed = state_now == "ready" || state_now == "done" || crate::groupbuy::public_ship(&b.a).is_some();
+    match crate::order_desk::public_got(&b.a, &b.k, handed, now_unix()) {
+        Ok(_) => {
+            if let Ok(mut m) = st.order_state.lock() {
+                if let Some(row) = m.get_mut(&b.a) {
+                    row.0 = "done".into();
+                    row.1 = now_unix();
+                }
+            }
+            persist_order_state(&st);
+            (StatusCode::OK, Json(json!({ "ok": true })))
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct QuestionBody {
+    text: String,
+    #[serde(default)]
+    item: String,
+    #[serde(default)]
+    id: Option<i64>,
+    #[serde(default)]
+    k: String,
+}
+
+/// 판매자에게 묻기. AI 가 아니라 사람이 이 컴퓨터에서 답한다.
+async fn api_question_add(Json(b): Json<QuestionBody>) -> impl IntoResponse {
+    match crate::order_desk::public_ask(&b.item, &b.text, b.id.map(|id| (id, b.k.as_str())), now_unix()) {
+        Ok(v) => (StatusCode::OK, Json(v)),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+    }
+}
+
+async fn api_question_view(Query(q): Query<std::collections::HashMap<String, String>>) -> impl IntoResponse {
+    let id = q.get("id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    match crate::order_desk::public_ask_view(id, q.get("k").map(String::as_str).unwrap_or("")) {
+        Some(v) => (StatusCode::OK, Json(v)),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "그런 질문이 없어요." }))),
     }
 }
 
@@ -2361,6 +2423,9 @@ struct OrderBody {
     /// 공동구매 대기 신청으로 결제 차례를 받아 온 손님이면 그 번호와 열쇠(`groupbuy.rs`).
     #[serde(default)]
     wait: Option<WaitRef>,
+    /// 택배 받는 곳(`order_desk.rs`). 가게에서 받으면 없다. 이 컴퓨터 밖으로 안 나간다.
+    #[serde(default)]
+    ship_to: Option<Value>,
 }
 
 #[derive(serde::Deserialize, Clone)]
@@ -2491,6 +2556,15 @@ async fn api_order(
             );
         }
     }
+
+    // 택배로 받을 주문이면 받는 곳부터 본다 — 돈을 낸 뒤에 부칠 곳이 없으면 안 된다.
+    let ship_to = {
+        let shop = state.shop.lock().map(|s| s.clone()).unwrap_or(json!({}));
+        match crate::order_desk::ship_for_order(&shop, &body.items, body.ship_to.as_ref()) {
+            Ok(v) => v,
+            Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+        }
+    };
 
     let address = match crate::raven::new_address("order".into()).await {
         Ok(a) => a,
@@ -2787,11 +2861,18 @@ async fn api_order(
     }
 
     persist_order_state(&state);
+    // 🔴 받는 곳을 못 적었으면 결제 화면을 주지 않는다. 돈만 받고 부칠 곳을 모르게 된다.
+    let desk_key = match crate::order_desk::public_order_add(&address, &body.items, ship_to, now) {
+        Ok(k) => k,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))),
+    };
     crate::ravi_companion::notify("order");
     (
         StatusCode::OK,
         Json(json!({
             "address": address,
+            // 「받았어요」를 누를 때 쓰는 비밀 번호. 주문 주소는 체인에 공개되므로 열쇠가 못 된다.
+            "key": desk_key,
             "quote": quote,
             // 손님 지갑이 한 거래로 둘에게 나눠 보낼 수 있게 알려 준다.
             // 다른 지갑은 모르는 값이라 무시하고 전액을 가게로 보낸다 —
@@ -3915,6 +3996,8 @@ fn build_phone_router(st: ServerState) -> axum::Router {
         .route("/api/wait", get(api_wait_state).post(api_wait_add))
         .route("/api/wait/cancel", post(api_wait_cancel))
         .route("/api/ship", get(api_ship))
+        .route("/api/order/got", post(api_order_got).layer(axum::extract::DefaultBodyLimit::max(1024)))
+        .route("/api/question", get(api_question_view).post(api_question_add).layer(axum::extract::DefaultBodyLimit::max(8 * 1024)))
         // 손님이 고를 수 있는 시각. 담은 것에 따라 필요한 시간이 달라지므로
         // 장바구니를 통째로 받는다.
         .route("/api/slots", post(api_slots))

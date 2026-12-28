@@ -374,7 +374,7 @@ fn remove_key(path: &std::path::Path) -> Result<(), String> {
     }
 }
 
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let pending = path.with_extension(format!("pending-{:016x}", rand::random::<u64>()));
     let result = (|| -> std::io::Result<()> {

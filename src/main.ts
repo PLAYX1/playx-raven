@@ -129,6 +129,7 @@ import { paintWalletNotes, walletWelcome } from "./wallet-notes";
 import { wireSeedCheck } from "./seed-check";
 import { wireWordsRestore } from "./words-restore";
 import { confirmSeedLeak } from "./seed-leak";
+import { wireOrderDesk } from "./order-desk";
 import { walletOriginLine } from "./wallet-origin";
 import { wireMapCard } from "./map-card";
 import { wirePostHelp } from "./ravi-post-help";
@@ -20386,6 +20387,9 @@ function 대화알림배선() {
 }
 
 // ── 주문 ──
+/** 보낼 곳 · 손님 질문(order_desk.rs). 1분마다 새 질문이 있나 본다(이 컴퓨터 파일만 읽는다). */
+const orderDesk = wireOrderDesk({ invoke, errText, escapeHtml, sure: (q) => sure(q), seedGuard: (text) => confirmSeedLeak(text) });
+setInterval(() => { if (!document.hidden) void orderDesk.refresh(); }, 60_000);
 async function loadOrders() {
   // 주문마다 주소가 다르므로 가게 주소 하나로는 못 찾는다. 빈 주소를 넘기면
   // 주문 라벨이 붙은 입금만 골라 온다 — 4년 전 채굴 기록이 오늘 주문 자리에
@@ -20402,6 +20406,7 @@ async function loadOrders() {
     //    ⚠️ 실패해도 주문 목록은 그려야 한다. 정산이 안 됐다고 화면이
     //       비면 사장은 주문이 사라진 줄 안다.
     await invoke<any>("ledger_sweep", { minConf: 1 }).catch(() => null);
+    void orderDesk.refresh();
 
     const res = await invoke<any>("incoming_payments", { address: "", minConf: 1 });
     const list: any[] = res.payments || [];
