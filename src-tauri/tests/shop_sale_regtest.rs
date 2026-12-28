@@ -293,7 +293,7 @@ async fn shop_sale_end_to_end_on_regtest() {
     println!("  마지막 하나를 둘이 냄: {} · {}", sim.state(&x).await["state"], sim.state(&y).await["state"]);
     assert_eq!(sim.state(&y).await["state"], "paid");
     assert_ne!(sim.state(&x).await["state"], "paid", "하나뿐인 것을 저절로 두 번 팔았다");
-    assert!(find(&desk(&s), "check", &x.a).is_some());
+    assert_eq!(find(&desk(&s), "check", &x.a).expect("사장이 정할 곳에 없다")["gone"], true);
     sim.fee += 0.5;
     for _ in 0..3 { g.push(sim.order("사과 공동구매", 1, true).await); }
     let (c, v) = sim.try_order("사과 공동구매", 1, true).await;

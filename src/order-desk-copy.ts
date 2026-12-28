@@ -14,6 +14,7 @@ export const ORDER_DESK_COPY: Record<string, [string, string, string]> = {
     "收件信息在发货90天后自动删除，仅保存在这台电脑上。"],
   "확인이 필요한 돈": ["Payments to check", "確認が必要なお金", "需要确认的款项"],
   "돈이 모자라게 왔어요": ["Less than the price arrived", "金額が足りません", "到账金额不足"],
+  "물건이나 자리가 다른 손님에게 먼저 갔어요": ["The item or time slot went to another customer first", "商品または予約枠が先に別のお客様に渡りました", "商品或时段已先被其他顾客取得"],
   "정한 시간이 지난 뒤 돈이 왔어요": ["Payment arrived after the time limit", "期限を過ぎて入金されました", "款项在时限后到账"],
   "받은 돈 {0} RVN": ["Received {0} RVN", "受け取った額 {0} RVN", "已收到 {0} RVN"],
   "받을 돈 {0} RVN": ["Expected {0} RVN", "受け取る額 {0} RVN", "应收 {0} RVN"],

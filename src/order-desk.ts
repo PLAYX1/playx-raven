@@ -15,7 +15,7 @@ for (const [source, values] of Object.entries(ORDER_DESK_COPY)) {
 type Ship = { name: string; phone: string; address: string; memo: string; refund?: string };
 type Order = { order: string; at: number; items: { name?: string; qty?: number }[]; ship: Ship; got_at: number; sent: { carrier: string; number: string } | null };
 /** 돈은 왔는데 모자라거나 늦은 주문 — 사장이 정한다. */
-type Check = { order: string; at: number; items: Order["items"]; ship: Ship | null; got: number; want: number; short: boolean };
+type Check = { order: string; at: number; items: Order["items"]; ship: Ship | null; got: number; want: number; short: boolean; gone?: boolean };
 export type DeskView = { orders: Order[]; check: Check[]; carriers: string[]; broken?: string | null };
 export type OrderDeskDeps = {
   invoke: <T = any>(name: string, args?: Record<string, unknown>) => Promise<T>;
@@ -47,7 +47,7 @@ export function deskHtml(v: DeskView, esc: (s: string) => string): string {
            <button type="button" data-ods="${esc(o.order)}">${esc(t("송장 넣기"))}</button></span>`;
   const checkCard = (o: Check) => `<div class="od-row" style="border-top:1px solid var(--line);padding:12px 0">
       <b>${what(o)}</b>
-      <div class="warn">${esc(t(o.short ? "돈이 모자라게 왔어요" : "정한 시간이 지난 뒤 돈이 왔어요"))}</div>
+      <div class="warn">${esc(t(o.gone ? "물건이나 자리가 다른 손님에게 먼저 갔어요" : o.short ? "돈이 모자라게 왔어요" : "정한 시간이 지난 뒤 돈이 왔어요"))}</div>
       <div>${esc(tf("받은 돈 {0} RVN", o.got))}${o.want > 0 ? ` · ${esc(tf("받을 돈 {0} RVN", o.want))}` : ""}</div>
       ${o.ship ? `<div style="white-space:pre-wrap;overflow-wrap:anywhere;user-select:text">${esc(shipText(o.ship))}</div>` : ""}
       <div class="row" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-odok="${esc(o.order)}">${esc(t("이대로 받기"))}</button>

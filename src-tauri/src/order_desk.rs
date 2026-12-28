@@ -462,7 +462,7 @@ fn desk_view(db: &Value, ship_of: impl Fn(&str) -> Option<Value>) -> Value {
     let mut check: Vec<Value> = all().filter(|(_, o)| o["paid"] != true && open(o) && o["money"].as_f64().unwrap_or(0.0) > 0.0)
         .map(|(a, o)| {
             let (got, want) = (o["money"].as_f64().unwrap_or(0.0) - o["refunded"].as_f64().unwrap_or(0.0), o["want"].as_f64().unwrap_or(0.0));
-            json!({ "order": a, "at": o["at"], "items": o["items"], "ship": o["ship"], "got": got, "want": want, "short": want > 0.0 && got + 1e-8 < want })
+            json!({ "order": a, "at": o["at"], "items": o["items"], "ship": o["ship"], "got": got, "want": want, "short": want > 0.0 && got + 1e-8 < want, "gone": o["ask"] == true })
         }).collect();
     check.sort_by_key(|o| o["at"].as_i64().unwrap_or(0));
     let mut asks: Vec<Value> = db["asks"].as_array().map(|l| {
