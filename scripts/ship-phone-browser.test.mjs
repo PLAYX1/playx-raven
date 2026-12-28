@@ -118,7 +118,7 @@ for (const [name, native] of CASES) test(name, { skip: !existsSync(CHROME), time
     const text = (s) => page.$eval(s, (e) => e.innerText);
     const show = (d) => page.evaluate((b) => { window.__bars = b; }, d && bars(d));
     const tap = (a) => page.$eval(`[data-a="${a}"]`, (e) => e.click());
-    const count = (n) => page.waitForFunction((n) => document.querySelectorAll('.got').length === n, {}, n);
+    const count = (n) => page.waitForFunction((n) => document.getElementById('count')?.textContent.endsWith(` ${n}`), {}, n);
     const said = (s) => page.waitForFunction((s) => document.getElementById('say').textContent.includes(s), {}, s);
     const nap = (ms) => new Promise((r) => setTimeout(r, ms));
     const shot = async (n, fullPage = false) => { if (process.env.SHIP_SHOT) await page.screenshot({ path: join(process.env.SHIP_SHOT, `phone-${n}-${native}.png`), fullPage }); };
@@ -135,12 +135,15 @@ for (const [name, native] of CASES) test(name, { skip: !existsSync(CHROME), time
     assert.equal(await text('.now'), '이바다', '한 상자에 담은 두 주문');
     await tap('undo'); await count(2); await tap('same'); await count(3);
     await show('601234567890'); await said('이미 찍은 송장'); await shot(2, true);
+    assert.equal(await page.$eval('#ways', (e) => e.hidden), true, '덜 쓰는 단추는 접혀 있다'); await tap('more');
     await tap('type'); await page.type('#handn', '6890-1234-56789'); await page.$eval('#hand', (f) => f.requestSubmit()); await count(4);
 
     // 새로 고쳐도 찍은 것은 남는다. 컴퓨터에 안 닿으면 지우지 않고, 닿으면 한 번에 넣는다.
     await show(null); await page.reload({ waitUntil: 'load' }); await count(4);
     away = true; await tap('save'); await said('닿지 못했어요');
-    assert.equal((await page.$$('.got')).length, 4);
+    assert.equal((await page.$$('.got')).length, 3, '한 상자에 담은 둘은 한 줄로 보인다');
+    assert.match(await text('#list'), /한 상자 2/);
+    assert.match(await text('#foot'), /4건/);
     away = false; await tap('save'); await said('4건 넣었어요');
     assert.deepEqual(sent, [
       { order: 'Ra', carrier: 'CJ대한통운', number: '601234567890' }, { order: 'Rb', carrier: 'CJ대한통운', number: '601234567892' },

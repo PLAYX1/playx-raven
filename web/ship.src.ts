@@ -66,12 +66,12 @@ function draw() {
   const head = document.getElementById("head")!, list = document.getElementById("list")!, foot = document.getElementById("foot")!;
   head.innerHTML = !orders.length ? `<div class="card">${esc(t("보낼 곳이 없어요. 주문이 들어오면 여기에 보여요."))}</div>`
     : `<div class="card">${o ? `<div class="meta" style="margin-top:0">${esc(t("이 상자의 송장을 찍으세요"))}</div><div class="now">${esc(o.name)}</div>
-      <div>${esc((o.items || []).map((i) => `${i.name || ""} × ${i.qty ?? 1}`).join(", "))}${o.phone ? ` · ${esc(tf("끝 번호 {0}", o.phone))}` : ""}</div>
-      <div class="row">${sameBox ? `<button data-a="same">${esc(t("앞 상자에 같이 담았어요"))}</button>` : ""}<button data-a="skip">${esc(t("건너뛰기"))}</button>${last ? `<button data-a="undo">${esc(t("방금 것 지우기"))}</button>` : ""}</div>
+      <div>${esc((o.items || []).map((i) => `${i.name || ""} × ${i.qty ?? 1}`).join(", "))}${o.phone ? ` · ${esc(tf("전화 끝 {0}", o.phone))}` : ""}</div>
+      <div class="row">${sameBox ? `<button data-a="same">${esc(t("앞 상자에 같이 담았어요"))}</button>` : ""}<button data-a="skip">${esc(t("건너뛰기"))}</button>${last ? `<button data-a="undo">${esc(t("방금 찍은 것 취소"))}</button>` : ""}</div>
       <div class="row"><select id="pick" aria-label="${esc(t("다른 상자 고르기"))}"><option value="">${esc(t("다른 상자 고르기"))}</option>${orders.filter((x) => !has(x.order) && x.order !== at).map((x) => `<option value="${esc(x.order)}">${esc(who(x))}${x.phone ? " · " + esc(x.phone) : ""}</option>`).join("")}</select></div>`
-      : `<b>${esc(t("모두 찍었어요. 아래 단추를 눌러 컴퓨터에 넣어 주세요."))}</b>${last ? `<div class="row"><button data-a="undo">${esc(t("방금 것 지우기"))}</button></div>` : ""}`}</div>`;
+      : `<b>${esc(t("모두 찍었어요. 아래 단추를 눌러 컴퓨터에 넣어 주세요."))}</b>${last ? `<div class="row"><button data-a="undo">${esc(t("방금 찍은 것 취소"))}</button></div>` : ""}`}</div>`;
   document.getElementById("count")!.textContent = tf("보낼 곳 {0} · 찍은 송장 {1}", orders.length, got.length);
-  list.innerHTML = got.length ? `<div class="card"><b>${esc(t("찍은 송장"))}</b>${[...got].reverse().map((g) => `<div class="got"><span><b>${esc(person(g.order)?.name)}</b><br>${esc(g.carrier)} ${esc(g.number)}</span><button data-del="${esc(g.order)}">${esc(t("지우기"))}</button></div>`).join("")}</div>` : "";
+  list.innerHTML = got.length ? `<div class="card"><b>${esc(t("찍은 송장"))}</b>${[...new Set(got.map((g) => g.number))].reverse().map((n) => { const g = got.filter((x) => x.number === n); return `<div class="got"><span><b>${esc([...new Set(g.map((x) => person(x.order)?.name || ""))].join(", "))}</b>${g.length > 1 ? ` · ${esc(t("한 상자"))} ${g.length}` : ""}<br>${esc(g[0].carrier)} ${esc(n)}</span><button data-del="${esc(n)}">${esc(t("지우기"))}</button></div>`; }).join("")}</div>` : "";
   foot.hidden = !got.length;
   foot.innerHTML = `<button class="go" data-a="save">${esc(tf("컴퓨터에 {0}건 넣기", got.length))}</button>`;
   const pick = document.getElementById("pick") as HTMLSelectElement | null;
@@ -97,7 +97,7 @@ function take(number: string, byHand = false): boolean {
   refused = "";
   const o = person(at)!, c = carrierFor(number, carrier);
   got.push({ order: at, carrier: carriers.includes(c) ? c : carrier, number }); keep();
-  say(`${o.name} · ${c} ${number}`, "good"); beep(true);
+  say(tf("찍었어요 · {0}", `${o.name} · ${c} ${number}`), "good"); beep(true);
   const cam = document.getElementById("cam"); cam?.classList.add("hit"); setTimeout(() => cam?.classList.remove("hit"), 500);
   at = next(at); draw();
   return true;
@@ -127,7 +127,7 @@ async function camera() {
     const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
     if (mine !== turn) { s.getTracks().forEach((x) => x.stop()); return; }
     stream = s; video.srcObject = s; await video.play(); on.hidden = true;
-  } catch { on.hidden = false; say(t("카메라를 열지 못했어요. 「사진으로 찍기」를 눌러도 돼요."), "bad"); return; }
+  } catch { on.hidden = false; document.getElementById("ways")!.hidden = false; say(t("카메라를 열지 못했어요. 「사진으로 찍기」를 눌러도 돼요."), "bad"); return; }
   const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true })!;
   let before = "", idle = 0;
   while (mine === turn) {
@@ -166,8 +166,8 @@ function shell() {
     <div id="camview"><div id="head"></div>
       <div class="cam" id="cam"><video id="video" playsinline muted></video><i></i><button id="camon">${esc(t("카메라 켜기"))}</button></div>
       <div class="say" id="say" role="status" aria-live="assertive"></div>
-      <div class="row"><select id="carrier" aria-label="${esc(t("택배사"))}">${carriers.map((c) => `<option ${c === carrier ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
-        <button data-a="photo">${esc(t("사진으로 찍기"))}</button><button data-a="type">${esc(t("번호 직접 적기"))}</button><button data-a="bulk">${esc(t("엑셀·문자로 넣기"))}</button></div>
+      <div class="row"><select id="carrier" aria-label="${esc(t("택배사"))}">${carriers.map((c) => `<option ${c === carrier ? "selected" : ""}>${esc(c)}</option>`).join("")}</select><button data-a="more" aria-controls="ways" aria-expanded="false">${esc(t("다른 방법으로 넣기"))}</button></div>
+      <div class="row" id="ways" hidden><button data-a="photo">${esc(t("사진으로 찍기"))}</button><button data-a="type">${esc(t("번호 직접 적기"))}</button><button data-a="bulk">${esc(t("엑셀·문자로 넣기"))}</button></div>
       <input type="file" id="shot" accept="image/*" capture="environment" hidden>
       <form id="hand" class="row" hidden><input id="handn" inputmode="numeric" autocomplete="off" style="flex:1;min-width:0"><button>${esc(t("넣기"))}</button></form>
       <div id="list"></div></div>
@@ -182,11 +182,12 @@ function shell() {
     const b = (e.target as Element).closest<HTMLButtonElement>("button[data-a],button[data-del]");
     if (!b) return;
     wake();
-    if (b.dataset.del) { got = got.filter((g) => g.order !== b.dataset.del); refused = ""; keep(); if (!at) at = next(); draw(); return; }
+    if (b.dataset.del) { got = got.filter((g) => g.number !== b.dataset.del); refused = ""; keep(); if (!at) at = next(); draw(); return; }
     switch (b.dataset.a) {
       case "skip": at = next(at); draw(); break;
       case "undo": { const g = got.pop(); if (g) { at = g.order; refused = g.number; say(""); keep(); draw(); } break; }
       case "same": { const g = got[got.length - 1]; if (g && at) { got.push({ ...g, order: at }); keep(); at = next(at); beep(true); draw(); } break; }
+      case "more": { const w = $("ways"); w.hidden = !w.hidden; b.setAttribute("aria-expanded", String(!w.hidden)); break; }
       case "photo": $("shot").click(); break;
       case "type": { const f = $("hand"); f.hidden = !f.hidden; if (!f.hidden) $("handn").focus(); break; }
       case "bulk": case "back": {

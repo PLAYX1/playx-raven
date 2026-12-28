@@ -192,7 +192,7 @@ fn drop_old_corrupt(now: i64) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .is_some_and(|d| now - d.as_secs() as i64 >= SHIPPED_KEEP);
-        if old && e.file_name().to_str().is_some_and(|n| n.starts_with(&format!("{name}.corrupt-")) || n.starts_with("order-desk.json.corrupt-")) {
+        if old && e.file_name().to_str().is_some_and(|n| n.starts_with(&format!("{name}.corrupt-")) || n.starts_with("order-desk.json.corrupt-") || n.starts_with("groupbuy.json.corrupt-")) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -469,7 +469,7 @@ fn desk_view(db: &Value, ship_of: impl Fn(&str) -> Option<Value>) -> Value {
         l.iter().map(|q| json!({ "id": q["id"], "item": q["item"], "last": q["last"], "open": q["open"], "msgs": q["msgs"] })).collect()
     }).unwrap_or_default();
     asks.sort_by_key(|q| (q["open"] != true, -q["last"].as_i64().unwrap_or(0)));
-    json!({ "orders": orders, "check": check, "asks": asks, "broken": db["broken"], "carriers": crate::groupbuy::CARRIERS })
+    json!({ "orders": orders, "check": check, "asks": asks, "broken": if db["broken"].is_null() { crate::groupbuy::broken() } else { db["broken"].clone() }, "carriers": crate::groupbuy::CARRIERS })
 }
 
 #[tauri::command(async)]
@@ -616,6 +616,17 @@ mod tests {
         let again = ship_many(vec![row("Ra", "한진택배", "999988887777"), row("Rb", "아무 택배", "999988887777")], 10).unwrap();
         assert_eq!(again["done"], json!([]), "이미 보낸 것은 덮어쓰지 않고, 모르는 택배사는 안 받는다");
         assert_eq!(crate::groupbuy::public_ship("Ra").unwrap()["carrier"], "우체국");
+        let old = ship_many(vec![row("Rb", "우체국", "6012-3456-78901")], 11).unwrap();
+        assert_eq!((&old["done"], old["failed"][0]["why"].as_str().unwrap()), (&json!([]), "이미 다른 주문에 넣은 송장번호예요."));
+        with_db(|db| { db["orders"]["Rf"] = json!({ "paid": true, "ship": { "name": "나" }, "items": [] }); Ok(()) }).unwrap();
+        let one_box = ship_many(vec![row("Rb", "우체국", "7012345678901"), row("Rf", "우체국", "7012345678901")], 12).unwrap();
+        assert_eq!(one_box["done"], json!(["Rb", "Rf"]), "같이 넣은 한 상자는 된다");
+        // 깨진 공동구매 파일은 덮어쓰지 않고 옆에 남긴다.
+        let gb = crate::paths::app_file("groupbuy.json");
+        std::fs::write(&gb, "{깨짐").unwrap();
+        assert_eq!(ship_many(vec![row("Rb", "우체국", "7012345678902")], 13).unwrap()["done"], json!(["Rb"]));
+        let name = crate::groupbuy::broken().as_str().unwrap().to_string();
+        assert_eq!(std::fs::read_to_string(gb.with_file_name(name)).unwrap(), "{깨짐");
         assert!(ship_many(vec![], 1).is_err() && ship_many(vec![row("Rb", "우체국", "111122223333"); 501], 1).is_err());
     }
 

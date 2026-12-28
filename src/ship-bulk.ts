@@ -36,6 +36,7 @@ export function mountShipBulk(d: Deps): { show: (v: DeskView) => void } {
     if (open === "bulk") {
       busy = mountBulk(box, {
         t, errText: d.errText, carriers: () => view?.carriers || [],
+        used: () => new Set((view?.orders || []).flatMap((o) => (o.sent ? [o.sent.number.replace(/\D/g, "")] : []))),
         orders: () => waiting().map((o) => ({ order: o.order, name: o.ship.name, phone: o.ship.phone, items: o.items })),
         readSheet: async (name, bytes) => (await import("./cert-roster")).readGridFile(name, bytes),
         save: async (rows) => { const a = await d.invoke<ShipAnswer>("od_ship_many", { rows, nowUnix: Math.floor(Date.now() / 1000) }); await d.refresh(); return a; },
