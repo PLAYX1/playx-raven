@@ -95,8 +95,10 @@ test('제목 줄이 있는 엑셀에서 주문번호·날짜를 송장으로 읽
   for (const [title, first, a] of [['송장 출력 내역', '주문번호', '2026122912345671'], ['운송장번호 조회 결과', '접수일', '2026-12-29'], ['운송장 목록', 'No', '1']])
     assert.deepEqual(got(m.fillFromGrid([[title], [first, '운송장번호', '받는분', '주소'], [a, '601111111111', '홍길동', '김하늘 빌딩'], [a, '602222222222', '박다른', '김하늘 빌딩']], O, CJ)), [['601111111111', CJ, 'A'], ['602222222222', CJ, 'none']], title);
 });
+// 되풀이되지 않는 난수(mulberry32). 곱셈이 정확한 정수 범위를 넘는 식을 쓰면 같은 모양만 돈다.
+const dice = (seed) => (n) => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n); };
 test('마구 만든 글과 표 4천 가지에서 남의 송장이 저절로 들어가지 않는다', () => {
-  let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); }, one = (l) => l[rnd(l.length)];
+  const rnd = dice(+process.env.SHIP_SEED || 7), one = (l) => l[rnd(l.length)];
   const known = [...'가나다라마바사'].map((c, i) => ({ order: 'K' + i, name: '손' + c + '람', phone: '010123400' + (10 + i), items: [{ name: '귤', qty: 1 }] }));
   const strangers = [...'아자차카타파'].map((c, i) => ({ order: '', name: '남' + c + '림', phone: '010987600' + (10 + i) }));
   let right = 0, total = 0;
@@ -117,4 +119,21 @@ test('마구 만든 글과 표 4천 가지에서 남의 송장이 저절로 들�
   }
   assert.ok(right / total > 0.8, `저절로 맞춘 비율 ${right}/${total}`);
   console.log('저절로 맞춘 비율', Math.round((right / total) * 100) + '%');
+});
+test('상호·상태·주소가 붙고 이름이 택배사·칸 이름과 닮아도 남의 송장이 저절로 들어가지 않는다 (8천 가지)', () => {
+  const rnd = dice(+process.env.SHIP_SEED || 11), one = (l) => l[rnd(l.length)];
+  const K = ['홍길동', '김하늘', 'John Smith', '山田太郎', '한솔', '남궁민수'].map((name, i) => ({ order: 'K' + i, name, phone: '010123400' + (10 + i), items: [{ name: '귤 5kg' }] }));
+  const S = ['박다른', '최모름', '한진우', '송장현', 'Mary Lee', '佐藤花子', '전화영', '김하', '이완료', '우체국', '한진'].map((name, i) => ({ order: '', name, phone: one(['010987600', '010123400']) + (10 + i) }));
+  let ok = 0, all = 0;
+  for (let k = 0; k < 8000; k++) {
+    const rows = [...K, ...S].map((p) => [rnd(1e9), p]).sort((a, b) => a[0] - b[0]).slice(0, 1 + rnd(4)).map(([, p], i) => ({ ...p, n: String(601000000000 + k * 10 + i) }));
+    const head = one(['', '', '의왕대리점\n', '안녕하세요 택배입니다\n', '안녕하세요 플레이엑스입니다\n발송 내역\n', '한진택배\n', one(K).name + '님 안녕하세요\n']), foot = one(['', '', '\n의왕대리점 드림', '\n감사합니다', '\n아직 안 보낸 분 ' + one(K).name, '\n고객센터 1588-1255']);
+    const st = one(['', '', '배송완료', '1건', '12월 29일', '오늘 출고']), ph = rnd(3) === 0, ad = one([0, 0, 1, 2]), lab = one(['', '송장번호: ', '운송장 ', 'Tracking No: ']), from = one(['', '', '보내시는 분: ' + one(K).name + '\n', '보내는 분\n' + one(K).name + '\n받는 분\n']);
+    const person = (p) => from + [p.name + (st ? ' ' + st : ''), ph && p.phone, ad && '경기 의왕시 내손로 1', ad === 2 && '롯데캐슬 101동 우편번호 16012'].filter(Boolean).join('\n'), shape = rnd(4);
+    const text = head + rows.map((p) => [`${lab}${p.n}\n${person(p)}`, `${person(p)}\n${lab}${p.n}`, `${p.name}\n${lab}${p.n}\n${st || '귤 1박스'}`, `${lab}${p.n} ${person({ ...p }).slice(from.length).replace(/\n/g, ' ')}`][shape]).join(one(['\n', '\n\n', '\n---\n', '\nEG123456789KR\n박모름\n'])) + foot;
+    const r = m.fillFromText(text, K, CJ), truth = new Map(rows.map((p) => [p.n, p.order]));
+    for (const f of r.fills) { if (f.orders.length) { assert.equal(f.orders[0], truth.get(f.number), text); ok++; } if (!/우체국|한진(?!택배|우)/.test(text)) assert.equal(f.carrier, /^한진택배/.test(head) ? '한진택배' : CJ, '택배사 ' + text); }
+    assert.equal(r.fills.length, rows.length, text); all += rows.filter((p) => p.order).length;
+  }
+  console.log('저절로 맞춘 비율', Math.round((ok / all) * 100) + '%');
 });
