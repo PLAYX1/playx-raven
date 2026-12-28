@@ -6593,11 +6593,11 @@ THE SOFTWARE.</pre></details>
                 <button type="button" id="i-edit-html">직접 고치기</button>
                 <button type="button" id="i-edit-reset" hidden>템플릿으로 되돌리기</button>
               </div>
-              <!-- 🔴 대표: "내 마음대로 수정도 가능하고 말이야".
-                   템플릿은 시작점이지 감옥이 아니다. 여기를 채우면 위의 칸들
-                   대신 이것이 그대로 구워진다. 라비에게 물어 고칠 수 있다. -->
-              <textarea id="i-html" rows="10" hidden spellcheck="false"
-                        style="width:100%;font:13px/1.6 ui-monospace,Menlo,monospace;padding:10px;resize:vertical"></textarea>
+              <div class="meta" id="i-edit-say" role="status" hidden style="margin-bottom:8px">아래 화면의 글자를 눌러 바로 고치세요. 한 글자라도 고치면 위 칸 대신 고친 글이 그대로 들어가요.</div>
+              <!-- 🔴 대표: "내 마음대로 수정도 가능하고" (09-08) · "코드 입력 못하는
+                   사람들을 위한 건데" (12-29). 고친 결과를 담아 두는 숨은 칸이다.
+                   **화면에 내놓지 않는다** — 사람은 미리보기의 글자를 눌러 고친다. -->
+              <textarea id="i-html" hidden aria-hidden="true" tabindex="-1"></textarea>
               <iframe id="i-songview" title="미리보기"
                       style="width:100%;height:420px;border:1px solid var(--line);border-radius:12px;background:#12141c"></iframe>
             </div>

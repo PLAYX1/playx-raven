@@ -1746,6 +1746,7 @@ export const DESKTOP_COPY: Record<string, [string, string, string]> = {
   "지킬 파일이 없습니다.": ["No files to pin.", "ピン留めするファイルはありません。", "没有要固定的文件。"],
   "직접": ["Direct", "直接", "直接"],
   "직접 고르셔야": ["must choose it yourself", "ご自身で選ばないと", "需亲自选择才能"],
+  "아래 화면의 글자를 눌러 바로 고치세요. 한 글자라도 고치면 위 칸 대신 고친 글이 그대로 들어가요.": ["Click any text in the page below to edit it. Once you change anything, your edited text is used instead of the fields above.", "下の画面の文字を押して、そのまま直せます。一文字でも直すと、上の欄ではなく直した内容がそのまま入ります。", "点按下方页面中的文字即可直接修改。只要改动过，就会使用修改后的内容，而不是上面的各栏。"],
   "직접 고치기": ["Edit directly", "直接編集", "直接修改"],
   "직접 보내신 것이면 괜찮습니다. 아니라면": ["If you sent it yourself, that's fine. If not,", "ご自身で送ったものなら問題ありません。そうでなければ、", "如果是您自己转出的，就没问题。如果不是，"],
   "직접 복사해 주세요": ["Please copy it manually", "手動でコピーしてください", "请手动复制"],

@@ -944,7 +944,8 @@
     "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Questa partita è già pagata. «Riapri questa partita» non ti addebita di nuovo.",
     "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Non abbiamo potuto confermare la consegna. Leggi di nuovo lo stesso QR per verificare.",
     "이 판 다시 열기": "Riapri questa partita",
-    "받았어요": "L’ho ricevuta"
+    "받았어요": "L’ho ricevuta",
+    "아래 화면의 글자를 눌러 바로 고치세요. 한 글자라도 고치면 위 칸 대신 고친 글이 그대로 들어가요.": "Tocca il testo nella pagina qui sotto per modificarlo. Dopo una modifica, si usa il testo modificato al posto dei campi sopra."
   },
   "es": {
     "AI 번역입니다": "Traducción con IA",
@@ -1890,7 +1891,8 @@
     "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Esta partida ya está pagada. «Volver a abrir esta partida» no te cobra de nuevo.",
     "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "No pudimos confirmar la entrega. Vuelve a leer el mismo QR para comprobarlo.",
     "이 판 다시 열기": "Volver a abrir esta partida",
-    "받았어요": "La recibí"
+    "받았어요": "La recibí",
+    "아래 화면의 글자를 눌러 바로 고치세요. 한 글자라도 고치면 위 칸 대신 고친 글이 그대로 들어가요.": "Toca el texto de la página de abajo para editarlo. En cuanto cambies algo, se usará tu texto en lugar de los campos de arriba."
   },
   "fr": {
     "AI 번역입니다": "Traduction par IA",
@@ -2836,7 +2838,8 @@
     "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Cette partie est déjà payée. « Rouvrir cette partie » ne vous débite pas de nouveau.",
     "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Nous n’avons pas pu confirmer la transmission. Relisez le même QR pour vérifier.",
     "이 판 다시 열기": "Rouvrir cette partie",
-    "받았어요": "Je l’ai reçue"
+    "받았어요": "Je l’ai reçue",
+    "아래 화면의 글자를 눌러 바로 고치세요. 한 글자라도 고치면 위 칸 대신 고친 글이 그대로 들어가요.": "Touchez le texte de la page ci-dessous pour le modifier. Dès que vous changez quelque chose, votre texte remplace les champs ci-dessus."
   },
   "pt-BR": {
     "AI 번역입니다": "Tradução por IA",
@@ -3782,7 +3785,8 @@
     "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Esta partida já está paga. “Reabrir esta partida” não cobra de novo.",
     "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Não foi possível confirmar a entrega. Leia o mesmo QR de novo para conferir.",
     "이 판 다시 열기": "Reabrir esta partida",
-    "받았어요": "Recebi"
+    "받았어요": "Recebi",
+    "아래 화면의 글자를 눌러 바로 고치세요. 한 글자라도 고치면 위 칸 대신 고친 글이 그대로 들어가요.": "Toque no texto da página abaixo para editá-lo. Assim que você mudar algo, seu texto será usado no lugar dos campos acima."
   },
   "de": {
     "AI 번역입니다": "KI-Übersetzung",
@@ -4728,7 +4732,8 @@
     "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Dieses Spiel ist schon bezahlt. „Dieses Spiel erneut öffnen“ kostet nichts extra.",
     "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Die Zustellung ließ sich nicht bestätigen. Lies denselben QR-Code erneut, um es zu prüfen.",
     "이 판 다시 열기": "Dieses Spiel erneut öffnen",
-    "받았어요": "Habe ich erhalten"
+    "받았어요": "Habe ich erhalten",
+    "아래 화면의 글자를 눌러 바로 고치세요. 한 글자라도 고치면 위 칸 대신 고친 글이 그대로 들어가요.": "Tippe unten auf einen Text, um ihn zu ändern. Sobald du etwas änderst, wird dein Text statt der Felder oben verwendet."
   },
   "ru": {
     "AI 번역입니다": "Перевод выполнен ИИ",
@@ -5674,6 +5679,7 @@
     "이미 낸 한 판이에요. 「이 판 다시 열기」는 돈을 다시 내지 않아요.": "Эта игра уже оплачена. «Открыть эту игру снова» не спишет деньги повторно.",
     "전달됐는지 확인하지 못했어요. 같은 QR을 다시 읽으면 확인해요.": "Не удалось подтвердить доставку. Считайте тот же QR ещё раз, чтобы проверить.",
     "이 판 다시 열기": "Открыть эту игру снова",
-    "받았어요": "Да, получил(а)"
+    "받았어요": "Да, получил(а)",
+    "아래 화면의 글자를 눌러 바로 고치세요. 한 글자라도 고치면 위 칸 대신 고친 글이 그대로 들어가요.": "Нажмите на текст на странице ниже, чтобы изменить его. После любой правки вместо полей выше используется ваш текст."
   }
 }
