@@ -23,15 +23,15 @@
         /* 🔴 `--ok` 가 어디에도 없어서 늘 폴백(#1c7a45)이 쓰였다. 어두운
            바탕에서 명암비 3.2:1 — **밤에 「영업 중」이 안 읽힌다.** */
         --ok: #1c7a45;
-        --bg: #ffffff; --fg: #141518; --muted: #6b7280; --line: #e6e7ea;
+        --bg: #ffffff; --fg: #141518; --muted: #4a5160; --line: #e6e7ea;
         --panel: #fafafb; --accent: #3b3f8f; --warn: #b45309; --ravi: #e7731f; --ravi-soft: #8375ae; --ravi-tint: #fdf1e7;
         --on-fill: #ffffff;
         --safe-b: env(safe-area-inset-bottom, 0px);
       }
       @media (prefers-color-scheme: dark) {
         :root {
-        --ok: #4ade80; --bg: #101114; --fg: #eceef2; --muted: #9aa0ab; --line: #26282e;
-                --panel: #17191d; --accent: #8d92e8; --warn: #d99b3f;
+        --ok: #4ade80; --bg: #101114; --fg: #eceef2; --muted: #b6bcc6; --line: #26282e;
+                --panel: #17191d; --accent: #a9adf2; --warn: #d99b3f;
                 --on-fill: #101216;
                 --ravi: #f0913f; --ravi-soft: #a294cb; --ravi-tint: #2a1f18; }
       }
@@ -50,20 +50,20 @@
       header img { width: 100%; max-height: 168px; object-fit: cover; border-radius: 12px;
                    margin-bottom: 12px; display: block; }
       h1 { margin: 0; font-size: 21px; letter-spacing: -0.02em; }
-      .sub { color: var(--muted); font-size: 14px; margin-top: 4px; }
+      .sub { color: var(--muted); font-size: 16px; margin-top: 4px; }
       .tags { display: flex; gap: 4px; margin-top: 8px; }
       /* 맨 위 한 줄. 스크롤하기 전에 보여야 한다. */
       .openbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px;
-                 font-size: 15px; font-weight: 600; }
+                 font-size: 16px; font-weight: 600; }
       .openbar.on  { background: rgba(28,122,69,.12); color: var(--ok, #1c7a45); }
       .openbar.off { background: rgba(150,96,26,.14); color: var(--warn, #96601a); }
       .openbar .sub { font-weight: 500; opacity: .85; }
       .openbar .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor;
                       opacity: .45; flex: none; }
       .openbar .dot.on { opacity: 1; }
-      .tablebar { padding: 8px 16px; font-size: 15px; font-weight: 600;
+      .tablebar { padding: 8px 16px; font-size: 16px; font-weight: 600;
                   background: var(--panel); border-bottom: 1px solid var(--line); }
-      .tag { font-size: 12.5px; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line);
+      .tag { font-size: 16px; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line);
              color: var(--muted); }
 
       /* 🔴 **큰 화면에서 통째로 퍼졌다.**
@@ -79,9 +79,63 @@
               border-bottom: 1px solid var(--line); }
       .item img { width: 62px; height: 62px; object-fit: contain; border-radius: 10px; flex: none;
                   background: var(--panel); }
-      .item .nm { font-weight: 600; font-size: 15px; }
+      .item .nm { font-weight: 600; font-size: 16px; }
       .item .pr { color: var(--fg); font-size: 16px; font-weight: 600; margin-top: 4px; }
-      .item .rv { color: var(--muted); font-size: 13px; margin-top: 4px; }
+      .item .rv { color: var(--muted); font-size: 16px; margin-top: 4px; }
+      /* 공동구매 상품 — 사진을 크게, 얼마나 모였는지 한눈에(12-30). */
+      .item.gbitem { display: block; padding: 0 0 16px; margin: 16px 0; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: var(--panel); }
+      .item { position: relative; isolation: isolate; } /* 카드 안 층이 아래에서 올라오는 창 위로 못 올라오게 */
+      .item .gbpic { position: relative; aspect-ratio: 4 / 3; background: var(--line); }
+      .item .gbpic img { width: 100%; height: 100%; object-fit: cover; border-radius: 0; display: block; }
+      .gbmore { position: absolute; right: 12px; bottom: 12px; padding: 4px 10px; border-radius: 999px; font-size: 16px; font-weight: 600; color: #fff; background: rgba(0,0,0,.8); }
+      /* 이름이 단추고, 누르는 자리는 카드 전체다. 수량 단추는 그 위에 올린다. */
+      .item .openitem { position: static; overflow: visible; transform: none; display: inline; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+      .openitem::after { content: none; } /* 모든 단추의 누름 효과 자리라 여기선 끈다 */
+      .openitem::before { content: ""; position: absolute; inset: 0; border-radius: 18px; }
+      .openitem:focus-visible { outline: none; }
+      .openitem:focus-visible::before { outline: 3px solid var(--accent); outline-offset: -3px; }
+      .item .qty { position: relative; z-index: 1; }
+      .item .seemore { color: var(--accent); font-size: 16px; font-weight: 600; margin-top: 4px; }
+      .gbgoal { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+      .gbgoal span { color: var(--muted); font-weight: 500; }
+      .item .gbdesc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      /* 상품 자세히 보기 — 사진·설명·원산지·날짜·수량·주문을 한 창에서 끝낸다(12-30). */
+      #gdwrap { justify-content: center; }
+      #gdsheet { position: relative; padding: 0; max-width: 560px; max-height: 94vh; max-height: 94dvh; overflow: hidden; }
+      .gdscroll { overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+      .gdpics { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; aspect-ratio: 1 / 1; max-height: 52vh; width: 100%; background: var(--line); scrollbar-width: none; }
+      .gdpics::-webkit-scrollbar { display: none; }
+      .gdpics img { flex: 0 0 100%; width: 100%; height: 100%; object-fit: cover; scroll-snap-align: start; }
+      .gdphoto { position: relative; }
+      .gdx { position: absolute; z-index: 3; top: 12px; right: 12px; width: 48px; height: 48px; border-radius: 50%; border: 0; display: grid; place-items: center; color: #fff; background: rgba(0,0,0,.6); cursor: pointer; }
+      .gdbody { padding: 18px 18px 22px; }
+      .gdbody h2 { margin: 0; font-size: 21px; line-height: 1.4; overflow-wrap: anywhere; }
+      .gdprice { font-size: 25px; font-weight: 700; margin-top: 6px; }
+      .gdrv { color: var(--muted); font-size: 16px; margin-top: 2px; }
+      .gdbody p.gddesc { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16.5px; line-height: 1.7; margin: 18px 0 0; }
+      .gdinfo { display: grid; grid-template-columns: auto 1fr; gap: 10px 18px; margin: 18px 0 0; padding: 16px 0 0; border-top: 1px solid var(--line); font-size: 16px; line-height: 1.5; }
+      .gdinfo dt { color: var(--muted); white-space: nowrap; }
+      .gdinfo dd { margin: 0; overflow-wrap: anywhere; }
+      .gdnote { margin: 18px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 16px; line-height: 1.6; }
+      .gdask { display: inline-flex; align-items: center; min-height: 48px; margin-top: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+      .gdfoot { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }
+      .gdfoot .qty { margin: 0; }
+      .gdgo { flex: 1; min-width: 0; min-height: 54px; padding: 0 12px; border: 0; border-radius: 14px; font: inherit; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--on-fill); background: var(--accent); cursor: pointer; }
+      @media (max-width: 359px) { .gdfoot { gap: 8px; padding-left: 10px; padding-right: 10px; } .gdgo { font-size: 16px; padding: 0 6px; } }
+      .gdgo:disabled { opacity: .5; cursor: default; }
+      .otherwallet { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 6px; color: var(--accent); font-size: 16px; font-weight: 600; text-decoration: none; }
+      .gbbody { padding: 14px 16px 0; }
+      .gbtag { display: inline-block; font-size: 16px; font-weight: 700; padding: 3px 10px; border-radius: 999px; color: var(--on-fill); background: var(--accent, #384192); margin-bottom: 8px; }
+      .item.gbitem .nm { font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
+      .item.gbitem .pr { font-size: 21px; font-weight: 700; }
+      .gbbar { height: 8px; border-radius: 99px; background: var(--line); margin: 14px 0 8px; overflow: hidden; }
+      .gbbar i { display: block; height: 100%; border-radius: 99px; background: var(--accent, #384192); }
+      .gbgoal { font-size: 16px; font-weight: 600; }
+      .gbwhen { color: var(--muted); font-size: 16px; margin-top: 4px; }
+      .gbdesc { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.65; margin: 12px 0 0; }
+      /* `.qty button` 은 44px 정사각형이라 글자 단추가 세로로 섰다. */
+      .gbitem .qty .waitbtn { width: 100%; white-space: nowrap; font-weight: 600; }
+      .gbitem .qty { justify-content: flex-end; padding: 14px 16px 0; margin: 0; }
       .qty { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
       /* 결제에서 가장 큰 것이 지갑 열기여야 한다. 주소도 QR 도 그다음이다. */
       .walletbtn { display: block; margin: 12px 0 4px; padding: 16px;
@@ -96,20 +150,20 @@
 
       .ask { margin: 16px 0 24px; padding: 12px; border: 1px solid var(--line);
              border-radius: 12px; background: var(--panel); }
-      .ask h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+      .ask h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
       .ask .row { display: flex; gap: 8px; }
       .ask input { flex: 1; min-height: 46px; min-width: 0; padding: 12px 12px; border-radius: 9px;
                    border: 1px solid var(--line); background: var(--bg); color: var(--fg);
-                   font-size: 15px; font-family: inherit; }
+                   font-size: 16px; font-family: inherit; }
       .ask button { padding: 0 16px; border-radius: 9px; border: 0; background: var(--accent);
-                    color: var(--on-fill); font-size: 15px; min-height: 46px; font-family: inherit; cursor: pointer; }
-      .answer { margin-top: 12px; font-size: 15px; line-height: 1.7;
+                    color: var(--on-fill); font-size: 16px; min-height: 46px; font-family: inherit; cursor: pointer; }
+      .answer { margin-top: 12px; font-size: 16px; line-height: 1.7;
         display: flex; gap: 8px; align-items: flex-start; }
       .answer .anstxt { white-space: pre-wrap; min-width: 0; flex: 1; }
       .ansravi { width: 28px; height: 28px; border-radius: 9px; flex: none; margin-top: 1px; }
       .answer.err { display: block; }
       .answer.err { color: var(--warn); }
-      .aidis { font-size: 12.5px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
+      .aidis { font-size: 16px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
 
       /* ⚠️ 본문만 가운데로 모으면 이 줄은 여전히 화면 끝까지 퍼져서
          **금액과 「주문하기」가 따로 논다.** 같이 모은다.
@@ -118,10 +172,14 @@
              width: 100%; max-width: 560px; bottom: 0; background: var(--bg);
              border-top: 1px solid var(--line); padding: 12px 18px calc(12px + var(--safe-b));
              display: flex; align-items: center; gap: 12px; }
+      /* 띠만 감춘다. 대기 신청·묻기 창이 이 안에 있어서 통째로 숨기면 그 창들도 안 열린다. */
+      .bar.empty { background: none; border-color: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
+      .bar.empty > .tot, .bar.empty > #order { display: none; }
+      .bar.empty .slotwrap { pointer-events: auto; }
       .bar .tot { font-size: 17px; font-weight: 600; }
-      .bar .tot small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+      .bar .tot small { display: block; font-size: 16px; font-weight: 400; color: var(--muted); }
       .bar button { margin-left: auto; padding: 12px 24px; border-radius: 11px; border: 0;
-                    background: var(--accent); color: var(--on-fill); font-size: 15px; font-weight: 600;
+                    background: var(--accent); color: var(--on-fill); font-size: 16px; font-weight: 600;
                     font-family: inherit; cursor: pointer; }
       .bar button:disabled { opacity: 0.4; }
 
@@ -132,16 +190,16 @@
       .pay h2 { margin: 0 0 4px; font-size: 17px; }
       .pay .amt { font-size: 27px; font-weight: 700; margin: 12px 0 4px;
                   font-variant-numeric: tabular-nums; }
-      .pay .fiat { color: var(--muted); font-size: 14px; }
+      .pay .fiat { color: var(--muted); font-size: 16px; }
       .pay svg { width: 200px; height: 200px; margin: 16px auto 8px; display: block;
                  background: #fff; padding: 8px; border-radius: 10px; }
-      .pay code { display: block; font-size: 11.5px; word-break: break-all; color: var(--muted);
+      .pay code { display: block; font-size: 16px; word-break: break-all; color: var(--muted);
                   margin-top: 4px; }
-      .pay .timer { margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--warn); }
+      .pay .timer { margin-top: 12px; font-size: 16px; font-weight: 600; color: var(--warn); }
       .pay .close { margin-top: 16px; width: 100%; padding: 12px; border-radius: 10px;
                     border: 1px solid var(--line); background: var(--bg); color: var(--fg);
-                    font-size: 14px; font-family: inherit; cursor: pointer; }
-      .empty { color: var(--muted); padding: 32px 0; text-align: center; font-size: 14px; }
+                    font-size: 16px; font-family: inherit; cursor: pointer; }
+      .empty { color: var(--muted); padding: 32px 0; text-align: center; font-size: 16px; }
     
       /* 캐릭터. 상태가 바뀔 때 살짝 떠오르며 나타난다 — 애니메이션이 아니라
          "바뀌었다"는 신호다. 움직임을 줄이는 설정을 켠 손님에게는 안 움직인다. */
@@ -164,7 +222,7 @@
       .ravibox img { width: 132px; height: auto; border-radius: 16px;
         animation: ravifloat 3.6s ease-in-out infinite; }
       .ravibox .rt { margin-top: 12px; font-size: 16px; font-weight: 600; }
-      .ravibox .rs { margin-top: 4px; font-size: 14px; color: var(--muted); line-height: 1.6; }
+      .ravibox .rs { margin-top: 4px; font-size: 16px; color: var(--muted); line-height: 1.6; }
       @keyframes ravifloat { 0%,100% { transform: none; } 50% { transform: translateY(-6px); } }
       @media (prefers-reduced-motion: reduce) { .ravibox img { animation: none; } }
 
@@ -231,19 +289,19 @@
       .nowallet { margin-top: 10px; text-align: left; }
       .nowallet summary {
         cursor: pointer;
-        font-size: 15px;          /* 40~70대에게 13px 은 안 읽힌다 */
+        font-size: 16px;          /* 40~70대에게 13px 은 안 읽힌다 */
         padding: 10px 0;
         min-height: 44px;         /* 손가락으로 누를 수 있어야 한다 */
         display: flex;
         align-items: center;
       }
-      .nowallet p { font-size: 15px; line-height: 1.7; margin: 8px 0; }
+      .nowallet p { font-size: 16px; line-height: 1.7; margin: 8px 0; }
       .copyrow { display: flex; gap: 8px; margin: 10px 0 4px; }
-      .copybtn { flex: 1; min-height: 48px; font-size: 15px; border-radius: 10px;
+      .copybtn { flex: 1; min-height: 48px; font-size: 16px; border-radius: 10px;
                  border: 1px solid var(--line); background: var(--bg); color: var(--fg);
                  font-family: inherit; }
       /* 며칠짜리인지. 값보다 먼저 눈에 들어와야 한다 — 그게 사는 이유다. */
-      .span { font-size: 13.5px; color: var(--accent); font-weight: 600; margin-top: 2px; }
+      .span { font-size: 16px; color: var(--accent); font-weight: 600; margin-top: 2px; }
       .statecard.ready { background: var(--accent); color: var(--on-fill); }
       /* 시각 고르기 시트. 손님이 폰을 한 손으로 들고 고른다 —
          버튼은 크고, 목록은 안에서만 구른다. */
@@ -251,23 +309,23 @@
                   display: none; align-items: flex-end; z-index: 60; }
       .slotwrap.on { display: flex; }
       /* 공동구매 대기 — 결제 없이 줄만 선다. 같은 시트 문법. */
-      .waitbar { margin: 8px 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--ravi-tint, #f3eee6); font-size: 15px; }
+      .waitbar { margin: 8px 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--ravi-tint, #f3eee6); font-size: 16px; }
       .waitbar b { font-size: 16px; }
       .waitbar .row2 { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
       .waitbar button, .waitbtn { min-height: 48px; padding: 0 16px; border-radius: 12px; font-size: 16px; }
       #waitwrap { justify-content: center; }
       .waitsheet { max-width: 560px; }
       .waitsheet .walletbtn, .waitsheet .slotno { display: block; width: 100%; box-sizing: border-box; text-align: center; }
-      .waitsheet label { display: block; font-size: 15px; margin: 12px 0 6px; }
+      .waitsheet label { display: block; font-size: 16px; margin: 12px 0 6px; }
       .waitsheet input { width: 100%; min-height: 52px; font-size: 17px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line, #ddd); box-sizing: border-box; }
-      .shipcard { margin-top: 12px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line, #ddd); font-size: 15px; }
+      .shipcard { margin-top: 12px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line, #ddd); font-size: 16px; }
       .slotsheet { background: var(--bg); width: 100%; max-height: 82vh;
                    border-radius: 18px 18px 0 0; padding: 18px 16px 16px;
                    display: flex; flex-direction: column; }
       .slothead { font-size: 18px; font-weight: 700; margin-bottom: 12px; }
       .slotscroll { overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
       .slotday { margin-bottom: 16px; }
-      .slotdate { font-size: 15px; color: var(--muted); margin-bottom: 8px; }
+      .slotdate { font-size: 16px; color: var(--muted); margin-bottom: 8px; }
       .slotrow { display: flex; flex-wrap: wrap; gap: 8px; }
       /* 🔴 56px. 주방·현장에서 젖은 손으로 누른다. 44px 는 여기서 작다. */
       .slotbtn { min-height: 56px; padding: 0 16px; font-size: 17px;
@@ -280,7 +338,7 @@
       /* 예약 시각. 손님이 이 화면을 다시 열어 확인한다 — 크게. */
       .bookcard { border: 1px solid var(--line); border-radius: 16px;
                   padding: 16px; margin: 14px 0; text-align: center; }
-      .booklb { font-size: 14px; color: var(--muted); }
+      .booklb { font-size: 16px; color: var(--muted); }
       .bookwhen { font-size: 24px; font-weight: 700; margin: 6px 0; }
       .slotempty { padding: 24px 8px; font-size: 16px; line-height: 1.7;
                    color: var(--muted); text-align: center; }
@@ -289,7 +347,7 @@
          가게 조명 아래에서 직원이 1초 안에 읽어야 하고, 손님은 폰을 든 채
          줄에서 기다린다. 그래서 QR 230px, 번호 26px. */
       .passwrap { text-align: center; padding: 4px 0 8px; }
-      .passhead { font-size: 15px; color: var(--muted); margin-bottom: 10px; }
+      .passhead { font-size: 16px; color: var(--muted); margin-bottom: 10px; }
       .passcard { border: 1px solid var(--line); border-radius: 16px;
                   padding: 18px 14px 16px; margin-bottom: 14px; background: #fff; }
       .passitem { font-size: 19px; font-weight: 700; margin-bottom: 12px; }
@@ -299,12 +357,12 @@
          그때 직원이 손으로 친다. 붙여 읽기 쉽게 자간을 벌린다. */
       .passcode { font-size: 26px; font-weight: 700; letter-spacing: 3px;
                   margin-top: 10px; font-variant-numeric: tabular-nums; }
-      .passwhen { font-size: 15px; color: var(--muted); margin-top: 6px; }
+      .passwhen { font-size: 16px; color: var(--muted); margin-top: 6px; }
       /* 못 쓰는 표는 회색으로 죽인다. 「기간이 지났다」를 글자로만 적으면
          직원이 QR 만 보고 통과시킨다. */
       .passcard.dead { opacity: .55; }
       .passcard.dead .passqr { filter: grayscale(1); }
-      .passtip { font-size: 14px; color: var(--muted); margin-top: 4px; line-height: 1.6; }
+      .passtip { font-size: 16px; color: var(--muted); margin-top: 4px; line-height: 1.6; }
       .statecard .tk { font-size: 40px; font-weight: 700; line-height: 1.05;
         font-variant-numeric: tabular-nums; }
       .steps { display: flex; align-items: flex-start; gap: 4px; margin-top: 16px; }
@@ -320,18 +378,18 @@
       .stp.on .dot { opacity: 1; }
       /* 지금 단계만 숨 쉰다. 다 채워진 점 셋은 어디가 지금인지 안 알려준다. */
       .stp.on:last-of-type .dot, .stp.on + .stp:not(.on) { }
-      .stp .lb { display: block; margin-top: 6px; font-size: 12.5px; opacity: .6; }
+      .stp .lb { display: block; margin-top: 6px; font-size: 16px; opacity: .6; }
       .stp.on .lb { opacity: 1; font-weight: 600; }
       @media (prefers-reduced-motion: reduce) { .stp .dot { transition: none; } }
-      .soldout { font-size: 14px; color: var(--muted); padding: 0 8px; }
+      .soldout { font-size: 16px; color: var(--muted); padding: 0 8px; }
       /* 몇 개 안 남았을 때만. 서두를 이유가 있을 때만 말한다. */
-      .fewleft { font-size: 13px; color: var(--ravi); font-weight: 600; margin-top: 2px; }
+      .fewleft { font-size: 16px; color: var(--deep); font-weight: 600; margin-top: 2px; }
       /* 가게 공지. 메뉴 위, 눈에 띄되 경고는 아니다 —
          "오늘 쉽니다" 는 나쁜 소식이지 오류가 아니다. */
       .notice { padding: 14px 16px; margin-bottom: 12px; border-radius: 14px;
         background: var(--ravi-tint); border: 1px solid var(--ravi); }
       .notice .nt { font-weight: 700; font-size: 16px; color: var(--fg); }
-      .notice .nb { margin-top: 4px; font-size: 15px; line-height: 1.6;
+      .notice .nb { margin-top: 4px; font-size: 16px; line-height: 1.6;
         color: var(--fg); white-space: pre-wrap; }
 
       /* ── 「내 예약」·꺼짐 안내·결제 전 약속 ─────────────────────────────
@@ -350,7 +408,7 @@
       .mineago { font-size: 16px; color: var(--warn); margin-top: 4px; }
       .minepolicy { font-size: 16px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
       .minecard .steps { color: var(--accent); }
-      .minecard .stp .lb { font-size: 14px; }
+      .minecard .stp .lb { font-size: 16px; }
       .minerow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
       .minebtn, .minerow button, .minerow a { min-height: 48px; padding: 0 16px; border-radius: 12px;
                   font-size: 16px; font-family: inherit; display: inline-flex; align-items: center;
@@ -359,6 +417,7 @@
       #shipform .slotno, #qsform .slotno { background: transparent; color: var(--fg); border: 1px solid var(--line); }
       #s-how { justify-content: flex-start; }
       #s-how button { flex: 1; margin: 0; white-space: nowrap; }
+      .minerow button.wpay { border: 0; color: var(--on-fill); background: var(--accent); font-weight: 700; }
       .minerow button[aria-pressed="true"] { border: 2px solid var(--accent); font-weight: 700; }
       .minerow a.track { background: var(--accent); color: var(--on-fill); border: 0; font-weight: 700; }
       .offcard { margin: 12px 0; padding: 20px 16px; border-radius: 16px; text-align: center;
@@ -372,9 +431,73 @@
       .policybig { font-size: 19px; font-weight: 700; line-height: 1.6; margin: 4px 0 10px; }
       .policysmall { font-size: 16px; color: var(--muted); line-height: 1.6; margin: 6px 0; }
       .policysmall:empty { display: none; }
-      .policymini { font-size: 14px; color: var(--muted); margin-top: 2px; }
+      .policymini { font-size: 16px; color: var(--muted); margin-top: 2px; }
       .bar button, .waitsheet .walletbtn, .slotno { min-height: 48px; }
-</style>
+
+      /* 읽기·누르기 기준(12-30 대표): 글자 16px 이상 · 글자 대비 7 이상 · 누르는 자리 48px 이상. */
+      .qty button { min-width: 52px; min-height: 52px; font-size: 24px; }
+      .qty > span { min-width: 34px; text-align: center; font-size: 20px; font-weight: 700; }
+      select { min-height: 48px !important; }
+      a.walletbtn, button.walletbtn { color: var(--on-fill) !important; }
+      #p-newwallet { color: var(--accent) !important; font-size: 17px !important; font-weight: 600; display: inline-flex; align-items: center; }
+      #paydlg summary, #paydlg button, #paydlg a.walletbtn, #p-newwallet { min-height: 48px; }
+      #paydlg summary { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--accent); font-weight: 600; }
+      #paydlg summary::after { content: ""; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+      #paydlg [open] > summary::after { transform: translateY(2px) rotate(225deg); }
+      :root { --deep: #8a3d06; }
+      @media (prefers-color-scheme: dark) { :root { --deep: #f0b765; } }
+      #p-timer { color: var(--deep); margin: 6px 0 12px; }
+      .paylines { text-align: left; border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin: 12px 0; font-size: 17px; line-height: 1.5; }
+      .paylines > div { display: flex; justify-content: space-between; gap: 12px; }
+      .paylines span { white-space: nowrap; }
+      .paylines small { display: block; font-size: 16px; color: var(--muted); }
+      .paylines .sum { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; font-size: 19px; font-weight: 700; }
+      .needwallet { margin: 12px 0; font-size: 16px; line-height: 1.5; color: var(--muted); }
+      .needwallet a { display: inline-flex; min-height: 48px; align-items: center; color: var(--accent); font-weight: 600; }
+      .needwallet:empty { display: none; }
+      .gdtop { position: absolute; z-index: 2; top: 0; left: 0; right: 0; height: 72px; padding: 0 76px 0 18px; display: flex; align-items: center; font-size: 18px; font-weight: 700; background: var(--bg); border-bottom: 1px solid var(--line); border-radius: inherit; opacity: 0; pointer-events: none; white-space: nowrap; overflow: hidden; }
+      .scrolled > .gdtop { opacity: 1; }
+      .paysteps { text-align: left; font-size: 16px; line-height: 1.7; margin: 12px 0 4px; padding-left: 26px; }
+      .paysteps:empty { display: none; }
+      #p-more > :not(summary) { text-align: center; }
+      #p-more.qrfirst[open] { display: flex; flex-direction: column; }
+      #p-more.qrfirst > summary { order: -3; } #p-more.qrfirst > #p-qrt { order: -2; } #p-more.qrfirst > #p-qrlink { order: -1; }
+      #p-qrt { margin-top: 18px; }
+      #paydlg #p-nowt { border: 1px solid var(--accent); border-radius: 12px; min-height: 52px; }
+      #paydlg #p-nowallet > :not(summary) { text-align: left; }
+      .turn { font-size: 16px; font-weight: 700; line-height: 1.5; color: var(--deep); margin-top: 6px; }
+      #paydlg .nowallet p { margin: 8px 0; }
+      #p-other { display: flex; min-height: 50px; align-items: center; justify-content: center; border: 1px solid var(--accent); border-radius: 12px; text-decoration: none; margin: 6px 0 14px; }
+      #paydlg #p-sent { width: 100%; margin-top: 12px; min-height: 50px; font-size: 17px; }
+      #p-sentsay:not(:empty) { margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: var(--ravi-tint); color: var(--fg); text-align: left; line-height: 1.55; }
+      #paydlg.got :is(#p-send, #p-rvn, #p-fiat, #p-timer, #p-open, #p-steps, #p-openhint, #p-sent, #p-sentsay, #p-notsent, #p-more, #p-nowallet) { display: none; }
+      #paydlg.sent :is(#p-timer, #p-open, #p-steps, #p-openhint, #p-sent, #p-more, #p-nowallet) { display: none; }
+      #paydlg.short :is(#p-moret, #p-copyhint, #p-timer, #p-open, #p-steps, #p-openhint, #p-sent, #p-other, #p-copyamt, #p-qrt, #p-qrlink, #p-nowallet) { display: none; }
+      #paydlg:not(.sent) #p-notsent { display: none; }
+      #paydlg #p-notsent { border: 0; background: none; color: var(--accent); font: inherit; font-size: 16px; font-weight: 600; min-height: 48px; padding: 0 12px; margin-top: 6px; cursor: pointer; }
+      .policysmall ul { margin: 0; padding-left: 20px; } .policysmall li { margin: 4px 0; }
+      .waitbtn { font-size: 17px !important; font-weight: 700; }
+      .waitbtn.wpay { background: var(--accent); color: var(--on-fill); border: 0; }
+      .qty button:disabled { opacity: .45; }
+      body { word-break: keep-all; overflow-wrap: anywhere; }
+      /* 그만두는 단추는 진행 단추와 한눈에 달라야 한다(아래 막대의 단추 색을 물려받던 것). */
+      .slotwrap .slotsheet .slotno { background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
+      /* 라비 한마디 — 귀여움은 표정과 이 한 줄에만. 금액·결제·환불 안내에는 농담을 두지 않는다. */
+      .gdravi { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+      .gdravi img { flex: none; width: 64px; height: 64px; border-radius: 50%; object-fit: cover; object-position: 50% 22%; transform-origin: 50% 90%; animation: ravitilt .7s .35s cubic-bezier(.34,1.4,.64,1) both; }
+      .gdravi p { margin: 0; padding: 11px 15px; border-radius: 18px 18px 18px 5px; background: var(--ravi-tint); font-size: 16px; line-height: 1.5; }
+      @keyframes ravitilt { 0% { transform: rotate(0) } 45% { transform: rotate(-13deg) } 75% { transform: rotate(7deg) } 100% { transform: rotate(0) } }
+      #gdwrap.on { animation: gdfade .2s ease-out; }
+      #gdwrap.on #gdsheet { animation: gdup .36s cubic-bezier(.22,1,.36,1); }
+      @keyframes gdfade { from { opacity: 0 } }
+      @keyframes gdup { from { transform: translateY(60px) } }
+      @media (prefers-reduced-motion: reduce) { .gdravi img, #gdwrap.on #gdsheet { animation: none; } }
+      .openbar.on { color: #14532d; }
+      @media (prefers-color-scheme: dark) { .openbar.on { color: var(--ok); } }
+      #gdsheet .gdx { padding: 0; border-radius: 50%; background: rgba(0,0,0,.8); }
+      #gdsheet .gdgo { font-size: 18px; }
+      @media (max-width: 359px) { .gdfoot { flex-wrap: wrap; justify-content: center; } #gdsheet .gdgo { flex: 1 1 100%; } }
+    </style>
     <script src="/i18n.js"></script>
     <script src="/ravi.js"></script>
       <!-- 카톡·텔레그램에 링크를 붙였을 때 뜨는 카드.
@@ -419,6 +542,8 @@
       <div id="offline" role="status" aria-live="polite"></div>
       <!-- 「내 예약」: 이 브라우저에 저장된 신청(이 가게 주소 한정). 대기 신청도 여기 같이 뜬다. -->
       <section id="mine" class="mine" aria-labelledby="mine-h" hidden></section>
+      <p id="needwallet" class="needwallet"></p>
+      <div id="itemgone" class="gdnote" role="status" hidden></div>
       <div id="menu"><div class="empty">메뉴를 불러오는 중…</div></div>
 
       <section id="qs" class="mine" aria-labelledby="qs-h" hidden></section>
@@ -434,7 +559,7 @@
       </div>
     </main>
 
-    <div class="bar">
+    <div class="bar empty">
       <div class="tot"><span id="total">₩0</span><small id="totrvn"></small></div>
       <button id="order" disabled>주문하기</button>
 
@@ -457,7 +582,7 @@
         <label for="w-name">이름 (선택)</label>
         <input id="w-name" autocomplete="name" maxlength="30" />
         <label for="w-qty">수량</label>
-        <input id="w-qty" type="number" min="1" max="99" value="1" inputmode="numeric" />
+        <input id="w-qty" type="number" min="1" max="10" value="1" inputmode="numeric" />
         <div class="fiat" id="w-say" style="margin-top:10px"></div>
         <button class="walletbtn" id="w-go" style="margin-top:12px">대기 신청하기</button>
         <button class="slotno" id="w-no">그만두기</button>
@@ -468,6 +593,7 @@
       <form class="slotsheet waitsheet" id="shipform" style="overflow-y:auto">
         <div class="slothead" id="shiphead"></div>
         <div class="minerow" id="s-how"></div>
+        <div class="policysmall" id="s-fee"></div>
         <div id="s-fields">
           <label for="s-name" id="s-namel"></label>
           <input id="s-name" autocomplete="name" maxlength="40" />
@@ -506,6 +632,7 @@
     <div class="slotwrap" id="policywrap" role="dialog" aria-modal="true" aria-labelledby="policyhead">
       <div class="slotsheet waitsheet">
         <div class="slothead" id="policyhead"></div>
+        <div class="paylines" id="policylines"></div>
         <div class="policybig" id="policytext"></div>
         <div class="policysmall" id="policyshop"></div>
         <div class="policysmall" id="policywait"></div>
@@ -517,68 +644,51 @@
 
     <dialog id="paydlg">
       <div class="pay">
-        <h2 id="p-title">지갑 열기를 누르세요</h2>
+        <h2 id="p-title"></h2>
         <div class="fiat" id="p-shop"></div>
+        <div class="paylines" id="p-lines"></div>
+        <div class="fiat" id="p-send"></div>
         <div class="amt" id="p-rvn"></div>
         <div class="fiat" id="p-fiat"></div>
-        <!-- 손님은 이 화면을 자기 폰으로 보고 있다. 자기 화면의 QR 을 자기
-             폰으로 찍을 수는 없다. 그래서 누르면 지갑이 열리는 버튼이 먼저다.
-             QR 은 옆 사람 폰이나 태블릿으로 볼 때를 위해 남긴다. -->
-        <a id="p-open" class="walletbtn" href="#">지갑 열기</a>
-        <div class="fiat" id="p-openhint">지갑이 열리면 금액이 채워져 있습니다. 그대로 보내세요.</div>
-        <!-- 지갑이 없는 손님에게 갈 곳을 준다. 가게 로컬이 아니라 rvn.ex.erci.se
-             로 보낸다 — 브라우저 저장소는 출처마다 나뉘어서, 가게 주소에서
-             만든 지갑은 그 가게에서만 보인다. -->
-        <!-- 🔴 여기서 **금액을 들고 가야** 한다. 빈 지갑 화면으로 보내면
-             손님은 12단어를 만들고 나서 「그래서 얼마를 어디로?」에 갇힌다.
-             주소로 돌아올 길이 없다. -->
-        <!-- 🔴 여기가 **손님을 잃는 자리**였다 (그록 감사 2026-08-29).
-             「1분이면 만듭니다」는 **사실이 아니다.** 12단어를 만들고, 종이에
-             적고, 퀴즈를 풀고, 암호까지 정해야 한다. 그 말을 믿고 시작한
-             손님은 **계산대 앞에 선 채 12단어를 받아 적게 된다.**
-             뒤에 줄이 서 있는데.
-
-             > 손님 목적은 주문인데 첫 성공이 시드 백업이 된다. (그록)
-
-             그래서 **지금 살 수 있는 길을 먼저 주고**, 지갑은 집에서 하시게
-             한다. 못 하는 것을 못 한다고 말하는 편이 붙잡는 것보다 낫다. -->
-        <details class="nowallet" id="p-nowallet">
-          <summary>지갑이 없으신가요?</summary>
-          <p>
-            RVN 으로 내시려면 지갑이 필요합니다. 만드는 데 <b>몇 분</b> 걸리고,
-            <b>12단어를 종이에 적어 두셔야</b> 합니다.
-            <b>계산대에서 하시기엔 깁니다.</b>
-          </p>
-          <p>
-            <b>지금은 가게에 말씀해 주세요.</b> 다른 방법으로 받으실 수 있습니다.
-          </p>
-          <p>
-            지갑은 <b>집에서 천천히</b> 만드시면 됩니다 —
-            <a id="p-newwallet" href="https://rvn.ex.erci.se/wallet" target="_blank"
-               rel="noopener">여기서 만듭니다</a>.
-            다음에 오실 때는 이 단추 하나로 끝납니다.
-          </p>
-        </details>
-        <a id="p-qrlink" href="#"><div id="p-qr"></div></a>
-        <code id="p-addr"></code>
-        <!-- 🔴 **다른 지갑을 쓰는 손님의 길.** 위 QR 은 이 화면을 보고 있는
-             손님이 자기 폰으로 찍을 수 없고(자기 화면이다), `raven:` 은 그
-             지갑이 그 형식을 등록해 뒀을 때만 열린다.
-             그러면 남는 길은 **주소와 금액을 옮겨 적는 것**뿐인데, 여태
-             「길게 눌러 복사하세요」라고만 적혀 있었다. 34글자를 손으로
-             옮기다 한 글자만 틀리면 **돈이 남에게 간다.** -->
-        <div class="copyrow">
-          <button class="copybtn" id="p-copyaddr">주소 복사</button>
-          <button class="copybtn" id="p-copyamt">금액 복사</button>
-        </div>
-        <div class="fiat" id="p-copysay"></div>
-        <div class="fiat">다른 지갑을 쓰시면 <b>주소와 금액을 복사</b>해 넣으세요.</div>
         <div class="timer" id="p-timer"></div>
+        <!-- 손님은 이 화면을 자기 폰으로 보고 있다. 자기 화면의 QR 을 자기 폰으로 찍을 수는 없다.
+             그래서 누르면 지갑이 열리는 단추 하나만 크게 두고, 나머지 길은 접어 둔다(12-30 두 채점자가 모두 「여기서 막힌다」).
+             컴퓨터·가게 태블릿에서는 QR 이 주된 길이라 펼쳐 둔다. -->
+        <a id="p-open" class="walletbtn" href="#" target="_blank" rel="noopener"></a>
+        <ol class="paysteps" id="p-steps"></ol>
+        <div class="fiat" id="p-openhint"></div>
+        <button type="button" class="copybtn" id="p-sent"></button>
+        <div class="fiat" id="p-sentsay" role="status" tabindex="-1" style="outline: none"></div>
+        <button type="button" id="p-notsent"></button>
+        <details class="nowallet" id="p-more">
+          <summary id="p-moret"></summary>
+          <a id="p-other" class="otherwallet" href="#"></a>
+          <!-- 34글자를 손으로 옮기다 한 글자만 틀리면 **돈이 남에게 간다.** 그래서 복사 단추를 둔다. -->
+          <div class="fiat" id="p-copyhint"></div>
+          <code id="p-addr"></code>
+          <div class="copyrow">
+            <button class="copybtn" id="p-copyaddr"></button>
+            <button class="copybtn" id="p-copyamt"></button>
+          </div>
+          <div class="fiat" id="p-copysay" role="status"></div>
+          <div class="fiat" id="p-qrt"></div>
+          <a id="p-qrlink" href="#"><div id="p-qr"></div></a>
+        </details>
+        <!-- 🔴 여기가 **손님을 잃는 자리**였다 (그록 감사 2026-08-29). 「1분이면 만듭니다」는 사실이 아니다.
+             못 하는 것을 못 한다고 말하는 편이 붙잡는 것보다 낫다. -->
+        <details class="nowallet" id="p-nowallet">
+          <summary id="p-nowt"></summary>
+          <p id="p-now1"></p>
+          <p id="p-now2"></p>
+          <a id="p-newwallet" href="https://ravenvault.ex.erci.se/wallet/" target="_blank" rel="noopener"></a>
+        </details>
         <div id="p-state"></div>
-        <button class="close" id="p-close">닫기</button>
+        <button class="close" id="p-close"></button>
       </div>
     </dialog>
 
+    <!-- 상품 자세히 보기. 내용은 openItem() 이 채운다. 아래 주문 막대 밖에 둔다 — 안에 두면 막대의 단추 색을 물려받는다. -->
+    <div class="slotwrap" id="gdwrap" role="dialog" aria-modal="true" aria-labelledby="gdname"><div class="slotsheet gdsheet" id="gdsheet"></div></div>
     <script id="mine-logic">
       /* ── 손님 「내 예약」 순수 로직 (RV7 §17·§18·§19·§23) ─────────────────
        *
@@ -633,10 +743,55 @@
             "Shop policy: paid reservations can’t be cancelled or refunded. If the shop can’t provide it for its own reasons, the owner sends the money back personally.",
             "お店の方針: 支払い済みの予約は取消・返金できません。お店の都合でお渡しできない場合は、店主が直接返金します。",
             "店铺政策：已付款的预订不能取消或退款。如因店家原因无法提供，店主会亲自退款。"],
+          gb_tag: ["공동구매", "Group buy", "共同購入", "团购"],
+          gb_policy: ["결제하면 직접 취소할 수 없어요. {0}개가 안 모이면 가게가 돈을 돌려드려요.", "You can’t cancel after paying. If {0} aren’t sold, the shop sends your money back.", "支払い後はご自身で取り消せません。{0}個集まらなければ、お店が返金します。", "付款后无法自行取消。若未凑满{0}件，店家会退款。"],
+          gb_policy1: ["결제하면 직접 취소할 수 없어요. 가게 사정으로 못 드리면 가게가 돈을 돌려드려요.", "You can’t cancel after paying. If the shop can’t deliver, it sends your money back.", "支払い後はご自身で取り消せません。お店の都合でお渡しできない場合は、お店が返金します。", "付款后无法自行取消。若因店家原因无法提供，店家会退款。"],
+          gb_goal: ["목표 {0}개 가운데 {1}개 결제", "{1} of {0} paid", "目標{0}個中{1}個支払い済み", "目标{0}件，已付款{1}件"],
+          gb_sold: ["다 팔렸어요 · 자리가 나면 알려 드려요", "Sold out · we’ll tell you if a spot opens", "売り切れ・空きが出たらお知らせします", "已售完・有名额会通知您"],
+          gb_left: ["{0}개 남았어요", "{0} left", "残り{0}個", "还剩{0}件"],
+          rv_first: ["1등 자리가 비어 있어요! 저는 새라서 못 사요.", "First place is open! I’d buy one, but I’m a bird.", "一番乗りが空いてます！ 私は鳥なので買えません。", "第一名还空着！我是只鸟，买不了。"],
+          rv_more: ["발가락으로 세고 있었는데 발가락이 모자라요.", "I was counting on my toes. I ran out of toes.", "足の指で数えてたら、指が足りなくなりました。", "我用脚趾在数，结果脚趾不够用了。"],
+          rv_near: ["거의 다 왔어요! 저 지금 숨 참고 있어요. 흡!", "So close! I’m holding my breath. Hup!", "あと少し！ 今、息を止めてます。むっ！", "就差一点了！我正憋着气呢，唔！"],
+          rv_ok: ["모였다! 신나서 날 뻔했어요. 걸어왔지만요.", "We did it! I nearly flew. I walked, though.", "集まった！ うれしくて飛びそうでした。歩いてきましたけど。", "凑齐了！我高兴得差点飞起来，不过还是走来的。"],
+          rv_sold: ["앗, 다 팔렸어요. 저도 날개가 있는데 늦었어요.", "Oh no, sold out. I have wings and I was still late.", "あっ、売り切れです。羽があるのに私も遅れました。", "哎呀，卖完了。我有翅膀也没赶上。"],
+          gd_photos: ["사진 {0}장", "{0} photos", "写真{0}枚", "{0}张照片"],
+          gd_see: ["자세히 보기", "See details", "詳しく見る", "查看详情"],
+          gd_close: ["닫기", "Close", "閉じる", "关闭"],
+          gd_by: ["주문 마감", "Order by", "注文締切", "截止日期"],
+          gd_get: ["받는 날", "You get it", "受け取り日", "收货日"],
+          gd_how: ["받는 방법", "How you get it", "受け取り方法", "收货方式"],
+          gd_store: ["가게에서 받기", "Pick up at the shop", "店舗で受け取り", "到店自取"],
+          gd_ship: ["택배", "Delivery", "配送", "快递"],
+          gd_order: ["{0} 주문하기", "Order · {0}", "{0}で注文", "下单 {0}"],
+          gd_add: ["{0}개 담기", "Add {0}", "{0}個入れる", "加入{0}件"],
+          gd_shut: ["지금은 주문을 받지 않아요", "Not taking orders now", "ただいま注文を受け付けていません", "目前不接单"],
+          gd_out: ["다 팔렸어요", "Sold out", "売り切れ", "已售完"],
+          gd_minus: ["하나 빼기", "One fewer", "1つ減らす", "减一件"],
+          gd_plus: ["하나 더", "One more", "1つ増やす", "加一件"],
+          gd_gone: ["찾는 상품이 지금은 없어요. 다른 상품을 둘러보세요.", "That item isn’t here right now. Have a look at the others.", "お探しの商品は今ありません。ほかの商品をご覧ください。", "您要找的商品目前没有，请看看其他商品。"],
+          in_origin: ["원산지", "Origin", "原産地", "产地"],
+          in_amount: ["양·크기", "Amount / size", "量・サイズ", "数量・尺寸"],
+          in_maker: ["만든 곳", "Made by", "作った所", "生产者"],
+          in_storage: ["보관 방법", "Storage", "保存方法", "保存方法"],
+          in_ship: ["택배비", "Shipping", "送料", "运费"],
+          about: ["약 {0}", "About {0}", "約{0}", "约{0}"],
+          sh_feeof: ["지금 {0}을 결제해요. 택배비: {1}", "You pay {0} now. Shipping: {1}", "お支払いは{0}です。送料：{1}", "现在支付{0}。运费：{1}"],
+          in_expiry: ["소비기한", "Use by", "消費期限", "保质期"],
+          pay_title: ["레이븐볼트로 결제하세요", "Pay with RavenVault", "RavenVaultで支払う", "用 RavenVault 付款"],
+          pay_open: ["레이븐볼트로 결제하기", "Pay with RavenVault", "RavenVaultで支払う", "用 RavenVault 付款"],
+          pay_hint: ["금액이 채워진 지갑이 새 창으로 열려요. 보낸 뒤 이 화면으로 돌아오면 주문 상태가 보여요.", "Your wallet opens in a new tab with the amount filled in. Come back here after sending to see your order.", "金額が入ったウォレットが新しい画面で開きます。送ったあと、この画面に戻ると注文の状況が見えます。", "钱包会在新窗口打开并已填好金额。付款后返回此页面即可查看订单状态。"],
+          pay_other: ["이 폰의 다른 지갑 열기", "Open another wallet", "別のウォレットで開く", "用其他钱包打开"],
+          pay_now: ["{0} · 지금 가격으로 계산했어요", "{0} · converted just now", "{0}・現在の価格で計算しました", "{0}・按当前价格计算"],
+          gb_more: ["{0}개 더 모이면 진행해요", "{0} more to go ahead", "あと{0}個で進みます", "再有{0}件即可成团"],
+          gb_ok: ["모였어요 · 진행해요", "Goal met · going ahead", "集まりました・進めます", "已成团・继续进行"],
+          gb_joined: ["{0}개 결제했어요", "{0} paid so far", "{0}個が支払い済み", "已付款{0}件"],
+          gb_when: ["{0}까지 주문 · {1} 받기", "Order by {0} · get it {1}", "{0}まで注文・{1}に受け取り", "{0}前下单・{1}收货"],
+          gb_over: ["마감했어요", "Closed", "締め切りました", "已截止"],
+          gb_wait: ["대기 신청", "Join waitlist", "キャンセル待ち", "候补申请"],
           policy_short: ["결제한 예약은 취소·환불 안 돼요 (가게 사정이면 환불)", "Paid reservations: no cancel/refund (refund if the shop can’t provide)", "支払い済み予約は取消・返金不可(お店の都合なら返金)", "已付款预订不可取消/退款(店家原因除外)"],
           policy_wait: ["결제 없이 「대기 신청」만 하면 마감 전까지 언제든 취소할 수 있어요.", "A free “waitlist request” (no payment) can be cancelled any time before the deadline.", "支払いなしの「キャンセル待ち」は締切前ならいつでも取り消せます。", "不付款的「候补申请」在截止前可随时取消。"],
           policy_shop: ["가게 안내: {0}", "Shop note: {0}", "お店から: {0}", "店家说明: {0}"],
-          policy_ok: ["확인했어요", "I understand", "確認しました", "我已了解"],
+          policy_ok: ["확인하고 계속하기", "Got it, continue", "確認して続ける", "确认并继续"],
           policy_no: ["그만두기", "Go back", "やめる", "返回"],
           offline_title: ["사장님 컴퓨터가 꺼져 있어요", "The shop’s computer is off", "店主のパソコンが切れています", "店主的电脑已关闭"],
           offline_sub: ["사장님이 켜면 다시 열려요. 저장된 내 예약은 아래에 마지막으로 확인한 상태로 보여요.",
@@ -651,7 +806,7 @@
           wait_hint: ["자리가 나면 순서대로 결제 차례를 알려 드려요.", "When a spot opens, you’ll be offered payment in order.", "空きが出たら順番に支払いのご案内をします。", "有名额时将按顺序通知您付款。"],
           wait_offer: ["결제 차례예요 · {0}까지 결제하면 확정돼요", "Your turn to pay · confirmed if paid by {0}", "お支払いの番です・{0}までに支払うと確定", "轮到您付款・{0}前付款即确认"],
           wait_cancel: ["대기 취소", "Cancel waitlist", "キャンセル待ちを取消", "取消候补"],
-          wait_take: ["{0}개 담기", "Add {0} to cart", "{0}個カートへ", "加入{0}件"],
+          wait_take: ["{0}개 주문하기", "Order {0} now", "{0}個注文する", "立即下单{0}件"],
           got: ["받았어요", "I received it", "受け取りました", "我收到了"],
           got_sure: ["물건을 받으셨나요? 누르면 이 주문이 끝나요.", "Did you receive it? This completes the order.", "商品を受け取りましたか？押すとこの注文は完了します。", "您收到商品了吗？点击后此订单完成。"],
           failed: ["지금은 안 돼요. 잠시 뒤에 다시 눌러 주세요.", "Not available right now. Please try again soon.", "今はできません。少し後でもう一度押してください。", "现在无法完成。请稍后再试。"],
@@ -663,7 +818,7 @@
           sh_phone: ["전화번호", "Phone number", "電話番号", "电话号码"],
           sh_addr: ["주소 (동·호수까지)", "Full address", "住所（部屋番号まで）", "详细地址"],
           sh_memo: ["배송 메모 (선택)", "Delivery note (optional)", "配送メモ（任意）", "配送备注（选填）"],
-          sh_refund: ["환불받을 RVN 주소 (거래소에서 보낸다면 꼭 적어 주세요)", "RVN address for refunds (please fill in if you pay from an exchange)", "返金を受け取るRVNアドレス（取引所から送る場合は必ずご記入ください）", "接收退款的 RVN 地址（从交易所付款请务必填写）"],
+          sh_refund: ["환불받을 RVN 주소 (선택) · 레이븐볼트로 결제하면 비워 두셔도 돼요. 거래소에서 보낸다면 꼭 적어 주세요.", "RVN address for refunds (optional). Leave it empty if you pay with RavenVault. Required if you pay from an exchange.", "返金を受け取るRVNアドレス（任意）。RavenVaultで支払う場合は空欄でかまいません。取引所から送る場合は必ずご記入ください。", "接收退款的 RVN 地址（选填）。用 RavenVault 付款可留空，从交易所付款请务必填写。"],
           ol_copy: ["주문 링크 복사", "Copy order link", "注文リンクをコピー", "复制订单链接"],
           ol_done: ["복사했어요. 다른 폰에서도 이 링크로 주문을 볼 수 있어요. 남에게 주지 마세요.", "Copied. Open it on any phone to see this order. Keep it to yourself.", "コピーしました。他のスマホでもこの注文を見られます。他人に渡さないでください。", "已复制。在其他手机上也能查看此订单，请勿转给他人。"],
           sh_agree: ["이름·전화번호·주소를 이 물건을 보내는 데 쓰도록 판매자에게 전해요. 판매자 컴퓨터에 저장되고, 보낸 뒤 90일이 지나면 지워져요. (필수)",
@@ -688,6 +843,64 @@
           qs_wait: ["판매자 답을 기다리고 있어요", "Waiting for the seller’s reply", "販売者の返事を待っています", "正在等待卖家回复"],
           qs_me: ["나", "Me", "自分", "我"],
           qs_seller: ["판매자", "Seller", "販売者", "卖家"],
+          n_of: ["{0}개", "× {0}", "{0}個", "{0}件"],
+          sum: ["모두", "Total", "合計", "合计"],
+          pick_n: ["+를 눌러 담아 주세요", "Tap + to add items", "+を押して選んでください", "请点+选择数量"],
+          policy_back: ["가게가 RVN으로 직접 보내요. 저절로 돌아오지 않아요.\n정해진 환불 기한은 없어요.\n보통 보내신 RVN 개수로 돌려드려요. 원화 값은 그때 달라질 수 있어요.", "The shop sends refunds itself in RVN. They are not automatic.\nThere is no set refund deadline.\nUsually you get back the RVN you sent. Its value in money may differ.", "返金はお店がRVNで直接送ります。自動ではありません。\n返金の期限は決まっていません。\n通常は送ったRVNの数量で返します。換算額は変わることがあります。", "退款由店家以 RVN 直接发送，不会自动退回。\n没有固定的退款期限。\n通常按您支付的 RVN 数量退还，折算金额可能不同。"],
+          sh_fee: ["지금 {0}을 결제해요. 택배비는 여기서 더하지 않아요. 따로 내야 하는지는 가게에 물어봐 주세요.", "You pay {0} now. Shipping isn’t added here. Ask the shop if there is a separate fee.", "お支払いは{0}です。送料はここでは加算しません。別途必要かはお店にお尋ねください。", "现在支付{0}。此处不加运费，是否另收请咨询店家。"],
+          sh_fee0: ["지금 {0}을 결제해요.", "You pay {0} now.", "お支払いは{0}です。", "现在支付{0}。"],
+          wait_mine: ["회원님 자리 {0}개를 맡아 두었어요.", "We’re holding {0} for you.", "お客様の{0}個を取り置きしています。", "已为您预留{0}件。"],
+          wait_by: ["{0}까지 결제해 주세요.", "Please pay by {0}.", "{0}までにお支払いください。", "请在{0}前付款。"],
+          pay_left: ["{0}분 {1}초 안에 보내 주세요", "Please send within {0}:{1}", "{0}分{1}秒以内に送ってください", "请在{0}分{1}秒内付款"],
+          pay_late: ["시간이 지났어요. 이미 보내셨으면 다시 보내지 말고 기다려 주세요. 아직이면 창을 닫고 다시 주문해 주세요.", "Time is up. If you already sent it, don’t send again, just wait. If not, close this and order again.", "時間が過ぎました。送金済みなら再送せずお待ちください。まだなら閉じて注文し直してください。", "时间已过。若已付款请勿重复付款，请稍候。若尚未付款，请关闭后重新下单。"],
+          sent_btn: ["이미 보냈어요", "I’ve already sent it", "もう送りました", "我已付款"],
+          sent_say: ["확인하고 있어요. 다시 보내지 마세요. 들어오면 이 화면이 바로 바뀌어요. 창을 닫아도 「내 예약」에서 볼 수 있고, 10분이 지나도 그대로면 가게에 물어봐 주세요.", "Checking now. Please don’t send again. This screen changes as soon as it arrives. You can close it and look under “My orders”. If nothing changes after 10 minutes, ask the shop.", "確認しています。もう一度送らないでください。届くとこの画面が変わります。閉じても「マイ予約」で見られます。10分たっても変わらなければお店にお尋ねください。", "正在确认，请勿重复付款。到账后此页面会立即更新。关闭后也可在“我的预约”中查看。若10分钟后仍无变化，请咨询店家。"],
+          st_no: ["주문번호", "Order no.", "注文番号", "订单号"],
+          st_s1: ["결제", "Paid", "支払い", "付款"],
+          st_waiting: ["돈이 들어오기를 기다려요", "Waiting for your payment", "入金を待っています", "正在等待付款"],
+          sts_waiting: ["들어오면 이 화면이 저절로 바뀌어요.", "This screen changes by itself when it arrives.", "届くとこの画面が自動で変わります。", "到账后此页面会自动更新。"],
+          st_short: ["금액이 모자라요", "The amount is short", "金額が足りません", "金额不足"],
+          sts_short: ["같은 주소로 나머지를 보내 주세요.", "Please send the rest to the same address.", "同じアドレスに残りを送ってください。", "请将剩余金额付到同一地址。"],
+          st_expired: ["시간이 지난 뒤에 들어왔어요", "It arrived after the time limit", "時間を過ぎて届きました", "在时限之后到账"],
+          sts_expired: ["돈은 가게에 들어와 있어요. 카운터에 보여 주세요.", "The shop has your money. Please show this at the counter.", "お金はお店に届いています。カウンターでお見せください。", "款项已到店家。请在柜台出示。"],
+          stl_expired: ["돈은 가게에 들어와 있어요. 다시 보내지 말고 가게의 답을 기다려 주세요.", "The shop has your money. Don’t send again; please wait for the shop.", "お金はお店に届いています。再送せず、お店の返事をお待ちください。", "款项已到店家。请勿重复付款，等待店家答复。"],
+          st_paid: ["결제됐어요", "Payment received", "支払いが完了しました", "付款成功"],
+          sts_paid: ["가게가 곧 시작해요.", "The shop will start soon.", "まもなくお店が始めます。", "店家即将开始准备。"],
+          sent_t: ["결제를 확인하고 있어요", "Checking your payment", "お支払いを確認しています", "正在确认付款"],
+          sent_amt: ["주문 금액", "Order total", "注文金額", "订单金额"],
+          sent_not: ["아직 안 보냈어요", "I haven’t sent it yet", "まだ送っていません", "我还没付款"],
+          stl_wait: ["{0}개가 모이면 진행해요. 안 모이면 가게가 돈을 돌려드려요. 「내 예약」에서 언제든 볼 수 있어요.", "It goes ahead once {0} are sold. If not, the shop sends your money back. See it any time under “My orders”.", "{0}個集まると進みます。集まらなければお店が返金します。「マイ予約」でいつでも見られます。", "凑满{0}件即成团，未凑满由店家退款。可随时在“我的预约”中查看。"],
+          stl_paid: ["받는 날에 맞춰 준비할게요. 「내 예약」에서 언제든 볼 수 있어요.", "It will be ready for your date. See it any time under “My orders”.", "受け取り日に合わせて準備します。「マイ予約」でいつでも見られます。", "将按收货日准备。可随时在“我的预约”中查看。"],
+          st_making: ["만드는 중", "Being made", "作っています", "制作中"],
+          sts_making: ["조금만 기다려 주세요.", "Just a moment, please.", "少々お待ちください。", "请稍候。"],
+          stl_making: ["가게가 준비하고 있어요.", "The shop is preparing it.", "お店が準備しています。", "店家正在准备。"],
+          st_ready: ["나왔어요", "Ready", "できました", "已完成"],
+          sts_ready: ["카운터에서 받아 가세요.", "Please pick it up at the counter.", "カウンターでお受け取りください。", "请到柜台领取。"],
+          stl_ready: ["준비가 끝났어요.", "It’s ready.", "準備ができました。", "已准备好。"],
+          st_done: ["전달됐어요", "Delivered", "お渡ししました", "已交付"],
+          sts_done: ["감사합니다.", "Thank you.", "ありがとうございました。", "谢谢。"],
+          stl_done: ["감사합니다.", "Thank you.", "ありがとうございました。", "谢谢。"],
+          pay_send: ["보낼 금액", "Amount to send", "送る金額", "付款金额"],
+          pay_s1: ["단추를 눌러 지갑을 열어요", "Tap the button to open your wallet", "ボタンを押してウォレットを開く", "点击按钮打开钱包"],
+          pay_s2: ["금액을 확인하고 보내요", "Check the amount and send", "金額を確認して送る", "确认金额并付款"],
+          pay_s3: ["이 화면으로 돌아와요", "Come back to this screen", "この画面に戻る", "返回此页面"],
+          pay_once: ["보낸 돈이 여기 보이기까지 몇 분 걸릴 수 있어요. 두 번 보내지 마세요. 5분이 지났으면 보내지 말고 다시 주문해 주세요.", "It can take a few minutes to show here. Please don’t send twice. After 5 minutes, don’t send; order again.", "反映まで数分かかることがあります。二重に送らないでください。5分を過ぎたら送らずに注文し直してください。", "到账显示可能需要几分钟，请勿重复付款。超过5分钟请勿付款，重新下单。"],
+          pay_qr: ["다른 기기의 지갑으로 찍을 때", "To scan with another device", "ほかの端末で読み取る場合", "用其他设备扫码时"],
+          need_w: ["레이븐코인(RVN) 지갑으로 결제해요.", "You pay with a Ravencoin (RVN) wallet.", "レイブンコイン（RVN）のウォレットで支払います。", "使用渡鸦币（RVN）钱包付款。"],
+          wait_go: ["{0}개 · {1} 주문하기", "Order {0} · {1}", "{0}個・{1}を注文する", "下单{0}件・{1}"],
+          pay_more: ["다른 방법으로 결제하기", "Other ways to pay", "ほかの方法で支払う", "其他付款方式"],
+          pay_copy: ["다른 지갑에서는 주소와 금액을 복사해 넣으세요.", "In another wallet, copy in the address and amount.", "ほかのウォレットではアドレスと金額をコピーして入れてください。", "使用其他钱包时，请复制地址和金额。"],
+          pay_caddr: ["주소 복사", "Copy address", "アドレスをコピー", "复制地址"],
+          pay_camt: ["금액 복사", "Copy amount", "金額をコピー", "复制金额"],
+          pay_addr: ["주소", "Address", "アドレス", "地址"],
+          pay_amt: ["금액", "Amount", "金額", "金额"],
+          pay_copied: ["복사했어요: {0}", "Copied: {0}", "コピーしました：{0}", "已复制：{0}"],
+          pay_nocopy: ["복사가 막혀 있어요. 위 글자를 길게 눌러 주세요.", "Copy is blocked. Press and hold the text above.", "コピーできません。上の文字を長押ししてください。", "无法复制，请长按上方文字。"],
+          nw_t: ["지갑이 없으신가요?", "No wallet yet?", "ウォレットがない方", "还没有钱包？"],
+          nw_1: ["결제하려면 지갑과 그 안의 RVN이 있어야 해요. 지갑을 만드는 데 몇 분 걸리고, 지갑 단어 12개를 종이에 적어 두셔야 해요.", "To pay you need a wallet with RVN in it. Making one takes a few minutes, and you must write down 12 wallet words on paper.", "お支払いにはRVNの入ったウォレットが必要です。作成には数分かかり、12個の単語を紙に書き留める必要があります。", "付款需要存有 RVN 的钱包。创建需要几分钟，并须将12个单词写在纸上。"],
+          nw_2: ["만드는 동안 이 주문 시간이 지나면 다시 주문하시면 돼요. 가게에 계시면 다른 방법이 있는지 물어보세요.", "If this order times out meanwhile, just order again. If you’re at the shop, ask whether there is another way to pay.", "その間に時間が過ぎたら、もう一度注文してください。お店にいる場合は、ほかの方法があるか聞いてください。", "若期间订单超时，重新下单即可。若您在店内，请询问是否有其他付款方式。"],
+          nw_go: ["지갑 만들기", "Make a wallet", "ウォレットを作る", "创建钱包"],
+          wait_free: ["방금 자리가 났어요! 바로 주문하실 수 있어요.", "A spot just opened up! You can order right away.", "空きが出ました！すぐに注文できます。", "刚刚有名额了！现在就可以下单。"],
           wait_ok: ["신청했어요. 차례가 오면 가게가 알려 드려요.", "You're on the list. The shop will contact you when it's your turn.", "申し込みました。順番が来たらお店から連絡します。", "已登记。轮到您时店家会联系您。"],
           wait_word: ["대기 신청", "Waitlist", "キャンセル待ち", "候补申请"],
         };
@@ -891,7 +1104,7 @@
     </script>
     <script>
       const $ = (id) => document.getElementById(id);
-      let shop = {}, items = [], cart = {}, left = {}, rate = null, symbol = "₩", currency = "KRW";
+      let shop = {}, items = [], cart = {}, left = {}, joined = {}, rate = null, symbol = "₩", currency = "KRW";
       let openState = { open: true, say: "" };
       // 손님 QR 이 ?table=3 을 달고 있으면 그 자리에서 온 주문이다. 없으면
       // 카운터 주문 — 지금까지처럼 번호로 부른다.
@@ -923,6 +1136,7 @@
         });
         $("total").textContent = fmt(0);
         $("totrvn").textContent = "";
+        document.querySelector(".bar").classList.add("empty");
         $("order").disabled = true;
         $("order").textContent = "주문하기";
         paying = false;
@@ -988,6 +1202,142 @@
       // 공격이 된다. data: 도 막는다 — 이미지인 척하는 스크립트가 들어온다.
       const safeUrl = (u) => (/^https?:\/\//i.test(String(u || "")) ? String(u) : "");
 
+      const picsOf = (it) => [it.image].concat(Array.isArray(it.images) ? it.images : []).filter((c) => typeof c === "string" && c).map((c) => c.replace(/[^A-Za-z0-9]/g, "")).slice(0, 5);
+      const INFO_KEYS = ["origin", "amount", "maker", "storage", "expiry", "ship"];
+      const infoOf = (it) => INFO_KEYS.map((k) => [k, String((it.info && typeof it.info === "object" && it.info[k]) || "").trim().slice(0, 80)]).filter(([, v]) => v);
+      const hasMore = (it) => !!(it.image || it.desc || infoOf(it).length);
+      /** 공동구매가 지금 어디쯤인지. 모인 수는 **결제한 수량**만 센다(서버 `joined`). */
+      function gbState(it) {
+        const g = it.group || {}, d = new Date();
+        const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        return { min: Math.max(1, Number(g.min) || 1), got: Number(joined[it.name]) || 0, over: String(g.deadline) < today, sold: left[it.name] === 0 };
+      }
+      const dayText = (v) => {
+        const p = String(v).split("-").map(Number);
+        if (p.length !== 3 || p.some((n) => !n)) return String(v || "");
+        try { return new Intl.DateTimeFormat({ ko: "ko-KR", en: "en-US", ja: "ja-JP", zh: "zh-CN" }[L] || "ko-KR", { month: "long", day: "numeric", weekday: "short" }).format(new Date(p[0], p[1] - 1, p[2])); }
+        catch { return `${p[1]}/${p[2]}`; }
+      };
+      const rvnLine = (it, n = 1) => rate && currency !== "RVN" && (!it.currency || it.currency === currency) ? tr("about", fmtRvn((n * (it.price || 0)) / rate)) : "";
+      /** 모인 정도. 막대·왼쪽 글·오른쪽 글이 모두 같은 목표(min)를 기준으로 말한다. */
+      function gbGoal(it) {
+        const { min, got, over, sold } = gbState(it);
+        if (over) return "";
+        if (sold) return `<div class="gbgoal">${esc(tr("gb_sold"))}</div>`;
+        const few = typeof left[it.name] === "number" && left[it.name] <= 5 ? `<b class="fewleft">${esc(tr("gb_left", left[it.name]))}</b>` : "";
+        if (min <= 1) return few ? `<div class="gbgoal">${few}</div>` : "";
+        return `<div class="gbbar"><i style="width:${Math.min(100, Math.round((got / min) * 100))}%"></i></div><div class="gbgoal">${esc(got >= min ? tr("gb_ok") : tr("gb_more", min - got))}<span>${esc(tr("gb_goal", min, got))}</span>${few}</div>`;
+      }
+      function raviSays(it) {
+        const { min, got, over, sold } = gbState(it);
+        if (over || (min <= 1 && !sold)) return "";
+        const [k, face] = sold ? ["rv_sold", "worry"] : got >= min ? ["rv_ok", "happy"] : got === 0 ? ["rv_first", "hello"] : min - got <= 3 ? ["rv_near", "wait"] : ["rv_more", "worry"];
+        return `<div class="gdravi"><img src="/raven-${face}.webp" alt="" /><p>${esc(tr(k))}</p></div>`;
+      }
+      const qtyBox = (i) => `<button data-m="${i}" aria-label="${esc(tr("gd_minus"))}">−</button><span id="c${i}">${cart[i] || 0}</span><button data-p="${i}" aria-label="${esc(tr("gd_plus"))}">+</button>`;
+
+      /** 공동구매 한 상품 카드. 누르면 자세히 보기가 열린다. */
+      function gbItem(it, i) {
+        const g = it.group, { over, sold } = gbState(it), pics = picsOf(it);
+        return `<div class="item gbitem">
+          ${pics.length ? `<div class="gbpic"><img src="/ipfs/${pics[0]}" alt="" loading="lazy" onerror="this.style.visibility='hidden'" />${pics.length > 1 ? `<span class="gbmore">${esc(tr("gd_photos", pics.length))}</span>` : ""}</div>` : ""}
+          <div class="gbbody"><span class="gbtag">${esc(tr("gb_tag"))}</span>
+            <div class="nm"><button type="button" class="openitem" data-open="${i}">${esc(it.name || "")}</button></div>
+            <div class="pr">${fmt(it.price || 0, it.currency)}</div>
+            ${rvnLine(it) ? `<div class="rv">${rvnLine(it)}</div>` : ""}
+            ${gbGoal(it)}
+            ${over ? "" : `<div class="gbwhen">${esc(tr("gb_when", dayText(g.deadline), dayText(g.pickup)))}</div>`}
+            ${it.desc ? `<p class="gbdesc">${esc(String(it.desc).slice(0, 1000))}</p>` : ""}
+            <div class="seemore">${esc(tr("gd_see"))}</div></div>
+          <div class="qty">${over ? `<span class="soldout">${esc(tr("gb_over"))}</span>` : sold ? `<button class="waitbtn" data-w="${i}">${esc(tr("gb_wait"))}</button>` : qtyBox(i)}</div>
+        </div>`;
+      }
+
+      /** 상품 자세히 보기. 공동구매도 보통 메뉴도 같은 창을 쓴다. */
+      let gdBack = null;
+      function closeItem() { $("gdwrap").classList.remove("on"); document.body.style.overflow = ""; if (gdBack && gdBack.isConnected) gdBack.focus(); gdBack = null; }
+      const myTurn = (name) => waitsLoad().find((w) => w.item === name && w.state === "offered" && (!w.until || w.until * 1000 > Date.now()));
+      const untilText = (u) => { const d = new Date(u * 1000), p = (n) => String(n).padStart(2, "0"); return `${dayText(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`)} ${d.toLocaleTimeString({ ko: "ko-KR", en: "en-US", ja: "ja-JP", zh: "zh-CN" }[L] || "ko-KR", { hour: "numeric", minute: "2-digit" })}`; };
+      const turnBtn = (w) => { const it = items.find((x) => x.name === w.item); return it ? tr("wait_go", w.qty, fmt(w.qty * (it.price || 0), it.currency)) : tr("wait_take", w.qty); };
+      const turnLine = (w) => w ? `<div class="turn" role="status">${esc(tr("wait_mine", w.qty))}${w.until ? `<br>${esc(tr("wait_by", untilText(w.until)))}` : ""}</div>` : "";
+      function takeTurn(w) {
+        const i = items.findIndex((it) => it.name === w?.item);
+        if (!w || i < 0) return;
+        waitPay = { id: w.id, key: w.key, item: w.item, qty: w.qty };
+        // 결제 차례 몫은 서버가 비워 두고 있으니, 화면의 「품절」과 상관없이 담는다.
+        left[w.item] = Math.max(Number(left[w.item]) || 0, w.qty);
+        cart[i] = 0;
+        bump(i, w.qty);
+        openItem(i); // 무엇을 몇 개 사는지 보고 바로 주문한다
+      }
+      function openItem(i) {
+        const it = items[i];
+        if (!it) return;
+        const g = it.group, st = g ? gbState(it) : null, pics = picsOf(it), over = !!st && st.over, sold = left[it.name] === 0;
+        const cap = typeof left[it.name] === "number" ? left[it.name] : Infinity;
+        let n = Math.max(1, Math.min(cap, cart[i] || 1));
+        const how = [shop.pickup ? tr("gd_store") : "", shop.delivery ? tr("gd_ship") : ""].filter(Boolean).join(" · ");
+        const rows = [...(g && !over ? [[tr("gd_by"), dayText(g.deadline)], [tr("gd_get"), dayText(g.pickup)]] : []), ...(how && it.kind !== "pass" ? [[tr("gd_how"), how]] : []), ...infoOf(it).map(([k, v]) => [tr("in_" + k), v])];
+        $("gdsheet").innerHTML = `<button type="button" class="gdx" id="gdx" aria-label="${esc(tr("gd_close"))}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+          <div class="gdtop" aria-hidden="true">${esc(it.name || "")}</div>
+          <div class="gdscroll">
+            ${pics.length ? `<div class="gdphoto"><div class="gdpics" id="gdpics" ${pics.length > 1 ? 'tabindex="0"' : ""}>${pics.map((c) => `<img src="/ipfs/${c}" alt="${esc(it.name || "")}" onerror="this.style.visibility='hidden'" />`).join("")}</div>${pics.length > 1 ? `<span class="gbmore" id="gdnth">1 / ${pics.length}</span>` : ""}</div>` : `<div style="height:44px"></div>`}
+            <div class="gdbody">${g ? `<span class="gbtag">${esc(tr("gb_tag"))}</span>` : ""}
+              <h2 id="gdname">${esc(it.name || "")}</h2>
+              ${spanOf(it) ? `<div class="span">${spanOf(it)}</div>` : ""}
+              <div class="gdprice">${fmt(it.price || 0, it.currency)}</div>
+              ${rvnLine(it) ? `<div class="gdrv">${rvnLine(it)}</div>` : ""}
+              ${g ? turnLine(waitPay?.item === it.name ? myTurn(it.name) : null) || gbGoal(it) : ""}
+              <p class="gdnote" id="gdfree" role="status" hidden>${esc(tr("wait_free"))}</p>
+              ${g && !over ? `<dl class="gdinfo gdwhen">${rows.slice(0, 2).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
+              ${g ? raviSays(it) : ""}
+              ${it.desc ? `<p class="gddesc">${esc(String(it.desc).slice(0, 2000))}</p>` : ""}
+              ${rows.length > (g && !over ? 2 : 0) ? `<dl class="gdinfo">${rows.slice(g && !over ? 2 : 0).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
+              ${g && !over ? `<div class="gdnote">${esc(st.min > 1 ? tr("gb_policy", st.min) : tr("gb_policy1"))}</div>` : ""}
+              <button type="button" class="gdask" id="gdask">${esc(tr("qs_title"))}</button>
+            </div>
+          </div>
+          <div class="gdfoot">${over || (sold && !g) ? `<button type="button" class="gdgo" disabled>${esc(over ? tr("gb_over") : tr("gd_out"))}</button>` : sold ? `<button type="button" class="gdgo" id="gdwait">${esc(myTurn(it.name) ? tr("wait_take", myTurn(it.name).qty) : tr("gb_wait"))}</button>` : !openState.open ? `<button type="button" class="gdgo" disabled>${esc(tr("gd_shut"))}</button>`
+            : `<div class="qty"><button type="button" id="gdm" aria-label="${esc(tr("gd_minus"))}">−</button><span id="gdn" aria-live="polite">${n}</span><button type="button" id="gdp" aria-label="${esc(tr("gd_plus"))}">+</button></div><button type="button" class="gdgo" id="gdgo"></button>`}</div>`;
+        // 다른 것도 담아 뒀으면 여기서 바로 주문하지 않는다 — 모르는 사이에 같이 결제된다.
+        const others = () => items.some((_, k) => k !== i && (cart[k] || 0) > 0);
+        const paint = () => { if (!$("gdgo")) return; $("gdn").textContent = n; $("gdp").disabled = n >= cap; $("gdm").disabled = n <= 1; $("gdgo").textContent = others() ? tr("gd_add", n) : tr("gd_order", fmt(n * (it.price || 0), it.currency)); };
+        paint();
+        if ($("gdgo")) {
+          $("gdm").onclick = () => { n = Math.max(1, n - 1); paint(); };
+          $("gdp").onclick = () => { n = Math.min(cap, n + 1); paint(); };
+          $("gdgo").onclick = () => { const mixed = others(); bump(i, n - (cart[i] || 0)); closeItem(); if (!mixed) $("order").click(); };
+        }
+        if ($("gdwait")) $("gdwait").onclick = () => { closeItem(); const w = myTurn(it.name); if (w) takeTurn(w); else waitAsk(it); };
+        if ($("gdpics") && $("gdnth")) $("gdpics").onscroll = () => { const p = $("gdpics"); $("gdnth").textContent = `${Math.round(p.scrollLeft / Math.max(1, p.clientWidth)) + 1} / ${pics.length}`; };
+        $("gdx").onclick = closeItem;
+        // 내려서 읽을 때 닫기 단추가 글자를 가리지 않게, 사진이 지나가면 머리줄이 생긴다.
+        const sc = $("gdsheet").querySelector(".gdscroll"), ph = $("gdsheet").querySelector(".gdphoto");
+        sc.onscroll = () => $("gdsheet").classList.toggle("scrolled", sc.scrollTop > (ph ? ph.offsetHeight - 72 : 8));
+        $("gdask").onclick = () => { closeItem(); askSeller(null, it); };
+        gdBack = document.activeElement;
+        document.body.style.overflow = "hidden";
+        $("gdwrap").classList.add("on");
+        $("gdx").focus({ preventScroll: true });
+      }
+      $("gdwrap").addEventListener("click", (e) => { if (e.target === $("gdwrap")) closeItem(); });
+      document.addEventListener("keydown", (e) => {
+        if (!$("gdwrap").classList.contains("on")) return;
+        if (e.key === "Escape") return closeItem();
+        if (e.key !== "Tab") return;
+        const f = [...$("gdsheet").querySelectorAll('button:not(:disabled),[tabindex="0"]')], a = f[0], z = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+      });
+      /** 상품 링크: `#item=<상품 이름>`. 알림 글과 폰 장터가 이 모양으로 연다. 한 번 열고 주소창에서 지운다. */
+      function takeItemLink() {
+        const m = /^#item=([^&]{1,900})$/.exec(location.hash);
+        if (!m) return;
+        let name = "";
+        try { name = decodeURIComponent(m[1]); } catch {}
+        history.replaceState(null, "", location.pathname + location.search);
+        const i = items.findIndex((it) => it.name === name || String(it.name || "").trim() === name.trim());
+        if (i >= 0) openItem(i); else if (name.trim()) { $("itemgone").textContent = tr("gd_gone"); $("itemgone").hidden = false; }
+      }
       const fmtRvn = (n) => {
         // 커피 한 잔이 1,183 RVN 이다. 소수점 둘째 자리는 1.5원짜리 정보라
         // 손님에게는 잡음이고, 천단위 구분이 없으면 자릿수를 눈으로 못 센다.
@@ -1047,6 +1397,8 @@
           $("openbar").insertAdjacentHTML("afterend",
             `<div class="tablebar">${TABLE}번 테이블</div>`);
         }
+        // 다 고르고 5분이 흐르는 결제 창에서야 「지갑이 있어야 한다」를 알면 늦다. 태블릿 손님은 점원이 돕는다.
+        $("needwallet").innerHTML = KIOSK ? "" : `${esc(tr("need_w"))} <a href="https://ravenvault.ex.erci.se/wallet/" target="_blank" rel="noopener">${esc(tr("nw_t"))}</a>`;
         openState = r.open || { open: true, say: "" };
         $("openbar").innerHTML = openState.open
           ? `<span class="dot on"></span>지금 영업 중${openState.say ? ` · <span class="sub">${openState.say}</span>` : ""}`
@@ -1056,6 +1408,9 @@
         items = shop.menu || [];
         void refreshAsks();
         left = r.left || {};
+        // 결제 차례를 받은 분 몫은 서버가 따로 비워 두고 있다. 다시 불러와도 품절로 막지 않는다.
+        if (waitPay) left[waitPay.item] = Math.max(Number(left[waitPay.item]) || 0, waitPay.qty);
+        joined = r.joined || {};
 
         // 사장이 고른 색. 값이 이상하면 서버가 이미 기본값으로 바꿔서 준다 —
         // 여기서는 그냥 얹기만 한다. 읽을 수 없는 화면이 나오지 않게 하는 것은
@@ -1073,19 +1428,17 @@
         $("menu").innerHTML = items.length
           ? items
               .map(
-                (it, i) => `<div class="item">
+                (it, i) => it.group ? gbItem(it, i) : `<div class="item">
                   ${it.image ? `<img src="/ipfs/${esc(String(it.image).replace(/[^A-Za-z0-9]/g, ""))}" alt="" loading="lazy"
                        onerror="this.style.visibility='hidden'" />` : ""}
                   <div>
-                    <div class="nm">${esc(it.name || "")}</div>
+                    <div class="nm">${hasMore(it) ? `<button type="button" class="openitem" data-open="${i}">${esc(it.name || "")}</button>` : esc(it.name || "")}</div>
                     <!-- 🔴 **기간권이면 며칠짜리인지 사기 전에 보여야 한다.**
                          「테스트 1개월운동권」처럼 이름에 적힌 가게도 있지만,
                          「자유이용권」이라고만 적힌 가게도 있다. 그러면 손님은
                          **얼마나 쓸 수 있는지 모른 채** 돈을 낸다.
                          이름에 기대지 않고 메뉴에 적힌 값을 그대로 적는다. -->
                     ${spanOf(it) ? `<div class="span">${spanOf(it)}</div>` : ""}
-                    ${it.group ? `<div class="span">공동구매 · ${esc(it.group.pickup)} 받음 · ${esc(it.group.deadline)} 마감${Number(it.group.min) > 1 ? ` · ${esc(it.group.min)}개 모이면 진행` : ""}</div>` : ""}
-                    ${it.group ? `<div class="policymini">${esc(tr("policy_short"))}</div>` : ""}
                     <div class="pr">${fmt(it.price || 0, it.currency)}</div>
                     ${
                       // 🔴 RVN 환산은 **그 품목의 통화가 가게 통화와 같을 때만**
@@ -1093,7 +1446,7 @@
                       //    품목에 원화 환율을 곱하면 **엉뚱한 숫자**가 나온다.
                       //    ⚠️ 모르면 안 보여준다 — 틀린 값을 보여주느니 낫다.
                       rate && currency !== "RVN" && (!it.currency || it.currency === currency)
-                        ? `<div class="rv">${fmtRvn((it.price || 0) / rate)}</div>`
+                        ? `<div class="rv">${esc(tr("about", fmtRvn((it.price || 0) / rate)))}</div>`
                         : ""
                     }
                     ${
@@ -1109,8 +1462,8 @@
                       // 남은 수량. null 은 무제한이라 아무 말도 하지 않는다 —
                       // 대부분의 메뉴가 이것이고, 전부에 숫자가 붙으면 시끄럽다.
                       left[it.name] === 0
-                        ? (it.group ? `<button class="waitbtn" data-w="${i}">대기 신청</button>` : `<span class="soldout">품절</span>`)
-                        : `<button data-m="${i}">−</button><span id="c${i}">0</span><button data-p="${i}">+</button>`
+                        ? `<span class="soldout">품절</span>`
+                        : qtyBox(i)
                     }
                   </div>
                 </div>`
@@ -1130,8 +1483,12 @@
           b.onclick = () => bump(+b.dataset.m, -1);
         });
         document.querySelectorAll("[data-w]").forEach((b) => {
-          b.onclick = () => waitAsk(items[+b.dataset.w]);
+          b.onclick = () => { const it = items[+b.dataset.w], w = myTurn(it?.name); if (w) takeTurn(w); else waitAsk(it); };
         });
+        document.querySelectorAll("[data-open]").forEach((b) => {
+          b.onclick = () => openItem(+b.dataset.open);
+        });
+        takeItemLink();
         void paintWaits();
         if (r.ai) $("ask").style.display = "";
       }
@@ -1167,7 +1524,7 @@
       }
       takeOrderLink();
       // 이미 열린 화면에 주문 링크를 붙여 넣으면 페이지가 다시 열리지 않는다.
-      window.addEventListener("hashchange", () => { takeOrderLink(); void refreshMine(); });
+      window.addEventListener("hashchange", () => { takeOrderLink(); takeItemLink(); void refreshMine(); });
       function mineRecord(entry) { mineSave(M.upsert(mineLoad(), entry)); }
 
       const WAIT_KEY = "rv-waits";
@@ -1181,10 +1538,17 @@
         $("waitwrap").classList.add("on");
         $("w-no").onclick = () => $("waitwrap").classList.remove("on");
         $("w-go").onclick = async () => {
-          const body = { item: it.name, qty: Math.max(1, Math.min(99, Number($("w-qty").value) || 1)), name: $("w-name").value, contact: $("w-contact").value };
+          const body = { item: it.name, qty: Math.max(1, Math.min(10, Number($("w-qty").value) || 1)), name: $("w-name").value, contact: $("w-contact").value };
           $("w-go").disabled = true;
           try {
             const r = await fetch("/api/wait", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
+            if (r.free) { // 그사이 자리가 났다 — 기다리지 말고 바로 산다
+              await load();
+              $("waitwrap").classList.remove("on");
+              openItem(items.findIndex((x) => x.name === it.name));
+              $("gdfree")?.removeAttribute("hidden");
+              return;
+            }
             if (r.error) throw new Error(r.error);
             waitsSave([...waitsLoad(), { id: r.id, key: r.key, item: it.name, qty: body.qty, state: "waiting", checked: Date.now() }]);
             if (KIOSK) { $("w-qty").value = 1; $("w-name").value = $("w-contact").value = ""; $("w-say").textContent = tr("wait_ok"); return; } // 태블릿엔 순번을 남기지 않는다
@@ -1238,6 +1602,8 @@
           offline = false;
         }
         paintMine();
+        // 결제 차례가 됐으면 상품 카드도 「대기 신청」이 아니라 「주문하기」여야 한다.
+        document.querySelectorAll("[data-w]").forEach((b) => { const w = myTurn(items[+b.dataset.w]?.name); if (w) { b.textContent = turnBtn(w); b.classList.add("wpay"); const g = b.closest(".gbitem")?.querySelector(".gbgoal"); if (g) g.innerHTML = turnLine(w); } });
       }
 
       function stepsHtml(st) {
@@ -1258,12 +1624,12 @@
         const ago = (c) => (offline || (c && now - c > 90_000)) ? M.agoText(now, c, L) : "";
 
         const waitCards = waits.map((w) => {
-          const until = w.until ? new Date(w.until * 1000).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+          const until = w.until ? untilText(w.until) : "";
           const a = ago(w.checked);
           return w.state === "offered"
             ? `<div class="minecard wait"><div class="minestate">${esc(w.item)}</div>
                  <div>${esc(tr("wait_offer", until))}</div>${a ? `<div class="mineago">${esc(a)}</div>` : ""}
-                 <div class="minerow"><button data-wpay="${esc(w.id)}" ${offline ? "disabled" : ""}>${esc(tr("wait_take", w.qty))}</button>
+                 <div class="minerow"><button class="wpay" data-wpay="${esc(w.id)}" ${offline ? "disabled" : ""}>${esc(turnBtn(w))}</button>
                  <button data-wx="${esc(w.id)}" ${offline ? "disabled" : ""}>${esc(tr("wait_cancel"))}</button></div></div>`
             : `<div class="minecard wait"><div class="minestate">${esc(w.item)}</div>
                  <div>${esc(tr("wait_n", w.position || "?"))}</div><div class="mineitems">${esc(tr("wait_hint"))}</div>
@@ -1319,14 +1685,7 @@
         });
         box.querySelectorAll("[data-wpay]").forEach((b) => {
           b.onclick = () => {
-            const w = waitsLoad().find((x) => String(x.id) === b.dataset.wpay);
-            const i = items.findIndex((it) => it.name === w?.item);
-            if (!w || i < 0) return;
-            waitPay = { id: w.id, key: w.key };
-            // 결제 차례 몫은 서버가 비워 두고 있으니, 화면의 「품절」과 상관없이 담는다.
-            left[w.item] = Math.max(Number(left[w.item]) || 0, w.qty);
-            cart[i] = 0;
-            bump(i, w.qty);
+            takeTurn(waitsLoad().find((x) => String(x.id) === b.dataset.wpay));
           };
         });
         box.querySelectorAll("[data-ol]").forEach((b) => { b.onclick = async () => {
@@ -1396,9 +1755,12 @@
          눌러야 주문(결제 QR)이 만들어진다. 그만두면 아무것도 만들지 않는다. */
       function askPolicy(chosen) {
         $("policyhead").textContent = tr("policy_title");
-        $("policytext").textContent = tr("policy");
+        const gbs = chosen.map((c) => items.find((it) => it.name === c.name)).filter((it) => it && it.group);
+        $("policytext").textContent = gbs.length === chosen.length ? [...new Set(gbs.map((it) => (gbs.length > 1 ? `${it.name}: ` : "") + (gbState(it).min > 1 ? tr("gb_policy", gbState(it).min) : tr("gb_policy1"))))].join("\n") : tr("policy");
+        $("policytext").style.whiteSpace = "pre-line";
+        $("policylines").innerHTML = orderLines(chosen);
         $("policyshop").textContent = M.shopPolicyNotes(chosen, items).map((n) => tr("policy_shop", n)).join("\n");
-        $("policywait").textContent = chosen.some((c) => items.find((it) => it.name === c.name)?.group) ? tr("policy_wait") : "";
+        $("policywait").innerHTML = gbs.length ? `<ul>${tr("policy_back").split("\n").map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
         $("policyok").textContent = tr("policy_ok");
         $("policyno").textContent = tr("policy_no");
         $("policywrap").classList.add("on");
@@ -1407,6 +1769,20 @@
           $("policyok").onclick = () => close(true);
           $("policyno").onclick = () => close(false);
         });
+      }
+
+      /* 무엇을 몇 개, 얼마에, 언제 받는지. 결제로 가기 전에 한 번에 보인다. 통화가 섞였으면 합계를 지어내지 않는다. */
+      function orderSum(chosen) {
+        const of = (c) => items.find((it) => it.name === c.name) || {}, curs = [...new Set(chosen.map((c) => of(c).currency || currency))];
+        return curs.length === 1 ? fmt(chosen.reduce((n, c) => n + c.qty * (of(c).price || 0), 0), curs[0]) : "";
+      }
+      function orderLines(chosen) {
+        const of = (c) => items.find((it) => it.name === c.name) || {};
+        const curs = new Set(chosen.map((c) => of(c).currency || currency)), sum = chosen.reduce((n, c) => n + c.qty * (of(c).price || 0), 0);
+        const days = [...new Set(chosen.map((c) => of(c).group?.pickup).filter(Boolean))];
+        return chosen.map((c) => `<div><b>${esc(c.name)}</b><span>${esc(tr("n_of", c.qty))}</span></div>`).join("") +
+          (curs.size === 1 ? `<div class="sum"><b>${esc(tr("sum"))}</b><span>${fmt(sum, [...curs][0])}</span></div>` : "") +
+          days.map((d) => `<small>${esc(`${tr("gd_get")} ${dayText(d)}`)}</small>`).join("");
       }
 
       /* 받는 방법. 그만두면 false, 가게에서 받으면 null, 택배면 받는 곳. 받는 곳은 이 브라우저에 저장하지 않는다. */
@@ -1423,6 +1799,10 @@
         // 앞사람이 적은 것이 남지 않게 열 때마다 비운다(가게 태블릿을 같이 쓴다).
         ["s-name", "s-phone", "s-addr", "s-memo", "s-refund"].forEach((id) => { $(id).value = ""; }); $("s-agree").checked = false;
         const paint = () => {
+          const goods = chosen.map((c) => items.find((it) => it.name === c.name)).filter((it) => it && it.kind !== "pass"), fees = goods.map((it) => String(it.info?.ship || "").trim());
+          // 사장님이 적은 택배비가 있으면 그 말을 그대로 보인다. 하나라도 안 적었으면 가게에 물어보라고 한다.
+          $("s-fee").textContent = !courier ? tr("sh_fee0", orderSum(chosen)) : goods.length && fees.every(Boolean)
+            ? tr("sh_feeof", orderSum(chosen), goods.length === 1 ? fees[0] : goods.map((it, k) => `${it.name} ${fees[k]}`).join(" · ")) : tr("sh_fee", orderSum(chosen));
           $("s-how").innerHTML = both ? ["sh_store", "sh_courier"].map((k, i) => `<button type="button" aria-pressed="${courier === !!i}" data-how="${i}">${esc(tr(k))}</button>`).join("") : "";
           $("s-how").querySelectorAll("[data-how]").forEach((b) => { b.onclick = () => { courier = b.dataset.how === "1"; paint(); }; });
           $("s-fields").hidden = !courier || !safe;
@@ -1477,8 +1857,9 @@
         asksSave(keep);
         paintAsks();
       }
-      function askSeller(prev) {
-        $("qshead").textContent = tr(prev ? "qs_more" : "qs_title");
+      /** `about` = 자세히 보기에서 온 상품. 판매자가 어느 상품 질문인지 알게 같이 보낸다. */
+      function askSeller(prev, about) {
+        $("qshead").textContent = tr(prev ? "qs_more" : "qs_title") + (about ? ` · ${about.name}` : "");
         $("qs-hint").textContent = tr("qs_hint"); $("qs-ok").textContent = tr("qs_send"); $("qs-no").textContent = tr("policy_no");
         $("qs-say").textContent = "";
         // 이어서 묻기는 물었던 자리에서. 새 질문만 이야기 채팅을 먼저 권한다.
@@ -1493,7 +1874,7 @@
           ev.preventDefault();
           const text = $("qs-text").value.trim();
           if (!text) return;
-          const cartItem = items.find((_, i) => (cart[i] || 0) > 0);
+          const cartItem = about || items.find((_, i) => (cart[i] || 0) > 0);
           $("qs-ok").disabled = true;
           try {
             const res = await fetch("/api/question", { method: "POST", headers: { "content-type": "application/json" },
@@ -1530,7 +1911,8 @@
         // 담을 때 막는 편이 낫다 — 거절은 이유를 읽어야 하고 담기는 안 읽어도 된다.
         cart[i] = Math.min(cap, Math.max(0, before + d));
         if (cart[i] !== before) { pop($("total")); pop($(`c${i}`)); }
-        $(`c${i}`).textContent = cart[i];
+        const cell = $(`c${i}`); // 다 팔린 카드에는 수량 칸이 없다. 결제 차례를 받은 분은 그 상태에서 담는다.
+        if (cell) cell.textContent = cart[i];
         // 🔴 **통화가 다른 값을 그냥 더하면 안 된다.**
         //    10,000원짜리와 1달러짜리를 함께 담으면 여태 `10001` 이 나왔다.
         //    돈이 걸린 자리에서 이건 가장 나쁜 종류의 조용한 오류다.
@@ -1544,8 +1926,9 @@
           ? "값이 다른 돈으로 적혀 있어 합계를 낼 수 없습니다 — 가게에 말씀해 주세요"
           : fmt(total, [...담긴통화][0]);
         $("totrvn").textContent =
-          rate && currency !== "RVN" && total ? fmtRvn(total / rate) : "";
+          total <= 0 ? (openState.open ? tr("pick_n") : "") : rate && currency !== "RVN" ? tr("about", fmtRvn(total / rate)) : "";
         $("order").disabled = total <= 0 || !openState.open;
+        document.querySelector(".bar").classList.toggle("empty", total <= 0); // 담은 것이 없으면 「₩0 주문하기」를 보이지 않는다
       }
 
       // 결제 창이 떠 있는 동안인가. 떠 있으면 주문하기를 되살리지 않는다.
@@ -1593,11 +1976,12 @@
               // 고른 시각. 예약이 아닌 주문에서는 null 이다.
               at: typeof slotWant === "number" ? slotWant : null,
               // 공동구매 결제 차례로 주문하면 그 대기 줄에 묶는다.
-              wait: waitPay,
+              wait: (() => { const w = chosen.map((c) => myTurn(c.name)).find(Boolean); return w ? { id: w.id, key: w.key } : null; })(),
               ship_to: shipTo,
             }),
           }).then((x) => x.json());
           if (res.error) throw new Error(res.error);
+          waitPay = null; // 이 차례는 이 주문에 묶였다. 다음 주문까지 따라가지 않는다.
 
           // 「내 예약」에 남긴다 — 링크를 잃어도 이 폰에서 이 가게 주소를 열면 보인다.
           {
@@ -1615,76 +1999,63 @@
           }
 
           $("p-shop").textContent = res.shop || "";
-          $("p-rvn").textContent = `${res.quote.rvn} RVN`;
+          $("p-rvn").textContent = `${Number(res.quote.rvn).toLocaleString("en-US", { maximumFractionDigits: 8 })} RVN`;
+          $("p-send").textContent = tr("pay_send");
           $("p-fiat").textContent =
-            currency === "RVN" ? "" : `${fmt(total)} · 지금 시세로 계산했습니다`;
+            currency === "RVN" ? "" : tr("pay_now", fmt(total));
           $("p-addr").textContent = res.address;
           // 표준 URI. 버튼과 QR 이 같은 것을 가리켜야 한다 — 하나만 고치면
           // 다른 하나가 옛 금액을 들고 있게 된다.
           const uri = `raven:${res.address}?amount=${res.quote.rvn}`;
-          $("p-open").href = uri;
-
-          /* 🔴 **`raven:` 를 받아 줄 앱이 없으면 아무 일도 안 일어난다.**
-             폰에 레이븐 지갑이 깔려 있는 손님은 거의 없다. 그런데 화면은
-             조용하다 — 손님은 단추가 고장난 줄 알고, 사장은 왜 결제가 안
-             되는지 모른다. 대표님이 겪으신 것이 정확히 이것이다.
-             (「지갑이 없으신가요?」는 작은 글씨로 아래에 있었고, 아무도 안 읽는다)
-
-             누른 뒤에도 이 화면이 그대로 보이면 = 아무것도 안 열린 것이다.
-             그때 **우리 지갑으로 데려간다** — 금액과 주소가 채워진 채로.
-             `#pay` 로 가면 개발비 1% 도 같은 거래에 실린다. */
-          $("p-open").onclick = (e) => {
-            const web =
-              "https://rvn.ex.erci.se/wallet#pay?to=" +
-              encodeURIComponent(res.address) +
-              "&rvn=" + encodeURIComponent(res.quote.rvn) +
-              "&what=" + encodeURIComponent(res.shop || "주문");
-            let gone = false;
-            // 다른 앱이 열리면 이 화면이 뒤로 밀린다 — 그때는 아무것도 안 한다.
-            const away = () => { gone = true; };
-            document.addEventListener("visibilitychange", away, { once: true });
-            window.addEventListener("blur", away, { once: true });
-            setTimeout(() => {
-              document.removeEventListener("visibilitychange", away);
-              window.removeEventListener("blur", away);
-              if (gone || document.hidden) return;
-              // 1.3초가 지나도 이 화면 그대로 = 받아 줄 지갑이 없다.
-              e.preventDefault();
-              $("p-openhint").innerHTML =
-                "이 폰에는 레이븐 지갑이 없어서 <b>우리 지갑을 엽니다</b> — 금액이 채워져 있습니다.";
-              location.href = web;
-            }, 1300);
-          };
+          /* 🔴 `raven:` 만 두면 받아 줄 앱이 없는 폰에서는 아무 일도 안 일어난다(대표님이 겪으신 것).
+             그래서 큰 단추는 **레이븐볼트 지갑 웹**을 연다 — 주소와 금액이 채워진 채로. 이 화면은 그대로 남는다.
+             1% 는 여기서 안 나눈다. 전액이 가게로 가고, 가게 컴퓨터가 거래를 보고 장부에 한 번 적는다(devfee.rs). */
+          const amount = Number(res.quote.rvn).toFixed(8).replace(/\.?0+$/, "");
+          const label = String(res.shop || "").replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 60);
+          const web = "https://ravenvault.ex.erci.se/wallet/?request=" +
+            encodeURIComponent(`raven:${res.address}?amount=${amount}` + (label ? `&label=${encodeURIComponent(label)}` : ""));
+          $("p-lines").innerHTML = chosen.map((c) => `<div><b>${esc(c.name)}</b><span>${esc(tr("n_of", c.qty))}</span></div>`).join("") +
+            [...(shop.delivery && M.hasGoods(chosen, items) ? [tr(shipTo ? "sh_courier" : "sh_store")] : []),
+             ...[...new Set(chosen.map((c) => items.find((it) => it.name === c.name)?.group?.pickup).filter(Boolean))].map((d) => `${tr("gd_get")} ${dayText(d)}`)]
+              .map((x) => `<small>${esc(x)}</small>`).join("");
+          for (const [id, k] of [["p-moret", "pay_more"], ["p-sent", "sent_btn"], ["p-notsent", "sent_not"], ["p-copyhint", "pay_copy"], ["p-qrt", "pay_qr"], ["p-copyaddr", "pay_caddr"], ["p-copyamt", "pay_camt"], ["p-nowt", "nw_t"], ["p-now1", "nw_1"], ["p-now2", "nw_2"], ["p-newwallet", "nw_go"], ["p-close", "gd_close"]]) $(id).textContent = tr(k);
+          $("p-copysay").textContent = "";
+          $("p-more").open = KIOSK || innerWidth >= 900; $("p-more").classList.toggle("qrfirst", $("p-more").open); $("p-nowallet").open = false;
+          $("p-title").textContent = tr("pay_title");
+          $("p-open").textContent = tr("pay_open");
+          $("p-steps").innerHTML = KIOSK ? "" : ["pay_s1", "pay_s2", "pay_s3"].map((k) => `<li>${esc(tr(k))}</li>`).join("");
+          $("p-openhint").textContent = tr("pay_once");
+          $("p-other").textContent = tr("pay_other");
+          $("p-open").href = web;
+          $("p-other").href = uri;
           // 다른 지갑을 쓰는 손님. 손으로 옮겨 적다 한 글자 틀리면 돈이
           // 남에게 가고, 체인은 되돌리지 않는다.
           const copy = async (text, what) => {
             try {
               await navigator.clipboard.writeText(String(text));
-              $("p-copysay").innerHTML = `<span style="color:var(--ok,#2e7d32)">${what}을(를) 복사했습니다</span>`;
+              $("p-copysay").textContent = tr("pay_copied", what);
             } catch {
               // 클립보드가 막힌 브라우저도 있다. 그때는 골라 두기만 해도
               // 손님이 손가락으로 복사할 수 있다.
-              $("p-copysay").textContent = "복사가 막혀 있습니다 — 위 글자를 길게 눌러 주세요.";
+              $("p-copysay").textContent = tr("pay_nocopy");
             }
           };
-          $("p-copyaddr").onclick = () => copy(res.address, "주소");
-          $("p-copyamt").onclick = () => copy(res.quote.rvn, "금액");
+          $("p-copyaddr").onclick = () => copy(res.address, tr("pay_addr"));
+          $("p-copyamt").onclick = () => copy(res.quote.rvn, tr("pay_amt"));
 
           // 지갑을 새로 만들러 가는 길에도 금액을 실어 보낸다.
-          $("p-newwallet").href =
-            "https://rvn.ex.erci.se/wallet#pay?to=" +
-            encodeURIComponent(res.address) +
-            "&rvn=" + encodeURIComponent(res.quote.rvn) +
-            "&what=" + encodeURIComponent(res.shop || "주문");
+          $("p-newwallet").href = web;
           $("p-qrlink").href = uri;
           $("p-qr").innerHTML = qrSvg(uri);
           countdown(res.quote.expires_at);
+          laterOrder = !!shipTo || chosen.some((c) => items.find((it) => it.name === c.name)?.group);
+          needMore = Math.max(0, ...chosen.map((c) => { const it = items.find((x) => x.name === c.name); if (!it?.group) return 0; const g = gbState(it); return g.got + c.qty < g.min ? g.min : 0; }));
           watchOrder(res.address, res.key);
           paying = true;
           if (KIOSK) {
             // 태블릿에는 지갑이 없다. 손님이 자기 폰으로 QR 을 찍는다.
             $("p-title").textContent = "휴대폰으로 QR을 찍어 결제하세요";
-            $("p-open").style.display = "none";
+            $("p-open").style.display = $("p-other").style.display = "none";
             $("p-openhint").textContent = "가게 화면의 QR을 손님 휴대폰 카메라로 찍으면 지갑이 열립니다.";
           }
           $("paydlg").showModal();
@@ -1713,21 +2084,25 @@
       // 예약한 시각. 손님이 「몇 시였더라」를 다시 볼 곳은 이 화면뿐이다 —
       // 문자도 안 가고 앱도 없다.
       let booking = null;
-      const STATE_KO = {
-        // 아직 돈이 안 들어온 상태. 이 줄이 없어서 서버가 곧장 「결제 확인됨」을
-        // 답했고, 손님은 결제하기도 전에 확인 화면을 봤다.
-        waiting: ["입금을 기다립니다", "결제하시면 이 화면이 저절로 바뀝니다", "wait"],
-        // 돈은 왔는데 모자란다. 이 줄이 없으면 손님은 낸 줄 알고 서 있고,
-        // 가게는 안 온 줄 알고 안 만든다 — 둘 다 상대를 탓하게 된다.
-        short: ["금액이 모자랍니다", "같은 QR로 나머지를 마저 보내 주세요", "worry"],
-        // 견적이 지난 뒤에 온 돈. 시세가 움직였을 수 있어 자동으로 확인하지
-        // 않는다. 돈은 가게 지갑에 들어와 있으니 "없어졌다" 고 말하면 안 된다.
-        expired: ["시간이 지난 뒤 도착했습니다", "돈은 들어왔습니다. 카운터에 보여 주세요", "worry"],
-        paid: ["결제 확인됨", "가게가 곧 시작합니다", "happy"],
-        making: ["만드는 중", "조금만 기다려 주세요", "wait"],
-        ready: ["나왔습니다", "카운터에서 받아 가세요", "happy"],
-        done: ["전달됨", "감사합니다", "hello"],
+      // 상태별 얼굴. 말은 st_* / 택배·공동구매는 stl_* (「카운터에서 받아 가세요」는 택배 손님에게 틀린 말이다).
+      const STATE_FACE = {
+        waiting: "wait", // 아직 돈이 안 들어온 상태
+        short: "worry",  // 돈은 왔는데 모자란다
+        expired: "worry", // 견적이 지난 뒤에 온 돈. 가게 지갑에 들어와 있으니 "없어졌다" 고 말하면 안 된다
+        paid: "happy", making: "wait", ready: "happy", done: "hello",
       };
+      let bought = ""; // 지금 결제 중인 주문에 담겼던 것
+      // 산 것을 그대로 담아 두면 한 번 더 주문하게 된다. 그사이 손님이 새로 담았으면 건드리지 않는다.
+      function dropBought() {
+        const same = bought && JSON.stringify(cart) === bought;
+        bought = "";
+        if (!same) return;
+        cart = {};
+        document.querySelector(".bar").classList.add("empty");
+        void load();
+      }
+      let needMore = 0; // 이 주문까지 세어도 목표가 안 찼으면 그 목표 수. 진행이 정해진 것처럼 말하지 않는다
+      let laterOrder = false; // 나중에 받는 주문(택배·공동구매)
 
       function watchOrder(address, key) {
         clearInterval(statePoll);
@@ -1739,6 +2114,23 @@
         lastShip = "";
         ticket = 0;
         $("p-state").innerHTML = "";
+        $("paydlg").classList.remove("got", "short");
+        // 보냈는데 화면이 그대로일 때 가장 불안하고, 그때 한 번 더 보낸다. 누르면 바로 다시 묻고 안심시킨다.
+        // 결제 단추와 남은 시간도 감춘다 — 「다시 보내지 마세요」 위에 큰 결제 단추가 있으면 또 누른다.
+        // 제목도 바꾼다. 「결제하세요」가 남아 있으면 제목만 읽는 손님이 또 보낸다.
+        let asked = null;
+        const sent = (on) => {
+          if (on && !asked) asked = [$("p-title").textContent, $("p-send").textContent];
+          $("paydlg").classList.toggle("sent", on);
+          $("p-sentsay").textContent = on ? tr("sent_say") : "";
+          if (on || asked) [$("p-title").textContent, $("p-send").textContent] = on ? [tr("sent_t"), tr("sent_amt")] : asked;
+          if (on) $("p-sentsay").focus();
+          else asked = null;
+        };
+        bought = KIOSK ? "" : JSON.stringify(cart);
+        $("p-sent").onclick = () => { sent(true); void tick(); };
+        $("p-notsent").onclick = () => sent(false);
+        sent(false);
         const tick = async () => {
           try {
             const r = await fetch(`/api/order-state?a=${encodeURIComponent(address)}&k=${encodeURIComponent(key || mineLoad().find((e) => e.a === address)?.k || "")}`).then((x) => x.json());
@@ -1773,7 +2165,8 @@
             booking = r.booking || null;
             // 서버가 이 주문을 모른다면 (다시 켜졌거나 오래돼 지워졌다) 아무 말도
             // 하지 않는다. 빈 상자를 그리는 것보다 QR 을 그대로 두는 편이 낫다.
-            if (!STATE_KO[r.state]) return;
+            if (!STATE_FACE[r.state]) return;
+            if (r.state === "waiting" && !lastState) return; // 아직이면 카드를 안 띄운다. 위의 순서·남은 시간이 그 말을 한다
             // 표가 새로 나오면 상태가 그대로여도 다시 그려야 한다.
             const shipNow = r.ship ? `${r.ship.carrier}|${r.ship.number}` : "";
             if (r.state === lastState && passes.length === lastPasses && shipNow === lastShip) return;
@@ -1781,26 +2174,41 @@
             lastPasses = passes.length;
             lastShip = shipNow;
 
-            const [title, sub, face] = STATE_KO[r.state];
+            const face = STATE_FACE[r.state], later = laterOrder && ["expired", "paid", "making", "ready", "done"].includes(r.state);
+            const title = tr(`st_${r.state}`), sub = later && r.state === "paid" && needMore ? tr("stl_wait", needMore) : tr(`${later ? "stl" : "sts"}_${r.state}`);
+            // 돈이 들어왔으면 보내라는 단추·남은 시간을 치운다. 남아 있으면 한 번 더 보낸다.
+            const got = !["waiting", "short"].includes(r.state);
+            $("paydlg").classList.toggle("got", got);
+            if (got) { clearInterval(timer); $("p-title").textContent = title; dropBought(); }
+            // 모자란 돈은 같은 주소로 나머지만 보낸다. 전체 금액이 든 단추·QR 은 감추고 주소를 펼친다.
+            $("paydlg").classList.toggle("short", r.state === "short");
+            if (r.state === "short") {
+              clearInterval(timer);
+              $("paydlg").classList.remove("sent");
+              $("p-title").textContent = title;
+              $("p-sentsay").textContent = "";
+              $("p-send").textContent = tr("sent_amt"); // 큰 숫자는 나머지가 아니라 주문 전체 금액이다
+              $("p-more").open = true;
+              dropBought();
+            }
             const isReady = r.state === "ready";
             // 지금 어디쯤인지. 글자 한 줄로는 "다 됐나 아직인가" 를 못 읽는다.
             const STEPS = ["paid", "making", "ready"];
-            const at = STEPS.indexOf(r.state);
+            const at = laterOrder ? -1 : STEPS.indexOf(r.state);
             const bar = STEPS.map((k, i) => {
               const done = at >= 0 && i <= at;
               return `<div class="stp ${done ? "on" : ""}">
                         <span class="dot"></span>
-                        <span class="lb">${["결제", "만드는 중", "나왔어요"][i]}</span>
+                        <span class="lb">${esc(tr(["st_s1", "st_making", "st_ready"][i]))}</span>
                       </div>`;
             }).join("");
 
             $("p-state").innerHTML =
               `<div class="statecard ${isReady ? "ready" : ""}">
                  <img class="face" src="/raven-${face}.webp" alt="" width="132" height="175" />
-                 ${ticket ? `<div style="font-size:14px;opacity:.8">주문번호</div>
+                 ${ticket ? `<div style="font-size:16px">${esc(tr("st_no"))}</div>
                              <div class="tk">${ticket}</div>` : ""}
-                 <div style="font-size:${isReady ? "21" : "16"}px;font-weight:600;margin-top:4px">${title}</div>
-                 <div style="font-size:14px;opacity:.85;margin-top:4px">${sub}</div>
+                 <div style="font-size:16px;line-height:1.5;margin-top:4px">${esc(sub)}</div>
                  ${at >= 0 ? `<div class="steps">${bar}</div>` : ""}
                </div>`
               + (booking ? bookingHtml(booking) : "")
@@ -1859,8 +2267,8 @@
           // 시세가 흔들리면 가게가 받는 금액이 달라진다. 시간이 지나면 다시 받아야 한다.
           $("p-timer").textContent =
             left > 0
-              ? `이 금액은 ${Math.floor(left / 60)}분 ${left % 60}초 동안 유효합니다`
-              : "시간이 지났습니다. 창을 닫고 다시 주문해 주세요.";
+              ? tr("pay_left", Math.floor(left / 60), String(left % 60).padStart(2, "0"))
+              : tr("pay_late");
           if (left <= 0) clearInterval(timer);
         };
         tick();
@@ -1870,6 +2278,8 @@
       // 닫아도 주문은 살아 있다. 상태 추적을 끊으면 "나왔습니다"가 영영 안
       // 오고, 손님은 카운터에서 자기 커피가 나온 줄 모른 채 서 있게 된다.
       // 시세 타이머만 멈춘다 — 그건 창이 떠 있을 때만 쓸모가 있다.
+      // 뒤로 가기·Esc 로 닫아도 똑같이.
+      $("paydlg").addEventListener("close", () => { if ($("paydlg").classList.contains("sent")) dropBought(); });
       $("p-close").onclick = () => {
         clearInterval(timer);
         $("paydlg").close();

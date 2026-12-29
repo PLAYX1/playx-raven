@@ -41,7 +41,8 @@ export const PHOTO_MESSAGES: Record<PhotoStage, [string, string]> = {
 export function photoErrorText(e: unknown): string {
   return e instanceof PhotoFailure ? PHOTO_MESSAGES[e.stage][Number(e.timedOut)] : "사진을 준비하지 못했습니다. 다른 JPG 또는 PNG 사진을 골라 주세요.";
 }
-export function browserPhotoApi(upload: PhotoApi["upload"]): PhotoApi {
+/** `wide`: 자르지 않고 긴 변을 이만큼으로 줄인다(상품 사진). 0 이면 512 정사각(얼굴·표지). */
+export function browserPhotoApi(upload: PhotoApi["upload"], wide = 0): PhotoApi {
   return {
     async bitmap(file) {
       // WKWebView follows the OS WebKit, not the Tauri version. Blob/File input
@@ -66,10 +67,11 @@ export function browserPhotoApi(upload: PhotoApi["upload"]): PhotoApi {
       } finally { URL.revokeObjectURL(url); }
     },
     canvas(decoded) {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 512;
+      const canvas = document.createElement("canvas"), k = wide ? Math.min(1, wide / Math.max(1, decoded.width, decoded.height)) : 0;
+      canvas.width = wide ? Math.max(1, Math.round(decoded.width * k)) : 512; canvas.height = wide ? Math.max(1, Math.round(decoded.height * k)) : 512;
       const ctx = canvas.getContext("2d");
       if (!ctx || !decoded.width || !decoded.height) throw new PhotoFailure("compress", false);
+      if (wide) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(decoded.source, 0, 0, canvas.width, canvas.height); return canvas; }
       const side = Math.min(decoded.width, decoded.height);
       ctx.drawImage(decoded.source, (decoded.width - side) / 2, (decoded.height - side) / 2, side, side, 0, 0, 512, 512);
       return canvas;

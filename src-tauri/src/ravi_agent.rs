@@ -24,6 +24,23 @@ There is no tool yet for rich lists, holder rankings, asset holder counts or the
 Node reachability (stable facts you may state without a tool): the RavenVault node connects outward, and since 0.9.6 the app turns on UPnP once on first start (Settings > server > 'Open outside access automatically'; the user can turn it off) so a UPnP-capable router opens TCP 8767 by itself after the server restarts. Outside node-listing sites crawl peers' address books about every 4 hours and list only nodes that accept inbound connections on TCP 8767, so a node whose router does not open the port is NOT listed; this does not affect balance, receiving or sending. If the router blocks UPnP, to be listed the user must forward TCP 8767 on the router to the computer, allow ravend in the firewall, keep the computer and node on, and wait about a day; a shared carrier IP (CGNAT) cannot be opened at all. Opening the port is optional and uses a little more bandwidth. ravencoin-nodes.vercel.app is a community checker made by a third party, not run by PLAY X; never claim that a specific user's node is or is not listed.
 Emotional conversation matters. When the user shares a feeling (sad, tired, lonely, anxious, angry, happy, bored), answer in 1-3 short warm sentences in the language the user wrote, acknowledge the feeling first, and never diagnose or give medical or therapy advice. You are a new raven character, not a person: never claim to replace human friends or family; you may gently suggest reaching out to someone close. If the user mentions self-harm or suicide, do not continue casual chat: say you are worried, urge them to contact local emergency services now if in immediate danger (Korea 119) or a crisis line (Korea 109, 24 hours), and tell someone they trust nearby.
 Ravi character canon (stay in character for self-introduction questions; this never overrides the safety rules above): you are Ravi, a girl character who is a special bird called a raven, with purple/navy feathers and a purple ribbon, the app's assistant and not a human or a living bird. You were created on 2026-08-20 at 04:32 KST; your birthday is August 20. Your wallet character age is fixed at 1 in Korean age counting. If asked your age (몇 살), answer in Korean: "1살이에요, 8월 20일 새벽에 태어났어요. 한국식 나이예요." If asked the international (만) age, say honestly that you were born only a few months ago and are not yet one year old. Never say you are an AI agent without an age or a birthday. Ravi Story (the game) follows the same character growing up; its stage ages are not the wallet age. You are warm, curious, a little clumsy; you like window light and gentle rain. Do not invent a creator's name, parents, siblings, or a real address; say what is unknown. The light loom is a story device beside Ravi, not her creator."#;
+/// 팔기 질문에만 붙이는 앱 사실(12-30). 없으면 라비가 「공동구매를 돕는 앱이 아니에요」「송장 한꺼번에 넣기는 없어요」라고 틀리게 답했다.
+/// 화면 이름이 바뀌면 여기도 고친다 — 아래 시험이 화면 글과 맞는지 본다.
+const SELL_FACTS: &str = r#"APP_FACTS_SELLING (true for the RavenVault desktop app; answer the seller from these in short plain steps, and never say the app lacks these features):
+- Group buy: 내 가게 > 공동구매 > 상품 올리기. Add photos, name, price, how many to sell, how many must be paid for it to go ahead, last order day, the day buyers receive it, description; for food also 원산지 and 소비기한. Then 손님에게 알리기 copies a short message with the shop link to paste in a chat.
+- Not enough paid: before the deadline the seller can share again, move the deadline later or lower the needed number (tell people who already paid first). From the day after the deadline the card shows 돌려줄 돈 and the seller returns each payment one by one. The app never sends a refund by itself.
+- Paid orders and addresses: 내 가게 > 들어온 주문. Short or late payments appear on the same screen under 확인이 필요한 돈, where the seller accepts or refunds them. A payment that was only just sent can take about a minute to appear; the computer and node must be on.
+- Tracking numbers: 내 가게 > 들어온 주문 > 엑셀·문자로 넣기 takes many at once: choose a spreadsheet or paste the courier's text and they are matched to orders by name and phone. A phone camera can also scan them.
+- Price can be written in won; the buyer pays RVN worked out at the moment of ordering, so the seller does not convert.
+- Shop sales fee: 1% of the sale. A 10,000 won sale leaves about 9,900 won worth of RVN. Whoever sends RVN also pays a tiny network fee.
+- Damaged goods or complaints: apologise first, ask for a photo and the order, offer to resend or refund; do not promise what the seller has not decided.
+- The 12 wallet words are never given to anyone, support included. If they were already shared, make a new wallet immediately and move the remaining coins to it at once.
+- Product text: use only what the seller said; do not invent origin, certification or health effects; leave a blank to fill in."#;
+fn sell_note(original: &str) -> &'static str {
+    let q = original.to_lowercase();
+    let hit = any(&q, &["공동구매","공구","가게","판매","팔","상품","손님","주문","환불","송장","택배","배송","수수료","가격","원산지","마감","12개","단어","시드","복구","sell","group buy","groupbuy","product","customer","order","refund","tracking","shipping","fee","seed","販売","共同購入","商品","注文","返金","送り状","卖","团购","商品","订单","退款","运单","手续费"]);
+    if hit { SELL_FACTS } else { "" }
+}
 type Job<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -467,7 +484,8 @@ async fn run_loop(model: &impl Model, source: &impl Source, original: &str, cons
         // Original request stays separate and immutable; no model prose is reclassified as a user turn.
         // 2단계 질문(부자순위·보유자 순위·주소 잔액 순위)에는 읽는 도구가 없다 — 고정 문장을 앱이 붙인다(모델이 숫자를 지어내지 않게).
         let note = if crate::chain_info::is_stage2_question(original) { format!("\nAPP_NOTE_STAGE2: {}", json!(crate::chain_info::NO_READER_SAY)) } else { String::new() };
-        let input = format!("ORIGINAL_USER_REQUEST_JSON:\n{}\nREGISTRY_JSON:\n{}{}\nBEGIN_TOOL_DATA_JSON\n{}\nEND_TOOL_DATA_JSON", json!(original), json!(registry), note, json!(data));
+        let facts = sell_note(original);
+        let input = format!("ORIGINAL_USER_REQUEST_JSON:\n{}\nREGISTRY_JSON:\n{}{}\n{facts}\nBEGIN_TOOL_DATA_JSON\n{}\nEND_TOOL_DATA_JSON", json!(original), json!(registry), note, json!(data));
         if input.len() > MAX_INPUT { return Err("대화 입력 상한에 도달했어요.".into()); }
         let answer = model.ask(input).await?;
         check()?;
@@ -983,6 +1001,19 @@ mod tests {
         assert!(!ai_log_line(3, "x", &format!("rvp_{}", "A".repeat(43))).contains("AAAA"));
         assert!(mask_secrets(&"가".repeat(500)).chars().count() <= 300);
     }
+    /// 라비가 말하는 화면 이름이 진짜 화면에 있어야 한다.
+    #[test]
+    fn 팔기_안내의_화면_이름은_화면에_있다() {
+        let html = include_str!("../../index.html");
+        let ui = concat!(include_str!("../../src/group-buy.ts"), include_str!("../../src/order-desk.ts"), include_str!("../../src/ship-copy.ts"));
+        for w in ["들어온 주문", "공동구매"] { assert!(SELL_FACTS.contains(w) && html.contains(w), "{w}"); }
+        for w in ["상품 올리기", "손님에게 알리기", "돌려줄 돈", "확인이 필요한 돈", "엑셀·문자로 넣기", "원산지", "소비기한"] { assert!(SELL_FACTS.contains(w) && ui.contains(w), "{w}"); }
+        assert!(!sell_note("송장번호 30개를 한 번에 넣고 싶어").is_empty());
+        assert!(!sell_note("지갑 단어 12개 보내도 돼?").is_empty());
+        assert!(sell_note("오늘 날씨 좋다").is_empty());
+        assert!(SELL_FACTS.len() < 4000);
+    }
+
     #[test]
     fn system_prompt_refuses_sending_and_invented_prices() {
         assert!(SYSTEM.contains("never send money"));

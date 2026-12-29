@@ -276,6 +276,21 @@ pub fn refunded(order: &str) -> f64 {
 }
 
 /// 환불을 **보낸 뒤** 적는다. 받은 돈을 다 돌려줬으면 목록에서 내린다(일부 환불은 그대로 둔다).
+/// 결제가 끝난 뒤 같은 주소로 더 들어온 돈까지 센다. 안 그러면 「한 번 더 온 돈」을 돌려준 것이 판 값을 돌려준 것으로 보인다.
+pub fn note_received(order: &str, got: f64) {
+    if !got.is_finite() || got <= 0.0 {
+        return;
+    }
+    let _ = with_db(|db| {
+        if let Some(o) = db["orders"].as_object_mut().and_then(|m| m.get_mut(order)) {
+            if got > o["money"].as_f64().unwrap_or(0.0) {
+                o["money"] = json!(got);
+            }
+        }
+        Ok(())
+    });
+}
+
 pub fn note_refund(order: &str, rvn: f64) {
     let r = with_db(|db| {
         if let Some(o) = db["orders"].as_object_mut().and_then(|m| m.get_mut(order)) {
@@ -291,6 +306,11 @@ pub fn note_refund(order: &str, rvn: f64) {
     if let Err(e) = r {
         eprintln!("[order_desk] {e}");
     }
+}
+
+/// 이 주문으로 들어온 RVN 과 지금까지 돌려준 RVN. 서랍에 없으면 0.
+pub fn money_of(order: &str) -> (f64, f64) {
+    load().map(|db| (db["orders"][order]["money"].as_f64().unwrap_or(0.0), db["orders"][order]["refunded"].as_f64().unwrap_or(0.0))).unwrap_or((0.0, 0.0))
 }
 
 pub fn money_orders() -> std::collections::HashSet<String> {

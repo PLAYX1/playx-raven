@@ -61,6 +61,73 @@ pub async fn refund(
     passphrase: Option<String>,
     order: Option<String>,
 ) -> Result<Value, String> {
+    // 🔴 12-30: 사장이 직접 돌려준 돈이 매출장부에 안 적혔다(직원 환불만 적혔다). 매출이 실제보다 많게 남아 세금이 더 나온다.
+    let mut r = send_refund(to_address.clone(), amount, reason.clone(), passphrase, order.clone()).await?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    // 매출로 적힌 적 없는 돈(늦게 와서 받지 않은 돈)을 돌려준 것은 매출을 줄이지 않는다.
+    let sale = order.as_deref().and_then(|o| crate::ledger::sale_of(o, now).map(|s| (o, s)));
+    r["ledger"] = match sale.as_ref().and_then(|(o, s)| {
+        let (got, back) = crate::order_desk::money_of(o);
+        // 서랍에는 이번 것까지 들어 있다.
+        let before = (back - amount).max(crate::ledger::refunded_rvn(o, now)).max(0.0);
+        refund_line(s, got, before, amount).and_then(|(money, cur, rate, rvn)| {
+            // 직원은 그날 값으로, 사장은 판 때의 값으로 뺀다. 섞여도 합계는 판 값을 넘지 않는다.
+            let left = s["amount"].as_f64().unwrap_or(f64::INFINITY) - crate::ledger::refunded_money(o, now);
+            // 받은 돈을 다 돌려줬으면 남은 판 값도 0 이다(그사이 RVN 값이 움직여 비율이 어긋났어도).
+            let money = if back + 1e-6 >= got && got > 0.0 && left.is_finite() { left } else { money.min(left) };
+            (left > 1e-9).then_some((*o, (money, cur, rate, rvn)))
+        })
+    }) {
+        None => json!("no_sale"),
+        Some((o, (money, cur, rate, rvn))) => match crate::ledger::record_refund_of(o, &to_address, money, &cur, rvn, rate, &reason, r["txid"].as_str().unwrap_or(""), now) {
+            Ok(()) => {
+                free_seat(o, now);
+                json!("ok")
+            }
+            // 돈은 이미 나갔다. 실패로 돌려주면 한 번 더 보낸다 — 못 적었다는 사실만 알린다.
+            Err(_) => json!("failed"),
+        },
+    };
+    Ok(r)
+}
+
+/// 판 값을 다 돌려준 주문이면 공동구매 자리도 낸다. RVN 값이 오른 날에는 받은 개수보다 적게 보내도 다 돌려준 것이다.
+fn free_seat(order: &str, now: i64) {
+    let sold = crate::ledger::sale_of(order, now).and_then(|s| s["amount"].as_f64()).filter(|a| *a > 0.0);
+    if sold.is_some_and(|a| crate::ledger::refunded_money(order, now) + 1e-6 >= a) {
+        crate::groupbuy::order_refunded(order);
+    }
+}
+
+/// 이번 환불이 **매출에서** 뺄 몫: (가게 통화 금액, 통화, 판 때의 1 RVN 값, RVN). 매출과 상관없는 돈이면 None.
+///
+/// `got` = 이 주문으로 실제 들어온 RVN(모르면 0), `before` = 앞서 돌려준 RVN.
+/// - 두 번 보낸 손님에게 돌려주는 돈은 **더 들어온 몫부터** 센다. 매출이 아니었으니 매출을 깎지 않는다.
+/// - 아무리 많이 보내도 판 값보다 더 깎지 않는다(RVN 값이 내려 더 많이 보낸 경우).
+/// - 모자라게 받아 준 주문은 받은 것을 다 돌려주면 판 값이 다 빠진다.
+fn refund_line(sale: &Value, got: f64, before: f64, rvn: f64) -> Option<(f64, String, f64, f64)> {
+    let cur = sale["currency"].as_str().filter(|c| !c.is_empty())?;
+    let sold = sale["rvn"].as_f64().filter(|n| *n > 0.0)?;
+    let money = sale["amount"].as_f64().or(if cur == "RVN" { Some(sold) } else { None })?;
+    let base = if got > 0.0 { got.min(sold) } else { sold };
+    let extra = (got - sold).max(0.0);
+    let counted = |x: f64| (x - extra).clamp(0.0, base);
+    let part = counted(before + rvn) - counted(before);
+    if part <= 1e-9 {
+        return None;
+    }
+    let digits = if cur == "RVN" { 1e8 } else { 100.0 };
+    Some(((money * part / base * digits).round() / digits, cur.to_string(), sale["rate"].as_f64().unwrap_or(0.0), (part * 1e8).round() / 1e8))
+}
+
+/// 보내기만 한다. 직원 환불은 제 길에서 장부에 적으므로 이것을 쓴다(두 번 적히지 않게).
+async fn send_refund(
+    to_address: String,
+    amount: f64,
+    reason: String,
+    passphrase: Option<String>,
+    order: Option<String>,
+) -> Result<Value, String> {
     if !amount.is_finite() || amount <= 0.0 || amount > 21_000_000_000.0 {
         return Err("환불 금액이 0보다 커야 합니다.".into());
     }
@@ -109,8 +176,20 @@ pub async fn refund(
         // 보낸 직후에 적는다. 아래에서 개발비를 보내는 사이 「이 앱이 보내지 않은 출금」 경보가 뜨지 않게.
         remember_ours(sent.as_str().unwrap_or(""));
         if let Some(o) = order.as_deref() {
-            back = crate::devfee::refund_credit(o, amount);
+            let got = call_rpc("getreceivedbyaddress", json!([o, 0])).await.ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+            crate::order_desk::note_received(o, got);
             crate::order_desk::note_refund(o, amount);
+            // 받은 돈을 다 돌려줬으면 공동구매 자리도 돌려준다 — 어느 화면에서 환불했든.
+            let (got, gone) = crate::order_desk::money_of(o);
+            // 두 번 보낸 돈 가운데 한 건을 돌려준 것은 판매 취소가 아니다. 우리 몫도 그만큼은 되돌리지 않는다.
+            let extra = crate::ledger::sale_of(o, crate::server::now_unix()).and_then(|s| s["rvn"].as_f64()).map_or(0.0, |sold| (got - sold).max(0.0));
+            let undone = if gone > 0.0 { (gone - extra).max(0.0) - (gone - amount - extra).max(0.0) } else { amount };
+            if undone > 1e-9 {
+                back = crate::devfee::refund_credit(o, undone.min(amount));
+            }
+            if got > 0.0 && gone + 1e-6 >= got {
+                crate::groupbuy::order_refunded(o);
+            }
         }
         crate::devfee::pay_while_open().await;
     }
@@ -351,17 +430,22 @@ fn mainnet_address(address:&str)->bool { crate::electrum::base58check(address).i
 fn txid_shape(id:&str)->bool { id.len()==64&&id.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) }
 type RefundFuture<'a,T> = std::pin::Pin<Box<dyn std::future::Future<Output=Result<T,String>>+Send+'a>>;
 trait StaffBackend: Sync {
+    /// 매출장부에서 이 주문으로 이미 뺀 금액 — 사장님이 돌려준 것도 들어 있다. 직원 기록만 보면 같은 주문을 또 돌려준다.
+    fn already_back(&self,_order:&str,_now:i64)->f64 { 0.0 }
     fn quote<'a>(&'a self,currency:&'a str)->RefundFuture<'a,Value>;
     #[allow(clippy::too_many_arguments)]
-    fn audit(&self,to:&str,amount:f64,currency:&str,rvn:f64,rate:f64,reason:&str,txid:&str,now:i64)->Result<(),String>;
+    fn audit(&self,order:&str,to:&str,amount:f64,currency:&str,rvn:f64,rate:f64,reason:&str,txid:&str,now:i64)->Result<(),String>;
     fn verify<'a>(&'a self,sale:&'a Value,to:&'a str)->RefundFuture<'a,()>;
     /// `order` 의 우리 몫도 여기서 되돌린다(보낸 뒤, 밀린 개발비를 보내기 전).
     fn pay<'a>(&'a self,order:&'a str,to:&'a str,rvn:f64,reason:&'a str,passphrase:Option<String>)->RefundFuture<'a,Value>;
 }
 struct LocalStaffBackend;
 impl StaffBackend for LocalStaffBackend {
-    fn audit(&self,to:&str,amount:f64,currency:&str,rvn:f64,rate:f64,reason:&str,txid:&str,now:i64)->Result<(),String> {
-        crate::ledger::record_refund(to,amount,currency,rvn,rate,reason,txid,now)
+    fn already_back(&self,order:&str,now:i64)->f64 { crate::ledger::refunded_money(order,now) }
+    fn audit(&self,order:&str,to:&str,amount:f64,currency:&str,rvn:f64,rate:f64,reason:&str,txid:&str,now:i64)->Result<(),String> {
+        crate::ledger::record_refund_of(order,to,amount,currency,rvn,rate,reason,txid,now)?;
+        free_seat(order,now);
+        Ok(())
     }
     fn quote<'a>(&'a self,currency:&'a str)->RefundFuture<'a,Value> { Box::pin(async move {
         #[cfg(test)] { let _=currency;Err("Tests must inject synthetic RVN quotes".into()) }
@@ -391,7 +475,7 @@ impl StaffBackend for LocalStaffBackend {
         verify_payer(sale,&payment,&previous,&owners,to)
     }) }
     fn pay<'a>(&'a self,order:&'a str,to:&'a str,rvn:f64,reason:&'a str,passphrase:Option<String>)->RefundFuture<'a,Value> {
-        Box::pin(refund(to.to_string(),rvn,reason.to_string(),passphrase,Some(order.to_string())))
+        Box::pin(send_refund(to.to_string(),rvn,reason.to_string(),passphrase,Some(order.to_string())))
     }
 }
 #[cfg(feature = "regtest-harness")]
@@ -495,7 +579,7 @@ async fn staff_refund_locked(store:&impl JournalStore,backend:&impl StaffBackend
     if used+usd>STAFF_DAY_USD+1e-9 { return Err("오늘 직원 환불 한도를 넘습니다. 사장님께 부탁하세요.".into()); }
     let paid:Vec<_>=journal.reservations.iter().filter(|r|r.payment_txid==original&&active(r)).collect();
     let spent=paid.iter().try_fold(0u64,|sum,r|sum.checked_add(r.sats)).ok_or("환불 금액 합계를 확인하지 못했습니다.")?;
-    if spent.checked_add(refund_sats).is_none_or(|n|n>total_sats) || paid.iter().map(|r|r.amount).sum::<f64>()+amount>total+1e-8 { return Err("원 결제의 남은 환불 금액을 넘습니다. 사장님께 부탁하세요.".into()); }
+    if spent.checked_add(refund_sats).is_none_or(|n|n>total_sats) || paid.iter().map(|r|r.amount).sum::<f64>().max(backend.already_back(sale["address"].as_str().unwrap_or(""),now))+amount>total+1e-8 { return Err("원 결제의 남은 환불 금액을 넘습니다. 사장님께 부탁하세요.".into()); }
     journal.reservations.push(Reservation{request_id:request_id.into(),payment_txid:original.into(),order_address:sale["address"].as_str().unwrap_or("").into(),to:to.into(),day:today(now),usd,amount,currency:cur.into(),sats:refund_sats,state:"reserved".into(),txid:None,rate:Some(rate),reason:Some(reason.into())});
     store.save(&journal)?; // Never call even a read RPC before durable admission.
     let index=journal.reservations.len()-1;
@@ -512,7 +596,7 @@ async fn staff_refund_locked(store:&impl JournalStore,backend:&impl StaffBackend
     store.save(&journal).map_err(|_|format!("{}환불 전송 뒤 기록 저장을 확인하지 못했습니다. 예약 기록은 유지됩니다. 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
     // Completion is durable before the append-only audit. An uncertain audit
     // write cannot cause a retry to send or record a second time.
-    backend.audit(to,amount,cur,rvn,rate,reason,txid,now).map_err(|_|format!("{}환불은 전송되었지만 매출장부 저장을 확인하지 못했습니다. 사장님이 환불 예약 기록과 거래를 확인해 주세요. 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
+    backend.audit(&journal.reservations[index].order_address,to,amount,cur,rvn,rate,reason,txid,now).map_err(|_|format!("{}환불은 전송되었지만 매출장부 저장을 확인하지 못했습니다. 사장님이 환불 예약 기록과 거래를 확인해 주세요. 다시 보내지 마세요.",crate::raven::SENT_UNKNOWN))?;
     let left=(STAFF_DAY_USD-used-usd)/STAFF_DAY_USD*per_day;
     Ok(json!({"result":result,"amount":amount,"currency":cur,"rate":rate,"symbol":crate::price::symbol_for(cur),"rvn":rvn,"left":left.max(0.0),"krw":amount,"left_krw":left.max(0.0),"notify_owner":true}))
 }
@@ -740,6 +824,22 @@ async fn refund_payer_of_tx(txid: String) -> Result<Value, String> {
 
 #[cfg(test)]
 mod staff_security_tests {
+    #[test]
+    fn 사장_환불은_판_값까지만_매출에서_뺀다() {
+        let sale = serde_json::json!({ "amount": 30000.0, "currency": "KRW", "rvn": 45000.0, "rate": 0.6667 });
+        let won = |got, before, rvn| super::refund_line(&sale, got, before, rvn).map(|l| l.0);
+        assert_eq!(won(45000.0, 0.0, 45000.0), Some(30000.0));
+        assert_eq!(won(45000.0, 0.0, 15000.0), Some(10000.0));
+        assert_eq!(won(45000.0, 30000.0, 30000.0), Some(10000.0), "나눠 돌려줘도 합계는 판 값까지");
+        assert_eq!(won(45000.0, 0.0, 90000.0), Some(30000.0), "RVN 을 두 배 보내도 판 값까지");
+        assert_eq!(won(90000.0, 0.0, 45000.0), None, "두 번 보낸 손님의 한 건은 매출이 아니다");
+        assert_eq!(won(90000.0, 45000.0, 45000.0), Some(30000.0), "그다음 것은 매출에서 뺀다");
+        assert_eq!(won(22500.0, 0.0, 22500.0), Some(30000.0), "모자라게 받아 준 것을 다 돌려주면 다 빠진다");
+        assert_eq!(won(0.0, 0.0, 45000.0), Some(30000.0), "받은 금액을 모르면 판 수량으로");
+        let rvn = serde_json::json!({ "amount": null, "currency": "RVN", "rvn": 100.0 });
+        assert_eq!(super::refund_line(&rvn, 100.0, 0.0, 33.33333333).unwrap().0, 33.33333333, "금액 칸이 비던 옛 RVN 판매");
+        assert!(super::refund_line(&serde_json::json!({ "amount": 1.0, "currency": "KRW" }), 0.0, 0.0, 1.0).is_none());
+    }
     use super::*;
     use std::sync::atomic::{AtomicUsize,Ordering};
     fn address(byte:u8)->String {
@@ -757,7 +857,7 @@ mod staff_security_tests {
     struct Mock { verifies:AtomicUsize,pays:AtomicUsize,unknown:bool,bound:String,rate:f64,quote_currency:Option<String>,quote_missing:bool,audits:std::sync::Mutex<Vec<Value>>,audit_fail:bool,credits:AtomicUsize }
     impl Mock {fn new(unknown:bool)->Self{Self{verifies:AtomicUsize::new(0),pays:AtomicUsize::new(0),unknown,bound:address(2),rate:1.0,quote_currency:None,quote_missing:false,audits:std::sync::Mutex::new(Vec::new()),audit_fail:false,credits:AtomicUsize::new(0)}}}
     impl StaffBackend for Mock {
-        fn audit(&self,to:&str,amount:f64,currency:&str,rvn:f64,rate:f64,reason:&str,txid:&str,now:i64)->Result<(),String> {
+        fn audit(&self,_order:&str,to:&str,amount:f64,currency:&str,rvn:f64,rate:f64,reason:&str,txid:&str,now:i64)->Result<(),String> {
             self.audits.lock().unwrap().push(json!({"to":to,"amount":amount,"currency":currency,"rvn":rvn,"rate":rate,"reason":reason,"txid":txid,"now":now}));
             if self.audit_fail {Err("synthetic uncertain audit write".into())}else{Ok(())}
         }

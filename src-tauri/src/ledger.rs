@@ -231,6 +231,14 @@ pub fn settled_order(address: &str, near_unix: i64) -> Option<serde_json::Value>
         .find(|r| r["kind"] == "sale" && r["address"].as_str() == Some(address))
 }
 
+/// 환불하려는 주문의 판매 줄. 공동구매는 몇 주 뒤에 돌려주기도 해서 1년을 거슬러 본다.
+pub fn sale_of(address: &str, now_unix: i64) -> Option<serde_json::Value> {
+    read_rows(local_ymd(now_unix.saturating_sub(370 * 86_400), 0), local_ymd(now_unix.saturating_add(86_400), 0), 0, None)
+        .into_iter()
+        .rev()
+        .find(|r| r["kind"] == "sale" && r["address"].as_str() == Some(address))
+}
+
 /// 미결제 주문을 pending.json 변경 없이 읽는다.
 pub fn pending_order(address: &str) -> Option<serde_json::Value> {
     pending_load().as_object()?.get(address).cloned()
@@ -293,7 +301,8 @@ pub fn open_order(
         json!({
             "address": address,
             "items": items,
-            "krw": quote["amount"],
+            // RVN 으로 값을 적은 가게는 견적에 금액 칸이 없다. 비워 두면 매출이 0 으로 남는다(12-30 모의 장사).
+            "krw": if quote["amount"].is_null() && quote["currency"] == "RVN" { &quote["rvn"] } else { &quote["amount"] },
             "currency": quote["currency"],
             "rvn": quote["rvn"],
             "rate": quote["rate"],
@@ -411,11 +420,42 @@ pub fn record_arcade_play(address: &str, txid: &str, cid: &str, title: &str, rvn
         "confirmations": confirmations,
         // 청구서 시간(15분)이 지난 뒤에 들어온 돈 — 그래도 매출이다.
         "late": late,
-    }))
+    }))?;
+    note_value("sale", address, txid, paid_at, rvn);
+    Ok(())
+}
+
+/// 이 주문으로 이미 장부에서 뺀 RVN.
+pub fn refunded_rvn(order: &str, now_unix: i64) -> f64 {
+    read_rows(local_ymd(now_unix.saturating_sub(370 * 86_400), 0), local_ymd(now_unix.saturating_add(86_400), 0), 0, None)
+        .iter().filter(|r| r["kind"] == "refund" && r["order"].as_str() == Some(order)).map(|r| -r["rvn"].as_f64().unwrap_or(0.0)).sum()
+}
+
+/// 이 주문으로 이미 장부에서 뺀 금액(가게 통화).
+pub fn refunded_money(order: &str, now_unix: i64) -> f64 {
+    read_rows(local_ymd(now_unix.saturating_sub(370 * 86_400), 0), local_ymd(now_unix.saturating_add(86_400), 0), 0, None)
+        .iter().filter(|r| r["kind"] == "refund" && r["order"].as_str() == Some(order)).map(|r| -r["amount"].as_f64().unwrap_or(0.0)).sum()
 }
 
 /// Money went back out. Its own row, negative, exactly as on paper.
+#[cfg(test)]
 pub fn record_refund(
+    to: &str,
+    amount: f64,
+    currency: &str,
+    rvn: f64,
+    rate: f64,
+    reason: &str,
+    txid: &str,
+    at: i64,
+) -> Result<(), String> {
+    record_refund_of("", to, amount, currency, rvn, rate, reason, txid, at)
+}
+
+/// `order` = 돌려주는 판매의 주문 주소. 한 주문을 여러 번 나눠 돌려줄 때 합계를 세는 데 쓴다.
+#[allow(clippy::too_many_arguments)]
+pub fn record_refund_of(
+    order: &str,
     to: &str,
     amount: f64,
     currency: &str,
@@ -429,6 +469,7 @@ pub fn record_refund(
         "kind": "refund",
         "at": at,
         "address": to,
+        "order": order,
         "txid": txid,
         // 환불은 매출을 줄인다. 부호로 남겨야 합계가 저절로 맞는다.
         "amount": -amount,
@@ -439,7 +480,67 @@ pub fn record_refund(
         // 환불도 지점 매출을 줄인다. 판 곳과 물러준 곳이 같은 칸에 있어야
         // 지점별 합계가 저절로 맞는다.
         "shop": shop_name(),
-    }))
+    }))?;
+    note_value("refund", to, txid, at, -rvn);
+    Ok(())
+}
+
+/// 돈이 오간 **그 순간의 가격**을 새 줄로 붙인다(12-30 대표: 「결제받은당시의 원화 가격등도 기록 남지? 세무회계 위해」).
+///
+/// 판매 줄의 `rate` 는 주문할 때 잰 값이다. 상품값을 RVN 으로 적은 가게는 그 줄에 원화가 아예 없고, 늦게 온 돈을
+/// 받아 준 경우에는 주문 때와 값이 다르다. 나중에 다시 만들 수 없는 숫자라 그때 적는다.
+/// - 판매 줄을 고치지 않는다(덧붙이기만). 읽을 때 `value` 칸으로 합친다.
+/// - 가격을 못 얻으면 **0 을 적지 않고** 못 얻은 까닭을 적는다.
+/// - `priced_at` 은 가격을 잰 시각이다. 앱이 꺼진 사이 온 돈이면 켠 뒤의 시각이 남는다.
+pub fn note_value(kind: &str, address: &str, txid: &str, at: i64, moved_rvn: f64) {
+    #[cfg(test)]
+    let _ = (kind, address, txid, at, moved_rvn);
+    #[cfg(not(test))]
+    {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let (kind, address, txid) = (kind.to_string(), address.to_string(), txid.to_string());
+        rt.spawn(async move {
+            let (mut krw, mut usd) = (crate::price::rvn_rate("KRW".into()).await, crate::price::rvn_rate("USD".into()).await);
+            // 거래소가 잠깐 답을 안 하면 1분 간격으로 네 번 더 묻는다. 잰 시각이 같이 남아서 늦은 값을 숨기지 않는다.
+            for _ in 0..4 {
+                if krw.is_ok() { break; }
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                (krw, usd) = (crate::price::rvn_rate("KRW".into()).await, crate::price::rvn_rate("USD".into()).await);
+            }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(at);
+            let _ = append(&value_row(&kind, &address, &txid, at, moved_rvn, now, &krw, &usd));
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn value_row(kind: &str, address: &str, txid: &str, at: i64, moved_rvn: f64, priced_at: i64, krw: &Result<Value, String>, usd: &Result<Value, String>) -> Value {
+    let rate = |r: &Result<Value, String>| r.as_ref().ok().and_then(|v| v["rate"].as_f64()).filter(|n| n.is_finite() && *n > 0.0);
+    let from = |r: &Result<Value, String>| match r { Ok(v) => v["sources"].clone(), Err(e) => json!([format!("못 얻음: {e}")]) };
+    json!({
+        "kind": "value", "of": kind, "address": address, "txid": txid,
+        // 판매 줄과 같은 달 파일에 들어가고 같은 기간으로 읽히게 같은 시각을 쓴다.
+        "at": at, "shop": shop_name(), "moved_rvn": moved_rvn, "priced_at": priced_at,
+        "krw_per_rvn": rate(krw), "krw": rate(krw).map(|r| (moved_rvn * r).round()), "krw_sources": from(krw),
+        "krw_direct": krw.as_ref().ok().map(|v| v["direct"].as_bool().unwrap_or(false)),
+        "usd_per_rvn": rate(usd), "usd": rate(usd).map(|r| (moved_rvn * r * 100.0).round() / 100.0), "usd_sources": from(usd),
+    })
+}
+
+/// 가격 줄을 제 판매·환불 줄에 붙이고 목록에서는 뺀다. 같은 거래에 여러 줄이면 먼저 적힌 것(그때에 가까운 것)을 쓴다.
+fn attach_values(rows: Vec<Value>) -> Vec<Value> {
+    let key = |k: &Value, r: &Value| format!("{}|{}|{}", k.as_str().unwrap_or(""), r["address"].as_str().unwrap_or(""), r["txid"].as_str().unwrap_or(""));
+    let (vals, mut rows): (Vec<Value>, Vec<Value>) = rows.into_iter().partition(|r| r["kind"] == "value");
+    let mut by: std::collections::HashMap<String, Value> = Default::default();
+    for v in vals {
+        by.entry(key(&v["of"], &v)).or_insert(v);
+    }
+    for r in rows.iter_mut() {
+        if let Some(v) = by.get(&key(&r["kind"], r)) {
+            r["value"] = v.clone();
+        }
+    }
+    rows
 }
 
 // ─── 읽기 ────────────────────────────────────────────────────────────────
@@ -461,10 +562,14 @@ fn read_rows(from_ymd: i64, to_ymd: i64, tz: i64, shop: Option<&str>) -> Vec<Val
             // 못 읽는 줄은 지점을 골랐어도 그대로 센다. 어느 지점 것인지
             // 알 수 없는데 걸러 버리면 「몇 줄을 못 읽었다」는 경고까지
             // 같이 사라진다 — 합계가 왜 적은지 아무도 못 알아챈다.
-            let Ok(v) = serde_json::from_str::<Value>(line) else {
+            let Ok(mut v) = serde_json::from_str::<Value>(line) else {
                 rows.push(json!({ "kind": "unreadable" }));
                 continue;
             };
+            // RVN 으로 판 옛 줄은 금액 칸이 비어 있다. 0 으로 세면 매출이 사라지고, 환불하면 합계가 마이너스가 된다.
+            if v["currency"] == "RVN" && v["amount"].is_null() {
+                v["amount"] = v["rvn"].clone();
+            }
             let at = v["at"].as_i64().unwrap_or(0);
             let ymd = local_ymd(at, tz);
             if ymd < from_ymd || ymd > to_ymd {
@@ -480,6 +585,7 @@ fn read_rows(from_ymd: i64, to_ymd: i64, tz: i64, shop: Option<&str>) -> Vec<Val
             rows.push(v);
         }
     }
+    let mut rows = attach_values(rows);
     rows.sort_by_key(|r| r["at"].as_i64().unwrap_or(0));
     rows
 }
@@ -510,6 +616,8 @@ pub fn ledger_range(
     let mut currency = String::new();
     let mut mixed_currency = false;
     let mut unstable_rows = 0i64;
+    // 돈이 오간 때의 원화 합계와, 그 값이 없는 줄 수(옛 기록·가격을 못 얻은 때). 빠진 수를 같이 말해야 합계를 믿을 수 있다.
+    let (mut krw_then, mut no_krw) = (0.0, 0i64);
 
     // 품목별 — "기간을 넣으면 뭐가 팔렸는지" 가 이 표다.
     let mut by_item: std::collections::HashMap<String, (f64, f64)> = Default::default();
@@ -543,6 +651,10 @@ pub fn ledger_range(
             unstable_rows += 1;
         }
 
+        match r["value"]["krw"].as_f64() {
+            Some(k) => krw_then += k,
+            None => no_krw += 1,
+        }
         let day = local_ymd(r["at"].as_i64().unwrap_or(0), tz_offset_min);
         let e = by_day.entry(day).or_insert((0.0, 0.0));
         e.0 += amount;
@@ -589,6 +701,8 @@ pub fn ledger_range(
         "refunds": refunds,
         "total": total,
         "total_rvn": total_rvn,
+        "krw_then": krw_then,
+        "no_krw": no_krw,
         "currency": currency,
         "by_item": items,
         "by_day": days,
@@ -613,9 +727,10 @@ pub fn ledger_csv(from_ymd: i64, to_ymd: i64, tz_offset_min: i64) -> String {
     // 세무 담당자는 이 파일을 안 쓴다.
     let mut out = String::from("\u{feff}");
     out.push_str(
-        "날짜,시각,구분,품목,금액,통화,RVN,1RVN당가격,시세산출,시세출처,시세시각,확인수,거래ID,비고\n",
+        "날짜,시각,구분,품목,금액,통화,RVN,1RVN당가격,시세산출,시세출처,시세시각,확인수,거래ID,비고,가게로오간RVN,그때1RVN원화,그때원화금액,그때달러금액,그때가격출처,그때가격확인시각\n",
     );
 
+    let num = |v: &Value| v.as_f64().map(|n| n.to_string()).unwrap_or_default();
     for r in rows {
         if r["kind"].as_str() == Some("unreadable") {
             continue;
@@ -666,7 +781,7 @@ pub fn ledger_csv(from_ymd: i64, to_ymd: i64, tz_offset_min: i64) -> String {
         let esc = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
 
         out.push_str(&format!(
-            "{}-{:02}-{:02},{:02}:{:02}:{:02},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{}-{:02}-{:02},{:02}:{:02}:{:02},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             ymd / 10_000,
             (ymd / 100) % 100,
             ymd % 100,
@@ -678,7 +793,7 @@ pub fn ledger_csv(from_ymd: i64, to_ymd: i64, tz_offset_min: i64) -> String {
             r["amount"].as_f64().unwrap_or(0.0),
             r["currency"].as_str().unwrap_or(""),
             r["rvn"].as_f64().unwrap_or(0.0),
-            r["rate"].as_f64().unwrap_or(0.0),
+            r["rate"].as_f64().unwrap_or(if r["currency"] == "RVN" { 1.0 } else { 0.0 }),
             // 세무 담당자가 어느 환율표를 같이 봐야 하는지 판단하는 칸이다.
             match r["rate_direct"].as_bool() {
                 Some(false) => "달러경유",
@@ -694,6 +809,16 @@ pub fn ledger_csv(from_ymd: i64, to_ymd: i64, tz_offset_min: i64) -> String {
             r["confirmations"].as_i64().unwrap_or(0),
             r["txid"].as_str().unwrap_or(""),
             esc(r["reason"].as_str().unwrap_or("")),
+            // 못 얻은 값은 빈칸이다. 0 이면 「그때 0원」으로 읽힌다.
+            num(&r["value"]["moved_rvn"]),
+            num(&r["value"]["krw_per_rvn"]),
+            num(&r["value"]["krw"]),
+            num(&r["value"]["usd"]),
+            esc(&r["value"]["krw_sources"].as_array().map(|a| a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default()),
+            r["value"]["priced_at"].as_i64().map(|t| {
+                let (d, z) = (local_ymd(t, tz_offset_min), (t + tz_offset_min * 60).rem_euclid(86_400));
+                format!("{}-{:02}-{:02} {:02}:{:02}:{:02}", d / 10_000, (d / 100) % 100, d % 100, z / 3600, (z % 3600) / 60, z % 60)
+            }).unwrap_or_default(),
         ));
     }
     out
@@ -806,6 +931,24 @@ mod tests {
         assert_eq!(local_ymd(utc, -8 * 60), 20_260_820);
         let early = days_from_civil(2026, 8, 20) * 86_400 + 3 * 3600;
         assert_eq!(local_ymd(early, -8 * 60), 20_260_819);
+    }
+
+    #[test]
+    fn 받은_때의_원화가_판매와_환불에_붙는다() {
+        let ok = |r: f64| Ok(json!({ "rate": r, "sources": ["업비트"], "direct": true }));
+        let sale = json!({ "kind": "sale", "address": "RA", "txid": "t1", "at": 10, "currency": "RVN", "amount": 100.0 });
+        let refund = json!({ "kind": "refund", "address": "RA", "txid": "t2", "at": 20 });
+        let old = json!({ "kind": "sale", "address": "RB", "txid": "t3", "at": 5 });
+        let v1 = value_row("sale", "RA", "t1", 10, 100.0, 12, &ok(0.66), &ok(0.0005));
+        let again = value_row("sale", "RA", "t1", 10, 100.0, 99, &ok(9.0), &ok(9.0));
+        let v2 = value_row("refund", "RA", "t2", 20, -100.0, 21, &Err("응답 없음".into()), &ok(0.0005));
+        let rows = attach_values(vec![sale, v1, again, refund, v2, old]);
+        assert_eq!(rows.len(), 3, "가격 줄은 매출 건수로 세지 않는다");
+        assert_eq!(rows[0]["value"]["krw"], 66.0, "RVN 으로 값을 적은 상품도 원화가 남는다");
+        assert_eq!(rows[0]["value"]["priced_at"], 12, "먼저 적힌 것을 쓴다");
+        assert!(rows[1]["value"]["krw"].is_null(), "못 얻은 값은 0 이 아니라 빈칸");
+        assert_eq!(rows[1]["value"]["usd"], -0.05);
+        assert!(rows[2].get("value").is_none(), "옛 기록은 그대로");
     }
 
     #[test]

@@ -144,6 +144,16 @@ pub fn hold_again(address: &str, items: &Value, now: i64) {
     });
 }
 
+/// 결제 화면을 열어 둔 주문들이 지금 잡고 있는 수량.
+pub fn held_qty(name: &str, now: i64) -> i64 {
+    held(now).get(name).copied().unwrap_or(0)
+}
+
+/// 이 주문이 이 상품을 몇 개 잡고 있나(풀렸으면 0).
+pub fn held_by(address: &str, name: &str, now: i64) -> i64 {
+    with(|v| v.iter().filter(|(a, _, at)| a == address && now - *at < HOLD_SECS).filter_map(|(_, m, _)| m.get(name)).sum())
+}
+
 /// 이 주문 몫이 아직 잡혀 있나.
 pub fn holding(address: &str, now: i64) -> bool {
     with(|v| v.iter().any(|(a, _, at)| a == address && now - *at < HOLD_SECS))

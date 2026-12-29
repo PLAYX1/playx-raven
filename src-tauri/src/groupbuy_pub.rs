@@ -329,7 +329,7 @@ fn now_unix() -> i64 {
 fn current(slug: &str, now: i64) -> Vec<Gb> {
     let shop = crate::shop::shop_load();
     let menu = shop.get("menu").cloned().unwrap_or(json!([]));
-    let adjusted = crate::groupbuy::adjusted_menu(&menu);
+    let adjusted = crate::groupbuy::customer_menu(&menu, None, crate::ledger::local_ymd(now, crate::server::local_tz_offset_min()), now);
     let left = crate::stock::stock_left(adjusted, now);
     let today = crate::ledger::local_ymd(now, crate::server::local_tz_offset_min());
     let delivery = delivery_of(&shop);

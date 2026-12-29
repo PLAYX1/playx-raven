@@ -351,6 +351,9 @@ pub fn group_refunded(order: &str, item: &str) -> Result<bool, String> { crate::
 pub async fn refund(order: &str, to: &str, amount: f64, pass: Option<&str>) -> Result<Value, String> { crate::refund::refund(to.into(), amount, "모의 환불".into(), pass.map(str::to_string), Some(order.into())).await }
 pub async fn staff_pay(order: &str, to: &str, amount: f64) -> Result<Value, String> { crate::refund::staff_pay(order, to, amount).await }
 pub async fn look_at_stuck() { crate::devfee::look_at_stuck().await }
+pub fn save_shop(shop: Value) -> Result<(), String> { crate::shop::shop_save(shop) }
+pub fn ledger_all(from: i64, to: i64) -> Value { crate::ledger::ledger_range(from, to, 0, None) }
+pub fn ledger_sheet(from: i64, to: i64) -> String { crate::ledger::ledger_csv(from, to, 540) }
 pub async fn refund_payer(order: &str) -> Result<Value, String> { crate::refund::refund_payer(order.into()).await }
 pub fn fee_owed() -> Value { crate::devfee::fee_owed() }
 pub async fn fee_pay(pass: Option<&str>) -> Result<Value, String> { crate::devfee::fee_pay(pass.map(str::to_string)).await }

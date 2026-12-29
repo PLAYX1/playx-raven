@@ -199,7 +199,7 @@ async fn shop_sale_end_to_end_on_regtest() {
     std::env::set_var("RV_HARNESS_FEE_ADDRESS", &fee_addr);
     std::env::set_var("PLAYX_RAVEN_HOME", &net.a.home);
 
-    let ((today, ymd), (later, _), (_, tomorrow)) = (day(0), day(7), day(1));
+    let ((today, ymd), (later, _), (tomorrow_s, tomorrow)) = (day(0), day(7), day(1));
     let shop = json!({ "name": "모의 가게", "currency": "RVN", "pickup": true, "delivery": true, "menu": [
         { "name": "귤 5kg", "price": 100, "currency": "RVN" },
         { "name": "한정 1개", "price": 50, "currency": "RVN", "stock": 1 },
@@ -351,6 +351,73 @@ async fn shop_sale_end_to_end_on_regtest() {
     assert_ne!(sim.state(&x).await["state"], "paid", "사장이 정할 주문이 물건을 채우자 저절로 팔렸다");
     println!("  ✔ 찾아냄 · 물건을 채워도 사장이 정할 주문은 그대로");
 
+    println!("\n[7-2] 결제한 뒤 이름 바꾸기·지우기·수량 줄이기 · 환불한 자리 → 기다리던 손님 · 같은 이름으로 다시 올리기");
+    let mut shop3 = shop.clone();
+    let persimmon = |stock: i64, price: i64| json!({ "name": "감 공동구매", "price": price, "currency": "RVN", "stock": stock, "info": { "origin": "상주" }, "group": { "pickup": later, "deadline": tomorrow_s, "min": 1 } });
+    shop3["menu"].as_array_mut().unwrap().push(persimmon(2, 80));
+    h::save_shop(shop3.clone()).unwrap();
+    let s3 = h::Shop::open(shop3.clone()).await;
+    sim.url = s3.url.clone();
+    let (p1, p2) = (sim.order("감 공동구매", 1, true).await, sim.order("감 공동구매", 1, true).await);
+    pay(&net, &p1.a, 80.0); pay(&net, &p2.a, 80.0); net.mine(1); s3.sweep(false).await;
+    for o in [&p1, &p2] { assert_eq!(sim.state(o).await["state"], "paid"); sim.fee += 0.8; }
+    let last = shop3["menu"].as_array().unwrap().len() - 1;
+    let edit = |f: &dyn Fn(&mut Value)| { let mut n = shop3.clone(); f(&mut n); h::save_shop(n) };
+    for (what, r) in [
+        ("이름 바꾸기", edit(&|n| n["menu"][last]["name"] = json!("단감"))),
+        ("지우기", edit(&|n| { n["menu"].as_array_mut().unwrap().pop(); })),
+        ("1개로 줄이기", edit(&|n| n["menu"][last]["stock"] = json!(1))),
+    ] { println!("  {what}: {r:?}"); assert!(r.is_err(), "결제한 분이 있는데 {what} 가 됐다"); }
+    edit(&|n| n["menu"][last]["price"] = json!(90)).expect("값은 바꿀 수 있어야 한다");
+    h::save_shop(shop3.clone()).unwrap();
+    let (c, w) = sim.post("/api/wait", json!({ "item": "감 공동구매", "qty": 1, "name": "기다린 손님", "contact": "010-2" })).await;
+    assert_eq!(c, 200, "{w}");
+    let back = net.b.cli(&["getnewaddress"]).as_str().unwrap().to_string();
+    h::refund(&p1.a, &back, 80.0, None).await.unwrap();
+    // 표시를 따로 누르지 않아도 돌려준 자리가 난다(「들어온 주문」에서 환불하는 길).
+    net.mine(1); sim.fee -= 0.8;
+    let view = h::group_view(ymd, now()).unwrap();
+    let it = view["items"].as_array().unwrap().iter().find(|i| i["item"] == "감 공동구매").unwrap().clone();
+    assert_eq!(it["paid_qty"], 1, "돌려준 수량을 모인 수로 셌다: {it}");
+    let (_, turn) = sim.get(&format!("/api/wait?id={}&k={}", w["id"], w["key"].as_str().unwrap())).await;
+    println!("  기다리던 손님: {turn}");
+    let (c, v) = sim.try_order("감 공동구매", 1, true).await;
+    println!("  차례가 아닌 손님: {c} {}", v["error"]);
+    assert_ne!(c, 200, "기다리던 손님 자리를 새 손님이 가져갔다");
+    let (c, v) = sim.post("/api/order", json!({ "items": [{ "name": "감 공동구매", "qty": 1, "price": 1 }], "total": 1.0, "currency": "RVN", "wait": { "id": w["id"], "key": w["key"] },
+        "ship_to": { "name": "기다린 손님", "phone": "010-0000-0000", "address": "시험시 시험로 1", "memo": "", "agree": true } })).await;
+    assert_eq!(c, 200, "차례가 된 손님이 못 샀다: {v}");
+    let p3 = Order { a: v["address"].as_str().unwrap().into(), k: v["key"].as_str().unwrap().into(), raw: v };
+    pay(&net, &p3.a, 80.0); net.mine(1); s3.sweep(false).await;
+    assert_eq!(sim.state(&p3).await["state"], "paid"); sim.fee += 0.8;
+    println!("  ✔ 막을 것은 막고, 돌려준 자리는 기다리던 손님에게 갔다");
+
+    pay(&net, &p2.a, 80.0); net.mine(1); s3.sweep(false).await;
+    h::refund(&p2.a, &back, 80.0, None).await.unwrap(); net.mine(1);
+    let view = h::group_view(ymd, now()).unwrap();
+    let it = view["items"].as_array().unwrap().iter().find(|i| i["item"] == "감 공동구매").unwrap().clone();
+    assert_eq!(it["paid_qty"], 2, "한 번 더 온 돈을 돌려줬는데 산 자리가 사라졌다: {it}");
+    println!("  ✔ 두 번 낸 손님의 한 건을 돌려줘도 산 자리는 그대로");
+
+    println!("\n[7-3] 매출장부: 판매·사장 환불·직원 환불 · 받은 때의 원화");
+    let mut led = Value::Null;
+    for _ in 0..20 {
+        led = h::ledger_all(ymd - 1, tomorrow);
+        if led["no_krw"] == 0 { break; }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let rows = led["rows"].as_array().unwrap();
+    let refunds: Vec<f64> = rows.iter().filter(|r| r["kind"] == "refund").map(|r| r["amount"].as_f64().unwrap()).collect();
+    println!("  판매 {} · 환불 {refunds:?} · 원화 없는 줄 {} · 원화 합 {}", led["sales"], led["no_krw"], led["krw_then"]);
+    assert_eq!(refunds.iter().filter(|a| near(**a, -300.0)).count(), 1, "사장 환불이 한 번 적혀야 한다");
+    assert_eq!(refunds.iter().filter(|a| near(**a, -80.0)).count(), 1);
+    assert!(!refunds.iter().any(|a| near(*a, -100.0)), "매출이 아니던 늦은 돈의 환불을 매출에서 뺐다");
+    assert!(rows.iter().all(|r| r["kind"] != "value"), "가격 줄이 매출 줄로 보인다");
+    let sheet = h::ledger_sheet(ymd - 1, tomorrow);
+    println!("  엑셀 첫 판매 줄: {}", sheet.lines().nth(1).unwrap_or(""));
+    let cols = sheet.lines().next().unwrap().split(',').count();
+    assert!(sheet.lines().skip(1).filter(|l| !l.contains('/')).all(|l| l.split(',').count() == cols), "칸 수가 다르다");
+
     println!("\n[8] 1% 가 이미 같은 거래로 간 결제 · 99% 만 보내 건너뛰려는 결제");
     let o8 = sim.order("귤 5kg", 1, true).await;
     net.b.cli(&["sendmany", "", &json!({ o8.a.clone(): 99.0, fee_addr.clone(): 1.0 }).to_string()]);
@@ -373,6 +440,12 @@ async fn shop_sale_end_to_end_on_regtest() {
     println!("\n[10] 대표 몫 1%");
     let sent = h::fee_owed()["sent_total"].as_f64().unwrap();
     let mut owed = h::fee_owed()["owed"].as_f64().unwrap();
+    // 1% 는 그때 가격을 물어본 뒤에 적힌다(뒤에서 돈다). 마지막 결제 몫이 적힐 때까지 기다린다.
+    for _ in 0..60 {
+        if (owed + sent - sim.fee).abs() < 1e-6 { break; }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        owed = h::fee_owed()["owed"].as_f64().unwrap();
+    }
     println!("  환불할 때 같이 나간 몫 {sent}");
     println!("  장부 {owed} · 주문마다 센 합 {:.8}", sim.fee);
     assert!((owed + sent - sim.fee).abs() < 1e-6, "1% 합이 안 맞는다");
