@@ -1,0 +1,167 @@
+/* 내 가게 → 공동구매(src/group-buy.ts). 색은 index.html 의 토큰만 쓴다. */
+#gb-box { --gb-gap: 16px; max-width: 1040px; }
+#gb-box h2, #gb-box h3, #gb-box h4, #gb-box p { margin: 0; }
+/* index.html 의 `main :is(button) { min-height: 64px !important }` 를 이 화면에서만 푼다 — 64px 이면 사진 단추가 타원이 된다. */
+#gb-box button { box-sizing: border-box; white-space: nowrap; min-height: 44px !important; padding: 0 18px; line-height: 1.2; }
+#gb-box select { appearance: none; -webkit-appearance: none; box-sizing: border-box; min-height: 44px; padding: 0 36px 0 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); font: inherit; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23858a99' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 10px center / 18px; }
+#gb-box .gb-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 8px 0 20px; flex-wrap: wrap; }
+#gb-box .gb-head h2 { font-size: 22px; letter-spacing: -0.02em; }
+#gb-box .gb-head p { color: var(--muted); font-size: 16px; margin-top: 4px; }
+#gb-box .gb-head > button { display: inline-flex; align-items: center; gap: 6px; }
+
+#gb-box .gb-empty { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 48px 20px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
+#gb-box .gb-ravi { width: 116px; height: 116px; border-radius: 50%; object-fit: cover; object-position: 50% 22%; transform-origin: 50% 90%; animation: gb-tilt .8s .3s cubic-bezier(.34,1.4,.64,1) both; }
+@keyframes gb-tilt { 45% { transform: rotate(-12deg) } 75% { transform: rotate(7deg) } }
+@media (prefers-reduced-motion: reduce) { #gb-box .gb-ravi { animation: none; } }
+#gb-box .gb-empty .gb-says { color: var(--text); padding: 10px 18px; border-radius: 18px; background: var(--ravi-tint, #fdf1e7); }
+#gb-box .gb-empty h3 { font-size: 19px; }
+#gb-box .gb-empty p { color: var(--muted); max-width: 34em; line-height: 1.6; }
+#gb-box .gb-empty button { margin-top: 8px; padding: 0 28px; }
+
+#gb-box .gb-list { display: grid; gap: 14px; }
+#gb-box .gb-card { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; gap: 4px 18px; align-items: center; padding: 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
+#gb-box .gb-card.off .gb-thumb { filter: grayscale(.7); opacity: .8; }
+#gb-box .gb-thumb { width: 132px; height: 132px; border-radius: 14px; object-fit: cover; }
+#gb-box .gb-nopic { display: grid; place-items: center; color: var(--faint); background: color-mix(in srgb, var(--faint) 12%, transparent); }
+#gb-box .gb-main { min-width: 0; }
+#gb-box .gb-badge { display: inline-block; padding: 3px 10px; margin-bottom: 6px; border-radius: 99px; font-size: 16px; font-weight: 700; line-height: 1.5; white-space: nowrap; color: var(--muted); background: color-mix(in srgb, var(--faint) 16%, transparent); }
+#gb-box .gb-badge.on { color: var(--brand); background: color-mix(in srgb, var(--brand) 13%, transparent); }
+#gb-box .gb-badge.ok { color: var(--on-brand, #fff); background: var(--brand); }
+#gb-box .gb-badge.warn { color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
+#gb-box .gb-market { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 16px; font-size: 16px; }
+#gb-box p.gb-market.on { display: block; padding: 0; border: 0; color: var(--muted); font-size: 16px; }
+#gb-box .gb-market small { display: block; margin-top: 2px; color: var(--muted); font-size: 16px; line-height: 1.5; }
+#gb-box .gb-market button { flex: none; }
+#gb-box .gb-main h3 { font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
+#gb-box .gb-price { font-size: 19px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+#gb-box .gb-bar { position: relative; height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--faint) 22%, transparent); margin: 12px 0 8px; }
+#gb-box .gb-bar i { display: block; height: 100%; border-radius: 99px; background: var(--brand); }
+#gb-box .gb-line { display: flex; justify-content: space-between; gap: 12px; font-size: 16px; flex-wrap: wrap; }
+#gb-box .gb-line span { color: var(--muted); font-variant-numeric: tabular-nums; }
+#gb-box .gb-dates { color: var(--muted); font-size: 16px; margin-top: 4px; }
+#gb-box .gb-acts { display: grid; gap: 8px; align-content: center; }
+#gb-box .gb-more { grid-column: 1 / -1; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+#gb-box .gb-more h4 { font-size: 16px; }
+#gb-box .gb-more p { color: var(--muted); font-size: 16px; margin-top: 2px; }
+#gb-box .gb-more ul { list-style: none; margin: 6px 0 0; padding: 0; }
+#gb-box .gb-more li, #gb-box .gb-next, #gb-box .gb-problem { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#gb-box .gb-more li { padding: 6px 0; }
+#gb-box .gb-more small { display: block; color: var(--muted); font-size: 16px; overflow-wrap: anywhere; }
+#gb-box .gb-problem { margin-bottom: 12px; }
+#gb-box .gb-set { margin-top: 22px; color: var(--muted); font-size: 16px; }
+#gb-box .gb-set summary { cursor: pointer; padding: 10px 0; }
+#gb-box .gb-set div { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+#gb-box .gb-set input { width: 90px; }
+
+#gb-box .gb-note { margin: -8px 0 20px !important; padding: 12px 16px; border-radius: 14px; font-size: 16px; line-height: 1.6; background: color-mix(in srgb, var(--brand) 8%, transparent); }
+#gb-box .gb-formhead { justify-content: flex-start; }
+#gb-box .gb-formhead > button.gb-back { width: 44px; padding: 0; border-radius: 12px; justify-content: center; }
+#gb-box .gb-from { margin: 0 0 0 auto; display: flex; align-items: center; gap: 10px; font-size: 16px; color: var(--muted); }
+#gb-box .gb-from span { white-space: nowrap; }
+#gb-box .gb-from select { width: auto; max-width: 220px; }
+#gb-box .gb-edit { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 36px; align-items: start; }
+#gb-box .gb-form { display: grid; gap: 24px; min-width: 0; }
+#gb-box .gb-f { min-width: 0; }
+#gb-box .gb-f > label { display: block; font-size: 16px; font-weight: 700; color: var(--text); margin: 0 0 8px; }
+#gb-box .gb-f > label small { font-weight: 500; color: var(--muted); margin-left: 4px; }
+#gb-box .gb-form input, #gb-box .gb-form select, #gb-box .gb-form textarea { box-sizing: border-box; min-height: 48px; font-size: 16px; margin: 0; }
+#gb-box .gb-f > input, #gb-box .gb-form textarea { width: 100%; }
+#gb-box .gb-form textarea { line-height: 1.6; resize: vertical; padding: 12px 14px; }
+#gb-box .gb-hint { color: var(--muted); font-size: 16px; line-height: 1.5; margin-top: 6px !important; }
+#gb-box .gb-err { color: var(--danger); font-size: 16px; margin-top: 6px !important; }
+#gb-box .gb-form input:disabled { opacity: 1; color: var(--muted); background: color-mix(in srgb, var(--faint) 10%, transparent); }
+#gb-box .gb-err:empty { display: none; }
+#gb-box .gb-photos { display: flex; flex-wrap: wrap; gap: 10px; }
+#gb-box .gb-ph, #gb-box .gb-addph { position: relative; width: 116px; height: 116px; border-radius: 14px; overflow: hidden; flex: none; }
+#gb-box .gb-phimg { width: 100%; height: 100%; object-fit: cover; }
+#gb-box .gb-ph em, #gb-box .gb-first { position: absolute; left: 6px; bottom: 6px; padding: 3px 8px; border-radius: 99px; font-style: normal; font-weight: 600; font-size: 16px; line-height: 1.4; color: #fff; background: rgba(15, 20, 34, .72); border: 0; }
+#gb-box button.gb-first { min-height: 30px !important; padding: 0 10px; font-size: 16px !important; }
+#gb-box button.gb-del { position: absolute; right: 4px; top: 4px; width: 32px; min-height: 32px !important; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 0; color: #fff; background: rgba(15, 20, 34, .72); }
+#gb-box .gb-wait { display: grid; place-items: center; font-size: 16px; color: var(--muted); border: 1px solid var(--line); }
+#gb-box button.gb-addph { display: grid; place-content: center; justify-items: center; gap: 4px; padding: 0; color: var(--brand); background: color-mix(in srgb, var(--brand) 6%, transparent); border: 1.5px dashed color-mix(in srgb, var(--brand) 45%, transparent); }
+#gb-box .gb-addph b { font-size: 16px; }
+#gb-box .gb-addph small { color: var(--muted); font-weight: 500; }
+#gb-box .gb-addph.big { width: 100%; height: 190px; }
+#gb-box .gb-addph.big b { font-size: 16px; }
+#gb-box .gb-pricebox { display: flex; gap: 8px; }
+#gb-box .gb-pricebox input { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; }
+#gb-box .gb-pricebox select { width: 100px; flex: none; }
+#gb-box .gb-two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+#gb-box .gb-step { display: flex; gap: 6px; }
+#gb-box .gb-step button { width: 48px; min-height: 48px !important; padding: 0; border-radius: 12px; font-size: 20px; flex: none; }
+#gb-box .gb-step input { flex: 1; min-width: 0; text-align: center; font-weight: 700; }
+#gb-box .gb-days, #gb-box .gb-days > span { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#gb-box .gb-infos { border: 0; margin: 0; padding: 0; min-width: 0; }
+#gb-box .gb-infos legend { padding: 0; font-size: 16px; font-weight: 700; color: var(--text); }
+#gb-box .gb-infos .gb-hint { margin: 4px 0 12px !important; }
+#gb-box .gb-infos > div { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; }
+#gb-box .gb-infos label { display: block; margin: 0; }
+#gb-box .gb-infos label span { display: block; margin-bottom: 4px; font-size: 16px; color: var(--muted); }
+#gb-box .gb-infos input { width: 100%; }
+#gb-box .gb-deschead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+#gb-box .gb-deschead label { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
+#gb-box .gb-deschead button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px !important; padding: 0 14px; color: var(--brand); }
+#gb-box .gb-wrote:empty { display: none; }
+#gb-box .gb-wrote { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#gb-box .gb-wrote button { min-height: 36px !important; padding: 0 12px; font-size: 16px !important; flex: none; }
+#gb-box button.gb-chip { padding: 0 16px; border-radius: 99px; color: var(--text); background: var(--panel); border: 1px solid var(--line); font-weight: 600; }
+#gb-box button.gb-chip.on { color: var(--on-brand, #fff); background: var(--brand); border-color: var(--brand); }
+#gb-box .gb-days input { width: 170px; }
+/* 아래까지 안 내려가도 올릴 수 있게 창 아래에 붙여 둔다. */
+/* main 아래 여백(40px)만큼 내려 창 바닥에 딱 붙인다. 0 이면 아래로 입력칸이 비쳤다. */
+#gb-box .gb-save { position: sticky; bottom: -40px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); }
+#gb-box .gb-save button[type="submit"] { min-height: 52px !important; padding: 0 34px; font-size: 16px; }
+
+#gb-box .gb-side { position: sticky; top: 16px; }
+#gb-box .gb-side h4 { font-size: 16px; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
+#gb-box .gb-phone { border: 1px solid var(--line); border-radius: 20px; overflow: hidden; background: var(--panel); }
+#gb-box .gb-ppic { display: flex; aspect-ratio: 4 / 3; overflow-x: auto; scroll-snap-type: x mandatory; }
+#gb-box .gb-pimg { flex: 0 0 100%; width: 100%; height: 100%; object-fit: cover; display: grid; scroll-snap-align: start; }
+#gb-box .gb-pswipe { padding: 8px 16px 0; color: var(--muted); font-size: 16px; }
+#gb-box .gb-pbody dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 16px; line-height: 1.5; }
+#gb-box .gb-pbody dt { color: var(--muted); white-space: nowrap; }
+#gb-box .gb-pbody dd { margin: 0; overflow-wrap: anywhere; }
+#gb-box .gb-pbody { padding: 14px 16px 18px; }
+#gb-box .gb-pbody b { font-size: 16px; overflow-wrap: anywhere; }
+#gb-box .gb-pbody i { font-style: normal; color: var(--faint); font-weight: 500; }
+#gb-box .gb-pprice { font-size: 19px; font-weight: 700; margin: 4px 0 8px; }
+#gb-box .gb-pmeta { color: var(--muted); font-size: 16px; line-height: 1.6; }
+#gb-box .gb-pbody p { margin-top: 10px; font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: hidden; }
+
+@media (max-width: 980px) {
+  #gb-box .gb-edit { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  #gb-box .gb-side { position: static; max-width: 340px; }
+}
+@media (max-width: 720px) {
+  #gb-box .gb-head > button[data-gbnew] { width: 100%; justify-content: center; }
+  #gb-box .gb-line { display: block; }
+  #gb-box .gb-line b { display: block; }
+  #gb-box .gb-acts:has(> :only-child) { grid-template-columns: 1fr; }
+  #gb-box .gb-card { grid-template-columns: 92px minmax(0, 1fr); gap: 4px 14px; align-items: start; }
+  #gb-box .gb-thumb { width: 92px; height: 92px; }
+  #gb-box .gb-acts { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; margin-top: 12px; }
+  #gb-box .gb-two { grid-template-columns: minmax(0, 1fr); }
+  #gb-box .gb-infos > div { grid-template-columns: minmax(0, 1fr); }
+  #gb-box .gb-market { flex-wrap: wrap; }
+  #gb-box .gb-market button { width: 100%; }
+  #gb-box .gb-days > span { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
+  #gb-box .gb-days > span button.gb-chip { padding: 0 6px; }
+  #gb-box .gb-days input { width: 100%; }
+  #gb-box .gb-from { margin-left: 0; width: 100%; }
+  #gb-box .gb-from select { flex: 1; max-width: none; }
+  #gb-box .gb-save button[type="submit"] { width: 100%; }
+}
+
+/* 읽기 기준(12-30): 글자 대비 7 이상. 돈을 돌려줘야 한다는 표시가 가장 안 읽히던 것(어두운 화면 2.3)을 여기서 한 번에 정한다. */
+#gb-box { --gb-red: #8c1210; --gb-amber: #6b3c00; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #gb-box { --gb-red: #ffc2ba; --gb-amber: #ffd08a; } }
+:root[data-theme="dark"] #gb-box { --gb-red: #ffc2ba; --gb-amber: #ffd08a; }
+#gb-box .gb-badge { color: var(--text); }
+#gb-box .gb-badge.on { color: var(--brand); }
+#gb-box .gb-badge.ok { color: var(--on-brand, #fff); }
+#gb-box .gb-badge.warn, #gb-box .danger, #gb-box [data-gberr] { color: var(--gb-red) !important; }
+#gb-box b.warn, #gb-box .warn:not(.gb-badge) { color: var(--gb-amber) !important; }
+#gb-box .gb-addph small, #gb-box .gb-addph { font-size: 16px; }
+#gb-box .gb-addph small { color: var(--text); }
+#gb-box .gb-deschead button, #gb-box .gb-wrote button { min-height: 44px !important; }
+.gb-must { font-style: normal; font-size: 16px; font-weight: 600; color: var(--gb-amber); }

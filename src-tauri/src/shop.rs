@@ -669,12 +669,12 @@ pub fn currency() -> String {
 pub fn shop_save(mut shop: Value) -> Result<(), String> {
     let path = shop_path();
     // 화면이 들고 있던 옛 재고로 팔린 수량을 되살리지 않는다(`stock::merge_seen`).
-    {
-        let disk = shop_load().get("menu").cloned().unwrap_or(Value::Null);
-        if let Some(menu) = shop.get_mut("menu") {
-            crate::stock::merge_seen(menu, &disk);
-        }
+    let disk = shop_load().get("menu").cloned().unwrap_or(Value::Null);
+    if let Some(menu) = shop.get_mut("menu") {
+        crate::stock::merge_seen(menu, &disk);
     }
+    // 결제한 분이 있는 공동구매의 이름·수량은 여기서 마지막으로 지킨다.
+    let ended = crate::groupbuy::guard_save(&disk, shop.get("menu").unwrap_or(&Value::Null))?;
 
     // 🔴 **없는 값이 있는 값을 지우면 안 된다.**
     //
@@ -719,7 +719,9 @@ pub fn shop_save(mut shop: Value) -> Result<(), String> {
         serde_json::to_vec_pretty(&shop).map_err(|e| e.to_string())?,
     )
     .map_err(|e| format!("저장하지 못했습니다: {e}"))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("저장하지 못했습니다: {e}"))
+    std::fs::rename(&tmp, &path).map_err(|e| format!("저장하지 못했습니다: {e}"))?;
+    crate::groupbuy::end_items(&ended);
+    Ok(())
 }
 
 /// How long the counter should make someone wait.

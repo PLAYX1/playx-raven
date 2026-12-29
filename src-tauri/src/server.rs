@@ -1105,12 +1105,17 @@ fn confirm_paid(st: &ServerState, m: &mut std::collections::HashMap<String, (Str
     // 🔴 반환값을 받는다. 여기에 **손님이 실제로 주문한 품목**이 들어 있고,
     // 이용권을 발급하려면 그게 필요하다. 버리면 다시 찾을 곳이 없다 —
     // `settle` 은 pending 에서 지우면서 옮기기 때문에 두 번 못 읽는다.
-    let settled = crate::ledger::settle(
+    let written = crate::ledger::settle(
         addr,
         txid,
         now_unix(),
         confirmations,
-    )
+    );
+    // 받은 순간의 원화·달러 값. 새로 적힌 매출에만 붙인다.
+    if let Some(at) = written.as_ref().and_then(|r| r["at"].as_i64()) {
+        crate::ledger::note_value("sale", addr, txid, at, got);
+    }
+    let settled = written
     // 🔴 사장이 주문 화면을 열어 두면 `ledger_sweep` 이 먼저 장부에 적는다. 그때 여기는 `None` 이라
     //    공동구매 확정 수·이용권 발급이 통째로 빠졌다(정한 수량보다 더 팔린다). 이미 적힌 줄을 다시 읽는다.
     .or_else(|| crate::ledger::settled_order(addr, now_unix()));
@@ -1200,6 +1205,12 @@ fn confirm_paid(st: &ServerState, m: &mut std::collections::HashMap<String, (Str
     if let Some(row) = settled.as_ref() {
         crate::stock::hold_again(addr, &row["items"], now_unix());
     }
+    // 공동구매 확정자 명단에 적는다(같은 주문은 두 번 안 적힌다). 잡은 자리를 풀기 **전에** —
+    // 뒤집으면 그 틈에 들어온 손님에게 이미 팔린 자리가 빈 것으로 보인다.
+    if let Some(row) = settled.as_ref() {
+        let menu = st.shop.lock().ok().and_then(|s| s.get("menu").cloned()).unwrap_or(Value::Null);
+        crate::groupbuy::record_paid(&menu, &paid_row(row, got, want));
+    }
     // 잡아 둔 것을 진짜로 뺀다. 여기서 빼야 손님 화면의 "남은 수량" 이
     // 실제와 맞는다. 주문할 때 빼면 결제 안 한 사람 때문에 품절이 된다.
     let committed = if let Ok(mut sh) = st.shop.lock() {
@@ -1213,11 +1224,6 @@ fn confirm_paid(st: &ServerState, m: &mut std::collections::HashMap<String, (Str
     // 앱을 다시 켜도 줄어든 수량이 남게 디스크에도 적는다.
     if let Some(menu) = committed.as_ref() {
         crate::stock::persist_counts(menu);
-    }
-    // 공동구매 확정자 명단에 적는다(같은 주문은 두 번 안 적힌다).
-    if let Some(row) = settled.as_ref() {
-        let menu = st.shop.lock().ok().and_then(|s| s.get("menu").cloned()).unwrap_or(Value::Null);
-        crate::groupbuy::record_paid(&menu, &paid_row(row, got, want));
     }
     crate::order_desk::mark_paid(addr, got);
 }
@@ -1385,7 +1391,7 @@ async fn api_wait_add(State(st): State<ServerState>, Json(b): Json<WaitAdd>) -> 
     let today = crate::ledger::local_ymd(now, local_tz_offset_min());
     match crate::groupbuy::public_wait_add(&menu, b.item.trim(), b.qty, &b.name, &b.contact, today, now) {
         Ok(v) => (StatusCode::OK, Json(v)),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "free": e == crate::groupbuy::SEAT_FREE, "error": e }))),
     }
 }
 
@@ -1566,7 +1572,8 @@ async fn api_order_state(
     let mut found = peek(&st);
     // 아직 입금을 기다리는 주문이면, 답하기 전에 체인을 한 번 본다. 그래야
     // 손님이 결제한 뒤 몇 초 안에 화면이 저절로 바뀐다.
-    if matches!(&found, Some((s, _, _)) if s == WAITING) {
+    // 모자라서 나머지를 보낸 손님도 같다 — 늦게 알려 주면 한 번 더 보낸다.
+    if matches!(&found, Some((s, _, _)) if s == WAITING || s == SHORT) {
         sweep_payments(&st).await;
         found = peek(&st);
     }
@@ -2257,9 +2264,11 @@ async fn api_shop(State(state): State<ServerState>) -> impl IntoResponse {
         // 않으므로 다음 판올림에도 살아남는다.
         "theme": crate::shop::theme_read(),
         "left": crate::stock::stock_left(
-            crate::groupbuy::adjusted_menu(&shop.get("menu").cloned().unwrap_or(json!([]))),
+            crate::groupbuy::customer_menu(&shop.get("menu").cloned().unwrap_or(json!([])), None, today_local(), now_unix()),
             now_unix(),
         ),
+        // 공동구매마다 **결제한 수량**만(누가 샀는지는 없다). 손님 화면의 「몇 개 더 모이면」이 이것을 쓴다.
+        "joined": crate::groupbuy::joined(&shop.get("menu").cloned().unwrap_or(json!([]))),
         // 영업 여부는 **가게 시계**로 판정한다. 손님 폰의 시간대를 쓰면,
         // 여행 온 손님 폰에만 이 가게가 닫혀 보인다.
         "open": open_state,
@@ -2907,7 +2916,11 @@ async fn api_order(
         if let Err(e) = crate::groupbuy::can_order(&menu, &body.items, today) {
             return (StatusCode::CONFLICT, Json(json!({ "error": e })));
         }
-        let menu = crate::groupbuy::adjusted_menu(&menu);
+        if crate::groupbuy::just_changed(&menu, &body.items) {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "가게가 이 상품을 방금 고쳤어요. 화면을 새로 열어 주세요." })));
+        }
+        body.wait = body.wait.take().filter(|w| crate::groupbuy::wait_is_for(w.id, &body.items));
+        let menu = crate::groupbuy::customer_menu(&menu, body.wait.as_ref().map(|w| (w.id, w.key.as_str())), today, now);
         if let Some(w) = body.wait.clone() {
             crate::groupbuy::link_order(&address, w.id, &w.key);
         }
@@ -3404,6 +3417,11 @@ async fn admin_publish(
 ) -> impl IntoResponse {
     if let Err(reason) = admin_authed_reason(&state, &headers, &json!({})) {
         return (StatusCode::UNAUTHORIZED, Json(auth_fail_json(reason)));
+    }
+    // 결제한 분이 있는 공동구매를 폰에서 지우거나 이름을 바꾸면 손님 화면에도 안 올린다.
+    let disk = crate::shop::shop_load().get("menu").cloned().unwrap_or(Value::Null);
+    if let Err(e) = crate::groupbuy::guard_save(&disk, body.shop.get("menu").unwrap_or(&Value::Null)) {
+        return (StatusCode::CONFLICT, Json(json!({ "error": e })));
     }
     if let Ok(mut s) = state.shop.lock() {
         *s = body.shop.clone();
@@ -5047,6 +5065,11 @@ pub fn mark_sent(state: tauri::State<'_, ServerState>, addresses: Vec<String>) -
     Ok(())
 }
 
+/// 이 컴퓨터의 오늘(YYYYMMDD).
+pub fn today_local() -> i64 {
+    crate::ledger::local_ymd(now_unix(), local_tz_offset_min())
+}
+
 /// Publishes what the customer page shows, and which provider answers.
 #[tauri::command]
 pub fn publish_shop(
@@ -5060,6 +5083,8 @@ pub fn publish_shop(
         if let Some(menu) = shop.get_mut("menu") {
             crate::stock::merge_seen(menu, &live);
         }
+        // 저장이 막힌 메뉴를 손님 화면에만 올려 두면 옛 이름의 명단과 따로 팔린다.
+        crate::groupbuy::guard_save(&live, shop.get("menu").unwrap_or(&Value::Null))?;
     }
     *state.shop.lock().map_err(|_| "잠금 실패")? = shop;
     *state.ai.lock().map_err(|_| "잠금 실패")? = ai_provider;
@@ -5582,22 +5607,18 @@ mod face_tests {
     #[test]
     fn every_face_in_the_state_table_exists() {
         let src = include_str!("../../web/customer.html");
-        let table = &src[src.find("const STATE_KO").expect("상태 표가 없다")..];
-        let table: String = table.chars().take(600).collect();
-        let mut found = 0;
-        for line in table.lines() {
-            // ["제목", "설명", "표정"] 의 마지막 따옴표 값.
-            let quoted: Vec<&str> = line.split('"').collect();
-            if quoted.len() >= 7 {
-                let face = quoted[5];
-                found += 1;
-                assert!(
-                    FACES.iter().any(|(k, _)| *k == face),
-                    "상태 표가 raven-{face} 를 쓰는데 그런 그림이 없다"
-                );
+        let table = &src[src.find("const STATE_FACE").expect("상태 표가 없다")..];
+        let table = &table[..table.find("};").expect("상태 표가 안 닫혔다")];
+        // `상태: "표정"` 들. 줄 끝 설명(//)은 뺀다.
+        let pairs: Vec<(String, String)> = table.lines().skip(1).filter_map(|l| l.split("//").next()).flat_map(|l| l.split(','))
+            .filter_map(|p| p.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string())).collect();
+        assert_eq!(pairs.len(), 7, "상태 표를 다 못 읽었다: {pairs:?}");
+        for (state, face) in pairs {
+            assert!(FACES.iter().any(|(k, _)| *k == face), "상태 표가 raven-{face} 를 쓰는데 그런 그림이 없다");
+            for key in [format!(" st_{state}: ["), format!(" sts_{state}: [")] {
+                assert!(src.contains(&key), "상태 {state} 의 말{key} 이 없다");
             }
         }
-        assert!(found >= 4, "상태 표에서 표정을 {found}개밖에 못 읽었다");
     }
 
     /// 그림이 실제로 들어 있는지. include_bytes! 는 빈 파일도 조용히 굽는다.

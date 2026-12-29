@@ -1,5 +1,27 @@
 # 변경 기록
 
+## 0.9.88
+
+### 한국어
+
+- 공동구매 화면을 새로 만들었어요. 사진, 값, 수량, 원산지, 설명, 받는 날, 마감 날을 한 화면에서 차례로 적으면 바로 팔 수 있어요. 빠뜨린 것이 있으면 그 자리에서 알려 줘요.
+- 손님은 상품을 누르면 사진과 설명, 원산지, 택배비, 받는 날, 몇 개 더 모여야 하는지를 보고 바로 주문해요. 라비가 지금 어떤 상태인지 한 줄로 알려 줘요.
+- 다 팔리면 대기를 신청할 수 있어요. 자리가 나면 맡아 두고 차례를 알려 줘요.
+- 결제 창이 쉬워졌어요. 원화와 RVN을 함께 보여 주고 큰 단추 하나로 지갑을 열어요. 「이미 보냈어요」를 누르면 결제 단추가 사라져서 두 번 보내는 실수를 막아 줘요.
+- 매출 기록에 돈을 받은 때의 원화 금액이 남아요. 돌려준 돈도 따로 적혀요.
+- 고친 것: 같은 주문에 두 번 들어온 돈을 돌려주면 판매 기록까지 지워지던 것, 다 돌려줬는데 자리가 다시 나지 않던 것, 마감 뒤 한 건만 돌려줘도 공동구매 전체가 「안 모임」으로 바뀌던 것.
+- 알아 두세요: 결제하려면 레이븐코인 지갑이 있어야 해요. 택배비는 글로 적는 칸이라 값에 저절로 더해지지 않아요. 금액이 모자랄 때 얼마가 모자란지는 아직 숫자로 나오지 않아요.
+
+### English
+
+- Group buys have a new screen. Add photos, price, quantity, origin, description, pickup date and deadline in one place and start selling. Anything missing is pointed out right where it belongs.
+- Buyers tap an item to see photos, description, origin, shipping cost, pickup date and how many more are needed, then order right there. Ravi sums up the current state in one line.
+- When an item sells out, buyers can join a waiting list. If a place opens up, it is held for the next person and they are told it is their turn.
+- Paying is simpler. The price is shown in both KRW and RVN, and one large button opens the wallet. After tapping “I already sent it”, the pay button disappears so nobody pays twice by mistake.
+- Sales records keep the KRW value at the time of payment. Refunds are recorded as well.
+- Fixed: refunding a duplicate payment also erased the original sale, places did not open up again after a full refund, and one refund after the deadline marked the whole group buy as not reached.
+- Good to know: buyers need a Ravencoin wallet to pay. Shipping cost is a text field and is not added to the price automatically. If a payment is short, the missing amount is not shown as a number yet.
+
 ## 0.9.87
 
 ### 한국어
