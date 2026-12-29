@@ -1572,7 +1572,8 @@ async fn api_order_state(
     let mut found = peek(&st);
     // 아직 입금을 기다리는 주문이면, 답하기 전에 체인을 한 번 본다. 그래야
     // 손님이 결제한 뒤 몇 초 안에 화면이 저절로 바뀐다.
-    if matches!(&found, Some((s, _, _)) if s == WAITING) {
+    // 모자라서 나머지를 보낸 손님도 같다 — 늦게 알려 주면 한 번 더 보낸다.
+    if matches!(&found, Some((s, _, _)) if s == WAITING || s == SHORT) {
         sweep_payments(&st).await;
         found = peek(&st);
     }
