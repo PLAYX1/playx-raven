@@ -280,6 +280,23 @@ test('사진 보내기: 줄여서 · 찍은 곳 정보 없이 · 못 보내면 �
   } finally { await page.close(); }
 });
 
+test('못 보낸 글: 가려지지 않고 · 보낸 글과 나란하고 · 「다시 보내기」는 말풍선 아래', async () => {
+  for (const width of [1440, 430]) {
+    const { page, errors, go } = await open({ [KIM]: Array.from({ length: 30 }, (_, i) => m(i % 2 ? KIM : ME, i % 2 ? ME : KIM, 3000 - i * 90, '안녕하세요 ' + i)) }, { width, height: 700, fail: 1 });
+    try {
+      await go(KIM);
+      await page.type('#tk-text', '인터넷이 끊긴 채로 보낸 조금 긴 글이에요'); await page.keyboard.press('Enter');
+      await page.waitForSelector('#tk-list .tkc-retry'); await settle(400);
+      const r = await page.evaluate(() => {
+        const l = document.querySelector('#tk-list').getBoundingClientRect(), b = [...document.querySelectorAll('#tk-list .line.me .bub')].slice(-2).map((x) => x.getBoundingClientRect()), k = document.querySelector('.tkc-retry').getBoundingClientRect();
+        return { in: k.bottom <= l.bottom + 1, same: Math.abs(b[0].right - b[1].right) < 1, under: k.top >= b[1].bottom - 1, wide: b[1].width > 180, note: !!document.querySelector('#tk-note').textContent };
+      });
+      assert.deepEqual(r, { in: true, same: true, under: true, wide: true, note: true }, String(width));
+      await shot(page, 'failed-' + width); assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  }
+});
+
 test('약속: 만들기 창 → 서명한 카드 · 상대가 답하면 「둘이 약속했어요」 · 취소', async () => {
   const { page, errors, go, calls } = await open({ [KIM]: [m(KIM, ME, 800, '토요일에 볼까요?')] });
   try {

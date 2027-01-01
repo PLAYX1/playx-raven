@@ -498,9 +498,10 @@ export function wireTalkDm(d: DmDeps) {
       const body = m.photo ? photoHtml(m, mine || !!friends?.has(m.from) || group && list.some((x) => x.from === me) || !!friendIn && list.some((x) => x.from === me && !friendNoteOf(x.text))) : m.doc ? `<span class="tkc-photo">${copyHtml("파일 — 지금은 폰에서 볼 수 있어요")}</span>` : d.bodyHtml(text);
       const marks = counts.get(m.id);
       const chips = marks ? `<span class="tkx-reacts">${marks.map((c) => `<button type="button" class="tkx-react${c.mine ? " on" : ""}" data-react="${esc(c.emoji)}" data-rid="${esc(m.id)}" aria-pressed="${c.mine}" aria-label="${esc(tf("공감 {0} {1}명", c.emoji, c.count))}">${esc(c.emoji)}<b>${c.count}</b></button>`).join("")}</span>` : "";
-      const more = pending ? "" : `<button type="button" class="tkx-more" data-more="${esc(m.id)}" aria-label="${esc(t("공감·답장"))}" title="${esc(t("공감·답장"))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2M9 9.5v.5M15 9.5v.5"/></svg></button>`;
+      // 보내는 중·못 보낸 글도 단추 자리는 비워 둔다 — 안 그러면 보낸 순간 말풍선이 옆으로 튄다.
+      const more = pending ? `<span class="tkc-hold" aria-hidden="true"></span>` : `<button type="button" class="tkx-more" data-more="${esc(m.id)}" aria-label="${esc(t("공감·답장"))}" title="${esc(t("공감·답장"))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2M9 9.5v.5M15 9.5v.5"/></svg></button>`;
       return sep + safety + head +
-        `<div class="line${mine ? " me" : ""}${joined ? " cont" : ""}${pending && !failed ? " pending" : ""}${marks ? " tkx-hasreact" : ""}" title="${esc(exactText(m.at * 1000))}"><div class="bub${mine ? " me" : ""}${m.photo ? " tkx-pic" : !m.doc && !m.reply && d.stickerOnly(text) ? " stk" : ""}" data-dm="${esc(m.id)}" data-author="${esc(m.from)}" data-at="${m.at * 1000}">${quote}${body}${chips}</div>${more}${clock}</div>` + (chip?.id === m.id ? chipHtml(m.id) : "");
+        `<div class="line${mine ? " me" : ""}${joined ? " cont" : ""}${pending && !failed ? " pending" : ""}${failed ? " tkc-failed" : ""}${marks ? " tkx-hasreact" : ""}" title="${esc(exactText(m.at * 1000))}"><div class="bub${mine ? " me" : ""}${m.photo ? " tkx-pic" : !m.doc && !m.reply && d.stickerOnly(text) ? " stk" : ""}" data-dm="${esc(m.id)}" data-author="${esc(m.from)}" data-at="${m.at * 1000}">${quote}${body}${chips}</div>${more}${clock}</div>` + (chip?.id === m.id ? chipHtml(m.id) : "");
     }).join("") + top;
     wireFriend(box);
     box.dataset.dmPainted = o.key;
@@ -674,7 +675,10 @@ export function wireTalkDm(d: DmDeps) {
       if (x.photo) { kept.set(id, x.photo); movePhoto(temp.id, id); }
       msgs.set(o.key, (msgs.get(o.key) || []).map((m) => m.id === temp.id ? { ...m, id } : m));
       if (open?.key === o.key) paintThread();
+      // 아래에 까닭 한 줄이 생기면 목록이 그만큼 낮아진다 — 맨 아래를 보고 있었으면 못 보낸 글이 가려지지 않게 다시 맨 아래로.
+      const list = $("tk-list"), low = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
       $("tk-note").innerHTML = `<span class="danger">${esc(d.errText(e))}</span>`;
+      if (low && open?.key === o.key) list.scrollTop = list.scrollHeight;
       return false;
     }
   }
