@@ -1073,9 +1073,65 @@ pub(crate) fn named_for(e: &Value, f: &Value) -> bool {
     }
 }
 
-/// 바깥(터널) 연결에 이 글을 이 물음의 답으로 내줘도 되나. 주인 비공개 글(4470·꾸러미)은 authors 를 적은 물음에만.
-/// (주인에게 온 겉봉은 예전 그대로 — 여기서 막지 않는다.)
-fn outside_ok(e: &Value, f: &Value) -> bool { !private_event(e) || named_for(e, f) }
+/// 바깥(터널) 연결에 이 글을 이 물음의 답으로 내줘도 되나: 주인 비공개 글(4470·꾸러미)은 authors 를, 겉봉(1059)은 `#p` 를 적은 물음에만.
+/// 01-02: 겉봉은 여태 막지 않았다 — `{kinds:[1059]}` 한 번이면 주인에게 온 겉봉이 줄줄이 나와, 받는 사람 표로 「누구 집 컴퓨터인가」가 드러났다.
+/// 이름은 우체국이 맡은 글과 똑같이 앞 64개까지만(`post_office::list`) 본다 — 사용자 수천 명을 한꺼번에 적어 물으면 주인 것만 나와 누구인지 드러나던 길.
+fn outside_ok(e: &Value, f: &Value) -> bool {
+    if !named_for(e, f) { return false; }
+    let in_first = |k: &str, hit: &dyn Fn(&str) -> bool| crate::post_office::list(f, k).into_iter().any(hit);
+    match e.get("kind").and_then(Value::as_i64) {
+        Some(1059) => in_first("#p", &|who| owner_wrap(e, Some(who))),
+        // 꾸러미·「친구만」 글
+        _ if private_event(e) => in_first("authors", &|who| e.get("pubkey").and_then(Value::as_str) == Some(who)),
+        _ => true,
+    }
+}
+/// 겉봉을 받았다는 답 — 주인 것이든 남의 것이든 같은 말로 한다(답이 다르면 맡겨 보는 것만으로 주인인지 안다).
+fn same_answer(why: String) -> String {
+    if why.is_empty() || why == crate::post_office::TOOK { crate::post_office::TOOK.into() } else { "duplicate: 이미 맡았습니다".into() }
+}
+
+/// 시험 전용 — 터널 없이 「창구만 열렸다」로 친다(이 시험의 실 안에서만).
+#[cfg(test)]
+thread_local! { static TEST_NAMELESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// 창구만 연 컴퓨터에서 바깥에 가릴 사람들 = 이야기 주인과 가게 간판. 이 릴레이는 주인 글을 다 모아 두므로(내 글 지키기),
+/// 아무나 넓게 물으면 「이 주소는 누구 집」이 드러난다. 그 사람을 적어 물은 것에는 답한다(다른 릴레이와 같다).
+fn hidden_people(private_ok: bool) -> Vec<String> {
+    if private_ok { return vec![]; }
+    #[cfg(test)]
+    if TEST_NAMELESS.with(|t| t.get()) { return owner().into_iter().chain(shop_owner()).collect(); }
+    // 글 하나를 밀 때마다 연결 수만큼 묻는다 — 설정 파일을 매번 읽지 않게 10초 기억한다.
+    static C: Mutex<(i64, bool)> = Mutex::new((0, false));
+    let now = now_secs();
+    let hide = {
+        let mut g = C.lock().unwrap_or_else(|e| e.into_inner());
+        if now - g.0 >= 10 { *g = (now, crate::relay_share::nameless_post()); }
+        g.1
+    };
+    if hide { owner().into_iter().chain(shop_owner()).collect() } else { vec![] }
+}
+/// 이 답이 가릴 사람을 드러내나. 그 사람이 쓴 글은 그 사람(authors)이나 그 글(ids)을 콕 집은 물음에만,
+/// 그 사람을 가리키는 남의 글(공감·답글)은 넓은 물음이 아닐 때만(#p 로 그 사람을 · 쓴 사람 · 글 번호를 적은 때) 준다.
+fn gives_away(e: &Value, f: &Value, hide: &[String]) -> bool {
+    if hide.is_empty() { return false; }
+    let list = |k: &str| f.get(k).and_then(Value::as_array);
+    let some = |k: &str| list(k).is_some_and(|a| !a.is_empty());
+    let names = |k: &str, who: &str| list(k).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(who)));
+    let by = e.get("pubkey").and_then(Value::as_str).unwrap_or("");
+    hide.iter().any(|me| {
+        if by == me { return !names("authors", me) && !some("ids"); }
+        let to = e.get("tags").and_then(Value::as_array).is_some_and(|t| t.iter().any(|x|
+            x.get(0).and_then(Value::as_str) == Some("p") && x.get(1).and_then(Value::as_str) == Some(me.as_str())));
+        to && !names("#p", me) && !some("authors") && !some("ids") && !some("#e")
+    })
+}
+
+/// 창구만 연 컴퓨터가 바깥에 이 겉봉을 가려야 하나: 남의 겉봉은 30일만 맡으므로, 더 오래된 것이 나오면 그 사람이 주인이다.
+/// `near`(같은 와이파이의 내 폰)에는 안 가린다 — 공개 릴레이가 벌써 지운 옛 쪽지를 내 데스크탑에서 찾는 길이다.
+fn stale_wrap(e: &Value, hide: &[String], near: bool) -> bool {
+    !near && !hide.is_empty() && e.get("kind").and_then(Value::as_i64) == Some(1059) && crate::post_office::wrap_too_old(e, now_secs())
+}
 
 /// 마지막으로 **끝까지** 모은 (주인 공개키, 시각). 주인이 바뀌면 처음부터 다시 모은다(GPT P2).
 static OWN_BACKUP: Mutex<Option<(String, i64)>> = Mutex::new(None);
@@ -1396,6 +1452,16 @@ fn conn_caps() -> (usize, usize) {
     if big_relay() { (MAX_CONNS, MAX_CONNS_PER_IP) } else { (SMALL_CONNS, SMALL_CONNS_PER_IP) }
 }
 
+/// 열린 구독 `n` 개에 이 글을 밀어도 되나 — 되면 센다. 몫을 다 쓴 곳에는 밀지 않는다(글은 남아 있어 나중에 물으면 받는다).
+fn push_ok(private_ok: bool, ip: Option<std::net::IpAddr>, n: usize, e: &Value) -> bool {
+    if n == 0 || !counted(private_ok, ip) { return true; }
+    let now = now_secs();
+    let mut g = home_out();
+    if g.full(now, ip) { return false; }
+    g.add(now, ip, n * e.to_string().len());
+    true
+}
+
 /// 건강 상태(post_core::health_json)용: 지금 붙은 연결 수.
 pub(crate) fn open_conns() -> usize { OPEN_CONNS.load(std::sync::atomic::Ordering::Relaxed) }
 /// 건강 상태용: (전체 연결 상한, IP 당 상한).
@@ -1494,6 +1560,44 @@ const MAX_NEGS: usize = 4;
 /// 한 연결이 1분에 보낼 수 있는 물음(REQ) 수와 받아 갈 수 있는 답 크기.
 const REQ_PER_MINUTE: usize = 120;
 const OUT_BYTES_PER_MINUTE: usize = 16 * 1024 * 1024;
+/// 집 컴퓨터(큰 릴레이가 아닌 곳)가 **모두 합쳐** 바깥에 내주는 양: 1분 30MB(초당 약 4Mb) · 하루 3GB. 넘으면 잠시 쉰다.
+const HOME_BYTES_PER_MINUTE: u64 = 30 * 1024 * 1024;
+const HOME_BYTES_PER_DAY: u64 = 3 * 1024 * 1024 * 1024;
+
+/// 한 곳(IP)이 그 몫을 다 쓰지 못하게: 1분 10MB · 하루 500MB.
+const HOME_IP_PER_MINUTE: u64 = 10 * 1024 * 1024;
+const HOME_IP_PER_DAY: u64 = 500 * 1024 * 1024;
+
+/// 바깥에 내준 양을 1분 창·하루 창으로 센다(전체 · IP 마다).
+#[derive(Default)]
+struct HomeOut { minute: i64, in_minute: u64, day: i64, in_day: u64, ips: std::collections::BTreeMap<std::net::IpAddr, (u64, u64)> }
+impl HomeOut {
+    fn roll(&mut self, now: i64) {
+        if now / 60 != self.minute { self.minute = now / 60; self.in_minute = 0; for v in self.ips.values_mut() { v.0 = 0; } }
+        if now / 86_400 != self.day { self.day = now / 86_400; self.in_day = 0; self.ips.clear(); }
+    }
+    fn full(&mut self, now: i64, ip: Option<std::net::IpAddr>) -> bool {
+        self.roll(now);
+        self.in_minute >= HOME_BYTES_PER_MINUTE || self.in_day >= HOME_BYTES_PER_DAY
+            || ip.and_then(|i| self.ips.get(&i)).is_some_and(|v| v.0 >= HOME_IP_PER_MINUTE || v.1 >= HOME_IP_PER_DAY)
+    }
+    fn add(&mut self, now: i64, ip: Option<std::net::IpAddr>, n: usize) {
+        self.roll(now);
+        self.in_minute += n as u64;
+        self.in_day += n as u64;
+        if let Some(i) = ip { let v = self.ips.entry(i).or_default(); v.0 += n as u64; v.1 += n as u64; }
+    }
+}
+static HOME_OUT: Mutex<HomeOut> = Mutex::new(HomeOut { minute: 0, in_minute: 0, day: 0, in_day: 0, ips: std::collections::BTreeMap::new() });
+fn home_out() -> std::sync::MutexGuard<'static, HomeOut> { HOME_OUT.lock().unwrap_or_else(|e| e.into_inner()) }
+/// 이 연결에 내주는 것을 세나: 집 컴퓨터이고 인터넷으로 온 상대일 때만. 이 컴퓨터 안·같은 와이파이는 인터넷을 안 쓴다.
+fn counted(private_ok: bool, ip: Option<std::net::IpAddr>) -> bool {
+    !private_ok && ip.is_none_or(crate::relay_share::ip_is_public) && !big_relay()
+}
+/// 오늘 몫을 다 썼나 — 그러면 우체국 알리기도 쉰다(post_core.rs). 맡기기만 되고 찾아가지 못하는 곳을 알리지 않는다.
+pub(crate) fn home_day_spent() -> bool {
+    !big_relay() && { let mut g = home_out(); g.roll(now_secs()); g.in_day >= HOME_BYTES_PER_DAY }
+}
 
 /// IP 한 자리. 끊길 때 돌려준다.
 struct IpSlot(std::net::IpAddr);
@@ -1570,14 +1674,15 @@ enum NegRefuse {
 }
 
 /// NIP-77 열기: 겉봉(1059)만 · `#p`(≤64명)를 적었거나 인증한 핵심이면 전부. 첫 답(hex)까지 만든다.
-fn neg_open(filter: &Value, first_hex: &str, peer: bool) -> Result<(negentropy::Negentropy<'static, negentropy::NegentropyStorageVector>, String), NegRefuse> {
+/// `hide` = 창구만 연 컴퓨터가 가릴 사람들. 주인 겉봉은 따로 두므로, 빼놓으면 REQ 와 견주어 주인이 드러난다 → 남의 것처럼 같이 넣는다.
+fn neg_open(filter: &Value, first_hex: &str, peer: bool, hide: &[String]) -> Result<(negentropy::Negentropy<'static, negentropy::NegentropyStorageVector>, String), NegRefuse> {
     use negentropy::{Id, Negentropy, NegentropyStorageVector};
     let kinds_ok = filter.get("kinds").and_then(Value::as_array).is_some_and(|k| !k.is_empty() && k.iter().all(|x| x.as_i64() == Some(1059)));
     if !kinds_ok {
         return Err(NegRefuse::Why("blocked: 이 우체국은 겉봉(kind 1059)만 맞춥니다".into()));
     }
     let ps: Option<Vec<String>> = filter.get("#p").and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(|p| p.to_ascii_lowercase()).filter(|p| p.len() == 64).take(64).collect());
+        .map(|_| crate::post_office::list(filter, "#p").into_iter().map(|p| p.to_ascii_lowercase()).filter(|p| p.len() == 64).collect());
     if ps.as_ref().is_some_and(|p| p.is_empty()) {
         return Err(NegRefuse::Why("invalid: #p".into()));
     }
@@ -1586,8 +1691,19 @@ fn neg_open(filter: &Value, first_hex: &str, peer: bool) -> Result<(negentropy::
     }
     let since = filter.get("since").and_then(Value::as_i64).unwrap_or(0);
     let until = filter.get("until").and_then(Value::as_i64).unwrap_or(i64::MAX);
-    let items = crate::post_wraps::neg_items(ps.as_deref(), since, until, crate::post_core::NEG_MAX_ITEMS)
-        .map_err(|n| NegRefuse::Why(format!("blocked: 너무 많습니다({n}) — since 를 좁혀 주세요")))?;
+    let too_many = |n: usize| NegRefuse::Why(format!("blocked: 너무 많습니다({n}) — since 를 좁혀 주세요"));
+    let mut items = crate::post_wraps::neg_items(ps.as_deref(), since, until, crate::post_core::NEG_MAX_ITEMS).map_err(too_many)?;
+    let asked_owner: Vec<&String> = hide.iter().filter(|me| ps.as_ref().is_some_and(|p| p.contains(me))).collect();
+    if !asked_owner.is_empty() {
+        items.extend(peek(|v| v.iter().filter(|e| asked_owner.iter().any(|me| owner_wrap(e, Some(me))) && !stale_wrap(e, hide, false)).filter_map(|e| {
+            let at = e.get("created_at").and_then(Value::as_i64)?;
+            if at < since || at > until { return None; }
+            Some((at.max(0) as u64, crate::post_wraps::id_of(e.get("id").and_then(Value::as_str)?)?))
+        }).collect::<Vec<_>>()));
+        items.sort_unstable();
+        items.dedup();
+        if items.len() > crate::post_core::NEG_MAX_ITEMS { return Err(too_many(items.len())); }
+    }
     let mut st = NegentropyStorageVector::with_capacity(items.len());
     for (at, id) in items {
         st.insert(at, Id::from_byte_array(id)).map_err(|e| NegRefuse::Why(format!("error: {e}")))?;
@@ -1613,7 +1729,13 @@ pub async fn serve_from(ws: WebSocket, ip: Option<std::net::IpAddr>) {
 /// `private_ok` = 이 컴퓨터 안에서 붙은 연결(터널·같은 와이파이 아님)이라 비공개 글도 내줘도 되나.
 /// 🔴 바깥(터널)에는 4470·열쇠 꾸러미를 **사람(authors)을 적은 물음·구독에만** 보인다(11-23 — 친구가 내 「친구만」 글을 받아 가게).
 ///    넓은 물음·넓은 구독에는 REQ 답과 실시간 밀어주기 모두에서 뺀다.
-pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private_ok: bool) {
+#[allow(dead_code)]
+pub async fn serve_with(ws: WebSocket, ip: Option<std::net::IpAddr>, private_ok: bool) {
+    serve_near(ws, ip, private_ok, false).await
+}
+
+/// `near` = 같은 와이파이의 기기가 이 컴퓨터 주소로 곧바로 붙었다(server.rs `same_wifi`).
+pub async fn serve_near(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private_ok: bool, near: bool) {
     let _ip_slot = match ip {
         None => None,
         Some(ip) => match IpSlot::take(ip) {
@@ -1668,7 +1790,10 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
             }
             got = mail_rx.recv() => {
                 if let Some(e) = got {
-                    let hits: Vec<String> = subs.iter().filter(|(_, fs)| fs.iter().any(|f| matches(&e, f) && named_for(&e, f))).map(|(id, _)| id.clone()).collect();
+                    // 창구만 연 컴퓨터에서는 맡은 겉봉도 주인 것과 똑같이 앞 64개 이름에만 민다.
+                    let quiet = !hidden_people(private_ok).is_empty();
+                    let hits: Vec<String> = subs.iter().filter(|(_, fs)| fs.iter().any(|f| matches(&e, f) && named_for(&e, f) && (!quiet || outside_ok(&e, f)))).map(|(id, _)| id.clone()).collect();
+                    if !push_ok(private_ok, ip, hits.len(), &e) { continue; }
                     for id in hits {
                         let pushed = tokio::time::timeout(std::time::Duration::from_secs(10), ws.send(Message::Text(json!(["EVENT", id, e]).to_string().into()))).await;
                         if !matches!(pushed, Ok(Ok(()))) { return; }
@@ -1678,7 +1803,9 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
             }
             held = post_rx.recv() => {
                 if let Ok(e) = held {
-                    let hits: Vec<String> = subs.iter().filter(|(_, fs)| fs.iter().any(|f| matches(&e, f) && named_for(&e, f))).map(|(id, _)| id.clone()).collect();
+                    let quiet = !hidden_people(private_ok).is_empty();
+                    let hits: Vec<String> = subs.iter().filter(|(_, fs)| fs.iter().any(|f| matches(&e, f) && named_for(&e, f) && (!quiet || outside_ok(&e, f)))).map(|(id, _)| id.clone()).collect();
+                    if !push_ok(private_ok, ip, hits.len(), &e) { continue; }
                     for id in hits {
                         let pushed = tokio::time::timeout(std::time::Duration::from_secs(10), ws.send(Message::Text(json!(["EVENT", id, e]).to_string().into()))).await;
                         if !matches!(pushed, Ok(Ok(()))) { return; }
@@ -1690,7 +1817,12 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 match pushed {
                     Ok(e) => {
                         // 주인 비공개 글은 바깥에 authors 를 적은 구독에만(넓은 구독에는 안 민다).
-                        let hits: Vec<String> = subs.iter().filter(|(_, fs)| fs.iter().any(|f| matches(&e, f) && (private_ok || outside_ok(&e, f)))).map(|(id, _)| id.clone()).collect();
+                        let hide = hidden_people(private_ok);
+                        // 남의 겉봉은 이 연결이 듣는 사람(mail.keys · 상한 있음)에게 온 것만 온다 — 주인 것도 같은 줄을 지난다.
+                        if !hide.is_empty() && e.get("kind").and_then(Value::as_i64) == Some(1059)
+                            && !mail.keys.iter().any(|k| owner_wrap(&e, Some(k))) { continue; }
+                        let hits: Vec<String> = subs.iter().filter(|(_, fs)| fs.iter().any(|f| matches(&e, f) && (private_ok || outside_ok(&e, f)) && !gives_away(&e, f, &hide)) && !stale_wrap(&e, &hide, near)).map(|(id, _)| id.clone()).collect();
+                        if !push_ok(private_ok, ip, hits.len(), &e) { continue; }
                         for id in hits {
                             // 읽지 않는 상대에게 밀다가 영영 멈추지 않게 10초 제한.
                             let pushed = tokio::time::timeout(std::time::Duration::from_secs(10), ws.send(Message::Text(json!(["EVENT", id, e]).to_string().into()))).await;
@@ -1757,7 +1889,10 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                         .await;
                     continue;
                 }
-                let (ok, why) = match take_pairing_event(&e) {
+                let quiet = e.get("kind").and_then(Value::as_i64) == Some(1059) && !hidden_people(private_ok).is_empty();
+                // 창구만 연 컴퓨터는 주인에게 온 것도 남의 것과 같은 잣대로 본다(받는 사람 하나 · 30일).
+                let refused = if quiet { crate::post_office::wrap_refused(&e) } else { None };
+                let (ok, why) = match refused.map(|w| (false, w.to_string())).or_else(|| take_pairing_event(&e)) {
                     Some(r) => r,
                     None => {
                         let r = store(e.clone());
@@ -1774,6 +1909,7 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                         r
                     }
                 };
+                let why = if quiet && ok { same_answer(why) } else { why };
                 let _ = ws
                     .send(Message::Text(
                         json!(["OK", id, ok, why]).to_string().into(),
@@ -1789,7 +1925,9 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 if now_i.duration_since(out_window.0).as_secs() >= 60 { out_window = (now_i, 0); }
                 // 인증한 핵심 우체국은 맞추기에서 빠진 것을 100개씩 연달아 묻는다 — 연결별 물음 상한을 안 건다(상대가 분당 바이트로 스스로 묶는다).
                 let peer_req = authed.as_deref().is_some_and(crate::post_core::is_core_peer);
-                if !peer_req && (req_times.len() > REQ_PER_MINUTE || out_window.1 > OUT_BYTES_PER_MINUTE) {
+                let home = counted(private_ok, ip);
+                let home_full = home && home_out().full(now_secs(), ip);
+                if !peer_req && (home_full || req_times.len() > REQ_PER_MINUTE || out_window.1 > OUT_BYTES_PER_MINUTE) {
                     let _ = ws.send(Message::Text(json!(["CLOSED", sub, "rate-limited: 잠시 뒤에 다시 물어 주세요"]).to_string().into())).await;
                     continue;
                 }
@@ -1802,10 +1940,11 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                     .unwrap_or(200)
                     .min(500) as usize;
                 // 11-12 부하 시험: 맞는 것을 다 복사하던 것을 — 가리키기만 해서 새것부터 cap 개만 복사한다(잠금 시간이 짧아진다).
+                let hide = hidden_people(private_ok);
                 let mut hits = peek(|v| if private_ok { top_matches(v, &filters, cap) } else {
                     // 비공개 글을 뺀 뒤에도 cap 개가 차게 — 가리키기만 하는 top_matches 와 같은 방식으로 거른다.
                     // 11-23: 주인 비공개 글(4470·꾸러미)도 남의 것(우체국)과 같은 규칙 — authors 를 적은 물음에만.
-                    let mut h: Vec<&Value> = v.iter().filter(|e| filters.iter().any(|f| matches(e, f) && outside_ok(e, f))).collect();
+                    let mut h: Vec<&Value> = v.iter().filter(|e| filters.iter().any(|f| matches(e, f) && outside_ok(e, f) && !gives_away(e, f, &hide)) && !stale_wrap(e, &hide, near)).collect();
                     h.sort_unstable_by_key(|e| std::cmp::Reverse(e.get("created_at").and_then(Value::as_i64).unwrap_or(0)));
                     h.truncate(cap);
                     h.into_iter().cloned().collect()
@@ -1841,11 +1980,13 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 hits.sort_by_key(|e| -(e.get("created_at").and_then(Value::as_i64).unwrap_or(0)));
                 hits.truncate(cap);
                 // 11-12 부하 시험: 글마다 내보내기(flush)하지 않고 쌓았다가 EOSE 와 함께 한 번에 내보낸다.
+                let sent_before = out_window.1;
                 for e in hits {
                     let line = json!(["EVENT", sub, e]).to_string();
                     out_window.1 += line.len();
                     let _ = futures_util::SinkExt::feed(&mut ws, Message::Text(line.into())).await;
                 }
+                if home { home_out().add(now_secs(), ip, out_window.1 - sent_before); }
                 // 🔴 EOSE 를 안 보내면 부르는 쪽이 **영원히 기다린다.**
                 let _ = ws
                     .send(Message::Text(json!(["EOSE", sub]).to_string().into()))
@@ -1881,13 +2022,13 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 let now_i = std::time::Instant::now();
                 while req_times.front().is_some_and(|t| now_i.duration_since(*t).as_secs() >= 60) { req_times.pop_front(); }
                 req_times.push_back(now_i);
-                if req_times.len() > REQ_PER_MINUTE {
+                if req_times.len() > REQ_PER_MINUTE || (counted(private_ok, ip) && home_out().full(now_secs(), ip)) {
                     let _ = ws.send(Message::Text(json!(["NEG-ERR", sub, "rate-limited: 잠시 뒤에 다시"]).to_string().into())).await;
                     continue;
                 }
                 let filter = a.get(2).cloned().unwrap_or(json!({}));
                 let peer = authed.as_deref().is_some_and(crate::post_core::is_core_peer);
-                let reply = match neg_open(&filter, a.get(3).and_then(Value::as_str).unwrap_or(""), peer) {
+                let reply = match neg_open(&filter, a.get(3).and_then(Value::as_str).unwrap_or(""), peer, &hidden_people(private_ok)) {
                     Ok((neg, msg)) => {
                         negs.remove(&sub);
                         if negs.len() >= MAX_NEGS {
@@ -1905,10 +2046,16 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 };
                 let line = reply.to_string();
                 out_window.1 += line.len();
+                if counted(private_ok, ip) { home_out().add(now_secs(), ip, line.len()); }
                 let _ = ws.send(Message::Text(line.into())).await;
             }
             "NEG-MSG" => {
                 let Some(sub) = a.get(1).and_then(Value::as_str).map(str::to_string) else { continue };
+                if counted(private_ok, ip) && home_out().full(now_secs(), ip) {
+                    negs.remove(&sub);
+                    let _ = ws.send(Message::Text(json!(["NEG-ERR", sub, "rate-limited: 잠시 뒤에 다시"]).to_string().into())).await;
+                    continue;
+                }
                 let msg = a.get(2).and_then(Value::as_str).and_then(|h| hex::decode(h).ok());
                 let reply = match (negs.get_mut(&sub), msg) {
                     (Some(neg), Some(m)) => match neg.reconcile(&m) {
@@ -1920,6 +2067,7 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 };
                 let line = reply.to_string();
                 out_window.1 += line.len();
+                if counted(private_ok, ip) { home_out().add(now_secs(), ip, line.len()); }
                 let _ = ws.send(Message::Text(line.into())).await;
             }
             "NEG-CLOSE" => {
@@ -1954,8 +2102,7 @@ pub fn relay_status() -> Value {
         "post_count": crate::post_office::counts().0,
         "post_bytes": crate::post_office::counts().1,
         // 바깥에서 붙을 수 있는 주소. 터널이 꺼져 있으면 가게 안에서만이다.
-        "url": crate::tunnel::tunnel_status()["url"]
-            .as_str()
+        "url": crate::tunnel::alive_url()
             .map(|u| format!("{}/api/relay", u.replace("https://", "wss://"))),
     })
 }
@@ -2270,6 +2417,103 @@ mod tests {
         assert_eq!(others_n, MAX_EVENTS, "남의 글 한도가 지켜지지 않았다");
         *TEST_OWNER.lock().unwrap() = None;
         *STORE.lock().unwrap() = None;
+    }
+
+    /// 집 컴퓨터가 모두 합쳐 바깥에 내주는 양은 1분·하루로 묶인다.
+    #[test]
+    fn a_home_computer_has_a_total_upload_limit() {
+        use super::*;
+        let mut h = HomeOut::default();
+        let t = 1_800_000_000;
+        let (a, b): (std::net::IpAddr, std::net::IpAddr) = ("1.1.1.1".parse().unwrap(), "8.8.8.8".parse().unwrap());
+        h.add(t, Some(a), HOME_IP_PER_MINUTE as usize);
+        assert!(h.full(t, Some(a)) && !h.full(t, Some(b)) && !h.full(t, None), "한 곳이 다 써도 다른 사람은 받는다");
+        assert!(!h.full(t + 60, Some(a)), "다음 1분에는 다시 준다");
+        for _ in 0..(HOME_IP_PER_DAY / HOME_IP_PER_MINUTE) { h.add(t + 60, Some(a), HOME_IP_PER_MINUTE as usize); }
+        assert!(h.full(t + 120, Some(a)) && !h.full(t + 120, Some(b)), "한 곳의 하루 몫");
+        let mut h = HomeOut::default();
+        assert!(!h.full(t, None));
+        h.add(t, None, HOME_BYTES_PER_MINUTE as usize);
+        assert!(h.full(t, None), "1분 몫을 다 썼다");
+        assert!(!h.full(t + 60, None), "다음 1분에는 다시 준다");
+        let mut now = t;
+        for _ in 0..(HOME_BYTES_PER_DAY / HOME_BYTES_PER_MINUTE + 1) { h.add(now, None, HOME_BYTES_PER_MINUTE as usize); now += 60; }
+        assert!(h.full(now, None), "하루 몫을 다 썼다");
+        assert!(!h.full(now + 86_400, None));
+        // 같은 와이파이·이 컴퓨터 안은 세지 않는다.
+        assert!(!counted(true, None) && !counted(false, Some("192.168.0.7".parse().unwrap())));
+    }
+
+    /// 창구만 연 컴퓨터의 넓은 물음에는 주인 글이 안 섞인다. 그 사람을 적어 물으면 답한다.
+    #[test]
+    fn a_post_window_does_not_say_whose_computer_it_is() {
+        use super::*;
+        let (me, you) = ("a".repeat(64), "b".repeat(64));
+        let hide = vec![me.clone()];
+        let mine = json!({ "pubkey": me, "kind": 1 });
+        for f in [json!({ "kinds": [1] }), json!({ "authors": [you] }), json!({ "authors": [] }), json!({ "#e": ["방"] })] { assert!(gives_away(&mine, &f, &hide), "{f}"); }
+        for f in [json!({ "authors": [me] }), json!({ "ids": ["x"] })] { assert!(!gives_away(&mine, &f, &hide), "{f}"); }
+        // 나를 가리키는 남의 글(공감·답글)
+        let like = json!({ "pubkey": you, "kind": 7, "tags": [["e", "x"], ["p", me]] });
+        for f in [json!({ "kinds": [7] }), json!({ "#p": [you] })] { assert!(gives_away(&like, &f, &hide), "{f}"); }
+        for f in [json!({ "#p": [me] }), json!({ "authors": [you] }), json!({ "#e": ["x"] })] { assert!(!gives_away(&like, &f, &hide), "{f}"); }
+        assert!(!gives_away(&mine, &json!({ "kinds": [1] }), &[]), "가게·릴레이 나누기를 켠 컴퓨터는 예전 그대로");
+        assert!(!gives_away(&json!({ "pubkey": you }), &json!({}), &hide));
+        assert!(hidden_people(true).is_empty(), "이 컴퓨터 안에서는 안 가린다");
+        // 나에게 온 겉봉: 받는 사람을 적지 않은 바깥 물음에는 어느 컴퓨터도 답하지 않는다.
+        let wrap = json!({ "pubkey": you, "kind": 1059, "tags": [["p", me]] });
+        for f in [json!({ "kinds": [1059] }), json!({}), json!({ "ids": ["x"] }), json!({ "#p": [] })] { assert!(!outside_ok(&wrap, &f), "{f}"); }
+        assert!(outside_ok(&wrap, &json!({ "kinds": [1059], "#p": [me] })));
+        // 이름을 잔뜩 적어 누가 주인인지 골라내지 못한다 — 앞 64개까지만 본다.
+        let mut many: Vec<String> = (0..64).map(|i| format!("{i:064x}")).collect(); many.push(me.clone());
+        let note = json!({ "pubkey": me, "kind": KIND_PRIVATE_NOTE });
+        assert!(!outside_ok(&wrap, &json!({ "kinds": [1059], "#p": many })) && !outside_ok(&note, &json!({ "authors": many })));
+        assert!(outside_ok(&note, &json!({ "authors": [me] })));
+        // 맡겼을 때의 답도 주인·남이 같다.
+        assert_eq!(same_answer(String::new()), same_answer(crate::post_office::TOOK.into()));
+        // 남의 것이면 벌써 지웠을 오래된 겉봉은 이름을 적어도 안 나온다.
+        let t = now_secs();
+        let old = |at: i64| json!({ "pubkey": you, "kind": 1059, "created_at": at, "tags": [["p", me]] });
+        let f = json!({ "#p": [me] });
+        assert!(!gives_away(&old(t), &f, &hide));
+        assert!(stale_wrap(&old(t - 40 * 86_400), &hide, false) && !stale_wrap(&old(t - 10 * 86_400), &hide, false) && !stale_wrap(&old(t - 40 * 86_400), &[], false));
+        assert!(!stale_wrap(&old(t - 40 * 86_400), &hide, true), "같은 와이파이의 내 폰은 옛 쪽지를 찾는다");
+    }
+
+    /// 진짜 릴레이에 붙어: 주인에게 온 겉봉은 넓은 바깥 물음에 하나도 안 나온다.
+    #[tokio::test]
+    async fn owner_mail_never_answers_a_broad_outside_question() {
+        use super::*;
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as M;
+        let _g = OWNER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let me = crate::shopkey::pubkey_of(&[7u8; 32]).unwrap();
+        let wrap = crate::shopkey::sign_with(&[9u8; 32], 1059, json!([["p", me]]), "봉함", now_secs()).unwrap();
+        *TEST_OWNER.lock().unwrap() = Some(me.clone());
+        *STORE.lock().unwrap() = Some(vec![wrap]);
+        async fn ask(private_ok: bool, f: Value) -> usize {
+            let app = axum::Router::new().route("/r", axum::routing::get(move |ws: axum::extract::ws::WebSocketUpgrade| async move { ws.on_upgrade(move |s| serve_with(s, None, private_ok)) }));
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = l.local_addr().unwrap();
+            let srv = tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+            let (mut a, _) = tokio_tungstenite::connect_async(format!("ws://{at}/r")).await.unwrap();
+            a.send(M::Text(json!(["REQ", "s", f]).to_string().into())).await.unwrap();
+            let mut n = 0;
+            while let Ok(Some(Ok(M::Text(t)))) = tokio::time::timeout(std::time::Duration::from_secs(3), a.next()).await {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if v[0] == "EOSE" { break; }
+                // 보관함은 시험들이 같이 쓴다 — 같은 때 다른 시험이 둔 공개 글은 세지 않고, 겉봉만 센다.
+                if v[2]["kind"] == 1059 { n += 1; } else { println!("겉봉 아님: {} {}", v[0], v[2]["kind"]); }
+            }
+            srv.abort();
+            n
+        }
+        assert_eq!(ask(false, json!({ "kinds": [1059] })).await, 0);
+        assert_eq!(ask(false, json!({ "limit": 500 })).await, 0);
+        assert_eq!(ask(false, json!({ "kinds": [1059], "#p": [me] })).await, 1, "내 폰이 내 쪽지를 못 찾는다");
+        assert_eq!(ask(true, json!({ "kinds": [1059] })).await, 1);
+        *TEST_OWNER.lock().unwrap() = None;
+        *STORE.lock().unwrap() = Some(vec![]);
     }
 
     /// 11-23 「나만·친구만」: 주인 비공개 글(4470)·열쇠 꾸러미는 지켜 두되 바깥(터널) REQ 에는 안 내준다. 남의 4470 은 안 받는다.
@@ -3014,6 +3258,104 @@ mod tests {
         assert_eq!(v[0], "NEG-ERR");
         srv.abort();
         crate::post_office::set_on(false);
+    }
+
+    /// 창구만 연 컴퓨터에 무엇을 맡기고 물어도 **주인과 남의 답이 똑같다** — 다르면 그 차이로 누구 집인지 안다(01-02 검토 1~3번).
+    /// 같은 실험을 주인 이름과 남의 이름으로 한 번씩 하고 답을 통째로 견준다.
+    #[tokio::test]
+    async fn owner_and_stranger_get_the_same_answers_at_a_post_window() {
+        use futures_util::{SinkExt, StreamExt};
+        use negentropy::{Negentropy, NegentropyStorageVector};
+        use tokio_tungstenite::tungstenite::Message as M;
+        type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+        let _g = OWNER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _p = crate::post_office::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let key = |n: u8| crate::shopkey::pubkey_of(&[n; 32]).unwrap();
+        let (me, you) = (key(0x31), key(0x32));
+        *TEST_OWNER.lock().unwrap() = Some(me.clone());
+        *STORE.lock().unwrap() = Some(vec![]);
+        crate::post_wraps::reset();
+        crate::post_office::set_on(true);
+        TEST_NAMELESS.with(|t| t.set(true));
+        let t = now_secs();
+        let note = crate::shopkey::sign_with(&[0x31; 32], 1, json!([["t", "ravencoin"]]), "주인이 쓴 글", t).unwrap();
+        assert!(store(note.clone()).0);
+        // 주인 보관함에만 남아 있는 40일 전 쪽지(전에 모아 둔 것).
+        let old_mine = crate::shopkey::sign_with(&[0x33; 32], 1059, json!([["p", me]]), "옛것", t - 40 * 86_400).unwrap();
+        assert!(store(old_mine.clone()).0);
+
+        async fn say(a: &mut Ws, v: Value) { a.send(M::Text(v.to_string().into())).await.unwrap(); }
+        async fn put(a: &mut Ws, e: &Value) -> Value { say(a, json!(["EVENT", e])).await; let v = next_v(a).await; assert_eq!(v[0], "OK", "{v}"); json!([v[2], v[3]]) }
+        async fn ids(a: &mut Ws, f: Value) -> Vec<String> {
+            say(a, json!(["REQ", "q", f])).await;
+            let mut out = vec![];
+            loop { let v = next_v(a).await; if v[0] == "EOSE" { break; } out.push(v[2]["id"].as_str().unwrap().to_string()); }
+            say(a, json!(["CLOSE", "q"])).await;
+            out.sort(); out
+        }
+        async fn neg(a: &mut Ws, ps: Value) -> Vec<String> {
+            let mut st = NegentropyStorageVector::new(); st.seal().unwrap();
+            let mut n = Negentropy::owned(st, 0).unwrap();
+            let first = n.initiate().unwrap();
+            say(a, json!(["NEG-OPEN", "n", { "kinds": [1059], "#p": ps }, hex::encode(first)])).await;
+            let (mut have, mut need) = (vec![], vec![]);
+            loop {
+                let v = next_v(a).await; assert_eq!(v[0], "NEG-MSG", "{v}");
+                match n.reconcile_with_ids(&hex::decode(v[2].as_str().unwrap()).unwrap(), &mut have, &mut need).unwrap() {
+                    Some(next) => say(a, json!(["NEG-MSG", "n", hex::encode(next)])).await, None => break,
+                }
+            }
+            say(a, json!(["NEG-CLOSE", "n"])).await;
+            let mut out: Vec<String> = need.iter().map(|i| hex::encode(i.as_bytes())).collect(); out.sort(); out
+        }
+        async fn pushed(a: &mut Ws, id: &Value) -> bool {
+            while let Ok(Some(Ok(M::Text(x)))) = tokio::time::timeout(std::time::Duration::from_millis(400), a.next()).await {
+                if serde_json::from_str::<Value>(&x).unwrap()[2]["id"] == *id { return true; }
+            }
+            false
+        }
+
+        let (addr, srv) = spawn_relay().await;
+        let url = format!("ws://{addr}/r");
+        let (mut a, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        let mut seen: Vec<Vec<Value>> = vec![];
+        for (n, who) in [(0u8, &me), (1, &you)] {
+            let wrap = |k: u8, tags: Value, at: i64| crate::shopkey::sign_with(&[0x80 + n * 16 + k; 32], 1059, tags, "봉함", at).unwrap();
+            let crowd = |last: bool| { let mut v: Vec<String> = (0..64).map(|i| format!("{i:064x}")).collect(); if last { v.push(who.clone()) } else { v[63] = who.clone() } json!(v) };
+            let first = wrap(1, json!([["p", who]]), t);
+            let mut got = vec![put(&mut a, &first).await, put(&mut a, &first).await];
+            got.push(put(&mut a, &wrap(2, json!([["p", who], ["p", key(0x34)]]), t)).await);
+            got.push(put(&mut a, &wrap(3, json!([["p", who]]), t - 40 * 86_400)).await);
+            got.push(put(&mut a, &wrap(4, json!([["p", who]]), t + 3600)).await);
+            got.push(json!(ids(&mut a, json!({ "kinds": [1059] })).await.len()));
+            let named = ids(&mut a, json!({ "kinds": [1059], "#p": [who] })).await;
+            assert_eq!(named, vec![first["id"].as_str().unwrap().to_string()], "방금 맡긴 한 통만");
+            assert_eq!(neg(&mut a, json!([who])).await, named, "맞추기와 물음의 답이 같아야 한다");
+            for last in [false, true] { got.push(json!([ids(&mut a, json!({ "kinds": [1059], "#p": crowd(last) })).await.len(), neg(&mut a, crowd(last)).await.len()])); }
+            // 열어 둔 구독: 이름 64개 안이면 밀고, 밖이면 안 민다.
+            for (k, last) in [(5, false), (6, true)] {
+                let (mut b, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+                say(&mut b, json!(["REQ", "s", { "kinds": [1059], "since": t + 1, "#p": crowd(last) }])).await;
+                assert_eq!(next_v(&mut b).await[0], "EOSE");
+                let e = wrap(k, json!([["p", who]]), t + 60);
+                got.push(put(&mut a, &e).await);
+                got.push(json!(pushed(&mut b, &e["id"]).await));
+            }
+            seen.push(got);
+        }
+        let broad = ids(&mut a, json!({ "kinds": [1] })).await;
+        let asked = ids(&mut a, json!({ "kinds": [1], "authors": [me] })).await;
+        srv.abort();
+        TEST_NAMELESS.with(|t| t.set(false));
+        *TEST_OWNER.lock().unwrap() = None;
+        *STORE.lock().unwrap() = Some(vec![]);
+        crate::post_wraps::reset();
+        crate::post_office::set_on(false);
+        assert_eq!(seen[0], seen[1], "주인과 남의 답이 다르다");
+        assert_eq!(seen[1][5..8], [json!(0), json!([1, 1]), json!([0, 0])]);
+        assert_eq!([&seen[1][9], &seen[1][11]], [&json!(true), &json!(false)]);
+        let id = note["id"].as_str().unwrap().to_string();
+        assert!(!broad.contains(&id) && asked.contains(&id), "주인 글은 이름을 적은 물음에만");
     }
 
     /// 11-28 핵심끼리: 사람을 안 적은 맞추기·물음은 NIP-42 로 인증한 핵심 우체국만. 다른 사람에게는 AUTH 도전 + 거절.

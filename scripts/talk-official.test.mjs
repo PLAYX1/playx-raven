@@ -144,7 +144,7 @@ test('정확한 시각 · 날짜 알약 · 같은 사람·같은 분 묶음 · �
   const esc = s => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   const mine = M.clockHtml(at, true, esc), theirs = M.clockHtml(at, false, esc);
   assert.match(mine, /오후 4:52<span class="tk-sent"[^>]*>✓<\/span><\/time>/);
-  assert.match(mine, /title="11월 29일 \(일\) 오후 4:52"/);
+  assert.match(mine, /title="(2026년 )?11월 29일 \(?일\)? 오후 4:52"/); // clockHtml 은 오늘 기준 — 해가 바뀌면 연도가 붙는다
   assert.doesNotMatch(theirs, /✓/, '남의 글에 ✓');
   assert.doesNotMatch(mine + theirs, /읽음(?! 표시는 없어요)/, '읽음 표시가 생겼다');
 });

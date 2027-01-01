@@ -12,15 +12,23 @@
 import { debounce as liveDebounce, liveUp, onTalkLive } from "./talk-live";
 import { avatarImgHtml, fillPreviews, roomPictureSrc, setAvatarPicture } from "./talk-media";
 import "./talk-dm.css";
+import "./talk-chat.css";
 import { NEVER_ASKS } from "./seed-leak-rule";
 import { copyHtml, setCopyText, t, tf } from "./i18n";
 import { dmDraft, roomDraft, switchDraft } from "./talk-drafts";
 import { applyFilter, talkIdle, unreadPill } from "./talk-desk";
 import { clockHtml, dayPillText, exactText, listTimeText, sameClockGroup } from "./talk-time";
 import { OFFICIAL_MAIN_ROOM, OFFICIAL_ROOM_TITLE, FIRST_DM_LINE, authorChipHtml, isOfficialPubkey, isOfficialRoomId, isRiskyText, officialChipHtml, roomChipHtml } from "./talk-official";
+import { forgetPhoto, keepPhoto, loadPhoto, movePhoto, photoUrl, shrinkPhoto, tally, zoomPhoto, type Reaction, type Ready } from "./talk-chat-media";
+import { cardAnswered, cardFold, cardHtml, chipHtml, openPromiseSheet, P_ICON, promiseText, saidHtml, sayText, type CardAct } from "./talk-promise";
+import { askCardHtml, asksHtml, friendLineHtml, friendLinkIn, friendNoteOf, inviteFor, INVITE_ICON, inviteSince, inviteTokens, offerCardHtml, openInvite, refusedOf, refuseFriend, rememberInvite, sortThreads, unknownHtml, type Ask } from "./talk-friend";
+import { encodeFriendAsk, encodeFriendYes, friendThread, requestKind, withoutFakeYes } from "./rv-core/talk/friend-request";
+import { isPromiseMessage, promiseOfMessage, readPromises, saidOfMessage, type PromiseThread } from "./rv-core/promise/chat";
+import { findPromise } from "./rv-core/promise/parse";
 
-export type DmMsg = { id: string; from: string; to: string; at: number; text: string; wrap: string; members?: string[]; subject?: string; photo?: boolean };
-export type DmThread = { key: string; kind: "dm" | "group"; with?: string; members?: string[]; subject?: string; last: DmMsg; count: number; unread: number };
+export type DmMsg = { id: string; from: string; to: string; at: number; text: string; wrap: string; members?: string[]; subject?: string; photo?: boolean; /** 이 창이 열지 않는 사진 */ closed?: boolean; doc?: boolean; /** 답한 쪽지 번호 */ reply?: string; width?: number; height?: number };
+export type DmPhoto = { name: string; size: number; path?: string; bytes?: number[] };
+export type DmThread = { key: string; kind: "dm" | "group"; with?: string; members?: string[]; subject?: string; last: DmMsg; count: number; unread: number; notes?: DmMsg[]; said?: number; wrote?: number; plain?: DmMsg };
 type Room = { id: string; name: string; picture?: string; pubkey?: string };
 type Side = "friends" | "chats" | "square";
 type Open = { key: string; with: string; members: string[]; subject: string };
@@ -47,9 +55,18 @@ export type DmDeps = {
   follows: () => Promise<Set<string> | null>;
   muted: () => string[];
   notify: (from: string, count: number) => void;
+  /** 01-02 보고 있는 대화의 작은 소리(폰과 같은 파일): 보냄 · 받음 · 약속하거나 지킨 순간. */
+  sound?: (name: "send" | "receive" | "done") => void;
   legacyOpen: (pk?: string) => Promise<void>;
   errText: (e: unknown) => string;
   escapeHtml: (s: unknown) => string;
+  /** 친구 목록에 넣는다(공개 목록 · 끝날 때까지 기다린다). */
+  follow: (pk: string) => Promise<void>;
+  /** 이야기 아이디(npub1…)의 끝 6자. */
+  tail: (pk: string) => string;
+  sure: (title: string, body: string, ok: string) => Promise<boolean>;
+  /** 입력칸 위 답장 줄(방과 같이 쓴다). */
+  reply: { get: () => string; set: (r: { id: string; pub: string; who: string; snip: string } | null) => void };
   /** 쪽지를 닫고 방·광장으로 돌아갈 때 — main 이 머리줄·오른쪽 칸을 그 방에 맞춘다. */
   repaint: () => void;
 };
@@ -104,6 +121,15 @@ export function wireTalkDm(d: DmDeps) {
   let primed = false;
   /** 목록을 한 번이라도 읽었나 — 라비 「안 읽은 쪽지」가 읽기 전 0 을 「없어요」로 말하지 않게. */
   let loaded = false;
+  let friends: Set<string> | null = null;
+  let asks: Ask[] = [], strangers: Ask[] = [], strangersOpen = false;
+  let mineTokens = new Set<string>();
+  const reacts = new Map<string, Reaction[]>();
+  /** 못 보낸 사진의 내용(다시 보내기용 · 메모리에만). */
+  const kept = new Map<string, Ready>();
+  let promises: PromiseThread | null = null;
+  /** 약속을 묻지 않을 내 글(이미 만들었거나 보냄). */
+  const noChip = new Set<string>();
   let busy = false;
   let tick: number | undefined;
 
@@ -113,7 +139,26 @@ export function wireTalkDm(d: DmDeps) {
   const avatar = (seed: string, label: string, group = false, pic = "") =>
     `<span class="tkc-av${group ? " grp" : ""}${pic ? " has-pic" : ""}" style="--h:${d.hue(seed)}" aria-hidden="true">${esc(Array.from(label || "레")[0] || "레")}${avatarImgHtml(pic)}</span>`;
   const snip = (s: string, n = 40) => { const one = String(s || "").replace(/\s+/g, " ").trim(); const a = Array.from(one); return a.slice(0, n).join("") + (a.length > n ? "…" : ""); };
-  const lastLine = (m: DmMsg) => (m.from === d.me() ? `${t("나")}: ` : "") + (m.photo ? t("사진") : snip(m.text.replace(/:ravi_[a-z]+:/g, t("이모티콘"))));
+  const plainOf = new Map<string, string>(); // 서명 확인은 글마다 한 번
+  /** 약속·친구 쪽지는 사람 말 한 줄만(표시 줄의 기호는 보이지 않는다). 다른 카드(문서·장부)도 첫 줄만. */
+  const plain = (text: string) => {
+    if (friendNoteOf(text)) return t(text.split("\n")[0]);
+    if (isPromiseMessage(text)) {
+      let line = plainOf.get(text);
+      if (line === undefined) {
+        const f = promiseOfMessage(text);
+        // 서명이 안 맞는 가짜는 카드가 아니다 — 사람이 쓴 글은 다 보이고 기호 줄만 뺀다.
+        line = f ? `${t("약속")} · ${f.card.what}` : saidOfMessage(text) ? t(text.split("\n")[0]) : text.split("\n").filter((x) => !/^rv[a-z-]+:v\d+:/.test(x)).join("\n");
+        if (plainOf.size > 400) plainOf.clear();
+        plainOf.set(text, line);
+      }
+      return line;
+    }
+    return text.replace(/\n새 레이븐볼트에서[^\n]*\nrv[a-z-]+:v\d+:[^\n]*$/, "");
+  };
+  const lineOf = (m: DmMsg, n = 40) => m.photo ? t("사진") : m.doc ? t("파일") : snip(plain(m.text).replace(/:ravi_[a-z]+:/g, t("이모티콘")), n);
+  const lastLine = (m: DmMsg) => (m.from === d.me() ? `${t("나")}: ` : "") + lineOf(m);
+  const face = { avatar: (p: string) => avatar(p, d.nameOf(p), false, d.pictureOf?.(p) || ""), name: d.nameOf, tail: d.tail, tag: (p: string) => authorChipHtml(d.nameOf(p), p, true) };
 
   function markRead(key: string, at: number) {
     if (!key || !(at > 0)) return;
@@ -135,7 +180,8 @@ export function wireTalkDm(d: DmDeps) {
     $("tk-friends").hidden = side !== "friends";
     $("tk-squarebox").hidden = side !== "square";
     $("tk-newdm").hidden = side === "square";
-    const total = threads.reduce((n, th) => n + (th.unread > 0 ? 1 : 0), 0);
+    $("tk-friendinvite").hidden = side === "square";
+    const total = threads.reduce((n, th) => n + (th.unread > 0 ? 1 : 0), 0) + asks.length;
     const badge = $("tk-side-chats-n");
     badge.textContent = unreadBadge(total);
     badge.hidden = !total;
@@ -195,8 +241,10 @@ export function wireTalkDm(d: DmDeps) {
       ? "이 컴퓨터의 이야기 이름이 폰과 다릅니다(옛 방식 열쇠). 폰에서 보낸 쪽지는 여기 안 보일 수 있어요 — 「내 이름」에서 같은 이름으로 바꿀 수 있어요."
       : !reached ? "바깥 릴레이에 닿지 못해 이 컴퓨터에 둔 쪽지만 보입니다." : "";
     const note = noteKey ? `<p class="tkc-note" title="${esc(t(noteKey))}">${copyHtml(noteKey)}</p>` : "";
-    box.innerHTML = note + officialRowHtml() +
-      (rows.length ? rows.map(rowHtml).join("") : `<p class="tkc-empty">${copyHtml("아직 대화가 없어요.")}</p>`);
+    box.innerHTML = note + asksHtml(asks, face, (m) => lineOf(m)) + officialRowHtml() +
+      (rows.length ? rows.map(rowHtml).join("") : asks.length || strangers.length ? "" : `<p class="tkc-empty">${copyHtml("아직 대화가 없어요.")}</p>`) + unknownHtml([...asks.slice(3), ...strangers], strangersOpen, face);
+    wireFriend(box);
+    document.getElementById("tkx-unknown")?.addEventListener("click", () => { strangersOpen = !strangersOpen; paintChats(); document.getElementById("tkx-unknown")?.focus({ preventScroll: true }); });
     box.querySelectorAll<HTMLElement>("[data-chat-key]").forEach((b) => {
       b.onclick = () => { const th = threads.find((x) => x.key === b.dataset.chatKey); if (th) void openThread({ key: th.key, with: th.with || "", members: th.members || [], subject: th.subject || "" }); };
     });
@@ -204,6 +252,36 @@ export function wireTalkDm(d: DmDeps) {
       b.onclick = () => { const id = String(b.dataset.chatRoom || ""); close(false); talkIdle(false); markRead(roomKey(id), roomsLast[id]?.at || 0); d.openRoom(id); paintChats(); };
     });
     applyFilter();
+  }
+
+  /** 친구 요청 단추들(목록·대화 안 같은 모양). */
+  function wireFriend(box: HTMLElement) {
+    const on = (k: string, f: (p: string, b: HTMLButtonElement) => void) => box.querySelectorAll<HTMLButtonElement>(`[data-${k}]`).forEach((b) => { b.onclick = () => f(String(b.getAttribute(`data-${k}`)), b); });
+    on("fopen", (p) => void openThread({ key: p, with: p, members: [], subject: "" }));
+    on("fyes", (p, b) => void befriend(p, b, true));
+    on("fask", (p, b) => void befriend(p, b, false));
+    on("fno", (p) => {
+      refuseFriend(d.me(), p);
+      if (open?.key === p) { close(false); d.repaint(); setSide("chats"); talkIdle(true); } // 목록에서 거절하면 보고 있던 다른 대화는 그대로
+      void refresh(true);
+    });
+  }
+  /** 받기(yes) 또는 부탁하기 — 친구 목록에 먼저 넣고(실패하면 여기서 멈춘다) 쪽지 한 통. */
+  async function befriend(p: string, b: HTMLButtonElement, yes: boolean) {
+    b.disabled = true;
+    const say = (x: string) => { $("tk-note").innerHTML = x ? `<span class="danger">${esc(x)}</span>` : ""; };
+    say("");
+    try {
+      const ask = [...asks, ...strangers].find((a) => a.thread.with === p)?.id || friendThread((msgs.get(p) || []).filter((m) => !m.id.startsWith("pending:")), d.me(), p).ask?.id || "";
+      const text = yes ? encodeFriendYes(ask) : encodeFriendAsk(inviteFor(p));
+      await d.follow(p);
+      friends = (friends ?? new Set()).add(p);
+      const o = open && open.key === p ? open : { key: p, with: p, members: [], subject: "" };
+      asks = asks.filter((a) => a.thread.with !== p); strangers = strangers.filter((a) => a.thread.with !== p);
+      if (open !== o) await openThread(o);
+      await deliver(o, { text });
+      (document.getElementById("tk-text") as HTMLTextAreaElement | null)?.focus({ preventScroll: true });
+    } catch (e) { b.disabled = false; say(d.errText(e)); }
   }
 
   async function paintFriends() {
@@ -252,12 +330,14 @@ export function wireTalkDm(d: DmDeps) {
   async function startFromBox() {
     const raw = ($("tk-dmto") as HTMLInputElement).value;
     const subject = ($("tk-dmsubject") as HTMLInputElement).value.trim();
-    const ids = raw.split(/[\s,]+/).map((s) => s.trim().replace(/^nostr:/, "")).filter(Boolean);
+    const link = friendLinkIn(raw);
+    const ids = link ? [link.npub] : raw.split(/[\s,]+/).map((s) => s.trim().replace(/^nostr:/, "")).filter(Boolean);
     if (!ids.length) { $("tk-dmsay").textContent = t("받는 사람의 이야기 아이디(npub1…)를 붙여 넣어 주세요."); return; }
     try {
       const pubs: string[] = await d.invoke("talk_dm_peers", { ids });
       const others = [...new Set(pubs)].filter((p) => p !== d.me());
       if (!others.length) { $("tk-dmsay").textContent = t("나에게 쓰는 쪽지는 「나」 대화에 남습니다."); }
+      if (link && others[0]) rememberInvite(others[0], link.k);
       $("tk-dmbox").hidden = true;
       ($("tk-dmto") as HTMLInputElement).value = "";
       ($("tk-dmsubject") as HTMLInputElement).value = "";
@@ -291,11 +371,14 @@ export function wireTalkDm(d: DmDeps) {
   }
 
   async function openThread(o: Open) {
-    open = o;
+    if (open?.key !== o.key) d.reply.set(null);
+    open = o; promises = null;
+    void d.follows().then((f) => { if (!f) return; friends = f; if (open === o) paintThread(); }, () => {});
     switchDraft(dmDraft(o.key));
     talkIdle(false);
     const page = $("page-talk");
     page.classList.add("dmon");
+    page.classList.toggle("tkx-self", o.with === d.me());
     page.classList.remove("feedon");
     $("tk-feedtabs").hidden = true;
     const list = $("tk-list");
@@ -326,8 +409,14 @@ export function wireTalkDm(d: DmDeps) {
       if (typeof r?.same_as_wallet === "boolean") samePerson = r.same_as_wallet;
       const got: DmMsg[] = Array.isArray(r?.messages) ? r.messages : [];
       // 방금 보낸(아직 답이 없는) 것은 남긴다.
-      const pending = (msgs.get(o.key) || []).filter((m) => m.id.startsWith("pending:"));
-      msgs.set(o.key, [...got, ...pending]);
+      const before = msgs.get(o.key), pending = (before || []).filter((m) => m.id.startsWith("pending:"));
+      // 보고 있는 대화에 방금 온 글만(대화를 처음 열 때 읽는 지난 글에는 울리지 않는다).
+      if (before && document.hasFocus()) {
+        const had = new Set(before.map((m) => m.id)), since = Math.floor(Date.now() / 1000) - 60;
+        if (got.some((m) => m.from !== d.me() && m.at >= since && !had.has(m.id))) d.sound?.("receive");
+      }
+      msgs.set(o.key, [...got, ...pending.filter((p) => !got.some((m) => m.from === p.from && m.at === p.at && m.text === p.text && !p.photo))]);
+      reacts.set(o.key, Array.isArray(r?.reactions) ? r.reactions : []);
       if (!local) reached = r?.reached !== false;
       const lastSubject = [...got].reverse().find((m) => m.subject)?.subject;
       if (lastSubject && lastSubject !== o.subject) { o.subject = lastSubject; headFor(o); }
@@ -350,52 +439,192 @@ export function wireTalkDm(d: DmDeps) {
     if (!o) return;
     const box = $("tk-list");
     const wasBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80 || box.dataset.dmPainted !== o.key;
-    const list = [...(msgs.get(o.key) || [])].sort((a, b) => a.at - b.at);
-    const me = d.me();
+    const me = d.me(), group = o.members.length > 2, other = o.with, pend = (m: DmMsg) => m.id.startsWith("pending:"), failedOf = (m: DmMsg) => m.id.startsWith("pending:x:");
+    const sorted = [...(msgs.get(o.key) || [])].sort((a, b) => a.at - b.at);
+    const list = group ? sorted : [...withoutFakeYes(sorted, [me])];
+    const byId = new Map(list.map((m) => [m.id, m]));
+    // ── 친구 맺기(1:1 만) ──
+    const friendIn = group || other === me ? null : friendThread(list, me, other);
+    const asking = friendIn && friends ? requestKind({ ...friendIn, talked: false }, { friend: friends.has(other), refused: refusedOf(me).includes(other), iWrote: false, mine: (k) => mineTokens.has(k) }) : null;
+    const offer = !!friendIn && !!friends && !asking && !friends.has(other) && !friendIn.mine && !isOfficialPubkey(other) && (!!inviteFor(other) || !list.length);
+    const top = asking ? askCardHtml(other, asking === "invited", face) : offer ? offerCardHtml(other, face) : "";
+    // ── 약속 카드(1:1 만) — 못 보낸 답은 계산에 넣지 않는다 ──
+    promises = friendIn ? readPromises(list.filter((m) => !failedOf(m)), (m) => m.from, [me, other], Math.floor(Date.now() / 1000)) : null;
+    const sending = list.some((m) => pend(m) && !failedOf(m) && isPromiseMessage(m.text));
+    const cardRow = new Map<string, string>();
+    promises?.cards.forEach((f, id) => cardRow.set(f.hash, id));
+    const who = titleOf(o), chip = promiseChip(list);
+    const counts = tally(reacts.get(o.key) || [], me);
     if (!list.length) {
-      box.innerHTML = `<div class="tkc-start">${copyHtml("아직 주고받은 쪽지가 없어요.")}</div>`;
+      box.innerHTML = top || `<div class="tkc-start">${copyHtml("아직 주고받은 쪽지가 없어요.")}</div>`;
+      wireFriend(box);
       box.dataset.dmPainted = o.key;
-    void fillPreviews(box); // 11-13 링크 미리보기(우리 서버만)
       $("tk-new-messages").hidden = true;
       return;
     }
     const day = (at: number) => new Date(at * 1000).toDateString();
+    // 말풍선으로 그리지 않는 줄(카드·알림 한 줄·숨긴 답) — 앞뒤 말풍선을 잇지 않는다.
+    const special = (m: DmMsg) => failedOf(m) ? isPromiseMessage(m.text) || !!friendNoteOf(m.text) : !!promises?.cards.has(m.id) || !!promises?.hidden.has(m.id) || (!group && !!friendNoteOf(m.text));
     // 0.9.60 상대가 보낸 첫 쪽지 위에 한 줄 — 한 대화에 한 번(받는 쪽 사기 예방).
     const firstIn = list.findIndex((m) => m.from !== me);
     box.innerHTML = list.map((m, i) => {
       const mine = m.from === me;
       const prev = list[i - 1], next = list[i + 1];
       const sep = !prev || day(prev.at) !== day(m.at) ? `<div class="daysep">${esc(dayPillText(m.at * 1000))}</div>` : "";
-      const joined = !sep && prev && prev.from === m.from && m.at - prev.at < 이음;
+      // 0.9.62 1:1 첫 쪽지(공식 열쇠가 아닌 사람)는 「운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요」 고정 한 줄.
+      const safety = i === firstIn ? `<div class="tkc-safety" role="note">${copyHtml(o.members.length <= 2 && !isOfficialPubkey(m.from) ? FIRST_DM_LINE : NEVER_ASKS)}</div>` : "";
+      const pending = pend(m), failed = failedOf(m);
+      const retry = `<button type="button" class="tstamp rv-send-status tkc-retry" data-retry="${esc(m.id)}">${copyHtml("못 보냈어요 · 다시 보내기")}</button>`;
+      if (special(m)) {
+        if (failed) return `${sep}${safety}<div class="tkx-center"><span class="tkx-line" translate="no">${esc(plain(m.text))}</span>${retry}</div>`;
+        const card = promises?.cards.get(m.id);
+        if (card) return sep + safety + cardHtml(m.id, card, promises!, me, who, sending);
+        const said = mine ? undefined : promises?.latest.get(m.id);
+        if (said && cardRow.has(said.h)) return sep + safety + saidHtml(said.do, promises!.cards.get(cardRow.get(said.h)!)!.card.what, who, cardRow.get(said.h)!);
+        return sep + safety + (friendIn ? friendLineHtml(m, friendIn, me, who, !!asking) : "");
+      }
+      const joined = !sep && prev && !special(prev) && prev.from === m.from && m.at - prev.at < 이음;
       // 남의 말 무리마다 얼굴·이름 한 번(카톡 PC 처럼 1:1 도). 이어 쓴 말에는 안 단다.
       const head = mine || joined ? ""
         : `<div class="who" style="--h:${d.hue(m.from)}" data-person="${esc(m.from)}"><span class="rv-avatar" aria-hidden="true">${esc(Array.from(d.nameOf(m.from))[0] || "레")}${avatarImgHtml(d.pictureOf?.(m.from) || "")}</span> <span translate="no">${esc(d.nameOf(m.from))}</span>${authorChipHtml(d.nameOf(m.from), m.from, i === firstIn || isRiskyText(m.text))}</div>`;
       // 0.9.62 시각 묶음은 같은 사람·같은 분만(talk-time.ts). 보내는 중인 글은 묶음에 안 넣는다.
-      const showClock = !(next && !next.id.startsWith("pending:") && sameClockGroup({ who: m.from, ms: m.at * 1000 }, { who: next.from, ms: next.at * 1000 }));
-      const pending = m.id.startsWith("pending:");
-      const failed = m.id.startsWith("pending:x:");
-      const clock = failed
-        ? `<button type="button" class="tstamp rv-send-status tkc-retry" data-retry="${esc(m.id)}">${copyHtml("못 보냈어요 · 다시 보내기")}</button>`
+      const showClock = !(next && !pend(next) && !special(next) && sameClockGroup({ who: m.from, ms: m.at * 1000 }, { who: next.from, ms: next.at * 1000 }));
+      const clock = failed ? retry
         : pending ? `<time class="tstamp rv-send-status">${copyHtml("보내는 중…")}</time>`
         : showClock ? clockHtml(m.at * 1000, mine, esc) : "";
-      const body = m.photo ? `<span class="tkc-photo">${copyHtml("사진 쪽지 — 지금은 폰에서 볼 수 있어요")}</span>` : d.bodyHtml(m.text);
-      // 0.9.62 1:1 첫 쪽지(공식 열쇠가 아닌 사람)는 「운영자는 먼저 쪽지를 보내지 않고, 복구 단어를 절대 묻지 않아요」 고정 한 줄.
-      const safety = i === firstIn ? `<div class="tkc-safety" role="note">${copyHtml(o.members.length <= 2 && !isOfficialPubkey(m.from) ? FIRST_DM_LINE : NEVER_ASKS)}</div>` : "";
+      const src = m.reply ? byId.get(m.reply) : undefined;
+      const quote = !m.reply ? "" : src ? `<button type="button" class="tkx-quote" data-pgo="${esc(src.id)}" translate="no"><b>${esc(src.from === me ? t("나") : d.nameOf(src.from))}</b>${esc(lineOf(src, 60))}</button>` : `<span class="tkx-quote">${copyHtml("지난 글에 답했어요")}</span>`;
+      const text = plain(m.text);
+      const body = m.photo ? photoHtml(m, mine || !!friends?.has(m.from) || group && list.some((x) => x.from === me) || !!friendIn && list.some((x) => x.from === me && !friendNoteOf(x.text))) : m.doc ? `<span class="tkc-photo">${copyHtml("파일 — 지금은 폰에서 볼 수 있어요")}</span>` : d.bodyHtml(text);
+      const marks = counts.get(m.id);
+      const chips = marks ? `<span class="tkx-reacts">${marks.map((c) => `<button type="button" class="tkx-react${c.mine ? " on" : ""}" data-react="${esc(c.emoji)}" data-rid="${esc(m.id)}" aria-pressed="${c.mine}" aria-label="${esc(tf("공감 {0} {1}명", c.emoji, c.count))}">${esc(c.emoji)}<b>${c.count}</b></button>`).join("")}</span>` : "";
+      // 보내는 중·못 보낸 글도 단추 자리는 비워 둔다 — 안 그러면 보낸 순간 말풍선이 옆으로 튄다.
+      const more = pending ? `<span class="tkc-hold" aria-hidden="true"></span>` : `<button type="button" class="tkx-more" data-more="${esc(m.id)}" aria-label="${esc(t("공감·답장"))}" title="${esc(t("공감·답장"))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2M9 9.5v.5M15 9.5v.5"/></svg></button>`;
       return sep + safety + head +
-        `<div class="line${mine ? " me" : ""}${joined ? " cont" : ""}${pending && !failed ? " pending" : ""}" title="${esc(exactText(m.at * 1000))}"><div class="bub${mine ? " me" : ""}${!m.photo && d.stickerOnly(m.text) ? " stk" : ""}" data-dm="${esc(m.id)}" data-author="${esc(m.from)}" data-at="${m.at * 1000}">${body}</div>${clock}</div>`;
-    }).join("");
+        `<div class="line${mine ? " me" : ""}${joined ? " cont" : ""}${pending && !failed ? " pending" : ""}${failed ? " tkc-failed" : ""}${marks ? " tkx-hasreact" : ""}" title="${esc(exactText(m.at * 1000))}"><div class="bub${mine ? " me" : ""}${m.photo ? " tkx-pic" : !m.doc && !m.reply && d.stickerOnly(text) ? " stk" : ""}" data-dm="${esc(m.id)}" data-author="${esc(m.from)}" data-at="${m.at * 1000}">${quote}${body}${chips}</div>${more}${clock}</div>` + (chip?.id === m.id ? chipHtml(m.id) : "");
+    }).join("") + top;
+    wireFriend(box);
     box.dataset.dmPainted = o.key;
     if (wasBottom) box.scrollTop = box.scrollHeight;
     unreadPill(box, list.map((m) => m.id), wasBottom, `dm:${o.key}`);
+    void fillPreviews(box); // 11-13 링크 미리보기(우리 서버만)
     box.querySelectorAll<HTMLElement>("[data-retry]").forEach((b) => {
       b.onclick = () => {
         const id = String(b.dataset.retry);
         const arr = msgs.get(o.key) || [];
         const m = arr.find((x) => x.id === id);
+        if (!m) return;
         msgs.set(o.key, arr.filter((x) => x.id !== id));
-        if (m) void send(m.text); // 쓰던 새 글은 칸에 그대로 둔다
+        // 처음 누른 때(at)를 그대로 — 첫 번이 사실은 닿았어도 같은 번호라 상대에게 두 번 안 보인다.
+        void deliver(o, { text: m.text, reply: m.reply, at: m.at, photo: kept.get(id) });
+        kept.delete(id);
       };
     });
+    eye?.disconnect();
+    eye = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { eye?.unobserve(e.target); loadPhoto(d.invoke, String((e.target as HTMLElement).dataset.pic), fillPhoto); } }), { root: box, rootMargin: "300px 0px" });
+    box.querySelectorAll<HTMLElement>("[data-pic]").forEach(wirePhoto);
+    box.querySelectorAll<HTMLElement>("[data-pgo]").forEach((b) => { b.onclick = () => showMsg(String(b.dataset.pgo)); });
+    box.querySelectorAll<HTMLElement>("[data-react]").forEach((b) => { b.onclick = () => void react(String(b.dataset.rid), String(b.dataset.react)); });
+    box.querySelectorAll<HTMLElement>("[data-pchip]").forEach((b) => { b.onclick = () => openPromise(chip?.guess ?? null, String(b.dataset.pchip)); });
+    box.querySelectorAll<HTMLButtonElement>("[data-pact]").forEach((b) => { b.onclick = () => void cardAct(String(b.dataset.pcard), JSON.parse(String(b.dataset.pact)) as CardAct, b); });
+  }
+
+  /** 사진은 **보이는 것만** 받고, 받으면 그 칸만 바꾼다. 대화를 통째로 다시 그리면 사진이 많을 때 창이 멈춘다(01-01 검토). */
+  let eye: IntersectionObserver | null = null;
+  function wirePhoto(b: HTMLElement) {
+    const id = String(b.dataset.pic);
+    if (b.dataset.auto === "1") eye?.observe(b);
+    b.onclick = () => {
+      const u = photoUrl(id);
+      if (u) return zoomPhoto(u, t("사진"), t("닫기"));
+      forgetPhoto(id); b.classList.add("wait"); loadPhoto(d.invoke, id, fillPhoto);
+    };
+  }
+  function fillPhoto(id: string) {
+    const b = $("tk-list").querySelector<HTMLElement>(`[data-pic="${CSS.escape(id)}"]`), m = open && (msgs.get(open.key) || []).find((x) => x.id === id);
+    if (!b || !m) return;
+    const hold = document.createElement("template");
+    hold.innerHTML = photoHtml(m, false);
+    const now = hold.content.firstElementChild as HTMLElement;
+    b.replaceWith(now); wirePhoto(now);
+  }
+  /** 사진 칸 — 크기를 알면 받기 전에도 같은 자리를 잡는다. 모르는 사람이 보낸 사진은 누를 때만 받는다. */
+  function photoHtml(m: DmMsg, auto: boolean): string {
+    if (m.closed) return `<span class="tkc-photo">${copyHtml("이 창에서는 열 수 없는 사진이에요")}</span>`;
+    const k = m.width && m.height ? Math.min(1, 320 / m.width, 360 / m.height) : 0, w = k ? Math.max(120, Math.round(m.width! * k)) : 260, h = k ? Math.max(80, Math.round(m.height! * k)) : 190;
+    const u = photoUrl(m.id), size = `style="width:${w}px;aspect-ratio:${w}/${h}"`;
+    if (u) return `<button type="button" class="tkx-photo" data-pic="${esc(m.id)}" ${size} aria-label="${esc(t("사진 크게 보기"))}"><img src="${esc(u)}" alt=""></button>`;
+    return `<button type="button" class="tkx-photo empty${u === undefined && auto ? " wait" : ""}" data-pic="${esc(m.id)}" ${size}${u === undefined && auto ? ' data-auto="1"' : ""}>${copyHtml(u === "" ? "사진을 받지 못했어요 · 다시 받기" : auto ? "사진을 여는 중…" : "사진 · 눌러서 보기")}</button>`;
+  }
+  /** 그 글로 굴려 가서 잠깐 밝힌다. */
+  function showMsg(id: string) {
+    const b = $("tk-list").querySelector<HTMLElement>(`[data-dm="${CSS.escape(id)}"], [data-pid="${CSS.escape(id)}"]`);
+    if (!b) return;
+    b.scrollIntoView({ block: "center" });
+    b.classList.add("tk-flash");
+    setTimeout(() => b.classList.remove("tk-flash"), 1800);
+  }
+  /** 내가 방금 쓴 글에서 찾은 약속 하나(이 컴퓨터 안에서만 읽는다 · 우리말만). */
+  function promiseChip(list: DmMsg[]) {
+    for (const m of list.slice(-4).reverse()) {
+      if (promises?.cards.has(m.id) || noChip.has(m.id)) return null;
+      if (m.from !== d.me() || m.photo || m.doc || m.id.startsWith("pending:") || Date.now() / 1000 - m.at > 43_200 || isPromiseMessage(m.text)) continue;
+      const guess = findPromise(m.text, new Date());
+      if (guess) return { id: m.id, guess };
+    }
+    return null;
+  }
+  /** 약속 만들기 창. 단톡이면 사람을 고르고, 그 사람과의 대화로 한 장씩 간다. */
+  function openPromise(guess: ReturnType<typeof findPromise> = null, from = "") {
+    const o = open, me = d.me();
+    if (!o || o.with === me) return;
+    const group = o.members.length > 2;
+    openPromiseSheet({
+      me, other: group ? "" : o.with, name: group ? "" : titleOf(o), guess, people: group ? o.members.filter((p) => p !== me).map((p) => ({ pub: p, name: d.nameOf(p) })) : undefined,
+      onSend: async (cards) => {
+        // 모두 서명한 뒤에 보낸다 — 하나라도 잘못되면 아무에게도 안 간다.
+        const out: { to: string; text: string }[] = [];
+        for (const c of cards) out.push({ to: c.b, text: await promiseText(d.invoke, me, c) });
+        if (from) noChip.add(from);
+        if (!group) return void deliver(o, { text: out[0].text });
+        void Promise.all(out.map((x) => deliver({ key: x.to, with: x.to, members: [], subject: "" }, { text: x.text }))).then((ok) => {
+          if (open !== o) return;
+          const names = (y: boolean) => out.filter((_, i) => ok[i] === y).map((x) => d.nameOf(x.to)).join(", ");
+          const [went, left] = [names(true), names(false)];
+          $("tk-note").innerHTML = (went ? esc(tf("{0}에게 보냈어요. 약속은 각자와의 대화에 있어요.", went)) : "") + (left ? ` <span class="danger">${esc(tf("{0}에게는 못 보냈어요. 그 사람과의 대화에서 「다시 보내기」를 눌러 주세요.", left))}</span>` : "");
+        });
+      },
+    });
+  }
+  async function cardAct(id: string, a: CardAct, b: HTMLButtonElement) {
+    const o = open, f = promises?.cards.get(id), me = d.me();
+    if (!o || !f) return;
+    if (a.act === "say") {
+      b.disabled = true;
+      try { const text = await sayText(d.invoke, me, f, a.say); cardAnswered(f.hash); await deliver(o, { text, sound: a.say === "agree" || a.say === "yes" ? "done" : "send" }); }
+      catch (e) { b.disabled = false; $("tk-note").innerHTML = `<span class="danger">${esc(d.errText(e))}</span>`; }
+    } else if (a.act === "move") {
+      openPromiseSheet({ me, other: o.with, name: titleOf(o), edit: f, again: a.again, onSend: async ([c]) => { const text = await promiseText(d.invoke, me, c); void deliver(o, { text }); } });
+    } else if (cardFold(f.hash, a.act)) paintThread();
+  }
+  /** 공감 — 누르는 즉시 그려 두고 보낸다. 못 보내면 되돌리고 말한다. */
+  async function react(id: string, emoji: string) {
+    const o = open;
+    if (!o) return;
+    const was = reacts.get(o.key) || [], me = d.me();
+    if (tally(was, me).get(id)?.some((c) => c.mine && c.emoji === emoji)) return;
+    const mark: Reaction = { id: `local:${Date.now()}`, from: me, target: id, emoji, at: Number.MAX_SAFE_INTEGER };
+    reacts.set(o.key, [...was, mark]); paintThread();
+    const drop = () => (reacts.get(o.key) || []).filter((r) => r !== mark);
+    try {
+      const r = await d.invoke<any>("talk_dm_react", { id, emoji });
+      reacts.set(o.key, r?.reaction?.id ? [...drop().filter((x) => x.id !== r.reaction.id), r.reaction] : drop());
+    } catch (e) { reacts.set(o.key, drop()); $("tk-note").innerHTML = `<span class="danger">${esc(d.errText(e))}</span>`; }
+    if (open === o) paintThread();
+  }
+  function replyTo(id: string) {
+    const m = open && (msgs.get(open.key) || []).find((x) => x.id === id);
+    if (m) d.reply.set({ id, pub: m.from, who: m.from === d.me() ? t("나") : d.nameOf(m.from), snip: lineOf(m, 40) });
   }
 
   /** again = 「다시 보내기」로 보내는 옛 글. 없으면 입력칸의 글을 보낸다. */
@@ -415,34 +644,61 @@ export function wireTalkDm(d: DmDeps) {
       }
       return;
     }
+    const reply = again === undefined ? d.reply.get() : "";
+    if (again === undefined) { box.value = ""; box.style.height = "auto"; d.reply.set(null); }
+    await deliver(o, { text, reply });
+  }
+
+  /** 한 통 보내기 — 글·약속·친구 쪽지·사진이 모두 이 길로 간다. 누른 즉시 그리고, 못 보내면 그 자리에 「다시 보내기」. */
+  async function deliver(o: Open, x: { text?: string; reply?: string; at?: number; photo?: Ready; sound?: "send" | "done" }): Promise<boolean> {
+    d.sound?.(x.sound || "send");
     const to = o.members.length > 2 ? o.members.filter((m) => m !== d.me()) : [o.with];
-    const temp: DmMsg = { id: `pending:${Date.now()}:${Math.random()}`, from: d.me(), to: to[0] || "", at: Math.floor(Date.now() / 1000), text, wrap: "" };
+    const temp: DmMsg = { id: `pending:${Date.now()}:${Math.random()}`, from: d.me(), to: to[0] || "", at: x.at ?? Math.floor(Date.now() / 1000), text: x.text || "", wrap: "", ...(x.reply ? { reply: x.reply } : {}), ...(x.photo ? { photo: true, width: x.photo.width, height: x.photo.height } : {}) };
+    if (x.photo) keepPhoto(temp.id, x.photo.url);
     msgs.set(o.key, [...(msgs.get(o.key) || []), temp]);
-    if (again === undefined) { box.value = ""; box.style.height = "auto"; }
     $("tk-note").textContent = "";
-    const list = $("tk-list");
-    paintThread();
-    list.scrollTop = list.scrollHeight;
+    if (open?.key === o.key) { paintThread(); const list = $("tk-list"); list.scrollTop = list.scrollHeight; }
+    const subject = o.members.length > 2 ? o.subject || null : null;
     try {
-      const r = await d.invoke<any>("talk_dm_send", { to, text, subject: o.members.length > 2 ? o.subject || null : null });
+      const r = x.photo
+        ? await d.invoke<any>("talk_dm_photo_send", { to, subject, bytes: Array.from(x.photo.bytes), width: x.photo.width, height: x.photo.height, at: temp.at })
+        : await d.invoke<any>("talk_dm_send", { to, text: temp.text, subject, reply: x.reply || null, at: temp.at });
       const arr = (msgs.get(o.key) || []).filter((m) => m.id !== temp.id);
-      if (r?.message?.id && !arr.some((m) => m.id === r.message.id)) arr.push(r.message);
+      if (r?.message?.id) { if (x.photo) movePhoto(temp.id, r.message.id); if (!arr.some((m) => m.id === r.message.id)) arr.push(r.message); }
       msgs.set(o.key, arr);
       if (Array.isArray(r?.failed) && r.failed.length) $("tk-note").textContent = tf("{0}명에게는 아직 못 갔어요. 잠시 뒤 다시 보내 주세요.", r.failed.length);
-      if (open === o) paintThread();
+      if (open?.key === o.key) paintThread();
       void refresh(true);
+      return true;
     } catch (e) {
-      const arr = (msgs.get(o.key) || []).map((m) => m.id === temp.id ? { ...m, id: `pending:x:${temp.id}` } : m);
-      msgs.set(o.key, arr);
-      if (open === o) paintThread();
+      const id = `pending:x:${temp.id}`;
+      if (x.photo) { kept.set(id, x.photo); movePhoto(temp.id, id); }
+      msgs.set(o.key, (msgs.get(o.key) || []).map((m) => m.id === temp.id ? { ...m, id } : m));
+      if (open?.key === o.key) paintThread();
+      // 아래에 까닭 한 줄이 생기면 목록이 그만큼 낮아진다 — 맨 아래를 보고 있었으면 못 보낸 글이 가려지지 않게 다시 맨 아래로.
+      const list = $("tk-list"), low = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
       $("tk-note").innerHTML = `<span class="danger">${esc(d.errText(e))}</span>`;
+      if (low && open?.key === o.key) list.scrollTop = list.scrollHeight;
+      return false;
     }
+  }
+  /** 골라 둔 사진을 줄여 보낸다. 읽지 못하면 false(고른 것을 그대로 둔다). */
+  async function sendPhoto(p: DmPhoto): Promise<boolean> {
+    const o = open;
+    if (!o) return false;
+    try {
+      const raw = p.path ? new Uint8Array(await d.invoke<ArrayBuffer>("talk_dropped_photo", { path: p.path })) : new Uint8Array(p.bytes || []);
+      const photo = await shrinkPhoto(new Blob([raw]));
+      void deliver(o, { photo });
+      return true;
+    } catch (e) { $("tk-note").innerHTML = `<span class="danger">${esc(t(d.errText(e)))}</span>`; return false; }
   }
 
   /** 쪽지 보기를 닫는다(방·광장으로). repaint=false 면 main 이 곧 다른 방을 그린다. */
   function close(repaint = true) {
     if (!open) return;
-    open = null;
+    open = null; promises = null;
+    d.reply.set(null);
     switchDraft(roomDraft(d.roomOpen()));
     const page = $("page-talk");
     page.classList.remove("dmon");
@@ -465,13 +721,23 @@ export function wireTalkDm(d: DmDeps) {
       if (r?.none) return;
       if (typeof r?.same_as_wallet === "boolean") samePerson = r.same_as_wallet;
       if (!local) reached = r?.reached !== false;
-      threads = Array.isArray(r?.threads) ? r.threads : [];
+      const all: DmThread[] = Array.isArray(r?.threads) ? r.threads : [];
+      // 친구 쪽지가 있을 때만 친구 목록·내 초대장을 본다(뒤에서 살필 때 쓸데없는 물음을 만들지 않게).
+      const me = d.me() || String(r?.me || ""), tokens = inviteTokens(all, me);
+      if (all.some((th) => th.notes?.length)) {
+        friends = await d.follows().catch(() => null) ?? friends;
+        const ok: boolean[] = tokens.length ? await d.invoke<boolean[]>("talk_friend_mine", { tokens, since: inviteSince(me) }).catch(() => []) : [];
+        mineTokens = new Set(tokens.filter((_, i) => ok[i]));
+      }
+      const sorted = sortThreads(all, { me, friends, refused: refusedOf(me), mine: mineTokens, read });
+      threads = sorted.rows; asks = sorted.invited; strangers = sorted.unknown;
       loaded = true;
       roomsLast = r?.rooms_last && typeof r.rooms_last === "object" ? r.rooms_last : {};
       if (open) { const th = threads.find((x) => x.key === open!.key); if (th) th.unread = 0; }
       // 새 쪽지 알림: 처음 한 바퀴는 적기만 한다. 지금 열어 둔 대화는 알리지 않는다(눈으로 본다).
       let fresh = 0, who = "";
-      for (const th of threads) {
+      // 내 초대장으로 온 요청은 알리고, 모르는 사람 요청은 조용히 둔다.
+      for (const th of [...threads, ...asks.map((a) => a.thread)]) {
         if (th.last.from === d.me()) { known.set(th.key, Math.max(known.get(th.key) || 0, th.last.at)); continue; }
         const was = known.get(th.key) || 0;
         if (primed && th.last.at > was && th.unread > 0 && !(open && open.key === th.key && document.hasFocus())) { fresh++; who = th.kind === "group" ? titleOf(th) : d.nameOf(th.with || ""); }
@@ -480,12 +746,12 @@ export function wireTalkDm(d: DmDeps) {
       if (!local) primed = true;
       // 🔴 화면이 안 보일 때(뒤에서 살피기)는 그리지 않는다 — 알릴 것이 있을 때만 그 사람 이름표를 묻는다(memory-budget: 숨은 창은 그리기 IPC 0).
       if (quiet) {
-        const th = fresh ? threads.find((x) => x.last.from !== d.me() && x.unread > 0) : undefined;
+        const th = fresh ? [...threads, ...asks.map((a) => a.thread)].find((x) => x.last.from !== d.me() && x.unread > 0) : undefined;
         if (th) { await d.loadNames(th.kind === "group" ? th.members || [] : [th.with || ""]).catch(() => {}); d.notify(th.kind === "group" ? titleOf(th) : d.nameOf(th.with || ""), fresh); }
         return;
       }
       if (fresh) d.notify(who, fresh);
-      await d.loadNames(threads.flatMap((th) => th.kind === "group" ? th.members || [] : [th.with || ""]).concat(threads.map((th) => th.last.from))).catch(() => {});
+      await d.loadNames([...threads, ...asks.map((a) => a.thread), ...strangers.slice(0, 30).map((a) => a.thread)].flatMap((th) => th.kind === "group" ? th.members || [] : [th.with || ""]).concat(threads.map((th) => th.last.from))).catch(() => {});
       paintSide();
       if (open && !local) await readThread(true);
     } catch { /* 목록을 못 읽어도 화면은 그대로 둔다 */ }
@@ -509,6 +775,13 @@ export function wireTalkDm(d: DmDeps) {
     document.getElementById(`tk-side-${s}`)?.addEventListener("click", () => setSide(s));
   }
   $("tk-newdm").addEventListener("click", () => openNewBox());
+  $("tk-friendinvite").innerHTML = INVITE_ICON;
+  $("tk-friendinvite").addEventListener("click", () => {
+    talkIdle(false);
+    void openInvite({ invoke: d.invoke, me: d.me(), name: d.nameOf(d.me()), named: d.nameOf(d.me()) !== t("나"), editName: () => $("tk-name").click(), errText: d.errText, sure: d.sure });
+  });
+  $("tk-promise").insertAdjacentHTML("afterbegin", P_ICON.promise);
+  $("tk-promise").addEventListener("click", () => openPromise());
   $("tk-dmstart").addEventListener("click", () => void startFromBox());
   $("tk-dmto").addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") { e.preventDefault(); void startFromBox(); } });
   $("tk-dmgo").addEventListener("click", () => void d.legacyOpen().catch((e) => { $("tk-dmsay").textContent = d.errText(e); }));
@@ -524,6 +797,9 @@ export function wireTalkDm(d: DmDeps) {
     openBox: openNewBox,
     current: () => open?.key || "",
     send: () => send(),
+    sendPhoto,
+    react: (id: string, emoji: string) => void react(id, emoji),
+    replyTo,
     paint: () => { if (open) paintThread(); },
     /** 사람 한 명과 1:1 쪽지를 이 창에서 연다(오른쪽 칸 「쪽지」·「+ 새 쪽지」). */
     openWith: (pk: string) => { setSide("chats"); return openThread({ key: pk, with: pk, members: [], subject: "" }); },
@@ -533,7 +809,7 @@ export function wireTalkDm(d: DmDeps) {
     /** 방 목록이 바뀌었을 때(main talkPaintRooms) — 채팅 목록의 방 줄을 다시 맞춘다. */
     roomsChanged: () => { if (side === "chats") paintChats(); applyFilter(); },
     /** 말풍선 메뉴 「복사」 — 그린 글이 아니라 받은 글자 그대로. */
-    textOf: (id: string) => (open ? (msgs.get(open.key) || []).find((m) => m.id === id)?.text : undefined),
+    textOf: (id: string) => (open ? ((m) => m && (m.photo ? t("사진") : plain(m.text)))((msgs.get(open.key) || []).find((m) => m.id === id)) : undefined),
     roomOpened: (id: string) => { if (id) markRead(roomKey(id), roomsLast[id]?.at || Math.floor(Date.now() / 1000)); if (side === "chats") paintChats(); },
     /** 이야기 화면을 열 때. 먼저 이 컴퓨터 저장분으로 그리고 바깥을 읽는다. */
     start: async () => { paintSide(); await refresh(true); void refresh(false); },

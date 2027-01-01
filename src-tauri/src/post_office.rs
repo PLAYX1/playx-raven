@@ -56,7 +56,7 @@ pub const MAX_BYTES: usize = 200 * 1024 * 1024;
 pub const WRAP_KEEP_SECS: i64 = 30 * 86_400;
 pub const NOTE_KEEP_SECS: i64 = 90 * 86_400;
 /// 한 물음에서 찾아 주는 사람(authors·#p) 수 상한.
-const MAX_LOOKUP_KEYS: usize = 64;
+pub(crate) const MAX_LOOKUP_KEYS: usize = 64;
 /// 한 IP 가 한 시간에 맡길 수 있는 겉봉 수(도우미). 겉봉 글쓴이는 1회용 열쇠라 열쇠당 예산(relay.rs AUTHOR_PER_HOUR)이 안 든다.
 /// 핵심은 `caps().wraps_per_ip_hour`(휴대폰 통신사 NAT 뒤에 많은 사람이 한 IP 로 나온다).
 pub const WRAPS_PER_IP_HOUR: u32 = 300;
@@ -361,8 +361,8 @@ impl Default for Setting {
     }
 }
 
-/// 설정 판. 2 = 11-28 「기본 켜짐」.
-const SETTING_V: i64 = 2;
+/// 설정 판. 2 = 11-28 「기본 켜짐」. 3 = 01-02 「설치하면 바깥에서도 찾는 우체국」 — 켜져 있는 분께 한 번 더 알린다.
+const SETTING_V: i64 = 3;
 
 /// 설정 파일 한 줄을 읽는다. 옛 판(v 없음)은 11-28 규칙으로 옮긴다:
 /// 켜져 있었으면 켠 채 · 아직 답을 안 했으면(`notice`) 켠다 · **「끄기」를 고른 분(on false · notice false)만** 꺼 둔다.
@@ -371,9 +371,12 @@ pub fn parse_setting(v: &Value) -> Setting {
     let on = v["on"].as_bool().unwrap_or(true);
     let notice = v["notice"].as_bool().unwrap_or(false);
     let ver = v["v"].as_i64().unwrap_or(1);
-    let (on, notice) = if ver < SETTING_V {
+    let (on, notice) = if ver < 2 {
         let declined = !on && !notice;
         (!declined, !declined)
+    } else if ver < SETTING_V {
+        // 이제 바깥에 창구를 연다 — 전에 조용히 지나간 안내를 그 전에 한 번 보인다. 꺼 둔 분은 꺼 둔 채.
+        (on, on)
     } else {
         (on, notice)
     };
@@ -538,16 +541,13 @@ pub fn classify(e: &Value, me: Option<&str>) -> Option<Kind> {
 /// 받은 것이 우체국 것이면 이 답이 붙는다(OK true). 「새로 저장」과 달리 열린 구독에 밀지 않는다.
 pub const TOOK: &str = "post: 맡았습니다";
 
-/// 맡는다. 돌려주는 값은 relay.rs `store` 와 같다(받았나, 까닭).
-pub fn take(e: Value, kind: Kind) -> (bool, String) {
-    if !on() {
-        return (false, "이 릴레이는 가게 글만 받습니다".into());
+/// 맡을 수 있는 모양인가 → (서명이 덮는 일곱 칸만 남긴 글, 누구 칸, 크기). 안 되면 까닭.
+fn checked(e: &Value, kind: Kind, now: i64) -> Result<(Value, String, usize), &'static str> {
+    if !crate::relay::verify(e) {
+        return Err("invalid: 서명이 맞지 않습니다");
     }
-    if !crate::relay::verify(&e) {
-        return (false, "invalid: 서명이 맞지 않습니다".into());
-    }
-    if kind == Kind::Note && crate::relay::is_gone(&e) {
-        return (false, "blocked: 지운 글입니다".into());
+    if kind == Kind::Note && crate::relay::is_gone(e) {
+        return Err("blocked: 지운 글입니다");
     }
     // 서명이 덮는 일곱 칸만(relay.rs 와 같다).
     let e = json!({
@@ -556,25 +556,48 @@ pub fn take(e: Value, kind: Kind) -> (bool, String) {
     });
     let size = serde_json::to_vec(&e).map(|b| b.len()).unwrap_or(usize::MAX);
     if size > crate::relay::MAX_EVENT_BYTES {
-        return (false, "invalid: 글이 너무 큽니다".into());
+        return Err("invalid: 글이 너무 큽니다");
     }
     let Some(key) = key_of(&e, kind) else {
-        return (false, "invalid: 받는 사람이 하나 적혀 있어야 합니다".into());
+        return Err("invalid: 받는 사람이 하나 적혀 있어야 합니다");
     };
-    let now = now_secs();
     let at = e.get("created_at").and_then(Value::as_i64).unwrap_or(0);
     if at > now + 900 {
-        return (false, "invalid: 시각이 미래입니다".into());
+        return Err("invalid: 시각이 미래입니다");
     }
-    // 겉봉 시각은 이틀까지 앞당겨진다 — 그만큼 너그럽게.
     let too_old = match kind {
-        Kind::Wrap => at < now - WRAP_KEEP_SECS - 2 * 86_400,
+        Kind::Wrap => wrap_too_old(&e, now),
         Kind::Note => at < now - NOTE_KEEP_SECS,
         Kind::Circle => false,
     };
     if too_old {
-        return (false, "invalid: 너무 오래된 글입니다".into());
+        return Err("invalid: 너무 오래된 글입니다");
     }
+    Ok((e, key, size))
+}
+
+/// 남의 것이면 맡지 않거나 벌써 지웠을 겉봉인가. 겉봉 시각은 이틀까지 앞당겨진다 — 그만큼 너그럽게.
+pub(crate) fn wrap_too_old(e: &Value, now: i64) -> bool {
+    e.get("created_at").and_then(Value::as_i64).unwrap_or(0) < now - WRAP_KEEP_SECS - 2 * 86_400
+}
+
+/// 이 겉봉을 우체국이 거절할 까닭(있으면). 창구만 연 컴퓨터는 주인 것에도 같은 잣대를 댄다(relay.rs) —
+/// 주인 것만 너그럽게 받으면 이름을 잔뜩 적은 겉봉 한 통으로 주인이 그중에 있는지 알아낸다.
+pub(crate) fn wrap_refused(e: &Value) -> Option<&'static str> {
+    checked(e, Kind::Wrap, now_secs()).err()
+}
+
+/// 맡는다. 돌려주는 값은 relay.rs `store` 와 같다(받았나, 까닭).
+pub fn take(e: Value, kind: Kind) -> (bool, String) {
+    if !on() {
+        return (false, "이 릴레이는 가게 글만 받습니다".into());
+    }
+    let now = now_secs();
+    let (e, key, size) = match checked(&e, kind, now) {
+        Ok(x) => x,
+        Err(why) => return (false, why.into()),
+    };
+    let at = e.get("created_at").and_then(Value::as_i64).unwrap_or(0);
     if kind == Kind::Wrap {
         return crate::post_wraps::take(&e, &key, now);
     }
@@ -621,7 +644,9 @@ pub(crate) fn forget(pairs: &[(String, String)]) {
 
 // ── 내주기 ───────────────────────────────────────────────────────────────────
 
-fn list<'a>(f: &'a Value, key: &str) -> Vec<&'a str> {
+/// 물음에 적은 이름들 — 앞 64개까지. 주인 것이든 맡은 것이든 읽기·밀기·맞추기가 모두 이것 하나로 센다
+/// (세는 법이 다르면 그 차이로 주인이 드러난다).
+pub(crate) fn list<'a>(f: &'a Value, key: &str) -> Vec<&'a str> {
     f.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(MAX_LOOKUP_KEYS).collect()).unwrap_or_default()
 }
 
@@ -698,7 +723,10 @@ fn state_json() -> Value {
     let (outside, announced) = if cfg!(test) { (false, false) } else { crate::relay_share::post_announce_state() };
     let c = caps();
     let pause = if cfg!(test) { None } else { crate::post_core::advertise_pause() };
-    json!({ "on": s.on, "notice": s.notice, "count": n, "bytes": bytes, "max_count": c.wrap_items, "max_bytes": effective_wrap_bytes(),
+    let f = if cfg!(test) { crate::outside::Facts::default() } else { crate::outside::facts() };
+    json!({ "on": s.on, "notice": s.notice, "tell": crate::outside::should_tell(&f), "tool": crate::tunnel::find_cloudflared().is_some(),
+        // 창구를 여는 중인가(도구를 받는 몇 분 포함) · 요금이 드는 망이라 안 여는가.
+        "opening": !outside && crate::outside::plan(&f) == crate::outside::Door::Post && (cfg!(test) || !crate::outside::gave_up()), "metered": f.metered, "count": n, "bytes": bytes, "max_count": c.wrap_items, "max_bytes": effective_wrap_bytes(),
         "outside": outside, "announced": s.on && announced,
         "role": s.role.as_str(), "region": s.region,
         "peers": s.peers.iter().map(|p| json!({ "url": p.url, "pubkey": p.pubkey })).collect::<Vec<_>>(),
@@ -715,6 +743,10 @@ pub fn post_office_get() -> Value { state_json() }
 #[tauri::command(async)]
 pub fn post_office_set(on: bool) -> Value {
     set_on(on);
+    // 앞서 「바깥 연결 끄기」를 눌렀으면 쪽지 창구까지만 푼다 — 끈 가게를 이 스위치로 다시 열지 않는다.
+    if on { crate::tunnel::release_post(); }
+    // 켜면 창구를 열고(도구가 없으면 받고), 끄면 닫는다.
+    crate::outside::kick();
     crate::relay_share::kick_now();
     state_json()
 }
@@ -779,8 +811,15 @@ mod tests {
         // 「끄기」를 고른 분 → 그대로 꺼 둠, 다시 묻지 않는다.
         let s = parse_setting(&json!({ "on": false, "notice": false }));
         assert!(!s.on && !s.notice);
+        // 2판(바깥 창구가 없던 때): 켜 둔 분께는 한 번 더 알린다 · 꺼 둔 분은 그대로.
+        let s = parse_setting(&json!({ "v": 2, "on": true, "notice": false }));
+        assert!(s.on && s.notice);
+        let s = parse_setting(&json!({ "v": 2, "on": false, "notice": false }));
+        assert!(!s.on && !s.notice);
+        let s = parse_setting(&json!({ "v": 3, "on": true, "notice": false }));
+        assert!(s.on && !s.notice, "한 번 본 안내를 다시 띄운다");
         // 새 판은 적힌 그대로.
-        let s = parse_setting(&json!({ "v": 2, "on": false, "notice": false, "role": "core", "region": "KR-Seoul!!", "peers": [
+        let s = parse_setting(&json!({ "v": 3, "on": false, "notice": false, "role": "core", "region": "KR-Seoul!!", "peers": [
             { "url": "wss://core2.example.ts.net/api/relay", "pubkey": "AB".repeat(32) },
             { "url": "ws://bad.example", "pubkey": "ab".repeat(32) },
             { "url": "wss://core3.example.ts.net/api/relay", "pubkey": "nothex" } ] }));

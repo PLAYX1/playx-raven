@@ -11,3 +11,12 @@
 #post-office-card .po-core summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; white-space: nowrap; }
 #post-office-card .po-field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 #post-office-card .po-field input, #post-office-card .po-field textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; }
+/* 처음 한 번 뜨는 안내 — 새 판 알림(.rv-update-toast)과 같은 자리·모양, 단추 둘. */
+.po-note { position: fixed; left: calc(var(--rv-menu-w, 196px) + 12px); bottom: 16px; z-index: 900; width: min(440px, calc(100vw - var(--rv-menu-w, 196px) - 24px)); box-sizing: border-box; padding: 16px; border-radius: 14px; background: #1f224e; color: #fff; box-shadow: 0 8px 24px rgba(20, 20, 40, .25); }
+.po-note-what { font-weight: 700; }
+.po-note p { margin: 0 0 8px; font-size: 16px; line-height: 1.5; color: #fff; word-break: keep-all; overflow-wrap: break-word; }
+.po-note div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.po-note button { flex: 1 1 auto; padding: 0 14px; min-height: 48px; font-size: 16px; white-space: nowrap; border-radius: 12px; background: #fff; color: #1f224e; border: 1px solid #fff; }
+.po-note button.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .55); }
+.po-note button:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
+@media (max-width: 1199px) { .po-note { left: calc(var(--rv-rail-w) + 12px); width: min(440px, calc(100vw - var(--rv-rail-w) - 24px)); } }

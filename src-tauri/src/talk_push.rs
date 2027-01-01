@@ -80,8 +80,11 @@ pub fn start() {
 }
 
 /// 지켜볼 물음: 지금 이후의 겉봉(1059) · 레이븐 이야기 방 글(42).
-pub(crate) fn watch_req(since: i64) -> String {
-    json!(["REQ", "np", { "kinds": [1059], "since": since }, { "kinds": [42], "#t": [crate::talk::TALK_TAG], "since": since }]).to_string()
+/// 레이븐볼트 릴레이는 받는 사람을 적지 않은 겉봉 물음에 답하지 않는다(01-02) — 이 컴퓨터 주인·간판 것은 이름을 적어 한 줄 더 묻는다.
+pub(crate) fn watch_req(since: i64, mine: &[String]) -> String {
+    let mut q = vec![json!("REQ"), json!("np"), json!({ "kinds": [1059], "since": since }), json!({ "kinds": [42], "#t": [crate::talk::TALK_TAG], "since": since })];
+    if !mine.is_empty() { q.push(json!({ "kinds": [1059], "#p": mine, "since": since })); }
+    Value::Array(q).to_string()
 }
 
 /// 넘길 만한 글인가: 서명이 맞고, 지켜보는 종류이고, 방 글이면 우리 표가 있다.
@@ -110,7 +113,7 @@ async fn watch(url: String, tx: tokio::sync::mpsc::UnboundedSender<Value>) {
         }
         // 구독은 오래 열어 둔다 — 풀의 기한은 자리(구독 수)가 날 때까지만 쓴다.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        if let Ok(mut sub) = crate::relay_pool::subscribe(&url, &watch_req(since), deadline).await {
+        if let Ok(mut sub) = crate::relay_pool::subscribe(&url, &watch_req(since, &crate::relay::owner_pub().into_iter().chain(crate::relay::shop_owner()).collect::<Vec<_>>()), deadline).await {
             wait = RETRY_MIN;
             while let Some(m) = sub.rx.recv().await {
                 if !ON.load(Ordering::Relaxed) {
@@ -212,7 +215,9 @@ mod tests {
         let (mut seen, mut order) = (HashSet::new(), VecDeque::new());
         assert_eq!(take_new(vec![wrap.clone(), room.clone(), wrap.clone()], &mut seen, &mut order).len(), 2);
         assert!(take_new(vec![room], &mut seen, &mut order).is_empty(), "다른 릴레이가 준 같은 글");
-        let req: Value = serde_json::from_str(&watch_req(100)).unwrap();
+        let named: Value = serde_json::from_str(&watch_req(100, &["a".repeat(64)])).unwrap();
+        assert_eq!(named[4]["#p"][0], "a".repeat(64), "내 쪽지의 즉시 알림이 빠진다");
+        let req: Value = serde_json::from_str(&watch_req(100, &[])).unwrap();
         assert_eq!(req[2]["kinds"], json!([1059]));
         assert_eq!(req[3]["#t"], json!(["ravencoin"]));
         assert_eq!(req[2]["since"], json!(100));

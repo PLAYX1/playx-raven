@@ -321,6 +321,8 @@
         color: hsl(var(--h, 220) 62% 34%); }
       @media (prefers-color-scheme: dark) {
         .who { color: hsl(var(--h, 220) 58% 72%); } }
+      :root[data-theme="dark"] .who { color: hsl(var(--h, 220) 62% 78%); }
+      :root[data-theme="light"] .who { color: hsl(var(--h, 220) 62% 30%); }
       /* 이름을 안 정한 사람. 열쇠 앞자리는 이름이 아니므로 색을 안 준다. */
       .who .key { font-weight: 600; font-size: 14px; color: var(--muted); }
 
@@ -2529,7 +2531,7 @@
       #page-talk .talkwrap, #page-talk .chat { min-height:0; }
       #page-talk .chat { height:100%; overflow-y:auto; }
       #page-talk .chat > * { flex-shrink:0; }
-      #page-talk .chat > .msgs { flex:1 1 0; min-height:160px; }
+      #page-talk .chat > .msgs { flex:1 1 0; min-height:160px; max-height:none; } /* 좁은 창의 옛 60vh 한도가 입력줄 아래를 비웠다 */
       .rv-talk-layout nav { width:76px; background:#15161D; align-items:center; padding:20px 0; }
       .rv-talk-layout nav a { width:56px; height:56px; padding:14px; margin:2px 0; border:0; border-radius:16px; color:#ECEDF3; }
       .rv-talk-layout nav a.on { background:#2A2C38; }
@@ -3508,6 +3510,7 @@
             </div>
             <div class="tk-findrow">
               <label class="tk-filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="tk-filter" type="search" autocomplete="off" spellcheck="false" placeholder="이름·내용 찾기" aria-label="이름·내용 찾기" /></label>
+              <button type="button" class="tk-iconbtn" id="tk-friendinvite" aria-label="친구 초대" title="친구 초대"></button>
               <button type="button" class="tk-iconbtn" id="tk-newdm" aria-label="새 쪽지" title="새 쪽지"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
             </div>
             <div id="tk-chats" class="tk-chats"></div>
@@ -3799,6 +3802,8 @@
               <!-- 11-09 「@」 — 팔로우한 사람을 글에 넣는다(올릴 때 nostr:npub… 로 바뀌어 그 사람 알림에 뜬다). -->
               <!-- 11-10 라비 이모티콘 16종 — 누르면 입력칸에 들어간다(바로 보내지 않는다, 폰과 같다). -->
               <button class="photobtn tk-stkbtn" id="tk-stk" type="button" aria-controls="tk-stickerbox" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2"/><path d="M9 9.5v.5M15 9.5v.5"/></svg><span>이모티콘</span></button>
+              <!-- 01-01 약속 카드 — 쪽지에서만(돈 없는 약속). 누르면 만들기 창, 보내기는 사람이. -->
+              <button class="photobtn" id="tk-promise" type="button"><span>약속</span></button>
               <button class="photobtn tk-atbtn" id="tk-at" type="button" aria-controls="tk-mentionbox" aria-expanded="false" aria-label="사람 넣기">@</button>
               <!-- 🔴 안내문을 입력칸 안에 넣지 않는다. 칸이 좁아서 문장이
                    중간에 잘렸고, 잘린 경고는 경고가 아니라 잡음이다.
@@ -6234,6 +6239,7 @@
               <div class="card" id="about-notice"><h2>정보 · 오픈소스 고지</h2>
                 <p>이 프로그램은 노드로 레이븐코인 코어(Ravencoin Core) v4.8.0 을 함께 씁니다. 레이븐코인 코어는 MIT 라이선스의 오픈소스입니다. 아래는 그 저작권 고지와 허가 문구 원문입니다.</p>
                 <p>파일 보관에는 Kubo(IPFS) v0.43.0 을 함께 씁니다. Kubo 는 MIT·Apache 2.0 라이선스의 오픈소스입니다. 윈도우판에서는 두 프로그램의 파일 설명(화면에 보이는 이름)만 레이븐볼트 이름으로 바꿨습니다.</p>
+                <p>바깥 연결에는 Cloudflare 의 cloudflared 를 씁니다(Apache 2.0 오픈소스). 설치 파일에는 들어 있지 않고, 필요할 때 공식 배포에서 받아 지문을 확인한 뒤에만 켭니다.</p>
                 <p id="about-supertonic" translate="no">라비 목소리 / Ravi voice: Supertonic 3 (Supertone Inc., 2026) — OpenRAIL-M license. https://huggingface.co/supertone-oss-archive/supertonic-3 · onnxruntime-web (Microsoft, MIT). 이 목소리는 AI 가 만든 음성입니다. / This voice is AI-generated speech. 라이선스 전문은 설치 폴더의 ravi-voice/LICENSE 파일에 들어 있습니다. / The full license text is in ravi-voice/LICENSE in the install folder.</p>
                 <p id="about-ravi-ko" translate="no">라비 한국어 목소리(작은 모델 ko-v2) / Ravi Korean voice (small model ko-v2): PLAY X 가 직접 학습한 Piper(VITS) 모델 — 기반 체크포인트 데이터 LibriTTS-R (CC BY 4.0), 학습용 음성은 Qwen3-TTS (Alibaba Qwen, Apache-2.0) 로 만들었습니다. / Trained by PLAY X on a Piper (VITS) base whose data is LibriTTS-R (CC BY 4.0); training speech was generated with Qwen3-TTS (Apache-2.0). 이 목소리도 AI 가 만든 음성입니다. / This voice is AI-generated speech.</p>
                 <details id="about-supertonic-license"><summary>Supertonic 3 — OpenRAIL-M License</summary><pre id="about-supertonic-license-text" class="sx-license" translate="no">(불러오는 중 / loading…)</pre></details>

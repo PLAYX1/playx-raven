@@ -160,7 +160,7 @@ test('공식 열쇠 「공식」 · 상표 이름 「공식 아님」 · 시각 
   // 날짜 알약: 어제 글 앞에 하나, 오늘 첫 글 앞에 하나.
   const pills = await page.$$eval('#tk-list .daysep', ds => ds.map(d => d.textContent.trim()));
   assert.equal(pills.length, 2, JSON.stringify(pills));
-  for (const p of pills) assert.match(p, /^\d{1,2}월 \d{1,2}일 \(.\)$/);
+  for (const p of pills) assert.match(p, /^(\d{4}년 )?\d{1,2}월 \d{1,2}일 (\(.\)|.)$/); // 1월 1일에는 어제가 작년이라 연도가 붙는다
   // 내 글 셋: 0:06:01·0:06:40(같은 분) → 시각은 두 번째에만, 0:07:03 은 따로. 내 시각에는 모두 ✓.
   const mine = await page.$$eval('#tk-list .line.me', ls => ls.map(l => ({ time: l.querySelector('time.tstamp')?.textContent || '', title: l.title, tick: !!l.querySelector('.tk-sent') })));
   assert.equal(mine.length, 3);

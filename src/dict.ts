@@ -53,6 +53,7 @@ import { WALLET_LINK_COPY } from "./wallet-link-copy";
 import { LISTING_MARKET_COPY } from "./listing-market-copy";
 import { TALK_SOCIAL_COPY } from "./talk-social-copy";
 import { TALK_DESK_COPY } from "./talk-desk-copy";
+import { TALK_CHAT_COPY } from "./talk-chat-copy";
 import { SHOP_TALK_COPY } from "./shop-talk-copy";
 import { ARCADE_COPY } from "./arcade-copy";
 import { ARCADE_ITEMS_COPY } from "./arcade-items-copy";
@@ -5798,6 +5799,10 @@ for (const [source, values] of Object.entries(TALK_SOCIAL_COPY)) {
 }
 // 11-12 이야기 카톡 PC 결 — 그림 줄·목록 찾기·말풍선 메뉴·쪽지(src/talk-desk.ts · src/talk-dm.ts). 이미 있는 번역은 덮지 않는다.
 for (const [source, values] of Object.entries(TALK_DESK_COPY)) {
+  (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
+}
+// 01-01 대화 속 친구 맺기·약속·사진·공감(src/talk-friend.ts · talk-promise.ts · talk-chat-media.ts).
+for (const [source, values] of Object.entries(TALK_CHAT_COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 // 11-28 가게 대화방 — 가게 공지 방·가게 쪽지(src/shop-talk.ts). 이미 있는 번역은 덮지 않는다.

@@ -123,6 +123,7 @@ mod talk_social;
 mod talk_media; // 11-13 링크 미리보기(우리 사이트만) · 방 사진 · 내 사진 이름표
 mod talk_fast;
 mod talk_dm;
+mod talk_chat; // 01-01 대화 속 사진·공감·약속 서명·친구 초대장
 mod talk_push;
 #[cfg(test)]
 mod talk_bench;
@@ -205,6 +206,7 @@ mod wallet_origin;
 mod node_keeper;
 // 11-08 — 릴레이 나누기: 레이븐볼트 데스크탑끼리 서로 릴레이가 된다(켠 사람만). 규약 docs/RELAY-SHARE.md.
 mod relay_share;
+mod outside;
 mod post_office;
 mod post_core;
 mod post_bridge;
@@ -1035,6 +1037,13 @@ pub fn run() {
             talk_dm::talk_dm_send,
             talk_dm::talk_dm_peers,
             talk_dm::talk_dm_group_key,
+            talk_chat::talk_dropped_photo,
+            talk_chat::talk_dm_photo_send,
+            talk_chat::talk_dm_photo,
+            talk_chat::talk_dm_react,
+            talk_chat::talk_promise_sign,
+            talk_chat::talk_friend_invite,
+            talk_chat::talk_friend_mine,
             talk_dm::shop_dm_threads,
             talk_dm::shop_dm_read,
             talk_dm::shop_dm_send,
@@ -1207,6 +1216,7 @@ pub fn run() {
             // 11-23 제미나이 D1: 새 쪽지·방 글을 화면에 곧바로(talk_live.rs) — 화면의 묻기 바퀴는 끊겼을 때 대비로만.
             talk_live::start(app.handle().clone());
             relay_keeper::start();
+            outside::setup(app.handle().clone());
             use tauri::Manager;
             ravi_companion::setup(app)?;
             mini::setup(app);
@@ -1251,8 +1261,8 @@ pub fn run() {
             // 창 JS가 늦게 뜨거나 안 떠도 손님·직원 화면은 열려 있어야 한다.
             // 계산대는 화면이 아니라 포트다.
             //
-            // 🔴 「지갑」을 고른 컴퓨터(0.4.8)는 손님 서버를 알아서 안 연다 — 그 안에
-            //    릴레이가 있어서, 열면 받고 보내려고 켠 노트북이 남의 공지를 나른다.
+            // 🔴 「지갑」을 고른 컴퓨터(0.4.8)는 손님 서버를 알아서 안 연다.
+            //    우체국 릴레이만 있는 작은 서버는 outside.rs 가 따로 켠다(01-02).
             //    쓰는 화면(손님 QR·쪽지)은 누를 때 스스로 연다. 다만 그 서버가 켤 때
             //    하던 **청소**(되돌리기가 풀어 놓은 지갑·열쇠 치우기)는 모드와
             //    상관없이 해야 한다 — 그래서 여기서 따로 부른다.

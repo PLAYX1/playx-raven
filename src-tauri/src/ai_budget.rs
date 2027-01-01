@@ -115,7 +115,9 @@ impl Drop for Permit {
 mod tests {
     use super::*;
     fn fixture() -> (Arc<Budget>, PathBuf) {
-        let path = std::env::temp_dir().join(format!("rv-ai-budget-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        // 두 시험이 같은 순간에 시작하면 시각만으로는 이름이 겹쳐 서로의 파일을 지운다 — 번호를 붙인다.
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!("rv-ai-budget-{}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         (Arc::new(Budget::load(path.clone())), path)
     }
     #[test]

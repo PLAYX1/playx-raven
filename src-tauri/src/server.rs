@@ -68,6 +68,68 @@ pub fn relay_live() -> bool {
     RELAY_LIVE.load(Ordering::Relaxed)
 }
 
+/// 이 프로세스가 8790 을 직접 쥐고 있나. 아니면 바깥 문을 열지 않는다(남의 프로그램을 내놓게 된다).
+pub(crate) fn listening_here() -> bool {
+    LISTENING_HERE.load(Ordering::SeqCst)
+}
+
+// ── 우체국만 있는 작은 서버(「지갑」을 고른 컴퓨터) ──────────────────────────
+//
+// 가게 서버를 통째로 켜지 않는다. 길은 릴레이와 건강 상태 셋뿐이고 **이 컴퓨터 안(127.0.0.1)에서만** 듣는다 —
+// 같은 와이파이에도 아무것도 안 열린다. 바깥에서는 터널이 이 셋에만 닿는다.
+
+static POST_SERVER: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+/// 가게 서버. 「지갑」으로 바꾸면 내린다(같은 와이파이에도 열려 있기 때문).
+static SHOP_SERVER: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+/// 8790 을 열고 닫는 일은 한 번에 하나만 — 겹치면 새로 연 서버를 두고 「안 듣는다」고 적는다.
+static SERVER_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) fn build_post_router() -> Router {
+    Router::new()
+        .route("/api/relay", get(relay_upgrade))
+        .route(RELAY_HEALTH_PATHS[0], get(relay_health))
+        .route(RELAY_HEALTH_PATHS[1], get(relay_health))
+}
+
+pub(crate) fn post_server_running() -> bool {
+    POST_SERVER.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+pub(crate) async fn start_post_server() -> Result<(), String> {
+    let _turn = SERVER_TURN.lock().await;
+    if listening_here() { return Ok(()); }
+    let l = tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await.map_err(|e| format!("{PORT} 포트를 열지 못했습니다: {e}"))?;
+    relay_listening(&LISTENING_HERE, &RELAY_LIVE, true);
+    let h = tokio::spawn(async move {
+        let _ = axum::serve(l, build_post_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
+    });
+    *POST_SERVER.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+    crate::relay::start_saver();
+    crate::post_core::on_server_start();
+    Ok(())
+}
+
+/// 작은 서버를 내린다 — 우체국을 껐거나, 가게 서버가 같은 자리를 써야 할 때.
+pub(crate) async fn stop_post_server() {
+    let _turn = SERVER_TURN.lock().await;
+    take_down(&POST_SERVER).await;
+}
+
+/// 가게 서버를 내린다 — 「지갑」을 골랐을 때.
+pub(crate) async fn stop_shop_server() {
+    let _turn = SERVER_TURN.lock().await;
+    take_down(&SHOP_SERVER).await;
+}
+
+/// `SERVER_TURN` 을 쥔 채 부른다.
+async fn take_down(which: &Mutex<Option<tokio::task::JoinHandle<()>>>) {
+    let h = which.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(h) = h else { return };
+    h.abort();
+    let _ = h.await;
+    relay_listening(&LISTENING_HERE, &RELAY_LIVE, false);
+}
+
 #[derive(Clone)]
 pub struct ServerState {
     /// Owner token. Compared in constant time; see `token_ok`.
@@ -593,6 +655,18 @@ pub(crate) fn arcade_invoice_path(path: &str) -> bool {
 pub(crate) fn lock_door_path(path: &str) -> bool {
     let hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     path == "/lock/request" || path.strip_prefix("/lock/grant/").is_some_and(|r| r.split_once('/').is_some_and(|(t, l)| hex64(t) && hex64(l)))
+}
+
+/// 「우체국 창구만」(outside.rs Door::Post): 터널로 온 것은 릴레이·건강 상태 말고 **전부** 막는다 — 손님 길도, 토큰이 있는 길도.
+/// 사람이 따로 둔 고정 주소(테일스케일 등)로 온 것은 여기서 안 본다 — 그 문은 예전 규칙(`outside_blocked`) 그대로다.
+pub(crate) fn post_gate_blocks(post_only: bool, headers: &HeaderMap, path: &str) -> bool {
+    if !post_only || path == "/api/relay" || RELAY_HEALTH_PATHS.contains(&path) { return false; }
+    let mut hosts = headers.get_all("host").iter();
+    // 이름이 없거나 둘이면 어디로 왔는지 모른다 — 막는 쪽으로.
+    let (Some(h), None) = (hosts.next(), hosts.next()) else { return true };
+    let Ok(h) = h.to_str() else { return true };
+    let h = h.to_ascii_lowercase();
+    h.split(':').next().unwrap_or("").trim_end_matches('.').ends_with(".trycloudflare.com")
 }
 
 fn relay_only_blocked(state: &ServerState, headers: &HeaderMap, path: &str) -> bool {
@@ -3071,6 +3145,18 @@ async fn api_order(
     )
 }
 
+/// 같은 와이파이의 기기(내 폰)가 이 컴퓨터의 **숫자 주소**로 곧바로 붙었나. 터널로 온 것, 다른 웹사이트가 연 연결은 아니다.
+/// 폰 앱은 Origin 에 붙은 주소를 그대로 적는다 — 그래서 「Origin 이 없거나 Host 와 같을 때」로 본다.
+fn same_wifi(peer: Option<std::net::IpAddr>, h: &HeaderMap) -> bool {
+    let text = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
+    let host = text("host");
+    let numeric = host.parse::<std::net::SocketAddr>().is_ok() || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok();
+    peer.is_some_and(|ip| !ip.is_loopback() && !crate::relay_share::ip_is_public(ip))
+        && !from_outside(h) && !h.contains_key("cf-connecting-ip") && !h.contains_key("x-forwarded-for")
+        && numeric
+        && (!h.contains_key("origin") || text("origin").split_once("://").is_some_and(|(_, o)| o == host))
+}
+
 /// 릴레이로 붙는 자리. 웹소켓으로 올라탄다.
 async fn relay_upgrade(req: axum::extract::Request) -> axum::response::Response {
     use axum::extract::FromRequestParts;
@@ -3086,11 +3172,15 @@ async fn relay_upgrade(req: axum::extract::Request) -> axum::response::Response 
         Ok(ws) => {
             // 11-23 비공개 글(4470·열쇠 꾸러미)은 이 컴퓨터 안에서 붙은 연결에만 — 터널·같은 와이파이에는 안 내준다.
             let private_ok = peer.is_some_and(|p| p.ip().is_loopback()) && !from_outside(&parts.headers)
-                && !parts.headers.contains_key("cf-connecting-ip") && !parts.headers.contains_key("x-forwarded-for");
+                && !parts.headers.contains_key("cf-connecting-ip") && !parts.headers.contains_key("x-forwarded-for")
+                // 01-02: 브라우저는 웹페이지가 연 연결에 늘 Origin 을 붙인다. 아무 웹사이트나 이 컴퓨터의 릴레이에 「안쪽 사람」으로 붙던 길이다.
+                //   우리 앱은 러스트에서 붙어 Origin 이 없다 — 있으면 바깥 사람으로 본다.
+                && !parts.headers.contains_key("origin");
+            let near = same_wifi(peer.map(|p| p.ip()), &parts.headers);
             // 11-28 부하 시험: 연결마다 읽기·쓰기 버퍼가 기본 128KB 씩이라 연결 1만 개에 2GB 를 잡았다 → 16KB · 밀린 쓰기 4MB 상한(느린 폰 하나가 메모리를 못 채우게).
             ws.max_message_size(512 * 1024).max_frame_size(512 * 1024)
                 .read_buffer_size(crate::relay::WS_BUFFER).write_buffer_size(crate::relay::WS_BUFFER).max_write_buffer_size(crate::relay::WS_MAX_BACKLOG)
-                .on_upgrade(move |s| crate::relay::serve_with(s, ip, private_ok)).into_response()
+                .on_upgrade(move |s| crate::relay::serve_near(s, ip, private_ok, near)).into_response()
         }
         Err(e) => e.into_response(),
     }
@@ -4370,6 +4460,9 @@ async fn outside_gate(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    if post_gate_blocks(crate::tunnel::post_only(), req.headers(), req.uri().path()) {
+        return (StatusCode::NOT_FOUND, "").into_response();
+    }
     if relay_only_blocked(&state, req.headers(), req.uri().path()) {
         return (StatusCode::NOT_FOUND, "").into_response();
     }
@@ -4404,6 +4497,7 @@ pub async fn start_phone_server(
     state: tauri::State<'_, ServerState>,
 ) -> Result<Value, String> {
     let credentials_renewed=renew_expired_role_tokens(&state)?;
+    crate::outside::keep_server();
     let st = ServerState {
         token: state.token.clone(),
         role_tokens: state.role_tokens.clone(),
@@ -4444,6 +4538,9 @@ pub async fn start_phone_server(
 
     // 이 컴퓨터의 릴레이가 **정말로** 듣고 있는가. 아래 세 갈래 중 하나로만 켜진다.
     // 이 프로세스가 이미 쥐고 있으면 내리지 않는다(LISTENING_HERE 설명).
+    // 우체국만 있는 작은 서버가 같은 포트를 쥐고 있으면 먼저 내린다 — 안 그러면 가게 화면이 404 로 뜬다.
+    let turn = SERVER_TURN.lock().await;
+    take_down(&POST_SERVER).await;
     relay_before_bind(&LISTENING_HERE, &RELAY_LIVE);
 
     // 이미 우리가 듣고 있으면 그건 실패가 아니라 "이미 켜져 있음"이다.
@@ -4457,10 +4554,11 @@ pub async fn start_phone_server(
     match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
         Ok(listener) => {
             relay_listening(&LISTENING_HERE, &RELAY_LIVE, true);
-            tokio::spawn(async move {
+            let h = tokio::spawn(async move {
                 let _ = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
                 relay_listening(&LISTENING_HERE, &RELAY_LIVE, false);
             });
+            *SHOP_SERVER.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
         }
         // 우리 프로세스가 이미 듣고 있다 — 자기 자신에게 물을 것 없이 켜져 있음이다.
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && LISTENING_HERE.load(Ordering::SeqCst) => {
@@ -4494,6 +4592,7 @@ pub async fn start_phone_server(
         }
         Err(e) => return Err(format!("{PORT} 포트를 열지 못했습니다: {e}")),
     }
+    drop(turn);
 
     eprintln!("[phone] bind 끝, 주소 읽는 중");
     // 릴레이가 받은 것을 5초에 한 번 디스크에 내린다.
@@ -7540,6 +7639,190 @@ mod lan_mount_in_phone_router {
         assert_eq!(send("POST", "/lock/request".into(), format!("RVLQ1.{}", "a".repeat(crate::auto_deliver::MAX_REQUEST_BYTES + 10))).await, StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(send("POST", "/lock/request".into(), "RVLQ1.abcdefghijklmnopqrstuvwxyz".into()).await, StatusCode::OK);
         super::TEST_NOT_SHOP.with(|c| c.set(false));
+    }
+
+    /// 01-02 우체국 창구만 연 터널: 릴레이·건강 상태 말고는 손님 길도 토큰 길도 모두 막는다.
+    #[tokio::test]
+    async fn the_post_only_door_answers_nothing_but_the_relay() {
+        let h = |host: &str| { let mut m = super::HeaderMap::new(); m.insert("host", host.parse().unwrap()); m };
+        let t = h("abc.trycloudflare.com");
+        for path in ["/", "/admin", "/staff", "/scan", "/api/admin/states", "/api/scan/sealed", "/api/order", "/api/nostr/publish", "/ipfs/abc",
+            "/arcade/invoice", "/lock/request", "/ship", "/lan/push", "/move/123456", crate::chain_sales::SALES_PATH, "/api/relay/", "/api/relay/x", "//api/relay", "/API/relay"] {
+            assert!(super::post_gate_blocks(true, &t, path), "{path} 가 창구 문으로 열렸다");
+            assert!(!super::post_gate_blocks(false, &t, path), "가게 문은 예전 그대로");
+        }
+        for path in ["/api/relay", "/relay/health", "/api/relay/health"] { assert!(!super::post_gate_blocks(true, &t, path)); }
+        for host in ["ABC.TryCloudflare.com", "abc.trycloudflare.com:443", "abc.trycloudflare.com."] { assert!(super::post_gate_blocks(true, &h(host), "/admin"), "{host}"); }
+        assert!(super::post_gate_blocks(true, &super::HeaderMap::new(), "/admin"), "이름 없는 요청은 막는다");
+        let mut two = h("127.0.0.1:8790"); two.append("host", "abc.trycloudflare.com".parse().unwrap());
+        assert!(super::post_gate_blocks(true, &two, "/admin"));
+        // 이 컴퓨터·같은 와이파이·사람이 둔 고정 주소는 여기서 막지 않는다.
+        for host in ["127.0.0.1:8790", "192.168.0.10:8790", "my.tail.ts.net"] { assert!(!super::post_gate_blocks(true, &h(host), "/api/shop"), "{host}"); }
+    }
+
+    /// 진짜 cloudflared 로 창구를 열고 **바깥 주소로** 들어와 본다. 인터넷이 있어야 해서 손으로만 돌린다(빈 시험 폴더 · 시험 포트).
+    ///   cargo test --lib live_post_door -- --ignored --nocapture
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn live_post_door_opens_only_the_relay() {
+        use futures_util::{SinkExt, StreamExt};
+        use serde_json::{json, Value};
+        let _home = super::order_persistence_tests::TestHome::new();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        // 가게 서버 전체를 세운다 — 길이 다 있는데도 바깥에서는 릴레이만 답해야 한다.
+        let app = super::build_phone_router(super::ServerState::default());
+        tokio::spawn(async move { axum::serve(l, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap() });
+        let url = tokio::task::spawn_blocking(move || crate::tunnel::open(port, crate::outside::Door::Post)).await.unwrap().unwrap()["url"].as_str().unwrap().to_string();
+        assert_eq!(crate::tunnel::door(), crate::outside::Door::Post);
+        assert!(crate::tunnel::shop_url().is_none() && crate::tunnel::alive_url().is_some());
+        let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap();
+        let mut up = false;
+        for _ in 0..30 {
+            // 새 이름이 퍼지기 전에 물으면 「없는 이름」이 한동안 기억된다 — 먼저 기다린다.
+            tokio::time::sleep(std::time::Duration::from_secs(if up { 0 } else { 5 })).await;
+            match http.get(format!("{url}/relay/health")).send().await {
+                Ok(r) if r.status().is_success() => { up = true; break; }
+                r => println!("아직: {r:?}"),
+            }
+        }
+        assert!(up, "바깥 주소가 안 열린다");
+        for path in ["/", "/admin", "/staff", "/api/shop", "/api/admin/status", "/api/order", "/ipfs/abc", "/ship", "/api/relay/../shop", "/api%2Fshop", "//api/shop"] {
+            let s = http.get(format!("{url}{path}")).send().await.unwrap().status();
+            println!("{path} {s}");
+            assert!(s == StatusCode::NOT_FOUND || s == StatusCode::BAD_REQUEST, "{path}: {s}");
+        }
+        assert!(http.get(format!("http://127.0.0.1:{port}/api/shop")).send().await.unwrap().status().is_success(), "이 컴퓨터 안은 그대로");
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("{}/api/relay", url.replacen("https://", "wss://", 1))).await.unwrap();
+        // 이 컴퓨터가 맡은 겉봉 하나 — 받는 사람을 적지 않은 바깥 물음에는 안 나와야 한다.
+        let to = "c".repeat(64);
+        let wrap = crate::shopkey::sign_with(&[9u8; 32], 1059, json!([["p", to]]), "봉함", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).unwrap();
+        crate::post_office::set_on(true);
+        assert!(crate::relay::take_from_peer(wrap), "겉봉을 못 맡았다");
+        let mut seen = vec![];
+        for f in [json!({ "kinds": [1059] }), json!({ "limit": 500 }), json!({ "kinds": [1059], "#p": [to] })] {
+            ws.send(tokio_tungstenite::tungstenite::Message::text(json!(["REQ", "w", f]).to_string())).await.unwrap();
+            let mut n = 0;
+            while let Ok(Some(Ok(m))) = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next()).await {
+                let v: Value = serde_json::from_str(&m.to_string()).unwrap_or(Value::Null);
+                if v[0] == "EVENT" && v[2]["kind"] == 1059 { n += 1; }
+                if v[0] == "EOSE" { break; }
+            }
+            seen.push(n);
+        }
+        println!("겉봉: 넓게 {} · 아무거나 {} · 받는 사람을 적어 {}", seen[0], seen[1], seen[2]);
+        ws.send(tokio_tungstenite::tungstenite::Message::text(r#"["REQ","t",{"kinds":[10002],"limit":1}]"#)).await.unwrap();
+        let got = tokio::time::timeout(std::time::Duration::from_secs(10), async { while let Some(Ok(m)) = ws.next().await { if m.to_string().contains("EOSE") { return true; } } false }).await;
+        crate::tunnel::close();
+        assert_eq!(got, Ok(true), "바깥에서 릴레이가 답하지 않는다");
+        assert_eq!(seen, vec![0, 0, 1]);
+        assert_eq!(crate::tunnel::door(), crate::outside::Door::Closed);
+    }
+
+    /// 도구가 없는 새 컴퓨터처럼: 공식 배포에서 받기 → 지문 확인 → 그 도구로 창구 열기. 인터넷을 쓰므로 손으로만 돌린다(약 20MB).
+    ///   cargo test --lib live_tool_download -- --ignored --nocapture
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn live_tool_download_then_post_door() {
+        let _home = super::order_persistence_tests::TestHome::new();
+        crate::tunnel::NO_SYSTEM_TOOL.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(crate::tunnel::find_cloudflared().is_none(), "빈 컴퓨터에서 시작해야 한다");
+        let t = std::time::Instant::now();
+        crate::outside::fetch_tool().await.unwrap();
+        let tool = crate::tunnel::find_cloudflared().expect("받은 도구가 지문 확인을 지나야 한다");
+        assert!(tool.starts_with(crate::paths::app_dir()), "시험 폴더 안이어야 한다: {tool:?}");
+        println!("받기 {:.1}초 · {} 바이트 · {}", t.elapsed().as_secs_f32(), std::fs::metadata(&tool).unwrap().len(), tool.display());
+        for f in ["outside.json", "outside-tool.json", "cloudflared.verified.json"] {
+            println!("{f}: {}", std::fs::read_to_string(crate::paths::app_file(f)).unwrap());
+        }
+        println!("{}", String::from_utf8_lossy(&crate::quiet::cmd(&tool).arg("--version").output().unwrap().stdout));
+        // 두 번째는 다시 받지 않는다.
+        assert_eq!(crate::tunnel::install().await.map_err(|e| e.0).unwrap()["already"], true);
+
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let app = super::build_phone_router(super::ServerState::default());
+        tokio::spawn(async move { axum::serve(l, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap() });
+        let url = tokio::task::spawn_blocking(move || crate::tunnel::open(port, crate::outside::Door::Post)).await.unwrap().unwrap()["url"].as_str().unwrap().to_string();
+        let ps = crate::quiet::cmd("ps").args(["-axo", "command"]).output().unwrap();
+        let ran = String::from_utf8_lossy(&ps.stdout).lines().any(|l| l.starts_with(&*tool.to_string_lossy()) && l.contains(&port.to_string()));
+        let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap();
+        let t = std::time::Instant::now();
+        let mut up = false;
+        for _ in 0..30 {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            if http.get(format!("{url}/relay/health")).send().await.is_ok_and(|r| r.status().is_success()) { up = true; break; }
+        }
+        println!("바깥에서 답하기까지 {:.0}초", t.elapsed().as_secs_f32());
+        let shop = http.get(format!("{url}/api/shop")).send().await.map(|r| r.status());
+        crate::tunnel::close();
+        assert!(ran, "방금 받은 도구로 열려야 한다");
+        assert!(up, "바깥 주소가 안 열린다");
+        assert_eq!(shop.unwrap(), StatusCode::NOT_FOUND, "가게 길은 막혀 있어야 한다");
+
+        // 누가 파일을 바꾸면 쓰지 않는다.
+        let mut b = std::fs::read(&tool).unwrap();
+        b.push(0);
+        std::fs::write(&tool, b).unwrap();
+        assert!(crate::tunnel::find_cloudflared().is_none(), "바뀐 파일은 실행하지 않는다");
+    }
+
+    #[test]
+    fn only_my_phone_on_the_same_wifi_counts_as_near() {
+        let near = |ip: &str, hs: &[(&'static str, &str)]| {
+            let mut h = axum::http::HeaderMap::new();
+            for (k, v) in hs { h.insert(*k, v.parse().unwrap()); }
+            super::same_wifi(Some(ip.parse().unwrap()), &h)
+        };
+        let host = ("host", "192.168.0.5:8790");
+        assert!(near("192.168.0.9", &[host]) && near("192.168.0.9", &[host, ("origin", "http://192.168.0.5:8790")]));
+        assert!(!near("192.168.0.9", &[host, ("origin", "https://evil.example")]), "다른 웹사이트가 연 연결");
+        assert!(!near("192.168.0.9", &[("host", "evil.example:8790"), ("origin", "http://evil.example:8790")]), "이름을 이 컴퓨터로 돌린 웹사이트");
+        assert!(!near("127.0.0.1", &[host]) && !near("8.8.8.8", &[host]));
+        assert!(!near("192.168.0.9", &[host, ("cf-connecting-ip", "8.8.8.8")]) && !near("192.168.0.9", &[host, ("x-forwarded-for", "8.8.8.8")]));
+    }
+
+    /// 아무 웹사이트가 이 컴퓨터의 릴레이에 붙어도 「안쪽 사람」이 아니다 — 비공개 글을 넓게 물으면 안 나온다.
+    #[test]
+    fn a_web_page_is_not_someone_inside() {
+        let src = include_str!("server.rs");
+        let i = src.find("async fn relay_upgrade").unwrap();
+        let f = &src[i..i + src[i..].find("\n}").unwrap()];
+        let p = &f[f.find("let private_ok =").unwrap()..];
+        assert!(p[..p.find(";\n").unwrap()].contains("!parts.headers.contains_key(\"origin\")"));
+    }
+
+    /// 8790 을 열고 닫는 자리는 모두 한 차례를 지킨다. 「지갑」으로 바꾸면 가게 서버가 내려간다.
+    #[tokio::test]
+    async fn servers_open_and_close_one_at_a_time() {
+        let src = include_str!("server.rs");
+        for name in ["pub(crate) async fn start_post_server()", "pub(crate) async fn stop_post_server()", "pub(crate) async fn stop_shop_server()", "pub async fn start_phone_server("] {
+            let i = src.find(name).unwrap();
+            assert!(src[i..i + src[i..].find("\n}").unwrap()].contains("SERVER_TURN.lock().await"), "{name}");
+        }
+        // 손잡이로 정말 내려가는지 — 시험 포트로.
+        static H: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> = std::sync::Mutex::new(None);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        *H.lock().unwrap() = Some(tokio::spawn(async move { axum::serve(l, super::build_post_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap() }));
+        assert!(tokio::net::TcpStream::connect(at).await.is_ok());
+        super::take_down(&H).await;
+        assert!(tokio::net::TcpStream::connect(at).await.is_err(), "내렸는데 아직 듣는다");
+        assert!(tokio::net::TcpListener::bind(at).await.is_ok(), "같은 자리를 곧바로 다시 못 쓴다");
+    }
+
+    /// 「지갑」 컴퓨터의 작은 서버에는 길이 셋뿐이다.
+    #[tokio::test]
+    async fn the_wallet_post_server_has_only_three_paths() {
+        let app = super::build_post_router();
+        let get = |path: &'static str| { let app = app.clone(); async move {
+            app.oneshot(axum::http::Request::get(path).header("host", "127.0.0.1:8790").body(axum::body::Body::empty()).unwrap()).await.unwrap().status()
+        }};
+        for path in ["/", "/admin", "/api/shop", "/api/admin/status", "/staff", "/ipfs/abc", "/api/order", "/ship"] { assert_eq!(get(path).await, StatusCode::NOT_FOUND, "{path}"); }
+        for path in ["/api/relay", "/relay/health", "/api/relay/health"] { assert_ne!(get(path).await, StatusCode::NOT_FOUND, "{path}"); }
+        let src = include_str!("server.rs");
+        let i = src.find("async fn start_post_server").unwrap();
+        assert!(src[i..i + src[i..].find("\n}").unwrap()].contains("bind((\"127.0.0.1\", PORT))"), "같은 와이파이에도 열렸다");
     }
 
     /// 11-23 우체국(제미나이 E1): 가게가 아닌 컴퓨터는 바깥(터널)에서 릴레이 한 길만 연다 — 나머지는 404.
