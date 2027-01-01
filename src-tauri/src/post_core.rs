@@ -331,7 +331,7 @@ pub fn nip11_json() -> Value {
         "rv_post_office": {
             "v": 1,
             "role": s.role.as_str(),
-            "region": s.region,
+            "region": if crate::relay_share::nameless_post() { String::new() } else { s.region.clone() },
             "nip77": true,
             "on": s.on,
         },

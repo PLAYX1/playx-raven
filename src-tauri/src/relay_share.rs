@@ -1748,7 +1748,7 @@ mod tests {
         assert_ne!(key_file(BY_POST), key_file(BY_OPEN));
         assert_eq!(pick_key(true, Some(talk), |_| None), None, "우체국 열쇠를 못 만들면 이야기 이름으로 물러서지 않는다");
         // 옛 설정 파일(이 칸이 없던 판)은 이야기 이름으로 올린 것이다.
-        assert!(!serde_json::from_str::<Share>(r#"{"announced_url":"wss://a/api/relay"}"#).unwrap().announced_key != BY_TALK);
+        assert_eq!(serde_json::from_str::<Share>(r#"{"announced_url":"wss://a/api/relay"}"#).unwrap().announced_key, BY_TALK);
     }
 
     #[test]

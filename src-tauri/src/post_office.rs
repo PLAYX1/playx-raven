@@ -56,7 +56,7 @@ pub const MAX_BYTES: usize = 200 * 1024 * 1024;
 pub const WRAP_KEEP_SECS: i64 = 30 * 86_400;
 pub const NOTE_KEEP_SECS: i64 = 90 * 86_400;
 /// 한 물음에서 찾아 주는 사람(authors·#p) 수 상한.
-const MAX_LOOKUP_KEYS: usize = 64;
+pub(crate) const MAX_LOOKUP_KEYS: usize = 64;
 /// 한 IP 가 한 시간에 맡길 수 있는 겉봉 수(도우미). 겉봉 글쓴이는 1회용 열쇠라 열쇠당 예산(relay.rs AUTHOR_PER_HOUR)이 안 든다.
 /// 핵심은 `caps().wraps_per_ip_hour`(휴대폰 통신사 NAT 뒤에 많은 사람이 한 IP 로 나온다).
 pub const WRAPS_PER_IP_HOUR: u32 = 300;

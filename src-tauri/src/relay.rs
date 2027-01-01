@@ -1075,7 +1075,21 @@ pub(crate) fn named_for(e: &Value, f: &Value) -> bool {
 
 /// 바깥(터널) 연결에 이 글을 이 물음의 답으로 내줘도 되나: 주인 비공개 글(4470·꾸러미)은 authors 를, 겉봉(1059)은 `#p` 를 적은 물음에만.
 /// 01-02: 겉봉은 여태 막지 않았다 — `{kinds:[1059]}` 한 번이면 주인에게 온 겉봉이 줄줄이 나와, 받는 사람 표로 「누구 집 컴퓨터인가」가 드러났다.
-fn outside_ok(e: &Value, f: &Value) -> bool { named_for(e, f) }
+/// 이름은 우체국이 맡은 글과 똑같이 앞 64개까지만 본다 — 사용자 수천 명을 한꺼번에 적어 물으면 주인 것만 나와 누구인지 드러나던 길.
+fn outside_ok(e: &Value, f: &Value) -> bool {
+    if !named_for(e, f) { return false; }
+    let in_first = |k: &str, hit: &dyn Fn(&str) -> bool| f.get(k).and_then(Value::as_array)
+        .is_some_and(|a| a.iter().take(crate::post_office::MAX_LOOKUP_KEYS).filter_map(Value::as_str).any(hit));
+    match e.get("kind").and_then(Value::as_i64) {
+        Some(1059) => in_first("#p", &|who| owner_wrap(e, Some(who))),
+        _ if private_event(e) => in_first("authors", &|who| e.get("pubkey").and_then(Value::as_str) == Some(who)),
+        _ => true,
+    }
+}
+/// 겉봉을 받았다는 답 — 주인 것이든 남의 것이든 같은 말로 한다(답이 다르면 맡겨 보는 것만으로 주인인지 안다).
+fn same_answer(why: String) -> String {
+    if why.is_empty() || why == crate::post_office::TOOK { crate::post_office::TOOK.into() } else { "duplicate: 이미 맡았습니다".into() }
+}
 
 /// 창구만 연 컴퓨터에서 바깥에 가릴 사람들 = 이야기 주인과 가게 간판. 이 릴레이는 주인 글을 다 모아 두므로(내 글 지키기),
 /// 아무나 넓게 물으면 「이 주소는 누구 집」이 드러난다. 그 사람을 적어 물은 것에는 답한다(다른 릴레이와 같다).
@@ -1099,6 +1113,9 @@ fn gives_away(e: &Value, f: &Value, hide: &[String]) -> bool {
     let some = |k: &str| list(k).is_some_and(|a| !a.is_empty());
     let names = |k: &str, who: &str| list(k).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(who)));
     let by = e.get("pubkey").and_then(Value::as_str).unwrap_or("");
+    // 남의 겉봉은 30일만 맡는다. 더 오래된 겉봉이 나오면 그 사람이 주인이다.
+    if e.get("kind").and_then(Value::as_i64) == Some(1059)
+        && e.get("created_at").and_then(Value::as_i64).is_some_and(|at| at < now_secs() - crate::post_office::WRAP_KEEP_SECS - 2 * 86_400) { return true; }
     hide.iter().any(|me| {
         if by == me { return !names("authors", me) && !some("ids"); }
         let to = e.get("tags").and_then(Value::as_array).is_some_and(|t| t.iter().any(|x|
@@ -1839,6 +1856,7 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                         .await;
                     continue;
                 }
+                let quiet = e.get("kind").and_then(Value::as_i64) == Some(1059) && !hidden_people(private_ok).is_empty();
                 let (ok, why) = match take_pairing_event(&e) {
                     Some(r) => r,
                     None => {
@@ -1856,6 +1874,7 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                         r
                     }
                 };
+                let why = if quiet && ok { same_answer(why) } else { why };
                 let _ = ws
                     .send(Message::Text(
                         json!(["OK", id, ok, why]).to_string().into(),
@@ -1997,6 +2016,11 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
             }
             "NEG-MSG" => {
                 let Some(sub) = a.get(1).and_then(Value::as_str).map(str::to_string) else { continue };
+                if counted(private_ok, ip) && home_out().full(now_secs(), ip) {
+                    negs.remove(&sub);
+                    let _ = ws.send(Message::Text(json!(["NEG-ERR", sub, "rate-limited: 잠시 뒤에 다시"]).to_string().into())).await;
+                    continue;
+                }
                 let msg = a.get(2).and_then(Value::as_str).and_then(|h| hex::decode(h).ok());
                 let reply = match (negs.get_mut(&sub), msg) {
                     (Some(neg), Some(m)) => match neg.reconcile(&m) {
@@ -2405,6 +2429,18 @@ mod tests {
         let wrap = json!({ "pubkey": you, "kind": 1059, "tags": [["p", me]] });
         for f in [json!({ "kinds": [1059] }), json!({}), json!({ "ids": ["x"] }), json!({ "#p": [] })] { assert!(!outside_ok(&wrap, &f), "{f}"); }
         assert!(outside_ok(&wrap, &json!({ "kinds": [1059], "#p": [me] })));
+        // 이름을 잔뜩 적어 누가 주인인지 골라내지 못한다 — 앞 64개까지만 본다.
+        let mut many: Vec<String> = (0..64).map(|i| format!("{i:064x}")).collect(); many.push(me.clone());
+        let note = json!({ "pubkey": me, "kind": KIND_PRIVATE_NOTE });
+        assert!(!outside_ok(&wrap, &json!({ "kinds": [1059], "#p": many })) && !outside_ok(&note, &json!({ "authors": many })));
+        assert!(outside_ok(&note, &json!({ "authors": [me] })));
+        // 맡겼을 때의 답도 주인·남이 같다.
+        assert_eq!(same_answer(String::new()), same_answer(crate::post_office::TOOK.into()));
+        // 남의 것이면 벌써 지웠을 오래된 겉봉은 이름을 적어도 안 나온다.
+        let t = now_secs();
+        let old = |at: i64| json!({ "pubkey": you, "kind": 1059, "created_at": at, "tags": [["p", me]] });
+        let f = json!({ "#p": [me] });
+        assert!(gives_away(&old(t - 40 * 86_400), &f, &hide) && !gives_away(&old(t - 10 * 86_400), &f, &hide) && !gives_away(&old(t - 40 * 86_400), &f, &[]));
     }
 
     /// 진짜 릴레이에 붙어: 주인에게 온 겉봉은 넓은 바깥 물음에 하나도 안 나온다.
