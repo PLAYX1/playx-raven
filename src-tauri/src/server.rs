@@ -7706,6 +7706,54 @@ mod lan_mount_in_phone_router {
         assert_eq!(crate::tunnel::door(), crate::outside::Door::Closed);
     }
 
+    /// 도구가 없는 새 컴퓨터처럼: 공식 배포에서 받기 → 지문 확인 → 그 도구로 창구 열기. 인터넷을 쓰므로 손으로만 돌린다(약 20MB).
+    ///   cargo test --lib live_tool_download -- --ignored --nocapture
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn live_tool_download_then_post_door() {
+        let _home = super::order_persistence_tests::TestHome::new();
+        crate::tunnel::NO_SYSTEM_TOOL.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(crate::tunnel::find_cloudflared().is_none(), "빈 컴퓨터에서 시작해야 한다");
+        let t = std::time::Instant::now();
+        crate::outside::fetch_tool().await.unwrap();
+        let tool = crate::tunnel::find_cloudflared().expect("받은 도구가 지문 확인을 지나야 한다");
+        assert!(tool.starts_with(crate::paths::app_dir()), "시험 폴더 안이어야 한다: {tool:?}");
+        println!("받기 {:.1}초 · {} 바이트 · {}", t.elapsed().as_secs_f32(), std::fs::metadata(&tool).unwrap().len(), tool.display());
+        for f in ["outside.json", "outside-tool.json", "cloudflared.verified.json"] {
+            println!("{f}: {}", std::fs::read_to_string(crate::paths::app_file(f)).unwrap());
+        }
+        println!("{}", String::from_utf8_lossy(&crate::quiet::cmd(&tool).arg("--version").output().unwrap().stdout));
+        // 두 번째는 다시 받지 않는다.
+        assert_eq!(crate::tunnel::install().await.map_err(|e| e.0).unwrap()["already"], true);
+
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let app = super::build_phone_router(super::ServerState::default());
+        tokio::spawn(async move { axum::serve(l, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap() });
+        let url = tokio::task::spawn_blocking(move || crate::tunnel::open(port, crate::outside::Door::Post)).await.unwrap().unwrap()["url"].as_str().unwrap().to_string();
+        let ps = crate::quiet::cmd("ps").args(["-axo", "command"]).output().unwrap();
+        let ran = String::from_utf8_lossy(&ps.stdout).lines().any(|l| l.starts_with(&*tool.to_string_lossy()) && l.contains(&port.to_string()));
+        let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap();
+        let t = std::time::Instant::now();
+        let mut up = false;
+        for _ in 0..30 {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            if http.get(format!("{url}/relay/health")).send().await.is_ok_and(|r| r.status().is_success()) { up = true; break; }
+        }
+        println!("바깥에서 답하기까지 {:.0}초", t.elapsed().as_secs_f32());
+        let shop = http.get(format!("{url}/api/shop")).send().await.map(|r| r.status());
+        crate::tunnel::close();
+        assert!(ran, "방금 받은 도구로 열려야 한다");
+        assert!(up, "바깥 주소가 안 열린다");
+        assert_eq!(shop.unwrap(), StatusCode::NOT_FOUND, "가게 길은 막혀 있어야 한다");
+
+        // 누가 파일을 바꾸면 쓰지 않는다.
+        let mut b = std::fs::read(&tool).unwrap();
+        b.push(0);
+        std::fs::write(&tool, b).unwrap();
+        assert!(crate::tunnel::find_cloudflared().is_none(), "바뀐 파일은 실행하지 않는다");
+    }
+
     /// 아무 웹사이트가 이 컴퓨터의 릴레이에 붙어도 「안쪽 사람」이 아니다 — 비공개 글을 넓게 물으면 안 나온다.
     #[test]
     fn a_web_page_is_not_someone_inside() {

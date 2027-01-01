@@ -2465,7 +2465,8 @@ mod tests {
             while let Ok(Some(Ok(M::Text(t)))) = tokio::time::timeout(std::time::Duration::from_secs(3), a.next()).await {
                 let v: Value = serde_json::from_str(&t).unwrap();
                 if v[0] == "EOSE" { break; }
-                n += 1;
+                // 보관함은 시험들이 같이 쓴다 — 같은 때 다른 시험이 둔 공개 글은 세지 않고, 겉봉만 센다.
+                if v[2]["kind"] == 1059 { n += 1; } else { println!("겉봉 아님: {} {}", v[0], v[2]["kind"]); }
             }
             srv.abort();
             n

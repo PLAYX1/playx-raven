@@ -72,6 +72,10 @@ pub fn find_cloudflared() -> Option<std::path::PathBuf> {
     if let Some(p) = verified_ours() {
         return Some(p);
     }
+    #[cfg(test)]
+    if NO_SYSTEM_TOOL.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
     for p in [
         "/opt/homebrew/bin/cloudflared", // 애플 실리콘 brew
         "/usr/local/bin/cloudflared",    // 인텔 brew · 수동 설치
@@ -87,6 +91,10 @@ pub fn find_cloudflared() -> Option<std::path::PathBuf> {
     None
 
 }
+
+/// 시험 전용 — 이 컴퓨터에 따로 깔린 도구를 못 본 척한다(새 컴퓨터처럼 처음부터 받아 보게).
+#[cfg(test)]
+pub(crate) static NO_SYSTEM_TOOL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 바깥에 우체국 창구만 내주나(outside.rs). **처음 값도, 여는 중에도, 닫은 뒤에도 참이다** —
 /// 가게까지 열기로 한 것을 확인한 [`widen`] 한 곳에서만 내린다. 그래서 앞서 죽은 앱이 남긴 터널로 온 요청도 창구 말고는 막힌다.

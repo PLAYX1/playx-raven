@@ -186,7 +186,7 @@ fn today() -> i64 {
 }
 
 /// 도구를 스스로 받는다. 받기 **전에** 센다 — 못 적으면 받지 않는다(세지 못하는 일을 되풀이하지 않는다).
-async fn fetch_tool() -> Result<(), String> {
+pub(crate) async fn fetch_tool() -> Result<(), String> {
     use crate::tunnel::CF_VERSION;
     let p = tries_file();
     let v = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
@@ -518,7 +518,7 @@ mod tests {
         assert!(may_fetch(&json!({ "day": 10, "tries": 1, "bad": "v1" }), 11, "v2"), "판이 바뀌면 다시 받아 본다");
         // 받기 전에 세고, 「우리가 받은 것」이라고 먼저 적는다.
         let src = include_str!("outside.rs");
-        let f = &src[src.find("async fn fetch_tool").unwrap()..];
+        let f = &src[src.find("pub(crate) async fn fetch_tool").unwrap()..];
         assert!(f.find("\"tries\": n").unwrap() < f.find("auto_tool: true").unwrap() && f.find("auto_tool: true").unwrap() < f.find("tunnel::install()").unwrap());
     }
 

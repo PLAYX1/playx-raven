@@ -21,6 +21,10 @@ const RELAYS: [&str; 4] = [
     "wss://relay.primal.net",
 ];
 
+// 시험 전용 — 공개 우체국을 건드리지 않고 이 컴퓨터 안의 가짜 우체국들로 바꿔 끼운다(이 시험의 실 안에서만).
+#[cfg(test)]
+thread_local! { static TEST_TARGETS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) }; }
+
 /// 올릴 곳 전부 — **우리 릴레이를 맨 앞에.**
 ///
 /// 🔴 남의 릴레이 세 곳에만 올리면, 그 셋이 우리를 차단하는 날 모든 가게가
@@ -34,6 +38,10 @@ fn targets() -> Vec<String> {
     #[cfg(feature = "regtest-harness")]
     if let Some(u) = std::env::var("RV_HARNESS_RELAY").ok().filter(|u| !u.is_empty()) {
         return vec![u];
+    }
+    #[cfg(test)]
+    if let Some(u) = TEST_TARGETS.with(|t| t.borrow().clone()) {
+        return u;
     }
     let mut out = vec![format!("ws://127.0.0.1:{}/api/relay", crate::server::PORT)];
     out.extend(RELAYS.iter().map(|s| s.to_string()));
@@ -185,6 +193,72 @@ mod tests {
         let src = include_str!("nostrpub.rs");
         assert!(src.contains("FuturesUnordered") && src.contains("if outside_ok { break; }"), "한꺼번에 보내고 바깥 한 곳이면 성공");
     }
+    /// 가짜 우체국: 받은 것을 맡고, `#p`·종류가 맞으면 내준다.
+    async fn fake_office() -> String {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", l.local_addr().unwrap());
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        tokio::spawn(async move {
+            while let Ok((s, _)) = l.accept().await {
+                let kept = kept.clone();
+                tokio::spawn(async move {
+                    let Ok(mut ws) = tokio_tungstenite::accept_async(s).await else { return };
+                    while let Some(Ok(m)) = ws.next().await {
+                        let Ok(v) = serde_json::from_str::<Value>(&m.to_string()) else { continue };
+                        let mut out = vec![];
+                        if v[0] == "EVENT" {
+                            kept.lock().unwrap().push(v[1].clone());
+                            out.push(json!(["OK", v[1]["id"], true, ""]));
+                        } else if v[0] == "REQ" {
+                            for e in kept.lock().unwrap().iter() {
+                                if v[2]["#p"][0] == e["tags"][0][1] && v[2]["until"].as_i64().is_none_or(|u| e["created_at"].as_i64().unwrap() <= u) { out.push(json!(["EVENT", v[1], e])); }
+                            }
+                            out.push(json!(["EOSE", v[1]]));
+                        }
+                        for o in out { if ws.send(Message::text(o.to_string())).await.is_err() { return; } }
+                    }
+                });
+            }
+        });
+        url
+    }
+
+    /// 2027-01-02 대표 「N100 꺼졌다고 작동이 꺼지는 건 아니지?」 — 실제로 끄지 않고 잰다.
+    /// 꺼짐(붙지 않음)과 더 나쁜 것(붙었는데 대답이 없음) 둘 다에서 쪽지가 가고, 받는 사람이 읽는다.
+    #[tokio::test]
+    async fn letters_still_travel_when_the_n100_is_off() {
+        let shut = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); format!("ws://{}", l.local_addr().unwrap()) };
+        let mute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mute_url = format!("ws://{}", mute.local_addr().unwrap());
+        tokio::spawn(async move { let mut held = vec![]; while let Ok((s, _)) = mute.accept().await { held.push(s); } });
+        for (name, n100) in [("꺼짐", shut.clone()), ("대답 없음", mute_url)] {
+            let (a, b) = (fake_office().await, fake_office().await);
+            // 맨 앞은 이 컴퓨터 우체국 자리 — 그것도 꺼진 채로 둔다(「지갑」 옛 설치).
+            TEST_TARGETS.with(|t| *t.borrow_mut() = Some(vec![shut.clone(), n100, a, b]));
+            let to = if name == "꺼짐" { "d" } else { "e" }.repeat(64);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+            let wrap = crate::shopkey::sign_with(&[9u8; 32], 1059, json!([["p", to]]), "봉함", now).unwrap();
+            let t = std::time::Instant::now();
+            let sent = nostr_publish(wrap.clone()).await.unwrap();
+            let sent_in = t.elapsed();
+            assert!(went_outside(&sent), "{name}: 바깥으로 나가야 한다 {sent}");
+            let t = std::time::Instant::now();
+            let (got, done) = nostr_query_inbox(&to, now - 60).await.unwrap();
+            let read_in = t.elapsed();
+            println!("N100 {name}: 보내기 {}ms · 받기 {}ms", sent_in.as_millis(), read_in.as_millis());
+            assert!(got.iter().any(|e| e["id"] == wrap["id"]) && done, "{name}: 받는 사람이 읽어야 한다");
+            assert!(sent_in.as_secs_f32() < 2.0 && read_in.as_secs_f32() < 2.5, "{name}: 꺼진 곳을 기다리느라 느려지면 안 된다");
+        }
+        // 바깥이 모두 꺼졌으면 「갔다」고 하지 않는다.
+        TEST_TARGETS.with(|t| *t.borrow_mut() = Some(vec![shut.clone(), shut]));
+        let wrap = crate::shopkey::sign_with(&[9u8; 32], 1059, json!([["p", "f".repeat(64)]]), "봉함", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).unwrap();
+        let why = nostr_publish(wrap).await.unwrap_err();
+        assert!(why.contains("모두 받지 않았습니다"), "{why}");
+        TEST_TARGETS.with(|t| *t.borrow_mut() = None);
+    }
+
     #[test]
     fn private_events_only_through_the_inside_path() {
         let mut sk = [0u8; 32];
