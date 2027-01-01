@@ -457,5 +457,7 @@ test('GIF: 적힌 글·앱 정보·끝에 붙은 것은 떼고 그림과 반복�
   const note = [0x21, 0xfe, 9, ...s('GPS 37.34'), 0], xmp = [0x21, 0xff, 11, ...s('XMP DataXMP'), 5, ...s('place'), 0];
   const out = [...core.cleanGif(new Uint8Array([...head, ...note, ...loop, ...xmp, ...gce, ...img, ...gce, ...img, 0x3b, ...s('tail-secret')]))];
   assert.deepEqual(out, [...head, ...loop, ...gce, ...img, ...gce, ...img, 0x3b]);
+  const fat = [0x21, 0xf9, 4, 0, 10, 0, 0, 6, ...s('secret'), 0];
+  assert.deepEqual([...core.cleanGif(new Uint8Array([...head, ...fat, ...img, 0x3b]))], [...head, ...img, 0x3b], '덧붙인 글은 떨어진다');
   assert.throws(() => core.cleanGif(new Uint8Array([...head, 0x21, 0xfe, 200, 1, 2])));
 });

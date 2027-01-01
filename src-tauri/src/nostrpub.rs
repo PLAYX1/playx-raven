@@ -111,7 +111,13 @@ pub async fn nostr_publish(event: Value) -> Result<Value, String> {
 
 /// 이 컴퓨터 릴레이 말고 **바깥** 한 곳이라도 받았나. 인터넷이 끊겨도 내 릴레이는 받으므로, 쪽지는 이것으로 「갔다」를 정한다.
 pub(crate) fn went_outside(sent: &Value) -> bool {
-    let all = targets();
+    outside_in(&targets(), sent)
+}
+/// 가게 칸으로 올린 것도 같은 규칙(shop_publish 는 진짜 주소로 적어 준다).
+pub(crate) fn shop_went_outside(sent: &Value) -> bool {
+    outside_in(&shop_targets().iter().map(|u| crate::relay_pool::real_url(u).to_string()).collect::<Vec<_>>(), sent)
+}
+fn outside_in(all: &[String], sent: &Value) -> bool {
     all.len() < 2 || sent["ok"].as_array().is_some_and(|ok| ok.iter().any(|u| u.as_str() != Some(all[0].as_str())))
 }
 

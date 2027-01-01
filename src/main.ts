@@ -8711,13 +8711,16 @@ async function talkSend(again?: string) {
       const send = $("tk-send") as HTMLButtonElement, at = draftAt(), words = ($("tk-text") as HTMLTextAreaElement).value.trim();
       if (send.disabled) return;
       if (words && !(await confirmSeedLeak(words))) return;
-      if (draftAt() !== at || tkPhoto !== p) return;
+      if (draftAt() !== at || tkPhoto !== p || send.disabled) return;
       send.disabled = true;
       const ok = await tkDmUi.sendPhoto(p).finally(() => { send.disabled = false; });
       if (tkPhoto === p && ok) tkClearPhoto();
       // 🔴 사진을 줄이는 사이 다른 대화로 옮겼으면 글은 보내지 않는다 — 거기에 쓰다 만 글이 나가게 된다(01-01 검토). 글은 원래 대화에 남아 있다.
       if (!ok || draftAt() !== at) return;
       tkSeedOk = words;
+      void tkDmUi.send(); // 여기서 곧바로 확인을 지나간다(talk-dm.ts send 는 기다리기 전에 seedGuard 를 부른다)
+      tkSeedOk = "";
+      return;
     }
     return void tkDmUi.send();
   }

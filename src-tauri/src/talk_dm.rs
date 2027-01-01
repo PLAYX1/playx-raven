@@ -801,7 +801,8 @@ pub(crate) async fn send_from(inbox: Inbox, sk: &[u8; 32], receivers: &[String],
         async move {
             let r = up(inbox, w).await;
             // 내 컴퓨터 릴레이만 받은 것은 간 것이 아니다(인터넷이 끊겼을 때) — 「다시 보내기」가 나오게. 같은 시각으로 다시 보내니 두 번 안 보인다.
-            let r = if !alone && matches!(inbox, Inbox::Person) { r.and_then(|v| if crate::nostrpub::went_outside(&v) { Ok(v) } else { Err("인터넷을 확인해 주세요.".into()) }) } else { r };
+            let out = |v: &Value| if matches!(inbox, Inbox::Person) { crate::nostrpub::went_outside(v) } else { crate::nostrpub::shop_went_outside(v) };
+            let r = if !alone { r.and_then(|v| if out(&v) { Ok(v) } else { Err("인터넷을 확인해 주세요.".into()) }) } else { r };
             (who, r)
         }
     });
@@ -1326,5 +1327,7 @@ mod tests {
         assert!(!crate::nostrpub::went_outside(&json!({ "ok": [own] })));
         assert!(!crate::nostrpub::went_outside(&json!({ "ok": [] })));
         assert!(crate::nostrpub::went_outside(&json!({ "ok": [own, "wss://nos.lol"] })));
+        assert!(!crate::nostrpub::shop_went_outside(&json!({ "ok": [own] })));
+        assert!(crate::nostrpub::shop_went_outside(&json!({ "ok": ["wss://nos.lol"] })));
     }
 }

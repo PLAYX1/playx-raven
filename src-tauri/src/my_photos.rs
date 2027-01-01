@@ -230,9 +230,9 @@ pub(crate) fn dims(b: &[u8]) -> Option<(u64, u64)> {
         _ => None,
     }
 }
-/// 펼쳐도 괜찮은 크기인가(5천만 점까지 — 요즘 폰 사진은 들어간다).
+/// 펼쳐도 괜찮은 크기인가(1억 1천만 점까지 — 1억 화소 폰 사진·파노라마는 들어간다).
 pub(crate) fn fair_size(b: &[u8]) -> bool {
-    dims(b).is_some_and(|(w, h)| w > 0 && h > 0 && w <= 20_000 && h <= 20_000 && w * h <= 50_000_000)
+    dims(b).is_some_and(|(w, h)| w > 0 && h > 0 && w <= 30_000 && h <= 30_000 && w * h <= 110_000_000)
 }
 
 /// 받을 것 하나: (주소, 지문, 종류, 출처 글 번호).
@@ -485,7 +485,7 @@ mod tests {
     fn photo_size_from_header() {
         let png = |w: u32, h: u32| { let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec(); b.extend(w.to_be_bytes()); b.extend(h.to_be_bytes()); b };
         assert_eq!(dims(&png(1600, 800)), Some((1600, 800)));
-        assert!(fair_size(&png(8000, 6000)) && !fair_size(&png(20_000, 20_000)) && !fair_size(&png(30_000, 10)) && !fair_size(&png(0, 10)));
+        assert!(fair_size(&png(8192, 6144)) && fair_size(&png(12_000, 9_000)) && fair_size(&png(20_000, 4_000)) && !fair_size(&png(20_000, 20_000)) && !fair_size(&png(40_000, 10)) && !fair_size(&png(0, 10)));
         assert_eq!(dims(b"GIF89a\x40\x01\xf0\x00"), Some((320, 240)));
         // JPG: 앞에 다른 덩어리(APP0)가 있어도 크기 칸을 찾는다.
         let jpg = [&[0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 1][..], &[0xff, 0xff, 0xc2, 0, 11, 8, 0x03, 0x20, 0x06, 0x40, 3]].concat();

@@ -44,7 +44,7 @@ export function cleanGif(b: Uint8Array): Uint8Array {
     const kind = b[p + 1];
     p = blocks(p + 2);
     const loop = kind === 0xff && /^(NETSCAPE2\.0|ANIMEXTS1\.0)$/.test(String.fromCharCode(...b.subarray(from + 3, from + 14))) && p - from === 19;
-    if (kind === 0xf9 || loop) keep.push(b.subarray(from, p));
+    if (kind === 0xf9 && p - from === 8 || loop) keep.push(b.subarray(from, p));
   }
   const out = new Uint8Array(keep.reduce((n, x) => n + x.length, 1));
   let at = 0;
