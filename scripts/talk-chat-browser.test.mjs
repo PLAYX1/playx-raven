@@ -461,3 +461,15 @@ test('GIF: 적힌 글·앱 정보·끝에 붙은 것은 떼고 그림과 반복�
   assert.deepEqual([...core.cleanGif(new Uint8Array([...head, ...fat, ...img, 0x3b]))], [...head, ...img, 0x3b], '덧붙인 글은 떨어진다');
   assert.throws(() => core.cleanGif(new Uint8Array([...head, 0x21, 0xfe, 200, 1, 2])));
 });
+
+test('소리: 보낼 때와 약속한 순간이 다르고, 알림 소리를 끄면 나지 않는다', async () => {
+  for (const off of [false, true]) {
+    const o = await open({ [KIM]: [m(KIM, ME, 60, '안녕')] });
+    await o.page.evaluate((x) => { if (x) localStorage.setItem('playx-raven-talk-sound', '0'); window.__snd = []; const f = window.fetch; window.fetch = (u, ...a) => { const n = /sounds\/(\w+)\.mp3/.exec(String(u)); if (n) window.__snd.push(n[1]); return f(u, ...a); }; }, off);
+    await o.go(KIM);
+    assert.deepEqual(await o.page.evaluate(() => window.__snd), [], '지난 글을 읽는데 소리가 났다');
+    await o.page.type('#tk-text', '응 안녕'); await o.page.keyboard.press('Enter'); await settle(500);
+    assert.deepEqual(await o.page.evaluate(() => window.__snd), off ? [] : ['send']);
+    await o.page.close();
+  }
+});

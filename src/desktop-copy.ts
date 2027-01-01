@@ -2944,6 +2944,13 @@ export const SETTINGS_TALK_090_COPY: Record<string, [string, string, string]> = 
   "이 우체국을 알리는 중이에요…": ["Announcing this post office…", "この郵便局を知らせています…", "正在公布这个邮局…"],
   "바깥 연결 받기": ["Accept outside connections", "外部からの接続を受け付ける", "接受外部连接"],
   "끄기": ["Turn off", "オフにする", "关闭"],
+// 01-02 설치하면 우체국(src/post-office-ui.ts · src-tauri/src/outside.rs)
+  "쪽지 창구만 열려 있어요": ["Only the message window is open", "メッセージの窓口だけ開いています", "只开放了消息窗口"],
+  "채팅이 끊기지 않게 이 컴퓨터가 잠긴 쪽지를 잠깐 맡아요. 내용은 볼 수 없어요.": ["This computer briefly holds locked messages so chats keep working. It can’t read them.", "チャットが途切れないよう、このパソコンが鍵のかかったメッセージを少しの間預かります。内容は見られません。", "为了让聊天不中断，这台电脑会短暂代管已加密的消息。它看不到内容。"],
+  "처음 한 번 연결 도구(약 20~55MB)를 받아요.": ["It downloads a connection tool once (about 20–55 MB).", "最初に一度だけ接続ツール（約20〜55MB）をダウンロードします。", "首次会下载一次连接工具（约 20~55MB）。"],
+  "가게를 안 하는 컴퓨터는 쪽지 창구 하나만 바깥에 열려요. 이 길은 클라우드플레어를 지나가요.": ["On a computer that isn’t running a shop, only the message window is open to the outside. This path goes through Cloudflare.", "お店をしていないパソコンでは、メッセージの窓口だけが外部に開きます。この経路はCloudflareを通ります。", "没有开店的电脑只对外开放消息窗口。这条通道经过 Cloudflare。"],
+  "바깥 창구를 여는 중이에요. 처음에는 도구를 받느라 몇 분 걸려요.": ["Opening the message window. The first time takes a few minutes to download the tool.", "外部の窓口を開いています。初回はツールのダウンロードに数分かかります。", "正在打开对外窗口。首次需要几分钟下载工具。"],
+  "바깥 연결에는 Cloudflare 의 cloudflared 를 씁니다(Apache 2.0 오픈소스). 설치 파일에는 들어 있지 않고, 필요할 때 공식 배포에서 받아 지문을 확인한 뒤에만 켭니다.": ["Outside connections use cloudflared by Cloudflare (open source, Apache 2.0). It isn’t in the installer; it is downloaded from the official release when needed and runs only after its checksum is verified.", "外部接続にはCloudflareのcloudflaredを使います（Apache 2.0のオープンソース）。インストーラーには含まれず、必要なときに公式配布からダウンロードし、チェックサムを確認してから起動します。", "外部连接使用 Cloudflare 的 cloudflared（Apache 2.0 开源）。安装包中不包含它，需要时从官方发布下载，校验指纹后才运行。"],
 // 11-28 우체국 기본 켜짐·핵심 우체국(src/post-office-ui.ts · src-tauri/src/post_core.rs)
   "내 컴퓨터가 레이븐볼트 우체국이 되어 친구들의 암호 쪽지를 잠시 맡아 줘요(내용은 못 봐요) · 설정에서 끌 수 있어요": ["Your computer is now a RavenVault post office that briefly holds friends’ encrypted messages (it can’t read them) · You can turn it off in Settings", "このパソコンがRavenVaultの郵便局になり、友だちの暗号化メッセージを少しの間預かります（中身は見えません）· 設定でオフにできます", "你的电脑成为 RavenVault 邮局，会暂时代管朋友的加密消息（看不到内容）· 可在设置中关闭"],
   "배터리로 도는 동안은 다른 분들께 알리지 않고 쉬어요. 전원을 꽂으면 다시 알려요.": ["While running on battery it stops announcing itself to others. Plug in and it announces again.", "バッテリーで動いている間は、ほかの人へのお知らせを休みます。電源につなぐとまた知らせます。", "使用电池时暂停向他人公布。接上电源后会重新公布。"],

@@ -838,21 +838,65 @@ async fn republish_once() -> (usize, bool) {
 
 /// 지금 바깥에서 붙을 수 있는 내 릴레이 주소(`wss://…/api/relay`). 터널이 살아 있을 때만.
 fn outside_url() -> Option<String> {
-    let st = crate::tunnel::tunnel_status();
-    if st["running"].as_bool().unwrap_or(false) {
-        if let Some(u) = st["url"].as_str() {
-            let tunnel = clean_relay_url(&format!("{}/api/relay", u.replacen("https://", "wss://", 1)));
-            // 11-28: 임시 trycloudflare 보다 사람이 받은 고정 주소(테일스케일 퍼널 등)가 있으면 그것을 — 우체국 주소는 바뀌지 않아야 찾는다.
-            let own = current().own_url.as_deref().and_then(clean_relay_url);
-            if let (Some(t), Some(o)) = (&tunnel, &own) {
-                if !crate::post_core::is_stable_url(t) { return Some(o.clone()); }
-            }
-            return tunnel;
+    // 우체국 창구만 열린 터널도 릴레이에게는 바깥 주소다.
+    if let Some(u) = crate::tunnel::alive_url() {
+        let tunnel = clean_relay_url(&format!("{}/api/relay", u.replacen("https://", "wss://", 1)));
+        // 11-28: 임시 trycloudflare 보다 사람이 받은 고정 주소(테일스케일 퍼널 등)가 있으면 그것을 — 우체국 주소는 바뀌지 않아야 찾는다.
+        let own = current().own_url.as_deref().and_then(clean_relay_url);
+        if let (Some(t), Some(o)) = (&tunnel, &own) {
+            if !crate::post_core::is_stable_url(t) { return Some(o.clone()); }
         }
+        return tunnel;
     }
     // 기본은 클라우드플레어(「바깥 접속」). 그게 꺼져 있으면 사람이 직접 적은 주소(테일스케일 등).
     // 직접 적은 주소도 알리기 전에 스스로 들어와 보는 시험(TryWith)을 똑같이 거친다.
     current().own_url.as_deref().and_then(clean_relay_url)
+}
+
+/// 사람이 적어 둔 바뀌지 않는 내 바깥 주소가 있나 — 있으면 임시 주소를 또 만들지 않는다(outside.rs).
+pub(crate) fn has_own_fixed_url() -> bool {
+    current().own_url.as_deref().and_then(clean_relay_url).is_some_and(|u| crate::post_core::is_stable_url(&u))
+}
+
+// ── 우체국 열쇠 ─────────────────────────────────────────────────────────────
+//
+// 주소 알림(10002)에는 서명이 있어야 한다. 이야기를 한 번도 안 연 컴퓨터에는 이야기 열쇠가 없고,
+// 배경에서 그것을 새로 만들지 않는다는 약속도 그대로다(묻는 것만으로 사람이 태어나지 않게).
+// 그래서 그런 컴퓨터는 **우체국만의 1회용 열쇠**로 알린다 — 사람·지갑과 이어지지 않고, 이것으로 글을 쓰지 않는다.
+
+fn post_key_file() -> PathBuf { crate::paths::app_file("postkey.json") }
+
+fn read_post_key(p: &Path) -> Option<[u8; 32]> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+    let sk: [u8; 32] = hex::decode(v["sk"].as_str()?).ok()?.try_into().ok()?;
+    secp256k1::SecretKey::from_byte_array(&sk).ok()?;
+    Some(sk)
+}
+
+fn post_key_at(p: &Path) -> Option<[u8; 32]> {
+    if let Some(k) = read_post_key(p) { return Some(k); }
+    let sk = secp256k1::Secp256k1::new().generate_keypair(&mut rand::thread_rng()).0.secret_bytes();
+    if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
+    crate::ai::write_private(p, json!({ "sk": hex::encode(sk), "note": "우체국 주소를 알릴 때만 쓰는 열쇠입니다. 사람·지갑과 상관없고, 지워도 새로 만들어집니다." }).to_string().as_bytes()).ok()?;
+    Some(sk)
+}
+
+/// 알림에 서명할 열쇠: 이야기 열쇠가 있으면 그것, 없고 우체국이 켜져 있으면 우체국 열쇠.
+fn announce_key(post: bool) -> Option<[u8; 32]> {
+    if let Some((sk, _, _)) = crate::talk::key_on_disk() { return Some(sk); }
+    if post { post_key_at(&post_key_file()) } else { read_post_key(&post_key_file()) }
+}
+
+/// 우체국 열쇠로 알리던 컴퓨터가 이야기를 시작했다 — 옛 알림에서 주소를 빼고 그 열쇠를 지운다. 같은 우체국이 둘로 보이지 않게.
+async fn retire_post_key() {
+    let p = post_key_file();
+    if crate::talk::key_on_disk().is_none() { return; }
+    let Some(sk) = read_post_key(&p) else { return };
+    if publish_list(&sk, None, false).await {
+        let _ = std::fs::remove_file(&p);
+        // 이야기 열쇠로 곧바로 다시 알린다.
+        update(|x| x.announced_url = None);
+    }
 }
 
 /// 사람이 적은 내 릴레이 주소(`wss://<호스트>/…`)의 https 원점 — 오락실 판매자 게이트웨이 후보(arcade_keep.rs). 포트가 붙어 있으면 버린다.
@@ -943,6 +987,7 @@ fn give_up(misses: u32, wanted: bool, moved: bool) -> bool {
 
 async fn announce_step() {
     if !crate::single::alone() { return; }
+    retire_post_key().await;
     let at = now();
     let s = current();
     // 11-28: 켜져 있어도 배터리·종량제·디스크 부족·핵심인데 임시 주소면 우체국 표를 뺀다(post_core::advertise_pause).
@@ -956,7 +1001,7 @@ async fn announce_step() {
         Announce::Withdraw => {
             let misses = MISSES.fetch_add(1, Ordering::SeqCst) + 1;
             if !give_up(misses, s.enabled || post, false) { return; }
-            let Some((sk, _, _)) = crate::talk::key_on_disk() else { return };
+            let Some(sk) = announce_key(false) else { return };
             if publish_list(&sk, None, false).await {
                 update(|x| {
                     x.announced_url = None;
@@ -966,7 +1011,7 @@ async fn announce_step() {
             }
         }
         Announce::TryWith(url) => {
-            let Some((sk, _, _)) = crate::talk::key_on_disk() else {
+            let Some(sk) = announce_key(post) else {
                 update(|x| x.problem = Some("no-key".into()));
                 return;
             };
@@ -1049,6 +1094,16 @@ async fn tick() {
 /// 우체국을 켜고 끌 때 — 10002 능력 표를 곧바로 다시 올리게.
 pub(crate) fn kick_now() {
     if !cfg!(test) { kick(); }
+}
+
+/// 새 터널 주소를 막 받았다. 이름이 퍼지기 전에 들어와 보면 「없는 이름」이 이 컴퓨터에 한동안 기억돼
+/// 스스로 들어와 보기가 떨어진다(01-02 실측) — 조금 기다렸다 알린다.
+pub(crate) fn kick_new_address() {
+    if cfg!(test) { return; }
+    tauri::async_runtime::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        tick().await;
+    });
 }
 
 fn kick() {
@@ -1595,6 +1650,25 @@ mod tests {
         assert_eq!(announce_plan(&s, Some(u), NOW + 600), Announce::Withdraw);
         assert_eq!(announce_plan(&Share::default(), Some(u), NOW), Announce::Nothing);
         assert_eq!(announce_plan(&Share::default(), None, NOW), Announce::Nothing);
+    }
+
+    #[test]
+    fn a_computer_without_a_talk_key_announces_with_its_own_post_key() {
+        let p = crate::paths::test_fixture_root().join("post-key").join("postkey.json");
+        let _ = std::fs::remove_file(&p);
+        assert!(read_post_key(&p).is_none());
+        let k = post_key_at(&p).unwrap();
+        assert_eq!(post_key_at(&p), Some(k), "켤 때마다 다른 우체국으로 보인다");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let e = build_list_with(&k, Some("wss://a.trycloudflare.com/api/relay"), true, NOW).unwrap();
+        assert!(crate::relay::verify(&e));
+        std::fs::write(&p, "{bad").unwrap();
+        assert!(read_post_key(&p).is_none());
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

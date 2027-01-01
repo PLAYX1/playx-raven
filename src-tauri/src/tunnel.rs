@@ -88,12 +88,23 @@ pub fn find_cloudflared() -> Option<std::path::PathBuf> {
 
 }
 
-/// Is cloudflared installed, and is a tunnel up?
-#[tauri::command(async)]
-pub fn tunnel_status() -> Value {
-    let found = find_cloudflared();
-    let installed = found.is_some();
+/// 지금 열린 문이 우체국 창구뿐인가(outside.rs). 켜기 **전에** 적는다 — 가게 화면이 잠깐이라도 새지 않게.
+static POST_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 사람이 「바깥 연결 끄기」를 눌렀다(또는 앱이 꺼지는 중). 앱을 다시 켤 때까지 스스로 열지 않는다.
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 여는 일은 한 번에 하나만 — 둘이 겹치면 뒤엣것이 앞엣것을 유령으로 보고 죽인다(`kill_orphans`).
+static OPENING: Mutex<()> = Mutex::new(());
 
+pub(crate) fn post_only() -> bool {
+    POST_ONLY.load(std::sync::atomic::Ordering::SeqCst)
+}
+pub(crate) fn held() -> bool {
+    HELD.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// 지금 살아 있는 터널 주소 — 우체국 창구든 가게든. **릴레이 쪽만** 쓴다.
+/// 가게·지도·게임·배송지 화면은 [`shop_url`](= `tunnel_status` 의 `url`)을 본다.
+pub(crate) fn alive_url() -> Option<String> {
     // 🔴 **「시작했다」를 기억하는 것과 「살아 있다」는 다른 일이다.**
     //
     //    여태 `CHILD` 가 `Some` 이기만 하면 「켜짐」이라고 답했다. cloudflared 가
@@ -122,11 +133,41 @@ pub fn tunnel_status() -> Value {
             },
         }
     };
-    let url = URL.lock().ok().and_then(|g| g.clone());
+    if !running { return None; }
+    URL.lock().ok().and_then(|g| g.clone())
+}
+
+/// 손님에게 줄 수 있는 바깥 주소. 우체국 창구만 열린 동안은 **없다** — 그 주소로 가면 404 다.
+pub(crate) fn shop_url() -> Option<String> {
+    if post_only() { return None; }
+    alive_url()
+}
+
+/// 지금 열린 문.
+pub(crate) fn door() -> crate::outside::Door {
+    use crate::outside::Door;
+    match (alive_url().is_some(), post_only()) {
+        (false, _) => Door::Closed,
+        (true, true) => Door::Post,
+        (true, false) => Door::Full,
+    }
+}
+
+/// Is cloudflared installed, and is a tunnel up?
+///
+/// `running`·`url` 은 **가게가** 바깥에 열렸나이다. 우체국 창구만 열린 것은 `post` 로 따로 말한다.
+#[tauri::command(async)]
+pub fn tunnel_status() -> Value {
+    let found = find_cloudflared();
+    let installed = found.is_some();
+    let url = shop_url();
+    let running = url.is_some();
+    let post = post_only() && alive_url().is_some();
 
     json!({
         "installed": installed,
-        "running": running && url.is_some(),
+        "running": running,
+        "post": post,
         "url": url,
         // 🔴 「터미널에서 brew install 하세요」라고 적어 두면 안 된다. 이
         // 프로그램의 사장은 70대이고, 터미널을 열어 본 적이 없다. 우리가 받는다.
@@ -199,9 +240,67 @@ fn kill_orphans(port: u16) -> usize {
 /// address immediately, which is the only "take it down" that actually works.
 #[tauri::command(async)]
 pub fn tunnel_start(port: u16) -> Result<Value, String> {
-    if CHILD.lock().map(|g| g.is_some()).unwrap_or(false) {
+    use crate::outside::Door;
+    // 사람이 직접 켰다 — 다음에 앱을 켤 때도 가게까지 연다.
+    HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+    crate::outside::set_by_hand(true);
+    // 우체국 창구만 열려 있었으면 같은 주소로 문을 넓힌다(주소가 안 바뀐다).
+    if door() == Door::Post {
+        change_door(Door::Full);
+        if let Some(url) = shop_url() {
+            return Ok(opened_json(&url));
+        }
+    }
+    open(port, Door::Full)
+}
+
+fn opened_json(url: &str) -> Value {
+    json!({
+        "url": url,
+        // Said every time, not once in a help page: this is the fact
+        // that breaks a link somebody already posted.
+        "warning": "이 주소는 임시입니다. 앱이나 터널을 다시 켜면 주소가 바뀌고, \
+                    이미 올린 링크는 열리지 않습니다.",
+    })
+}
+
+/// 가게 문이 바깥에 열렸다고 알린다. 우체국 창구만 열 때는 부르지 않는다.
+fn shop_opened(url: &str) {
+    // 문이 열렸다고 손님에게 알린다. 이게 없으면 장터에서 이 가게의
+    // 주문 버튼이 안 생긴다 — 체인에는 안 바뀌는 것만 적혀 있어서,
+    // **지금 어디서 받는지**는 여기서만 나간다.
+    announce_now(Some(url.to_string()));
+    // 무료 고정 링크(/s/)를 새 주소로 바로 옮긴다(map.rs) — 5분 박동을 기다리지 않는다.
+    crate::map::tunnel_changed();
+    // 오락실 게임 알림의 판매자 게이트웨이(gw)도 새 주소로 다시 싼다(지갑 서명 없이 — arcade_keep.rs).
+    crate::arcade_keep::address_changed();
+}
+
+/// 열린 채로 문의 넓이만 바꾼다(주소는 그대로).
+pub(crate) fn change_door(to: crate::outside::Door) {
+    use crate::outside::Door;
+    use std::sync::atomic::Ordering;
+    match to {
+        Door::Post => {
+            // 좁힌 뒤에 「닫았다」고 알린다 — 순서가 바뀌면 그 사이 온 손님이 반쯤 열린 가게를 본다.
+            if !POST_ONLY.swap(true, Ordering::SeqCst) { announce_now(None); }
+        }
+        Door::Full => {
+            POST_ONLY.store(false, Ordering::SeqCst);
+            if let Some(u) = shop_url() { shop_opened(&u); }
+        }
+        Door::Closed => close(),
+    }
+}
+
+/// 터널을 연다. `door` 가 우체국이면 가게 쪽에는 아무것도 알리지 않는다.
+pub(crate) fn open(port: u16, door: crate::outside::Door) -> Result<Value, String> {
+    let post = door != crate::outside::Door::Full;
+    let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    if alive_url().is_some() {
         return Err("이미 켜져 있습니다.".into());
     }
+    POST_ONLY.store(post, std::sync::atomic::Ordering::SeqCst);
 
     // 전체 경로로 부른다. 이름만 주면 PATH 를 타고, Finder 에서 켠 앱의
     // PATH 에는 brew 자리가 없다.
@@ -301,22 +400,14 @@ pub fn tunnel_start(port: u16) -> Result<Value, String> {
             if let Ok(mut g) = CHILD.lock() {
                 *g = Some(child);
             }
-            // 문이 열렸다고 손님에게 알린다. 이게 없으면 장터에서 이 가게의
-            // 주문 버튼이 안 생긴다 — 체인에는 안 바뀌는 것만 적혀 있어서,
-            // **지금 어디서 받는지**는 여기서만 나간다.
-            announce_now(Some(url.clone()));
-            // 무료 고정 링크(/s/)를 새 주소로 바로 옮긴다(map.rs) — 5분 박동을 기다리지 않는다.
-            crate::map::tunnel_changed();
-            // 오락실 게임 알림의 판매자 게이트웨이(gw)도 새 주소로 다시 싼다(지갑 서명 없이 — arcade_keep.rs).
-            crate::arcade_keep::address_changed();
+            // 여는 몇 초 사이에 「끄기」를 눌렀으면 연 것을 도로 닫는다.
+            if held() {
+                close();
+                return Err("바깥 연결을 껐습니다.".into());
+            }
+            if !post { shop_opened(&url); }
             start_heartbeat();
-            Ok(json!({
-                "url": url,
-                // Said every time, not once in a help page: this is the fact
-                // that breaks a link somebody already posted.
-                "warning": "이 주소는 임시입니다. 앱이나 터널을 다시 켜면 주소가 바뀌고, \
-                            이미 올린 링크는 열리지 않습니다.",
-            }))
+            Ok(opened_json(&url))
         }
         None => {
             let _ = child.kill();
@@ -325,17 +416,17 @@ pub fn tunnel_start(port: u16) -> Result<Value, String> {
     }
 }
 
-/// 이 앱이 띄운 터널이 지금 붙어 있나. 네트워크에 묻지 않는다 — 우리가 쥔 자식만 본다.
-///
-/// 「지갑」으로 바꿀 때(`mode_set`) 켜져 있을 때만 끄려고 둔다. 꺼져 있는데
-/// `tunnel_stop` 을 부르면 「닫았다」는 알림이 릴레이로 나간다.
-pub fn ours_running() -> bool {
-    CHILD.lock().map(|g| g.is_some()).unwrap_or(false)
+/// 사람이 누른 「바깥 연결 끄기」. 우체국 창구까지 함께 닫고, 앱을 다시 켤 때까지 스스로 열지 않는다.
+#[tauri::command(async)]
+pub fn tunnel_stop() -> Result<(), String> {
+    HELD.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::outside::set_by_hand(false);
+    close();
+    Ok(())
 }
 
 /// Closes the public address.
-#[tauri::command(async)]
-pub fn tunnel_stop() -> Result<(), String> {
+pub(crate) fn close() {
     if let Ok(mut g) = CHILD.lock() {
         if let Some(mut c) = g.take() {
             let _ = c.kill();
@@ -348,8 +439,8 @@ pub fn tunnel_stop() -> Result<(), String> {
     // 🔴 닫았다고도 반드시 알린다. 안 하면 손님이 죽은 주소로 가서 아무것도
     // 안 뜨는 화면을 보고, 「가게가 닫혔다」와 「내 폰이 고장났다」를 구별할
     // 수 없다. 버튼이 없는 편이 정직하다.
-    announce_now(None);
-    Ok(())
+    // 우체국 창구만 열려 있었으면 가게는 이미 닫힌 것이라 알릴 것이 없다.
+    if !post_only() { announce_now(None); }
 }
 
 /// 지금 가게 주소를 릴레이에 올린다 — **부르는 쪽을 안 세우고.**
@@ -433,12 +524,10 @@ fn start_heartbeat() {
             // 이 이미 올렸고, 여기서 또 올리면 만료 시각만 뒤로 밀린다.
             // 🔴 **죽은 주소를 다시 알리면 안 된다.** 45분마다 도는 이 심장이
             //    터널이 죽은 뒤에도 옛 주소를 계속 공지했다. 살아 있는지 먼저 본다.
-            if !tunnel_status()["running"].as_bool().unwrap_or(false) {
-                continue;
-            }
-            let Some(url) = URL.lock().ok().and_then(|g| g.clone()) else {
+            let Some(url) = alive_url() else {
                 continue;
             };
+            let post = post_only();
             // 🔴 **프로세스가 도는 것과 그 주소가 답하는 것은 다른 일이다.**
             //
             //    2026-08-31 실측: cloudflared 는 13시간째 살아 있는데
@@ -455,12 +544,16 @@ fn start_heartbeat() {
                 //    주소가 바뀌므로, 받아 온 뒤 그것을 공지한다.
                 eprintln!("[tunnel] 알린 주소가 죽었습니다. 새로 잡습니다: {url}");
                 let port = crate::server::PORT;
-                let _ = tunnel_stop();
-                match tunnel_start(port) {
+                let door = if post { crate::outside::Door::Post } else { crate::outside::Door::Full };
+                close();
+                match open(port, door) {
                     Ok(v) => {
                         let 새주소 = v["url"].as_str().unwrap_or("").to_string();
                         if 새주소.is_empty() {
                             eprintln!("[tunnel] 새 주소를 못 받았습니다");
+                        } else if post {
+                            // 우체국 주소가 바뀌었다 — 10분 박동을 기다리지 않고 바로 다시 알린다.
+                            crate::relay_share::kick_new_address();
                         } else {
                             eprintln!("[tunnel] 새 주소로 알립니다: {새주소}");
                             announce_now(Some(새주소));
@@ -472,7 +565,7 @@ fn start_heartbeat() {
                 continue;
             }
             // 살아 있다. 공지는 차례가 됐을 때만 — 매번 올리면 소음이다.
-            if 공지할차례 {
+            if 공지할차례 && !post_only() {
                 announce_now(Some(url));
             }
         }
@@ -483,8 +576,7 @@ fn start_heartbeat() {
 /// local one.
 #[tauri::command(async)]
 pub fn public_base(local_ip: String, port: u16) -> Value {
-    let tunnel = URL.lock().ok().and_then(|g| g.clone());
-    match tunnel {
+    match shop_url() {
         Some(u) => json!({ "base": u, "public": true }),
         None => json!({
             "base": format!("http://{local_ip}:{port}"),
@@ -769,13 +861,14 @@ mod alive_tests {
     fn the_heartbeat_knocks_before_it_announces() {
         let src = include_str!("tunnel.rs");
         let i = src.find("fn start_heartbeat").expect("심장이 있어야 한다");
-        let body = &src[i..i + 3000];
+        // 글자 수로 자르면 주석만 늘어도 멀쩡한 코드를 없다고 말한다 — 함수 전체를 본다.
+        let body = &src[i..i + src[i..].find("\n}").expect("함수 끝")];
         assert!(
             body.contains("url_answers(&url).await"),
             "두드려 보지 않고 공지한다 — 죽은 주소가 계속 나간다"
         );
         assert!(
-            body.contains("tunnel_start(port)"),
+            body.contains("open(port, door)"),
             "죽었을 때 새 주소를 안 잡는다 — 가게가 계속 닫혀 있다"
         );
     }
@@ -793,7 +886,7 @@ mod alive_tests {
         //    밀려나 **멀쩡한 코드를 없다고 말한다.** 시험이 무르면 고칠 것도
         //    없는데 사람을 붙잡는다. 함수 **전체**를 본다.
         let src = include_str!("tunnel.rs");
-        let i = src.find("pub fn tunnel_start").expect("시작 함수가 있어야 한다");
+        let i = src.find("pub(crate) fn open(").expect("시작 함수가 있어야 한다");
         let end = src[i..].find("\n}").map(|k| i + k + 2).unwrap_or(src.len());
         let body: String = src[i..end].to_string();
         assert!(body.contains("child.stdout.take()"), "stdout 을 안 비운다");
@@ -808,7 +901,7 @@ mod alive_tests {
         let src = include_str!("tunnel.rs");
         let i = src.find("fn start_heartbeat").expect("심장이 있어야 한다");
         let body: String = src[i..].chars().take(1200).collect();
-        assert!(body.contains("tunnel_status()"), "심장이 살아 있는지 안 보고 알린다");
+        assert!(body.contains("alive_url()"), "심장이 살아 있는지 안 보고 알린다");
     }
 }
 
@@ -859,5 +952,25 @@ mod orphan_tests {
 /// ⚠️ 실패해도 앱은 계속 꺼진다. 종료를 막으면 사장이 강제로 끄게 되고,
 ///    그러면 장부가 상한다.
 pub fn stop_on_exit() {
-    let _ = tunnel_stop();
+    // 지킴이(outside.rs)가 꺼지는 앱에서 다시 열지 못하게 먼저 막는다. 「직접 켰나」 기억은 건드리지 않는다.
+    HELD.store(true, std::sync::atomic::Ordering::SeqCst);
+    close();
+}
+
+#[cfg(test)]
+mod door_tests {
+    /// 우체국 창구만 열린 동안 가게 주소를 읽는 자리(지도·게임·배송지·미리보기)는 모두 「없음」을 받아야 한다.
+    #[test]
+    fn 창구만_열린_동안_가게_주소는_없다() {
+        let src = include_str!("tunnel.rs");
+        let f = |name: &str| { let i = src.find(name).unwrap(); &src[i..i + src[i..].find("\n}").unwrap()] };
+        assert!(f("pub(crate) fn shop_url()").contains("if post_only() { return None; }"));
+        assert!(f("pub fn tunnel_status()").contains("let url = shop_url();"));
+        assert!(f("pub fn public_base(").contains("match shop_url()"));
+        // 켜기 전에 좁혀 둔다 — 띄운 뒤에 좁히면 그 사이가 열린다.
+        let o = f("pub(crate) fn open(");
+        assert!(o.find("POST_ONLY.store(post").unwrap() < o.find(".spawn()").unwrap());
+        // 가게 알림은 우체국일 때 나가지 않는다.
+        assert!(o.contains("if !post { shop_opened(&url); }"));
+    }
 }

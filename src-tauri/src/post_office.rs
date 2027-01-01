@@ -361,8 +361,8 @@ impl Default for Setting {
     }
 }
 
-/// 설정 판. 2 = 11-28 「기본 켜짐」.
-const SETTING_V: i64 = 2;
+/// 설정 판. 2 = 11-28 「기본 켜짐」. 3 = 01-02 「설치하면 바깥에서도 찾는 우체국」 — 켜져 있는 분께 한 번 더 알린다.
+const SETTING_V: i64 = 3;
 
 /// 설정 파일 한 줄을 읽는다. 옛 판(v 없음)은 11-28 규칙으로 옮긴다:
 /// 켜져 있었으면 켠 채 · 아직 답을 안 했으면(`notice`) 켠다 · **「끄기」를 고른 분(on false · notice false)만** 꺼 둔다.
@@ -371,9 +371,12 @@ pub fn parse_setting(v: &Value) -> Setting {
     let on = v["on"].as_bool().unwrap_or(true);
     let notice = v["notice"].as_bool().unwrap_or(false);
     let ver = v["v"].as_i64().unwrap_or(1);
-    let (on, notice) = if ver < SETTING_V {
+    let (on, notice) = if ver < 2 {
         let declined = !on && !notice;
         (!declined, !declined)
+    } else if ver < SETTING_V {
+        // 이제 바깥에 창구를 연다 — 전에 조용히 지나간 안내를 그 전에 한 번 보인다. 꺼 둔 분은 꺼 둔 채.
+        (on, on)
     } else {
         (on, notice)
     };
@@ -698,7 +701,10 @@ fn state_json() -> Value {
     let (outside, announced) = if cfg!(test) { (false, false) } else { crate::relay_share::post_announce_state() };
     let c = caps();
     let pause = if cfg!(test) { None } else { crate::post_core::advertise_pause() };
-    json!({ "on": s.on, "notice": s.notice, "count": n, "bytes": bytes, "max_count": c.wrap_items, "max_bytes": effective_wrap_bytes(),
+    let f = if cfg!(test) { crate::outside::Facts::default() } else { crate::outside::facts() };
+    json!({ "on": s.on, "notice": s.notice, "tell": crate::outside::should_tell(&f), "tool": crate::tunnel::find_cloudflared().is_some(),
+        // 창구를 여는 중인가(도구를 받는 몇 분 포함) · 요금이 드는 망이라 안 여는가.
+        "opening": !outside && crate::outside::plan(&f) == crate::outside::Door::Post, "metered": f.metered, "count": n, "bytes": bytes, "max_count": c.wrap_items, "max_bytes": effective_wrap_bytes(),
         "outside": outside, "announced": s.on && announced,
         "role": s.role.as_str(), "region": s.region,
         "peers": s.peers.iter().map(|p| json!({ "url": p.url, "pubkey": p.pubkey })).collect::<Vec<_>>(),
@@ -715,6 +721,8 @@ pub fn post_office_get() -> Value { state_json() }
 #[tauri::command(async)]
 pub fn post_office_set(on: bool) -> Value {
     set_on(on);
+    // 켜면 창구를 열고(도구가 없으면 받고), 끄면 닫는다.
+    crate::outside::kick();
     crate::relay_share::kick_now();
     state_json()
 }
@@ -779,8 +787,15 @@ mod tests {
         // 「끄기」를 고른 분 → 그대로 꺼 둠, 다시 묻지 않는다.
         let s = parse_setting(&json!({ "on": false, "notice": false }));
         assert!(!s.on && !s.notice);
+        // 2판(바깥 창구가 없던 때): 켜 둔 분께는 한 번 더 알린다 · 꺼 둔 분은 그대로.
+        let s = parse_setting(&json!({ "v": 2, "on": true, "notice": false }));
+        assert!(s.on && s.notice);
+        let s = parse_setting(&json!({ "v": 2, "on": false, "notice": false }));
+        assert!(!s.on && !s.notice);
+        let s = parse_setting(&json!({ "v": 3, "on": true, "notice": false }));
+        assert!(s.on && !s.notice, "한 번 본 안내를 다시 띄운다");
         // 새 판은 적힌 그대로.
-        let s = parse_setting(&json!({ "v": 2, "on": false, "notice": false, "role": "core", "region": "KR-Seoul!!", "peers": [
+        let s = parse_setting(&json!({ "v": 3, "on": false, "notice": false, "role": "core", "region": "KR-Seoul!!", "peers": [
             { "url": "wss://core2.example.ts.net/api/relay", "pubkey": "AB".repeat(32) },
             { "url": "ws://bad.example", "pubkey": "ab".repeat(32) },
             { "url": "wss://core3.example.ts.net/api/relay", "pubkey": "nothex" } ] }));

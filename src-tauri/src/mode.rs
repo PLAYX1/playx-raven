@@ -13,9 +13,10 @@
 //! 레이븐코인을 **받고 보내고 보관만** 하려는 사람이 고를 자리가 없어서
 //! 「돕기」를 누르고, 설정이 끝나면 가게 화면에 떨어졌다.
 //!
-//! 지갑 모드는 **노드만 켠다**(지갑이 노드 안에 있다). 파일창고·바깥 연결·
-//! 손님 서버(릴레이가 그 안에 있다)는 알아서 켜지 않는다 — 그 사람의
-//! 컴퓨터와 배터리는 남의 사진과 공지를 나르려고 있는 것이 아니다.
+//! 지갑 모드는 **노드만 켠다**(지갑이 노드 안에 있다). 파일창고·가게 바깥 연결·
+//! 손님 서버는 알아서 켜지 않는다.
+//! 01-02 대표: 「설치한 모든 사람이 같이 뒷받침해야 한다」 — 그래서 **우체국 창구 하나**(잠긴 쪽지 릴레이)는
+//! 지갑 모드에서도 연다. 끌 수 있고, 처음에 한 번 알린다(outside.rs).
 //! 무엇을 알아서 켤지는 [`autostart_for`] **한 곳**에서 정한다.
 
 use serde_json::{json, Value};
@@ -91,9 +92,14 @@ pub fn mode_set(mode: String) -> Result<Value, String> {
     if !autostart_for(m).files {
         crate::services::stop_ours("ipfs");
     }
-    if !autostart_for(m).outside && crate::tunnel::ours_running() {
-        let _ = crate::tunnel::tunnel_stop();
+    // 바깥 문도 새 모드에 맞춘다: 「지갑」이면 가게를 닫고 우체국 창구만 남긴다(outside.rs).
+    if !autostart_for(m).outside {
+        crate::outside::set_by_hand(false);
+        if crate::tunnel::door() == crate::outside::Door::Full {
+            crate::tunnel::change_door(crate::outside::Door::Post);
+        }
     }
+    crate::outside::kick();
     Ok(mode_get())
 }
 
@@ -104,7 +110,7 @@ pub struct Autostart {
     pub node: bool,
     /// 파일창고(IPFS) — 사진·파일을 나눠 갖는다.
     pub files: bool,
-    /// 바깥 연결(터널) — 가게 화면을 인터넷에 연다.
+    /// 바깥 연결(터널) — **가게 화면**을 인터넷에 연다. 우체국 창구는 outside.rs 가 따로 정한다.
     pub outside: bool,
     /// 손님 서버(8790) — 손님 화면과 **릴레이**가 이 안에 있다.
     pub phone: bool,
@@ -244,7 +250,8 @@ mod tests {
         let body = &boot[i..i + boot[i..].find("#[cfg(test)]").unwrap_or(boot.len() - i)];
         assert!(body.contains("mode::autostart_now()"), "켤 때 모드를 안 본다");
         assert!(body.contains("start_parts(parts.files)"), "IPFS 파일창고를 모드와 상관없이 켠다");
-        assert!(body.contains("parts.outside.then(prep_tunnel)"), "바깥 연결을 모드와 상관없이 켠다");
+        assert!(body.contains("outside::first()"), "바깥 문 판단을 한 곳(outside.rs)에 안 맡긴다");
+        assert!(include_str!("outside.rs").contains("let wallet = mode == \"wallet\";"), "바깥 문 판단이 모드를 안 본다");
         let lib = include_str!("lib.rs");
         let j = lib.find("start_phone_server(state)").expect("손님 서버를 켜는 줄이 있어야 한다");
         assert!(lib[..j].contains("mode::autostart_now().phone"), "손님 서버(릴레이)를 모드와 상관없이 연다");

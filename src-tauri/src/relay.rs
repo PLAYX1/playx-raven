@@ -1954,8 +1954,7 @@ pub fn relay_status() -> Value {
         "post_count": crate::post_office::counts().0,
         "post_bytes": crate::post_office::counts().1,
         // 바깥에서 붙을 수 있는 주소. 터널이 꺼져 있으면 가게 안에서만이다.
-        "url": crate::tunnel::tunnel_status()["url"]
-            .as_str()
+        "url": crate::tunnel::alive_url()
             .map(|u| format!("{}/api/relay", u.replace("https://", "wss://"))),
     })
 }

@@ -55,6 +55,8 @@ export type DmDeps = {
   follows: () => Promise<Set<string> | null>;
   muted: () => string[];
   notify: (from: string, count: number) => void;
+  /** 01-02 보고 있는 대화의 작은 소리(폰과 같은 파일): 보냄 · 받음 · 약속하거나 지킨 순간. */
+  sound?: (name: "send" | "receive" | "done") => void;
   legacyOpen: (pk?: string) => Promise<void>;
   errText: (e: unknown) => string;
   escapeHtml: (s: unknown) => string;
@@ -407,7 +409,12 @@ export function wireTalkDm(d: DmDeps) {
       if (typeof r?.same_as_wallet === "boolean") samePerson = r.same_as_wallet;
       const got: DmMsg[] = Array.isArray(r?.messages) ? r.messages : [];
       // 방금 보낸(아직 답이 없는) 것은 남긴다.
-      const pending = (msgs.get(o.key) || []).filter((m) => m.id.startsWith("pending:"));
+      const before = msgs.get(o.key), pending = (before || []).filter((m) => m.id.startsWith("pending:"));
+      // 보고 있는 대화에 방금 온 글만(대화를 처음 열 때 읽는 지난 글에는 울리지 않는다).
+      if (before && document.hasFocus()) {
+        const had = new Set(before.map((m) => m.id)), since = Math.floor(Date.now() / 1000) - 60;
+        if (got.some((m) => m.from !== d.me() && m.at >= since && !had.has(m.id))) d.sound?.("receive");
+      }
       msgs.set(o.key, [...got, ...pending.filter((p) => !got.some((m) => m.from === p.from && m.at === p.at && m.text === p.text && !p.photo))]);
       reacts.set(o.key, Array.isArray(r?.reactions) ? r.reactions : []);
       if (!local) reached = r?.reached !== false;
@@ -593,7 +600,7 @@ export function wireTalkDm(d: DmDeps) {
     if (!o || !f) return;
     if (a.act === "say") {
       b.disabled = true;
-      try { const text = await sayText(d.invoke, me, f, a.say); cardAnswered(f.hash); await deliver(o, { text }); }
+      try { const text = await sayText(d.invoke, me, f, a.say); cardAnswered(f.hash); await deliver(o, { text, sound: a.say === "agree" || a.say === "yes" ? "done" : "send" }); }
       catch (e) { b.disabled = false; $("tk-note").innerHTML = `<span class="danger">${esc(d.errText(e))}</span>`; }
     } else if (a.act === "move") {
       openPromiseSheet({ me, other: o.with, name: titleOf(o), edit: f, again: a.again, onSend: async ([c]) => { const text = await promiseText(d.invoke, me, c); void deliver(o, { text }); } });
@@ -642,7 +649,8 @@ export function wireTalkDm(d: DmDeps) {
   }
 
   /** 한 통 보내기 — 글·약속·친구 쪽지·사진이 모두 이 길로 간다. 누른 즉시 그리고, 못 보내면 그 자리에 「다시 보내기」. */
-  async function deliver(o: Open, x: { text?: string; reply?: string; at?: number; photo?: Ready }): Promise<boolean> {
+  async function deliver(o: Open, x: { text?: string; reply?: string; at?: number; photo?: Ready; sound?: "send" | "done" }): Promise<boolean> {
+    d.sound?.(x.sound || "send");
     const to = o.members.length > 2 ? o.members.filter((m) => m !== d.me()) : [o.with];
     const temp: DmMsg = { id: `pending:${Date.now()}:${Math.random()}`, from: d.me(), to: to[0] || "", at: x.at ?? Math.floor(Date.now() / 1000), text: x.text || "", wrap: "", ...(x.reply ? { reply: x.reply } : {}), ...(x.photo ? { photo: true, width: x.photo.width, height: x.photo.height } : {}) };
     if (x.photo) keepPhoto(temp.id, x.photo.url);

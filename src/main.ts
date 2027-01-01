@@ -4820,7 +4820,7 @@ async function paintPartBody(): Promise<void> {
       box.innerHTML =
         card(
           [
-            [t("지금"), o?.running ? t("바깥에서 들어올 수 있습니다") : t("가게 안에서만 됩니다")],
+            [t("지금"), o?.running ? t("바깥에서 들어올 수 있습니다") : o?.post ? t("쪽지 창구만 열려 있어요") : t("가게 안에서만 됩니다")],
             [t("바깥 주소"), o?.url ? String(o.url) : t("없음")],
             [t("준비물"), o?.installed ? t("갖춰져 있습니다") : t("아직 안 받았습니다")],
           ],
@@ -20071,6 +20071,27 @@ function 레볼준비(ctx: AudioContext): Promise<AudioBuffer | null> {
     .then((buf) => (레볼소리 = buf)).catch(() => { 레볼읽기 = null; return null; });
   return 레볼읽기;
 }
+/**
+ * 01-02 대표 「사운드도 중요하다」: 보고 있는 대화의 작은 소리 셋 — 폰과 같은 파일(보냄·받음·약속 순간).
+ * 「이야기 알림 소리」 스위치를 따르고, 같은 소리는 짧은 사이에 한 번만. 못 읽으면 조용히 넘어간다.
+ */
+const 작은소리 = new Map<string, Promise<AudioBuffer | null>>(), 작은소리때 = new Map<string, number>();
+function 대화소리(name: "send" | "receive" | "done") {
+  const now = Date.now();
+  if (!대화알림켜짐() || now - (작은소리때.get(name) || 0) < (name === "send" ? 120 : name === "receive" ? 350 : 500)) return;
+  const ctx = 소리준비();
+  if (!ctx) return;
+  작은소리때.set(name, now);
+  let buf = 작은소리.get(name);
+  if (!buf) {
+    buf = fetch(`/sounds/${name}.mp3`).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).catch(() => { 작은소리.delete(name); return null; });
+    작은소리.set(name, buf);
+  }
+  void buf.then((b) => {
+    if (!b || ctx.state !== "running") return;
+    const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
+  });
+}
 function 말소리내기(ctx: AudioContext) {
   const 틀기 = (buf: AudioBuffer | null) => {
     try {
@@ -21038,7 +21059,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // 설정 › 「릴레이 나누기」(docs/RELAY-SHARE.md) — 카드는 relay-share-ui.ts 가 스스로 만든다.
   wireRelayShare();
   // 설정 › 「우체국」(post_office.rs) — 기존 설치는 처음 한 번 알린 뒤 켠다.
-  wirePostOffice(choose);
+  wirePostOffice();
   wireKeeperThanks({
     openSendRvn: async () => { showPage("wallet"); await openSend("rvn"); },
     setQtySats: (sats) => { setAmountSats($("s-qty") as HTMLInputElement, BigInt(sats)); composeChanged(); },
@@ -21777,6 +21798,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     muted: () => Object.keys(tkMuted),
     // 0.9.46: 쪽지도 대화 소리 스위치를 따른다(옛 판은 꺼 둬도 「레볼!」·컴퓨터 알림이 났다).
     notify: (from, count) => { if (!대화알림켜짐()) return; tkOsNotify("dm", "", from, count); 말소리(); },
+    sound: 대화소리,
     legacyOpen: () => talkOpenDm(),
     errText,
     escapeHtml,
