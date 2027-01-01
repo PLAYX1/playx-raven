@@ -120,11 +120,11 @@ main:has(> #page-talk.on) { padding:0 !important; }
 #page-talk:not(.feedon) #tk-list .bubacts { margin-left:44px; }
 #page-talk:not(.feedon) #tk-list .bubacts.r { margin-left:0; }
 
-/* 쪽지를 열면 공개 방 표시·초대·방 설정·피드 탭·사진·@·안내 줄은 접는다(쪽지에는 안 맞는다). */
+/* 쪽지를 열면 공개 방 표시·초대·방 설정·피드 탭·@·안내 줄은 접는다(쪽지에는 안 맞는다). */
 .tkc-dmchip { display:none; }
 #page-talk.dmon .tkc-dmchip { display:inline; }
 #page-talk.dmon .rv-public, #page-talk.dmon #tk-me, #page-talk.dmon #tk-invite, #page-talk.dmon #tk-room-settings, #page-talk.dmon #tk-gate-head,
-#page-talk.dmon #tk-feedtabs, #page-talk.dmon #tk-photo, #page-talk.dmon #tk-at, #page-talk.dmon #tk-hint, #page-talk.dmon #tk-gate-note, #page-talk.dmon #tk-first { display:none !important; }
+#page-talk.dmon #tk-feedtabs, #page-talk.dmon #tk-at, #page-talk.dmon #tk-hint, #page-talk.dmon #tk-gate-note, #page-talk.dmon #tk-first { display:none !important; }
 #page-talk:not(.feedon) #tk-hint { display:none !important; } /* 말풍선 안내 줄 — 오른쪽 클릭 메뉴가 대신한다 */
 #page-talk.dmon .tkc-start { margin:auto; color:var(--muted); text-align:center; font-size:14px; }
 #page-talk.dmon .tkc-photo { color:var(--muted); font-style:italic; }

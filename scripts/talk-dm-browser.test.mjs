@@ -138,14 +138,14 @@ test('1:1 쪽지: 누르면 가운데에 말풍선 · 암호 쪽지 표시 · �
     assert.equal(await page.$eval('#page-talk', (p) => p.classList.contains('dmon')), true);
     assert.equal(await page.$eval('#tk-dmchip', (e) => getComputedStyle(e).display !== 'none' && e.textContent), '암호 쪽지 · 두 사람만 읽어요');
     assert.equal(await page.$eval('.rv-public', (e) => getComputedStyle(e).display), 'none', '공개 방 표시는 접는다');
-    assert.equal(await page.$eval('#tk-photo', (e) => getComputedStyle(e).display), 'none', '쪽지에는 사진 단추 없음(아직)');
+    assert.notEqual(await page.$eval('#tk-photo', (e) => getComputedStyle(e).display), 'none', '01-01 쪽지에도 사진을 보낸다');
     assert.equal(await page.$$eval('#tk-list .line.me', (l) => l.length), 1);
     assert.ok(await page.$('#tk-list .bub .tk-stk, #tk-list .bub img'), '이모티콘은 그림으로');
     assert.equal(await page.$eval(`#tk-chats [data-chat-key="${KIM}"] .tkc-n`, () => 'x').catch(() => ''), '', '연 대화는 안 읽음 0');
     await page.type('#tk-text', '네 내일 봬요');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.__sent.length === 1);
-    assert.deepEqual(await page.evaluate(() => window.__sent[0]), { to: [KIM], text: '네 내일 봬요', subject: null });
+    assert.deepEqual(await page.evaluate(() => { const { at, ...rest } = window.__sent[0]; return { ...rest, at: Number.isInteger(at) }; }), { to: [KIM], text: '네 내일 봬요', subject: null, reply: null, at: true });
     await page.waitForFunction(() => [...document.querySelectorAll('#tk-list .line.me .bub')].some((b) => /내일 봬요/.test(b.textContent)) && !document.querySelector('#tk-list .line.pending'));
     assert.equal(await page.$eval('#tk-text', (t) => t.value), '');
     await shot(page, 'dm-1440.png');
@@ -299,10 +299,10 @@ test('말풍선 오른쪽 클릭: 방은 답장·복사·번역…(있는 단추
     await page.mouse.click(at.x, at.y, { button: 'right' });
     await page.waitForFunction(() => document.getElementById('tk-ctx') && !document.getElementById('tk-ctx').hidden);
     const items = await page.$$eval('#tk-ctx button', (b) => b.map((x) => x.textContent.trim()));
-    assert.deepEqual(items, ['복사', '신고'], '쪽지 메뉴(답장·공유는 폰 쪽 일 다음)');
+    assert.deepEqual(items, ['👍', '❤️', '😂', '😮', '😢', '🙏', '답장', '복사', '신고'], '01-01 쪽지 메뉴: 공감 여섯 · 답장');
     const box = await page.$eval('#tk-ctx', (m) => { const r = m.getBoundingClientRect(); return { x: r.left, y: r.top }; });
     assert.ok(Math.abs(box.x - at.x) < 4 && Math.abs(box.y - at.y) < 4, '커서 자리에');
-    await page.click('#tk-ctx button');
+    await page.evaluate(() => [...document.querySelectorAll('#tk-ctx button')].find((b) => b.textContent.trim() === '복사').click());
     await page.waitForFunction(() => window.__copied.length === 1);
     assert.equal(await page.evaluate(() => window.__copied[0]), '감사합니다! 도복 챙겨 갈게요', '받은 글자 그대로');
     // Esc 는 메뉴만 닫는다(대화는 그대로).

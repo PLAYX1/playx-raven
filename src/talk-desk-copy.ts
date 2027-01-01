@@ -36,6 +36,6 @@ export const TALK_DESK_COPY: Record<string, [string, string, string]> = {
   "못 보냈어요 · 다시 보내기": ["Not sent · Send again", "送信できませんでした · もう一度送る", "未发送 · 重新发送"],
   "사진 쪽지 — 지금은 폰에서 볼 수 있어요": ["Photo message — open it on your phone for now", "写真メッセージ — 今はスマホで見られます", "照片私信 — 目前请在手机上查看"],
   "바깥 릴레이에 닿지 못해 이 컴퓨터에 둔 쪽지만 보입니다.": ["Couldn’t reach outside relays — showing only messages saved on this computer.", "外部リレーに届かないため、このコンピュータに保存したメッセージだけを表示しています。", "无法连接外部中继，只显示保存在这台电脑上的消息。"],
-  "쪽지에는 아직 사진을 보낼 수 없어요": ["Photos can’t be sent in private messages yet", "メッセージにはまだ写真を送れません", "私信暂时还不能发送照片"],
-  "방이나 광장에 놓으면 글에 붙습니다.": ["Drop it in a room or the Square to attach it to a post.", "ルームか広場にドロップすると投稿に添付されます。", "拖到聊天室或广场即可附加到帖子。"],
+  "이 대화에 사진을 붙여요": ["Add the photo to this chat", "この会話に写真を付けます", "把照片添加到这个对话"],
+  "「보내기」를 누르기 전에는 나가지 않아요.": ["Nothing is sent until you press Send.", "「送信」を押すまで送られません。", "按下“发送”之前不会发出。"],
 };

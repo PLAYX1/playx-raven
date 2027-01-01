@@ -47,6 +47,7 @@ import { inviteLink } from "./links";
 // 이야기 방 운영(0.9.0 레인 C): 「방 설정」(만든 사람만 이름·설명 고치기)·「이 방 숨기기」 — 연결 줄만 여기에.
 import { wireTalkRoomsAdmin } from "./talk-rooms-admin";
 import "./chrome-slim.css"; // 11-12 머리띠 40px · 왼쪽 메뉴 아래 한 줄씩(대표 승인)
+import { npubOf } from "./talk-links";
 import { wireTalkDm } from "./talk-dm";
 import { talkIdle, unreadPill, wireTalkDesk } from "./talk-desk";
 import { openReport as openTalkReport } from "./talk-report"; // 11-12 말풍선 「신고」 — 「문제 알리기」와 같은 길(report_send) // 11-12 카톡 PC·텔레그램 손버릇(찾기·Esc·말풍선 메뉴·새 메시지 N개) // 11-12 카톡 PC 처럼 — 친구·채팅·광장 + 이 창 안 쪽지(talk_dm.rs)
@@ -6225,8 +6226,7 @@ function dropJob(): DropJob {
       if (dropPublish && $("page-creator").dataset.mode !== "wizard") return dropPublish.overlayCopy();
       return { title: t("여기서는 받지 않습니다"), why: t("「끌어놓기 화면으로」를 누른 뒤 놓아 주세요."), ok: false };
     case "talk":
-      // 쪽지에는 아직 사진을 못 싣는다(폰의 암호 사진 kind 15 는 다음 차례) — 붙는 척하지 않는다.
-      if (tkDmUi?.active()) return { title: t("쪽지에는 아직 사진을 보낼 수 없어요"), why: t("방이나 광장에 놓으면 글에 붙습니다."), ok: false };
+      if (tkDmUi?.active()) return { title: t("이 대화에 사진을 붙여요"), why: t("「보내기」를 누르기 전에는 나가지 않아요."), ok: true };
       return {
         title: t("사진을 글에 붙입니다"),
         // 🔴 놓자마자 나가지 않는다. 입력칸 위에서 기다렸다가 「보내기」를
@@ -8631,22 +8631,20 @@ function talkPickPhoto() {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = "image/*";
-  input.onchange = async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    try {
-      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-      tkStagePhoto({
-        name: file.name,
-        size: file.size,
-        bytes,
-        preview: URL.createObjectURL(file),
-      });
-    } catch (e) {
-      $("tk-note").innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
-    }
-  };
+  input.onchange = () => void talkTakePhoto(input.files?.[0]);
   input.click();
+}
+
+/** 고르거나 붙여 넣은(⌘V) 그림을 입력칸 위에 세운다. 읽는 사이 다른 대화로 옮겼으면 버린다. */
+async function talkTakePhoto(file: File | undefined) {
+  if (!file) return;
+  const at = draftAt();
+  try {
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    if (draftAt() === at) tkStagePhoto({ name: file.name, size: file.size, bytes, preview: URL.createObjectURL(file) });
+  } catch (e) {
+    $("tk-note").innerHTML = `<span class="danger">${escapeHtml(errText(e))}</span>`;
+  }
 }
 
 /**
@@ -8705,8 +8703,16 @@ function tk임시풍선(text: string): HTMLElement | null {
 /** again = 「다시 보내기」로 보내는 옛 글. 없으면 입력칸의 글을 보낸다(쓰던 새 글을 덮어쓰지 않는다). */
 async function talkSend(again?: string) {
   if (tkDmUi?.active()) {
-    // 쪽지에는 아직 사진을 못 싣는다(폰의 암호 사진 kind 15 는 다음 차례) — 붙인 사진은 말없이 버리지 않고 알린다.
-    if (tkPhoto) { tkClearPhoto(); $("tk-note").textContent = t("쪽지에는 아직 사진을 보낼 수 없어요. 글만 보냅니다."); }
+    // 01-01 쪽지 사진 = 잠근 사진(폰과 같은 kind 15). 사진 한 통, 글이 있으면 이어서 한 통.
+    const p = tkPhoto;
+    if (p) {
+      const send = $("tk-send") as HTMLButtonElement;
+      if (send.disabled) return;
+      send.disabled = true;
+      const ok = await tkDmUi.sendPhoto(p).finally(() => { send.disabled = false; });
+      if (!ok) return;
+      if (tkPhoto === p) tkClearPhoto();
+    }
     return void tkDmUi.send();
   }
   const box = $("tk-text") as HTMLTextAreaElement;
@@ -21752,6 +21758,13 @@ window.addEventListener("DOMContentLoaded", async () => {
     showPerson: (pk) => void tkShowPerson(pk),
     seedGuard: (text: string) => confirmSeedLeak(text),
     follows: async () => { if (!tkFollows) await tkLoadFollows(); return tkFollows; },
+    follow: async (pk) => {
+      const r = await invoke<any>("talk_follow_set", { pubkey: pk, follow: true });
+      tkFollows = new Set<string>(Array.isArray(r?.ids) ? r.ids.map(String) : [...(tkFollows ?? []), pk]);
+    },
+    tail: (pk) => npubOf(pk).slice(-6),
+    sure: (title, body, ok) => sure(title, body, ok),
+    reply: { get: () => tkReply?.id || "", set: (r) => tkSetReply(r ? { ...r, room: "" } : null) },
     muted: () => Object.keys(tkMuted),
     // 0.9.46: 쪽지도 대화 소리 스위치를 따른다(옛 판은 꺼 둬도 「레볼!」·컴퓨터 알림이 났다).
     notify: (from, count) => { if (!대화알림켜짐()) return; tkOsNotify("dm", "", from, count); 말소리(); },
@@ -21843,6 +21856,12 @@ window.addEventListener("DOMContentLoaded", async () => {
   // 사진. 🔴 러스트(`talk_photo_post`)는 진작 다 돼 있었고 **부르는 이 줄이
   //    없어서** 사진을 못 보냈다. 만들어 놓고 안 부르는 그 병이다.
   $("tk-photo").addEventListener("click", () => talkPickPhoto());
+  // 01-01 복사한 그림 붙여 넣기(⌘V). 글이 같이 들어 있으면(표·문서) 글을 넣는 것이 먼저다.
+  $("tk-text").addEventListener("paste", (ev) => {
+    const d = (ev as ClipboardEvent).clipboardData, file = [...(d?.files || [])].find((f) => f.type.startsWith("image/"));
+    if (!file || d?.getData("text/plain")) return;
+    ev.preventDefault(); void talkTakePhoto(file);
+  });
   // 11-08 라비 글쓰기 돕기(다듬기·짧게·그림 만들기) — 고친 글은 칸에만 들어가고 보내기는 사람이 누른다.
   const postHelp = wirePostHelp({ invoke: (cmd, args) => invoke(cmd, args), provider: () => aiProvider, t, sure, errText, stagePhoto: p => tkStagePhoto(p) });
   $("tk-photocancel").addEventListener("click", () => tkClearPhoto());

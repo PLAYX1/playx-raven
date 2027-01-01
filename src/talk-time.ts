@@ -19,12 +19,12 @@ for (const [source, values] of Object.entries(COPY)) {
   (["en", "ja", "zh"] as const).forEach((language, index) => { DICT[language][source] ??= values[index]; });
 }
 
-const loc = (): string | undefined => {
+export const timeLocale = (): string | undefined => {
   const l = String(lang || "ko");
   return l === "zh" ? "zh-CN" : l === "ko" ? "ko-KR" : l === "ja" ? "ja-JP" : l;
 };
 const fmt = (ms: number, o: Intl.DateTimeFormatOptions): string => {
-  try { return new Date(ms).toLocaleString(loc(), o); } catch { return new Date(ms).toLocaleString(undefined, o); }
+  try { return new Date(ms).toLocaleString(timeLocale(), o); } catch { return new Date(ms).toLocaleString(undefined, o); }
 };
 const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 const minuteKey = (ms: number) => Math.floor(ms / 60000);

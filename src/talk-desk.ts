@@ -9,6 +9,7 @@
 import { copyHtml, setCopyText, t, tf } from "./i18n";
 import { reportClose, reportOpen } from "./talk-report";
 import { exactText } from "./talk-time";
+import { REACTIONS } from "./talk-chat-media";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -65,7 +66,7 @@ export function unreadPill(box: HTMLElement, ids: string[], atBottom: boolean, k
 }
 
 export type DeskDeps = {
-  dm: { active: () => boolean; close: (repaint?: boolean) => void; side: () => string; textOf: (id: string) => string | undefined };
+  dm: { active: () => boolean; close: (repaint?: boolean) => void; side: () => string; textOf: (id: string) => string | undefined; react: (id: string, emoji: string) => void; replyTo: (id: string) => void };
   room: () => string;
   openFeed: () => void;
   me: () => string;
@@ -201,7 +202,9 @@ export function wireTalkDesk(d: DeskDeps) {
       const b = acts?.querySelector<HTMLButtonElement>(sel);
       if (b && !b.disabled) items.push({ label, icon, harm, run: () => b.click() });
     };
+    const dmId = bub.dataset.dm && !bub.dataset.dm.startsWith("pending:") ? bub.dataset.dm : "";
     proxy("[data-reply]", "답장", ICON.reply);
+    if (dmId) items.push({ label: "답장", icon: ICON.reply, run: () => d.dm.replyTo(dmId) });
     items.push({ label: "복사", icon: ICON.copy, run: () => {
       const text = copyOf(bub);
       void navigator.clipboard.writeText(text).then(() => say(t("복사했어요")), () => say(text));
@@ -218,10 +221,12 @@ export function wireTalkDesk(d: DeskDeps) {
     // 0.9.62 맨 위 한 줄 = 그 글의 정확한 날짜·시각(「11월 29일 (일) 오후 4:52」, talk-time.ts). 누르는 칸이 아니다.
     const at = Number(bub.dataset.at || 0);
     const when = at > 0 ? `<div class="tk-ctx-when" role="presentation">${esc(exactText(at))}</div>` : "";
-    menu.innerHTML = when + items.map((it, i) => it === "sep" ? "<hr />" : `<button type="button" role="menuitem" data-i="${i}"${it.harm ? ' class="harm"' : ""}>${it.icon}${copyHtml(it.label)}</button>`).join("");
+    const faces = dmId ? `<div class="tkx-faces" role="group" aria-label="${esc(t("공감"))}">${REACTIONS.map((e) => `<button type="button" role="menuitem" data-face="${e}" aria-label="${esc(tf("{0} 공감", e))}">${e}</button>`).join("")}</div>` : "";
+    menu.innerHTML = when + faces + items.map((it, i) => it === "sep" ? "<hr />" : `<button type="button" role="menuitem" data-i="${i}"${it.harm ? ' class="harm"' : ""}>${it.icon}${copyHtml(it.label)}</button>`).join("");
     menu.querySelectorAll<HTMLElement>("button[data-i]").forEach((b) => {
       b.onclick = () => { const it = items[Number(b.dataset.i)]; closeMenu(); if (it !== "sep") it.run(); };
     });
+    menu.querySelectorAll<HTMLElement>("button[data-face]").forEach((b) => { b.onclick = () => { closeMenu(); d.dm.react(dmId, String(b.dataset.face)); }; });
     onBub?.classList.remove("tk-ctxon");
     onBub = bub;
     bub.classList.add("tk-ctxon");
@@ -241,6 +246,14 @@ export function wireTalkDesk(d: DeskDeps) {
     if (!bub) return;
     ev.preventDefault();
     openMenu(bub, ev.clientX, ev.clientY);
+  });
+  // 쪽지 말풍선 옆 얼굴 단추 — 오른쪽 클릭을 모르는 사람도 같은 메뉴를 연다.
+  list.addEventListener("click", (ev) => {
+    const b = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-more]");
+    const bub = b && list.querySelector<HTMLElement>(`[data-dm="${CSS.escape(String(b.dataset.more))}"]`);
+    if (!b || !bub) return;
+    const r = b.getBoundingClientRect();
+    openMenu(bub, r.left, r.bottom + 4);
   });
   // 손가락·펜: 길게 누르기(0.55초). 움직이면 굴리기로 보고 그만둔다.
   let hold: number | undefined, sx = 0, sy = 0, swallow = false;
