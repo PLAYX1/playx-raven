@@ -721,8 +721,8 @@ pub fn post_office_get() -> Value { state_json() }
 #[tauri::command(async)]
 pub fn post_office_set(on: bool) -> Value {
     set_on(on);
-    // 사람이 켰으면 앞서 누른 「바깥 연결 끄기」도 풀린다.
-    if on { crate::tunnel::release(); }
+    // 앞서 「바깥 연결 끄기」를 눌렀으면 쪽지 창구까지만 푼다 — 끈 가게를 이 스위치로 다시 열지 않는다.
+    if on { crate::tunnel::release_post(); }
     // 켜면 창구를 열고(도구가 없으면 받고), 끄면 닫는다.
     crate::outside::kick();
     crate::relay_share::kick_now();

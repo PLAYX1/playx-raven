@@ -4484,6 +4484,7 @@ pub async fn start_phone_server(
     state: tauri::State<'_, ServerState>,
 ) -> Result<Value, String> {
     let credentials_renewed=renew_expired_role_tokens(&state)?;
+    crate::outside::keep_server();
     let st = ServerState {
         token: state.token.clone(),
         role_tokens: state.role_tokens.clone(),
@@ -7652,6 +7653,7 @@ mod lan_mount_in_phone_router {
     #[ignore]
     async fn live_post_door_opens_only_the_relay() {
         use futures_util::{SinkExt, StreamExt};
+        use serde_json::{json, Value};
         let _home = super::order_persistence_tests::TestHome::new();
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
@@ -7679,10 +7681,28 @@ mod lan_mount_in_phone_router {
         }
         assert!(http.get(format!("http://127.0.0.1:{port}/api/shop")).send().await.unwrap().status().is_success(), "이 컴퓨터 안은 그대로");
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("{}/api/relay", url.replacen("https://", "wss://", 1))).await.unwrap();
+        // 이 컴퓨터가 맡은 겉봉 하나 — 받는 사람을 적지 않은 바깥 물음에는 안 나와야 한다.
+        let to = "c".repeat(64);
+        let wrap = crate::shopkey::sign_with(&[9u8; 32], 1059, json!([["p", to]]), "봉함", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).unwrap();
+        crate::post_office::set_on(true);
+        assert!(crate::relay::take_from_peer(wrap), "겉봉을 못 맡았다");
+        let mut seen = vec![];
+        for f in [json!({ "kinds": [1059] }), json!({ "limit": 500 }), json!({ "kinds": [1059], "#p": [to] })] {
+            ws.send(tokio_tungstenite::tungstenite::Message::text(json!(["REQ", "w", f]).to_string())).await.unwrap();
+            let mut n = 0;
+            while let Ok(Some(Ok(m))) = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next()).await {
+                let v: Value = serde_json::from_str(&m.to_string()).unwrap_or(Value::Null);
+                if v[0] == "EVENT" && v[2]["kind"] == 1059 { n += 1; }
+                if v[0] == "EOSE" { break; }
+            }
+            seen.push(n);
+        }
+        println!("겉봉: 넓게 {} · 아무거나 {} · 받는 사람을 적어 {}", seen[0], seen[1], seen[2]);
         ws.send(tokio_tungstenite::tungstenite::Message::text(r#"["REQ","t",{"kinds":[10002],"limit":1}]"#)).await.unwrap();
         let got = tokio::time::timeout(std::time::Duration::from_secs(10), async { while let Some(Ok(m)) = ws.next().await { if m.to_string().contains("EOSE") { return true; } } false }).await;
         crate::tunnel::close();
         assert_eq!(got, Ok(true), "바깥에서 릴레이가 답하지 않는다");
+        assert_eq!(seen, vec![0, 0, 1]);
         assert_eq!(crate::tunnel::door(), crate::outside::Door::Closed);
     }
 

@@ -49,6 +49,7 @@ export function pauseLine(reason: string | null | undefined): string | null {
   switch (reason) {
     case "battery": return t("배터리로 도는 동안은 다른 분들께 알리지 않고 쉬어요. 전원을 꽂으면 다시 알려요.");
     case "metered": return t("데이터 요금이 드는 네트워크라 다른 분들께 알리지 않고 쉬어요.");
+    case "spent": return t("오늘 나눠 줄 양을 다 써서 내일까지 쉬어요.");
     case "disk": return t("디스크 여유가 적어 맡는 양을 줄이고 알리기를 쉬어요.");
     case "core-needs-fixed": return t("핵심 우체국은 바뀌지 않는 주소가 있어야 알려요. 바깥 연결에서 테일스케일 고정 주소를 받아 주세요.");
     case "unhealthy": return t("이 컴퓨터 릴레이가 아직 안 떠 있어요. 잠시 뒤 다시 알려요.");

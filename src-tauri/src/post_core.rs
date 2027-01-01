@@ -261,6 +261,8 @@ pub fn advertise_pause() -> Option<&'static str> {
     let s = crate::post_office::setting();
     let outside = crate::relay_share::current_outside_url();
     pause_reason(s.on, s.role, outside.as_deref(), on_battery(), metered(), disk_low(), crate::server::relay_live())
+        // 오늘 내줄 몫을 다 쓴 집 컴퓨터 — 찾아가지 못하는 곳을 알리지 않는다.
+        .or_else(|| crate::relay::home_day_spent().then_some("spent"))
 }
 
 // ── 건강 상태 · NIP-11 ─────────────────────────────────────────────────────

@@ -108,9 +108,9 @@ pub struct Share {
     /// 마지막으로 올린 10002 에 우체국 능력 표(`rv-post-1`)를 달았나.
     #[serde(default)]
     pub announced_post: bool,
-    /// 그것을 우체국 열쇠로 올렸나(아니면 이야기 열쇠).
+    /// 그것을 어느 열쇠로 올렸나: 0 이야기 · 1 우체국(창구만 열린 동안) · 2 이름 없는 열쇠(손님 화면까지 열었는데 이야기 열쇠가 없다).
     #[serde(default)]
-    pub announced_nameless: bool,
+    pub announced_key: u8,
     /// 지금 나누지 못하는 까닭: `no-outside` · `self-test` · `no-key` · `publish`.
     #[serde(default)]
     pub problem: Option<String>,
@@ -139,7 +139,7 @@ impl Default for Share {
             announced_url: None,
             announced_at: 0,
             announced_post: false,
-            announced_nameless: false,
+            announced_key: BY_TALK,
             problem: None,
             full_at: 0,
             republish_at: 0,
@@ -874,6 +874,14 @@ pub(crate) fn has_own_fixed_url() -> bool {
 // 두 이름 사이를 오갈 때는 옛 알림에서 주소를 빼고 **주소를 새로 받는다** — 같은 주소로 두 이름이 이어지지 않게.
 
 fn post_key_file() -> PathBuf { crate::paths::app_file("postkey.json") }
+/// 손님 화면까지 연 컴퓨터가 이야기 열쇠 없이 쓰는 것. 우체국 열쇠와 섞지 않는다 — 나중에 같은 주소를 이야기 이름으로 알려도
+/// 창구만 열던 때의 우체국까지 이어지지 않게.
+fn open_key_file() -> PathBuf { crate::paths::app_file("postkey-open.json") }
+
+const BY_TALK: u8 = 0;
+const BY_POST: u8 = 1;
+const BY_OPEN: u8 = 2;
+fn key_file(by: u8) -> PathBuf { if by == BY_OPEN { open_key_file() } else { post_key_file() } }
 
 fn read_post_key(p: &Path) -> Option<[u8; 32]> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
@@ -890,26 +898,40 @@ fn post_key_at(p: &Path) -> Option<[u8; 32]> {
     Some(sk)
 }
 
-/// 지금 창구만 열렸고 사람이 「릴레이 나누기」도 안 켰나 — 그러면 이 주소에 이름을 달지 않는다.
-pub(crate) fn nameless_post() -> bool {
-    crate::tunnel::door() == crate::outside::Door::Post && !current().enabled
+/// 지금 터널의 릴레이 주소.
+fn tunnel_relay() -> Option<String> {
+    crate::tunnel::alive_url().and_then(|u| clean_relay_url(&format!("{}/api/relay", u.replacen("https://", "wss://", 1))))
 }
 
-/// 알림에 서명할 열쇠와 「우체국 열쇠인가」. `nameless` 면 우체국 열쇠. 아니면 이야기 열쇠, 그것이 없고 우체국이 켜져 있으면 우체국 열쇠.
-fn announce_key(nameless: bool, post: bool) -> Option<([u8; 32], bool)> {
-    let talk = crate::talk::key_on_disk().map(|(sk, _, _)| sk);
-    pick_key(nameless, talk, || if post { post_key_at(&post_key_file()) } else { read_post_key(&post_key_file()) })
+/// 창구만 연 이 주소가 아직 누구 것인지 알려지지 않았나 — 그러면 소개·건강 상태·넓은 물음에서 주인을 드러내지 않는다.
+/// 스위치가 아니라 **이 주소를 이야기 이름으로 이미 알렸나**를 본다: 스위치를 켠 순간의 옛 주소는 아직 우체국 이름이다.
+pub(crate) fn nameless_post() -> bool {
+    if crate::tunnel::door() != crate::outside::Door::Post { return false; }
+    let s = current();
+    !(s.announced_key == BY_TALK && s.announced_url.is_some() && s.announced_url == tunnel_relay())
 }
-fn pick_key(nameless: bool, talk: Option<[u8; 32]>, post_key: impl FnOnce() -> Option<[u8; 32]>) -> Option<([u8; 32], bool)> {
+
+/// 이번에 알릴 주소에 이름을 달지 않아야 하나: 창구만 열렸고, 사람이 「릴레이 나누기」를 안 켰고, 알릴 주소가 사람이 적어 둔 고정 주소가 아닐 때.
+fn announce_nameless(s: &Share, outside: Option<&str>) -> bool {
+    !s.enabled && crate::tunnel::door() == crate::outside::Door::Post && outside.is_some() && outside == tunnel_relay().as_deref()
+}
+
+/// 알림에 서명할 열쇠와 그 종류. 이름 없이 알릴 때는 우체국 열쇠, 아니면 이야기 열쇠, 그것이 없고 우체국이 켜져 있으면 이름 없는 다른 열쇠.
+fn announce_key(nameless: bool, post: bool) -> Option<([u8; 32], u8)> {
+    let talk = crate::talk::key_on_disk().map(|(sk, _, _)| sk);
+    pick_key(nameless, talk, |by| if post { post_key_at(&key_file(by)) } else { read_post_key(&key_file(by)) })
+}
+fn pick_key(nameless: bool, talk: Option<[u8; 32]>, made: impl FnOnce(u8) -> Option<[u8; 32]>) -> Option<([u8; 32], u8)> {
     match talk {
-        Some(sk) if !nameless => Some((sk, false)),
-        _ => post_key().map(|sk| (sk, true)),
+        _ if nameless => made(BY_POST).map(|sk| (sk, BY_POST)),
+        Some(sk) => Some((sk, BY_TALK)),
+        None => made(BY_OPEN).map(|sk| (sk, BY_OPEN)),
     }
 }
 
 /// 마지막 알림을 올린 그 열쇠 — 주소를 뺄 때 쓴다.
 fn last_key(s: &Share) -> Option<[u8; 32]> {
-    if s.announced_nameless { read_post_key(&post_key_file()) } else { crate::talk::key_on_disk().map(|(sk, _, _)| sk) }
+    if s.announced_key == BY_TALK { crate::talk::key_on_disk().map(|(sk, _, _)| sk) } else { read_post_key(&key_file(s.announced_key)) }
 }
 
 /// 이름이 바뀌어야 하나(이야기 ↔ 우체국). 바뀌면 옛 알림에서 주소를 빼고, 창구면 주소도 새로 받는다.
@@ -917,19 +939,19 @@ fn last_key(s: &Share) -> Option<[u8; 32]> {
 async fn change_name(s: &Share, nameless: bool, post: bool) -> bool {
     if s.announced_url.is_none() { return false; }
     let Some((_, next)) = announce_key(nameless, post) else { return false };
-    if next == s.announced_nameless { return false; }
-    let was_post_key = s.announced_nameless;
+    if next == s.announced_key { return false; }
     if let Some(sk) = last_key(s) {
         if !publish_list(&sk, None, false).await { return true; }
     }
     // 쓰던 우체국 열쇠는 버린다 — 다음에는 처음 보는 우체국으로 시작한다.
-    if was_post_key { let _ = std::fs::remove_file(post_key_file()); }
+    if s.announced_key != BY_TALK { let _ = std::fs::remove_file(key_file(s.announced_key)); }
     update(|x| {
         x.announced_url = None;
         x.announced_post = false;
     });
     // 이미 새 주소로 바뀌었으면 그대로 알리면 된다.
-    if crate::tunnel::door() != crate::outside::Door::Post || s.announced_url != outside_url() { return false; }
+    // 고정 주소를 막 적었으면 창구는 곧 닫힌다(outside.rs) — 고정 주소를 바로 알린다.
+    if crate::tunnel::door() != crate::outside::Door::Post || s.announced_url != tunnel_relay() || outside_url() != tunnel_relay() { return false; }
     crate::outside::fresh_address();
     true
 }
@@ -1026,7 +1048,7 @@ async fn announce_step() {
     let mut s = current();
     // 11-28: 켜져 있어도 배터리·종량제·디스크 부족·핵심인데 임시 주소면 우체국 표를 뺀다(post_core::advertise_pause).
     let post = crate::post_office::on() && crate::post_core::advertise_pause().is_none();
-    let nameless = nameless_post();
+    let nameless = announce_nameless(&s, outside_url().as_deref());
     if outside_url().is_some() {
         if change_name(&s, nameless, post).await { return; }
         s = current();
@@ -1050,7 +1072,7 @@ async fn announce_step() {
             }
         }
         Announce::TryWith(url) => {
-            let Some((sk, by_post_key)) = announce_key(nameless, post) else {
+            let Some((sk, by)) = announce_key(nameless, post) else {
                 update(|x| x.problem = Some("no-key".into()));
                 return;
             };
@@ -1079,7 +1101,7 @@ async fn announce_step() {
                     x.announced_url = Some(url.clone());
                     x.announced_at = at;
                     x.announced_post = post;
-                    x.announced_nameless = by_post_key;
+                    x.announced_key = by;
                     x.problem = None;
                 });
             } else {
@@ -1719,12 +1741,14 @@ mod tests {
     #[test]
     fn 창구만_열면_이야기_이름으로_알리지_않는다() {
         let (talk, post) = ([1u8; 32], [2u8; 32]);
-        assert_eq!(pick_key(true, Some(talk), || Some(post)), Some((post, true)));
-        assert_eq!(pick_key(false, Some(talk), || Some(post)), Some((talk, false)));
-        assert_eq!(pick_key(false, None, || Some(post)), Some((post, true)));
-        assert_eq!(pick_key(true, Some(talk), || None), None, "우체국 열쇠를 못 만들면 이야기 이름으로 물러서지 않는다");
+        assert_eq!(pick_key(true, Some(talk), |_| Some(post)), Some((post, BY_POST)));
+        assert_eq!(pick_key(true, None, |_| Some(post)), Some((post, BY_POST)));
+        assert_eq!(pick_key(false, Some(talk), |_| Some(post)), Some((talk, BY_TALK)));
+        assert_eq!(pick_key(false, None, |by| { assert_eq!(by, BY_OPEN); Some(post) }), Some((post, BY_OPEN)), "창구만 열던 때의 열쇠를 다시 쓰지 않는다");
+        assert_ne!(key_file(BY_POST), key_file(BY_OPEN));
+        assert_eq!(pick_key(true, Some(talk), |_| None), None, "우체국 열쇠를 못 만들면 이야기 이름으로 물러서지 않는다");
         // 옛 설정 파일(이 칸이 없던 판)은 이야기 이름으로 올린 것이다.
-        assert!(!serde_json::from_str::<Share>(r#"{"announced_url":"wss://a/api/relay"}"#).unwrap().announced_nameless);
+        assert!(!serde_json::from_str::<Share>(r#"{"announced_url":"wss://a/api/relay"}"#).unwrap().announced_key != BY_TALK);
     }
 
     #[test]

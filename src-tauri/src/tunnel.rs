@@ -105,8 +105,20 @@ pub(crate) fn post_only() -> bool {
 pub(crate) fn held() -> bool {
     HELD.load(std::sync::atomic::Ordering::SeqCst)
 }
-/// 사람이 다시 켰다(바깥 연결 켜기 · 쪽지 전해 주기 켜기).
-pub(crate) fn release() {
+/// 그 가운데 가게 문만 잡아 두는 것 — 「끄기」 뒤에 「쪽지 전해 주기」만 다시 켠 때.
+static SHOP_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn shop_held() -> bool {
+    SHOP_HELD.load(std::sync::atomic::Ordering::SeqCst)
+}
+/// 사람이 「바깥 연결」을 다시 켰다 — 다 푼다.
+fn release() {
+    SHOP_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+    HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+/// 「쪽지 전해 주기」만 다시 켰다 — 창구까지만 푼다.
+pub(crate) fn release_post() {
+    // 가게를 먼저 잡고 나서 푼다 — 그 사이에 가게까지 열리지 않게.
+    if held() { SHOP_HELD.store(true, std::sync::atomic::Ordering::SeqCst); }
     HELD.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -249,8 +261,9 @@ fn kill_orphans(port: u16) -> usize {
 #[tauri::command]
 pub async fn tunnel_start() -> Result<Value, String> {
     // 사람이 직접 켰다 — 다음에 앱을 켤 때도 가게까지 연다.
-    release();
+    // 못 적었으면 열지 않는다(끈 상태도 그대로 둔다).
     crate::outside::set_by_hand(true)?;
+    release();
     crate::outside::open_by_hand().await
 }
 
@@ -362,6 +375,18 @@ pub(crate) fn open(port: u16, door: crate::outside::Door) -> Result<Value, Strin
         return Err("cloudflared 출력을 읽지 못했습니다".into());
     };
 
+    // 아무 말 없이 멈춘 도구를 영영 기다리지 않는다 — 1분이 지나도 주소가 없으면 닫는다(그러면 아래 읽기가 끝난다).
+    let got = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let got = got.clone();
+        std::thread::spawn(move || {
+            for _ in 0..120 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if got.load(std::sync::atomic::Ordering::SeqCst) { return; }
+            }
+            close();
+        });
+    }
     let mut found: Option<String> = None;
     let mut reader = BufReader::new(stderr);
     // 🔴 `reader.lines()` 는 reader 를 통째로 가져간다. 그러면 주소를 찾은 뒤
@@ -386,6 +411,8 @@ pub(crate) fn open(port: u16, door: crate::outside::Door) -> Result<Value, Strin
             }
         }
     }
+
+    got.store(true, std::sync::atomic::Ordering::SeqCst);
 
     // 🔴 **파이프를 계속 비워 줘야 한다.**
     //
@@ -760,7 +787,9 @@ fn exe_from_tgz(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 #[tauri::command]
 pub async fn tunnel_install() -> Result<Value, String> {
-    install().await.map_err(|e| e.0)
+    let v = install().await.map_err(|e| e.0)?;
+    crate::outside::note_own_tool();
+    Ok(v)
 }
 
 /// 받기 실패: (사람에게 할 말, 이 판은 다시 받아도 소용없나 = 지문이 다르거나 이 컴퓨터에서 안 돈다).

@@ -2952,6 +2952,7 @@ export const SETTINGS_TALK_090_COPY: Record<string, [string, string, string]> = 
   "안 할래요": ["No thanks", "しない", "不用了"],
   "처음 한 번 연결 도구(약 20~55MB)를 받아요.": ["It downloads a connection tool once (about 20–55 MB).", "最初に一度だけ接続ツール（約20〜55MB）をダウンロードします。", "首次会下载一次连接工具（约 20~55MB）。"],
   "바깥 연결을 직접 켜지 않으면 쪽지 창구 하나만 바깥에 열려요. 이 길은 클라우드플레어를 지나가요.": ["Unless you turn on the outside connection yourself, only the message window is open to the outside. This path goes through Cloudflare.", "外部接続を自分でオンにしないかぎり、メッセージの窓口だけが外部に開きます。この経路はCloudflareを通ります。", "除非你自己开启外部连接，否则只对外开放消息窗口。这条通道经过 Cloudflare。"],
+  "오늘 나눠 줄 양을 다 써서 내일까지 쉬어요.": ["Today’s sharing limit is used up, so it rests until tomorrow.", "今日の分を使い切ったので、明日まで休みます。", "今天的分享额度已用完，休息到明天。"],
   "손님 화면도 열기": ["Open the customer screens too", "お客様の画面も開く", "也开放顾客页面"],
   "쪽지 창구 닫기": ["Close the message window", "メッセージの窓口を閉じる", "关闭消息窗口"],
   "닫았어요. 앱을 다시 켜면 다시 열려요. 계속 닫아 두려면 설정에서 「쪽지 전해 주기」를 꺼 주세요.": ["Closed. It opens again when you restart the app. To keep it closed, turn off “Help deliver messages” in Settings.", "閉じました。アプリを再起動するとまた開きます。閉じたままにするには、設定で「メッセージの受け渡し」をオフにしてください。", "已关闭。重新启动应用后会再次打开。如需一直关闭，请在设置中关闭「帮忙传递消息」。"],

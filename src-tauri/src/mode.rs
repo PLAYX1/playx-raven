@@ -100,8 +100,8 @@ pub fn mode_set(mode: String) -> Result<Value, String> {
         // (시험은 한 프로세스에서 같이 돈다 — 여기서 좁히면 터널 이름으로 두드리는 다른 시험이 다 404 가 된다.)
         if !cfg!(test) { crate::tunnel::narrow(); }
         // 모드를 고르기 전에 켜진 가게 서버는 같은 와이파이에도 열려 있다 — 우체국만 있는 작은 서버로 바꾼다.
-        crate::outside::shrink_server();
     }
+    crate::outside::refit_server();
     crate::outside::kick();
     saved?;
     Ok(mode_get())
@@ -255,7 +255,7 @@ mod tests {
         assert!(body.contains("mode::autostart_now()"), "켤 때 모드를 안 본다");
         assert!(body.contains("start_parts(parts.files)"), "IPFS 파일창고를 모드와 상관없이 켠다");
         let here = include_str!("mode.rs");
-        assert!(here.contains("if !cfg!(test) { crate::tunnel::narrow(); }") && here.contains("crate::outside::shrink_server();"), "「지갑」으로 바꿔도 가게 문·가게 서버가 남는다");
+        assert!(here.contains("if !cfg!(test) { crate::tunnel::narrow(); }") && here.contains("crate::outside::refit_server();"), "「지갑」으로 바꿔도 가게 문·가게 서버가 남는다");
         assert!(body.contains("outside::first()"), "바깥 문 판단을 한 곳(outside.rs)에 안 맡긴다");
         assert!(include_str!("outside.rs").contains("let wallet = mode == \"wallet\";"), "바깥 문 판단이 모드를 안 본다");
         let lib = include_str!("lib.rs");
