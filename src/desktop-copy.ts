@@ -2951,7 +2951,10 @@ export const SETTINGS_TALK_090_COPY: Record<string, [string, string, string]> = 
   "그대로 두면 잠시 뒤 켜져요. 설정에서 끌 수 있어요.": ["If you leave it, it turns on shortly. You can turn it off in Settings.", "そのままにすると、まもなくオンになります。設定でオフにできます。", "如果不操作，稍后会自动开启。可以在设置中关闭。"],
   "안 할래요": ["No thanks", "しない", "不用了"],
   "처음 한 번 연결 도구(약 20~55MB)를 받아요.": ["It downloads a connection tool once (about 20–55 MB).", "最初に一度だけ接続ツール（約20〜55MB）をダウンロードします。", "首次会下载一次连接工具（约 20~55MB）。"],
-  "가게를 안 하는 컴퓨터는 쪽지 창구 하나만 바깥에 열려요. 이 길은 클라우드플레어를 지나가요.": ["On a computer that isn’t running a shop, only the message window is open to the outside. This path goes through Cloudflare.", "お店をしていないパソコンでは、メッセージの窓口だけが外部に開きます。この経路はCloudflareを通ります。", "没有开店的电脑只对外开放消息窗口。这条通道经过 Cloudflare。"],
+  "바깥 연결을 직접 켜지 않으면 쪽지 창구 하나만 바깥에 열려요. 이 길은 클라우드플레어를 지나가요.": ["Unless you turn on the outside connection yourself, only the message window is open to the outside. This path goes through Cloudflare.", "外部接続を自分でオンにしないかぎり、メッセージの窓口だけが外部に開きます。この経路はCloudflareを通ります。", "除非你自己开启外部连接，否则只对外开放消息窗口。这条通道经过 Cloudflare。"],
+  "손님 화면도 열기": ["Open the customer screens too", "お客様の画面も開く", "也开放顾客页面"],
+  "쪽지 창구 닫기": ["Close the message window", "メッセージの窓口を閉じる", "关闭消息窗口"],
+  "닫았어요. 앱을 다시 켜면 다시 열려요. 계속 닫아 두려면 설정에서 「쪽지 전해 주기」를 꺼 주세요.": ["Closed. It opens again when you restart the app. To keep it closed, turn off “Help deliver messages” in Settings.", "閉じました。アプリを再起動するとまた開きます。閉じたままにするには、設定で「メッセージの受け渡し」をオフにしてください。", "已关闭。重新启动应用后会再次打开。如需一直关闭，请在设置中关闭「帮忙传递消息」。"],
   "바깥 창구를 여는 중이에요. 처음에는 도구를 받느라 몇 분 걸려요.": ["Opening the message window. The first time takes a few minutes to download the tool.", "外部の窓口を開いています。初回はツールのダウンロードに数分かかります。", "正在打开对外窗口。首次需要几分钟下载工具。"],
   "바깥 연결에는 Cloudflare 의 cloudflared 를 씁니다(Apache 2.0 오픈소스). 설치 파일에는 들어 있지 않고, 필요할 때 공식 배포에서 받아 지문을 확인한 뒤에만 켭니다.": ["Outside connections use cloudflared by Cloudflare (open source, Apache 2.0). It isn’t in the installer; it is downloaded from the official release when needed and runs only after its checksum is verified.", "外部接続にはCloudflareのcloudflaredを使います（Apache 2.0のオープンソース）。インストーラーには含まれず、必要なときに公式配布からダウンロードし、チェックサムを確認してから起動します。", "外部连接使用 Cloudflare 的 cloudflared（Apache 2.0 开源）。安装包中不包含它，需要时从官方发布下载，校验指纹后才运行。"],
 // 11-28 우체국 기본 켜짐·핵심 우체국(src/post-office-ui.ts · src-tauri/src/post_core.rs)

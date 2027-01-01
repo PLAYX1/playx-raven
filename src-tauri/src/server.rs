@@ -79,6 +79,10 @@ pub(crate) fn listening_here() -> bool {
 // 같은 와이파이에도 아무것도 안 열린다. 바깥에서는 터널이 이 셋에만 닿는다.
 
 static POST_SERVER: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+/// 가게 서버. 「지갑」으로 바꾸면 내린다(같은 와이파이에도 열려 있기 때문).
+static SHOP_SERVER: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+/// 8790 을 열고 닫는 일은 한 번에 하나만 — 겹치면 새로 연 서버를 두고 「안 듣는다」고 적는다.
+static SERVER_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(crate) fn build_post_router() -> Router {
     Router::new()
@@ -92,6 +96,7 @@ pub(crate) fn post_server_running() -> bool {
 }
 
 pub(crate) async fn start_post_server() -> Result<(), String> {
+    let _turn = SERVER_TURN.lock().await;
     if listening_here() { return Ok(()); }
     let l = tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await.map_err(|e| format!("{PORT} 포트를 열지 못했습니다: {e}"))?;
     relay_listening(&LISTENING_HERE, &RELAY_LIVE, true);
@@ -106,7 +111,19 @@ pub(crate) async fn start_post_server() -> Result<(), String> {
 
 /// 작은 서버를 내린다 — 우체국을 껐거나, 가게 서버가 같은 자리를 써야 할 때.
 pub(crate) async fn stop_post_server() {
-    let h = POST_SERVER.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let _turn = SERVER_TURN.lock().await;
+    take_down(&POST_SERVER).await;
+}
+
+/// 가게 서버를 내린다 — 「지갑」을 골랐을 때.
+pub(crate) async fn stop_shop_server() {
+    let _turn = SERVER_TURN.lock().await;
+    take_down(&SHOP_SERVER).await;
+}
+
+/// `SERVER_TURN` 을 쥔 채 부른다.
+async fn take_down(which: &Mutex<Option<tokio::task::JoinHandle<()>>>) {
+    let h = which.lock().unwrap_or_else(|e| e.into_inner()).take();
     let Some(h) = h else { return };
     h.abort();
     let _ = h.await;
@@ -3143,7 +3160,10 @@ async fn relay_upgrade(req: axum::extract::Request) -> axum::response::Response 
         Ok(ws) => {
             // 11-23 비공개 글(4470·열쇠 꾸러미)은 이 컴퓨터 안에서 붙은 연결에만 — 터널·같은 와이파이에는 안 내준다.
             let private_ok = peer.is_some_and(|p| p.ip().is_loopback()) && !from_outside(&parts.headers)
-                && !parts.headers.contains_key("cf-connecting-ip") && !parts.headers.contains_key("x-forwarded-for");
+                && !parts.headers.contains_key("cf-connecting-ip") && !parts.headers.contains_key("x-forwarded-for")
+                // 01-02: 브라우저는 웹페이지가 연 연결에 늘 Origin 을 붙인다. 아무 웹사이트나 이 컴퓨터의 릴레이에 「안쪽 사람」으로 붙던 길이다.
+                //   우리 앱은 러스트에서 붙어 Origin 이 없다 — 있으면 바깥 사람으로 본다.
+                && !parts.headers.contains_key("origin");
             // 11-28 부하 시험: 연결마다 읽기·쓰기 버퍼가 기본 128KB 씩이라 연결 1만 개에 2GB 를 잡았다 → 16KB · 밀린 쓰기 4MB 상한(느린 폰 하나가 메모리를 못 채우게).
             ws.max_message_size(512 * 1024).max_frame_size(512 * 1024)
                 .read_buffer_size(crate::relay::WS_BUFFER).write_buffer_size(crate::relay::WS_BUFFER).max_write_buffer_size(crate::relay::WS_MAX_BACKLOG)
@@ -4505,7 +4525,8 @@ pub async fn start_phone_server(
     // 이 컴퓨터의 릴레이가 **정말로** 듣고 있는가. 아래 세 갈래 중 하나로만 켜진다.
     // 이 프로세스가 이미 쥐고 있으면 내리지 않는다(LISTENING_HERE 설명).
     // 우체국만 있는 작은 서버가 같은 포트를 쥐고 있으면 먼저 내린다 — 안 그러면 가게 화면이 404 로 뜬다.
-    stop_post_server().await;
+    let turn = SERVER_TURN.lock().await;
+    take_down(&POST_SERVER).await;
     relay_before_bind(&LISTENING_HERE, &RELAY_LIVE);
 
     // 이미 우리가 듣고 있으면 그건 실패가 아니라 "이미 켜져 있음"이다.
@@ -4519,10 +4540,11 @@ pub async fn start_phone_server(
     match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
         Ok(listener) => {
             relay_listening(&LISTENING_HERE, &RELAY_LIVE, true);
-            tokio::spawn(async move {
+            let h = tokio::spawn(async move {
                 let _ = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
                 relay_listening(&LISTENING_HERE, &RELAY_LIVE, false);
             });
+            *SHOP_SERVER.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
         }
         // 우리 프로세스가 이미 듣고 있다 — 자기 자신에게 물을 것 없이 켜져 있음이다.
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && LISTENING_HERE.load(Ordering::SeqCst) => {
@@ -4556,6 +4578,7 @@ pub async fn start_phone_server(
         }
         Err(e) => return Err(format!("{PORT} 포트를 열지 못했습니다: {e}")),
     }
+    drop(turn);
 
     eprintln!("[phone] bind 끝, 주소 읽는 중");
     // 릴레이가 받은 것을 5초에 한 번 디스크에 내린다.
@@ -7661,6 +7684,35 @@ mod lan_mount_in_phone_router {
         crate::tunnel::close();
         assert_eq!(got, Ok(true), "바깥에서 릴레이가 답하지 않는다");
         assert_eq!(crate::tunnel::door(), crate::outside::Door::Closed);
+    }
+
+    /// 아무 웹사이트가 이 컴퓨터의 릴레이에 붙어도 「안쪽 사람」이 아니다 — 비공개 글을 넓게 물으면 안 나온다.
+    #[test]
+    fn a_web_page_is_not_someone_inside() {
+        let src = include_str!("server.rs");
+        let i = src.find("async fn relay_upgrade").unwrap();
+        let f = &src[i..i + src[i..].find("\n}").unwrap()];
+        let p = &f[f.find("let private_ok =").unwrap()..];
+        assert!(p[..p.find(";\n").unwrap()].contains("!parts.headers.contains_key(\"origin\")"));
+    }
+
+    /// 8790 을 열고 닫는 자리는 모두 한 차례를 지킨다. 「지갑」으로 바꾸면 가게 서버가 내려간다.
+    #[tokio::test]
+    async fn servers_open_and_close_one_at_a_time() {
+        let src = include_str!("server.rs");
+        for name in ["pub(crate) async fn start_post_server()", "pub(crate) async fn stop_post_server()", "pub(crate) async fn stop_shop_server()", "pub async fn start_phone_server("] {
+            let i = src.find(name).unwrap();
+            assert!(src[i..i + src[i..].find("\n}").unwrap()].contains("SERVER_TURN.lock().await"), "{name}");
+        }
+        // 손잡이로 정말 내려가는지 — 시험 포트로.
+        static H: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> = std::sync::Mutex::new(None);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        *H.lock().unwrap() = Some(tokio::spawn(async move { axum::serve(l, super::build_post_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap() }));
+        assert!(tokio::net::TcpStream::connect(at).await.is_ok());
+        super::take_down(&H).await;
+        assert!(tokio::net::TcpStream::connect(at).await.is_err(), "내렸는데 아직 듣는다");
+        assert!(tokio::net::TcpListener::bind(at).await.is_ok(), "같은 자리를 곧바로 다시 못 쓴다");
     }
 
     /// 「지갑」 컴퓨터의 작은 서버에는 길이 셋뿐이다.

@@ -108,6 +108,9 @@ pub struct Share {
     /// 마지막으로 올린 10002 에 우체국 능력 표(`rv-post-1`)를 달았나.
     #[serde(default)]
     pub announced_post: bool,
+    /// 그것을 우체국 열쇠로 올렸나(아니면 이야기 열쇠).
+    #[serde(default)]
+    pub announced_nameless: bool,
     /// 지금 나누지 못하는 까닭: `no-outside` · `self-test` · `no-key` · `publish`.
     #[serde(default)]
     pub problem: Option<String>,
@@ -136,6 +139,7 @@ impl Default for Share {
             announced_url: None,
             announced_at: 0,
             announced_post: false,
+            announced_nameless: false,
             problem: None,
             full_at: 0,
             republish_at: 0,
@@ -862,7 +866,12 @@ pub(crate) fn has_own_fixed_url() -> bool {
 //
 // 주소 알림(10002)에는 서명이 있어야 한다. 이야기를 한 번도 안 연 컴퓨터에는 이야기 열쇠가 없고,
 // 배경에서 그것을 새로 만들지 않는다는 약속도 그대로다(묻는 것만으로 사람이 태어나지 않게).
-// 그래서 그런 컴퓨터는 **우체국만의 1회용 열쇠**로 알린다 — 사람·지갑과 이어지지 않고, 이것으로 글을 쓰지 않는다.
+// 그래서 그런 컴퓨터는 **우체국만의 열쇠**로 알린다 — 사람·지갑의 이름으로 올리지 않고, 이것으로 글을 쓰지 않는다.
+//
+// 01-02 보안 검토: 이야기 열쇠가 **있는** 컴퓨터도 창구만 열었으면 우체국 열쇠로 알린다. 이야기 이름으로 올리면
+// 「이 사람의 집 컴퓨터가 지금 켜져 있고 주소는 이것」을 본인이 모르는 채 공개하게 된다.
+// 이야기 이름으로 알리는 것은 사람이 「릴레이 나누기」를 켰거나, 가게·고정 주소처럼 이미 누구 것인지 드러난 문일 때뿐이다.
+// 두 이름 사이를 오갈 때는 옛 알림에서 주소를 빼고 **주소를 새로 받는다** — 같은 주소로 두 이름이 이어지지 않게.
 
 fn post_key_file() -> PathBuf { crate::paths::app_file("postkey.json") }
 
@@ -881,22 +890,48 @@ fn post_key_at(p: &Path) -> Option<[u8; 32]> {
     Some(sk)
 }
 
-/// 알림에 서명할 열쇠: 이야기 열쇠가 있으면 그것, 없고 우체국이 켜져 있으면 우체국 열쇠.
-fn announce_key(post: bool) -> Option<[u8; 32]> {
-    if let Some((sk, _, _)) = crate::talk::key_on_disk() { return Some(sk); }
-    if post { post_key_at(&post_key_file()) } else { read_post_key(&post_key_file()) }
+/// 지금 창구만 열렸고 사람이 「릴레이 나누기」도 안 켰나 — 그러면 이 주소에 이름을 달지 않는다.
+pub(crate) fn nameless_post() -> bool {
+    crate::tunnel::door() == crate::outside::Door::Post && !current().enabled
 }
 
-/// 우체국 열쇠로 알리던 컴퓨터가 이야기를 시작했다 — 옛 알림에서 주소를 빼고 그 열쇠를 지운다. 같은 우체국이 둘로 보이지 않게.
-async fn retire_post_key() {
-    let p = post_key_file();
-    if crate::talk::key_on_disk().is_none() { return; }
-    let Some(sk) = read_post_key(&p) else { return };
-    if publish_list(&sk, None, false).await {
-        let _ = std::fs::remove_file(&p);
-        // 이야기 열쇠로 곧바로 다시 알린다.
-        update(|x| x.announced_url = None);
+/// 알림에 서명할 열쇠와 「우체국 열쇠인가」. `nameless` 면 우체국 열쇠. 아니면 이야기 열쇠, 그것이 없고 우체국이 켜져 있으면 우체국 열쇠.
+fn announce_key(nameless: bool, post: bool) -> Option<([u8; 32], bool)> {
+    let talk = crate::talk::key_on_disk().map(|(sk, _, _)| sk);
+    pick_key(nameless, talk, || if post { post_key_at(&post_key_file()) } else { read_post_key(&post_key_file()) })
+}
+fn pick_key(nameless: bool, talk: Option<[u8; 32]>, post_key: impl FnOnce() -> Option<[u8; 32]>) -> Option<([u8; 32], bool)> {
+    match talk {
+        Some(sk) if !nameless => Some((sk, false)),
+        _ => post_key().map(|sk| (sk, true)),
     }
+}
+
+/// 마지막 알림을 올린 그 열쇠 — 주소를 뺄 때 쓴다.
+fn last_key(s: &Share) -> Option<[u8; 32]> {
+    if s.announced_nameless { read_post_key(&post_key_file()) } else { crate::talk::key_on_disk().map(|(sk, _, _)| sk) }
+}
+
+/// 이름이 바뀌어야 하나(이야기 ↔ 우체국). 바뀌면 옛 알림에서 주소를 빼고, 창구면 주소도 새로 받는다.
+/// 돌려주는 값 = 이번에는 여기서 멈춘다(새 주소를 받으면 그때 다시 알린다 · 못 뺐으면 다음 박동에 다시).
+async fn change_name(s: &Share, nameless: bool, post: bool) -> bool {
+    if s.announced_url.is_none() { return false; }
+    let Some((_, next)) = announce_key(nameless, post) else { return false };
+    if next == s.announced_nameless { return false; }
+    let was_post_key = s.announced_nameless;
+    if let Some(sk) = last_key(s) {
+        if !publish_list(&sk, None, false).await { return true; }
+    }
+    // 쓰던 우체국 열쇠는 버린다 — 다음에는 처음 보는 우체국으로 시작한다.
+    if was_post_key { let _ = std::fs::remove_file(post_key_file()); }
+    update(|x| {
+        x.announced_url = None;
+        x.announced_post = false;
+    });
+    // 이미 새 주소로 바뀌었으면 그대로 알리면 된다.
+    if crate::tunnel::door() != crate::outside::Door::Post || s.announced_url != outside_url() { return false; }
+    crate::outside::fresh_address();
+    true
 }
 
 /// 사람이 적은 내 릴레이 주소(`wss://<호스트>/…`)의 https 원점 — 오락실 판매자 게이트웨이 후보(arcade_keep.rs). 포트가 붙어 있으면 버린다.
@@ -987,11 +1022,15 @@ fn give_up(misses: u32, wanted: bool, moved: bool) -> bool {
 
 async fn announce_step() {
     if !crate::single::alone() { return; }
-    retire_post_key().await;
     let at = now();
-    let s = current();
+    let mut s = current();
     // 11-28: 켜져 있어도 배터리·종량제·디스크 부족·핵심인데 임시 주소면 우체국 표를 뺀다(post_core::advertise_pause).
     let post = crate::post_office::on() && crate::post_core::advertise_pause().is_none();
+    let nameless = nameless_post();
+    if outside_url().is_some() {
+        if change_name(&s, nameless, post).await { return; }
+        s = current();
+    }
     let plan = announce_plan_with(&s, outside_url().as_deref(), at, post);
     if s.enabled && outside_url().is_none() {
         update(|x| x.problem = Some("no-outside".into()));
@@ -1001,7 +1040,7 @@ async fn announce_step() {
         Announce::Withdraw => {
             let misses = MISSES.fetch_add(1, Ordering::SeqCst) + 1;
             if !give_up(misses, s.enabled || post, false) { return; }
-            let Some(sk) = announce_key(false) else { return };
+            let Some(sk) = last_key(&s) else { return };
             if publish_list(&sk, None, false).await {
                 update(|x| {
                     x.announced_url = None;
@@ -1011,7 +1050,7 @@ async fn announce_step() {
             }
         }
         Announce::TryWith(url) => {
-            let Some(sk) = announce_key(post) else {
+            let Some((sk, by_post_key)) = announce_key(nameless, post) else {
                 update(|x| x.problem = Some("no-key".into()));
                 return;
             };
@@ -1024,7 +1063,7 @@ async fn announce_step() {
                 //   단 한 번 실패로는 빼지 않는다(12-22 · 목록에서 붙었다 빠졌다 하던 까닭 가운데 하나).
                 let misses = MISSES.fetch_add(1, Ordering::SeqCst) + 1;
                 let moved = s.announced_url.as_deref() != Some(url.as_str());
-                if s.announced_url.is_some() && give_up(misses, true, moved) && publish_list(&sk, None, false).await {
+                if s.announced_url.is_some() && give_up(misses, true, moved) && publish_list(&last_key(&s).unwrap_or(sk), None, false).await {
                     update(|x| {
                         x.announced_url = None;
                         x.announced_at = at;
@@ -1040,6 +1079,7 @@ async fn announce_step() {
                     x.announced_url = Some(url.clone());
                     x.announced_at = at;
                     x.announced_post = post;
+                    x.announced_nameless = by_post_key;
                     x.problem = None;
                 });
             } else {
@@ -1097,12 +1137,16 @@ pub(crate) fn kick_now() {
 }
 
 /// 새 터널 주소를 막 받았다. 이름이 퍼지기 전에 들어와 보면 「없는 이름」이 이 컴퓨터에 한동안 기억돼
-/// 스스로 들어와 보기가 떨어진다(01-02 실측) — 조금 기다렸다 알린다.
+/// 스스로 들어와 보기가 떨어진다(01-02 실측) — 조금 기다렸다 알린다. 80초 만에 퍼진 적도 있어 안 되면 두 번 더 본다
+/// (안 그러면 다음 10분 박동까지 아무도 이 우체국을 못 찾는다).
 pub(crate) fn kick_new_address() {
     if cfg!(test) { return; }
     tauri::async_runtime::spawn(async {
-        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-        tick().await;
+        for wait in [20, 60, 120] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            tick().await;
+            if current().problem.as_deref() != Some("self-test") { break; }
+        }
     });
 }
 
@@ -1669,6 +1713,18 @@ mod tests {
         std::fs::write(&p, "{bad").unwrap();
         assert!(read_post_key(&p).is_none());
         let _ = std::fs::remove_file(&p);
+    }
+
+    /// 창구만 연 컴퓨터는 이야기 열쇠가 있어도 그 이름으로 주소를 알리지 않는다.
+    #[test]
+    fn 창구만_열면_이야기_이름으로_알리지_않는다() {
+        let (talk, post) = ([1u8; 32], [2u8; 32]);
+        assert_eq!(pick_key(true, Some(talk), || Some(post)), Some((post, true)));
+        assert_eq!(pick_key(false, Some(talk), || Some(post)), Some((talk, false)));
+        assert_eq!(pick_key(false, None, || Some(post)), Some((post, true)));
+        assert_eq!(pick_key(true, Some(talk), || None), None, "우체국 열쇠를 못 만들면 이야기 이름으로 물러서지 않는다");
+        // 옛 설정 파일(이 칸이 없던 판)은 이야기 이름으로 올린 것이다.
+        assert!(!serde_json::from_str::<Share>(r#"{"announced_url":"wss://a/api/relay"}"#).unwrap().announced_nameless);
     }
 
     #[test]

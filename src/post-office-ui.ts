@@ -30,7 +30,7 @@ export const POST_OFFICE_NOTICE = "다른 사람들의 채팅이 끊기지 않�
 export const POST_OFFICE_NOTICE_SAFE = "쪽지 내용은 볼 수 없어요. 내 대화와 지갑은 그대로예요.";
 export const POST_OFFICE_NOTICE_WAIT = "그대로 두면 잠시 뒤 켜져요. 설정에서 끌 수 있어요.";
 export const POST_OFFICE_NOTICE_GET = "처음 한 번 연결 도구(약 20~55MB)를 받아요.";
-export const POST_OFFICE_DOOR = "가게를 안 하는 컴퓨터는 쪽지 창구 하나만 바깥에 열려요. 이 길은 클라우드플레어를 지나가요.";
+export const POST_OFFICE_DOOR = "바깥 연결을 직접 켜지 않으면 쪽지 창구 하나만 바깥에 열려요. 이 길은 클라우드플레어를 지나가요.";
 /** 안내를 이만큼 보여 주고 아무것도 안 누르면 켠 것으로 친다(초). 창이 가려진 동안은 세지 않는다. */
 const NOTICE_SECS = 30;
 
@@ -208,7 +208,8 @@ export function wirePostOffice() {
   void refresh().then(noticeOnce);
   // 첫 지갑을 정하거나 창을 다시 볼 때까지 기다린다. 한 번 알렸거나 알릴 일이 없으면 멈춘다.
   const wait = window.setInterval(() => {
-    if (telling || !state?.notice) { window.clearInterval(wait); return; }
+    // 앱이 잠긴 동안은 답이 없다(state 가 빈다) — 풀릴 때까지 기다린다.
+    if (telling || (state && !state.notice)) { window.clearInterval(wait); return; }
     void refresh().then(noticeOnce);
   }, 60_000);
   window.addEventListener("desktop-language-change", () => { if (state) paint(state); });

@@ -1077,6 +1077,23 @@ pub(crate) fn named_for(e: &Value, f: &Value) -> bool {
 /// (주인에게 온 겉봉은 예전 그대로 — 여기서 막지 않는다.)
 fn outside_ok(e: &Value, f: &Value) -> bool { !private_event(e) || named_for(e, f) }
 
+/// 창구만 연 컴퓨터에서 바깥에 가릴 사람 = 주인. 이 릴레이는 주인 글을 다 모아 두므로(내 글 지키기),
+/// 아무나 넓게 물으면 「이 주소는 누구 집」이 드러난다. 그 사람을 적어 물은 것에는 답한다(다른 릴레이와 같다).
+fn hidden_owner(private_ok: bool) -> Option<String> {
+    if private_ok { return None; }
+    // 글 하나를 밀 때마다 연결 수만큼 묻는다 — 설정 파일을 매번 읽지 않게 10초 기억한다.
+    static C: Mutex<(i64, bool)> = Mutex::new((0, false));
+    let now = now_secs();
+    let mut g = C.lock().unwrap_or_else(|e| e.into_inner());
+    if now - g.0 >= 10 { *g = (now, crate::relay_share::nameless_post()); }
+    if g.1 { owner() } else { None }
+}
+fn gives_away(e: &Value, f: &Value, hide: &Option<String>) -> bool {
+    let Some(me) = hide else { return false };
+    e.get("pubkey").and_then(Value::as_str) == Some(me.as_str())
+        && !f.get("authors").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(me.as_str())))
+}
+
 /// 마지막으로 **끝까지** 모은 (주인 공개키, 시각). 주인이 바뀌면 처음부터 다시 모은다(GPT P2).
 static OWN_BACKUP: Mutex<Option<(String, i64)>> = Mutex::new(None);
 /// 마지막 시도의 문제(없으면 None) — 화면이 「지키는 중」이라고 거짓말하지 않게.
@@ -1494,6 +1511,22 @@ const MAX_NEGS: usize = 4;
 /// 한 연결이 1분에 보낼 수 있는 물음(REQ) 수와 받아 갈 수 있는 답 크기.
 const REQ_PER_MINUTE: usize = 120;
 const OUT_BYTES_PER_MINUTE: usize = 16 * 1024 * 1024;
+/// 집 컴퓨터(큰 릴레이가 아닌 곳)가 **모두 합쳐** 바깥에 내주는 양: 1분 30MB(초당 약 4Mb) · 하루 3GB. 넘으면 잠시 쉰다.
+const HOME_BYTES_PER_MINUTE: u64 = 30 * 1024 * 1024;
+const HOME_BYTES_PER_DAY: u64 = 3 * 1024 * 1024 * 1024;
+
+/// 바깥에 내준 양을 1분 창·하루 창으로 센다.
+#[derive(Default)]
+struct HomeOut { minute: i64, in_minute: u64, day: i64, in_day: u64 }
+impl HomeOut {
+    fn roll(&mut self, now: i64) {
+        if now / 60 != self.minute { self.minute = now / 60; self.in_minute = 0; }
+        if now / 86_400 != self.day { self.day = now / 86_400; self.in_day = 0; }
+    }
+    fn full(&mut self, now: i64) -> bool { self.roll(now); self.in_minute >= HOME_BYTES_PER_MINUTE || self.in_day >= HOME_BYTES_PER_DAY }
+    fn add(&mut self, now: i64, n: usize) { self.roll(now); self.in_minute += n as u64; self.in_day += n as u64; }
+}
+static HOME_OUT: Mutex<HomeOut> = Mutex::new(HomeOut { minute: 0, in_minute: 0, day: 0, in_day: 0 });
 
 /// IP 한 자리. 끊길 때 돌려준다.
 struct IpSlot(std::net::IpAddr);
@@ -1690,7 +1723,8 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 match pushed {
                     Ok(e) => {
                         // 주인 비공개 글은 바깥에 authors 를 적은 구독에만(넓은 구독에는 안 민다).
-                        let hits: Vec<String> = subs.iter().filter(|(_, fs)| fs.iter().any(|f| matches(&e, f) && (private_ok || outside_ok(&e, f)))).map(|(id, _)| id.clone()).collect();
+                        let hide = hidden_owner(private_ok);
+                        let hits: Vec<String> = subs.iter().filter(|(_, fs)| fs.iter().any(|f| matches(&e, f) && (private_ok || outside_ok(&e, f)) && !gives_away(&e, f, &hide))).map(|(id, _)| id.clone()).collect();
                         for id in hits {
                             // 읽지 않는 상대에게 밀다가 영영 멈추지 않게 10초 제한.
                             let pushed = tokio::time::timeout(std::time::Duration::from_secs(10), ws.send(Message::Text(json!(["EVENT", id, e]).to_string().into()))).await;
@@ -1789,7 +1823,10 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 if now_i.duration_since(out_window.0).as_secs() >= 60 { out_window = (now_i, 0); }
                 // 인증한 핵심 우체국은 맞추기에서 빠진 것을 100개씩 연달아 묻는다 — 연결별 물음 상한을 안 건다(상대가 분당 바이트로 스스로 묶는다).
                 let peer_req = authed.as_deref().is_some_and(crate::post_core::is_core_peer);
-                if !peer_req && (req_times.len() > REQ_PER_MINUTE || out_window.1 > OUT_BYTES_PER_MINUTE) {
+                // 이 컴퓨터 안에서 묻는 것은 인터넷을 안 쓰므로 세지 않는다.
+                let home = !private_ok && !big_relay();
+                let home_full = home && HOME_OUT.lock().unwrap_or_else(|e| e.into_inner()).full(now_secs());
+                if !peer_req && (home_full || req_times.len() > REQ_PER_MINUTE || out_window.1 > OUT_BYTES_PER_MINUTE) {
                     let _ = ws.send(Message::Text(json!(["CLOSED", sub, "rate-limited: 잠시 뒤에 다시 물어 주세요"]).to_string().into())).await;
                     continue;
                 }
@@ -1802,10 +1839,11 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                     .unwrap_or(200)
                     .min(500) as usize;
                 // 11-12 부하 시험: 맞는 것을 다 복사하던 것을 — 가리키기만 해서 새것부터 cap 개만 복사한다(잠금 시간이 짧아진다).
+                let hide = hidden_owner(private_ok);
                 let mut hits = peek(|v| if private_ok { top_matches(v, &filters, cap) } else {
                     // 비공개 글을 뺀 뒤에도 cap 개가 차게 — 가리키기만 하는 top_matches 와 같은 방식으로 거른다.
                     // 11-23: 주인 비공개 글(4470·꾸러미)도 남의 것(우체국)과 같은 규칙 — authors 를 적은 물음에만.
-                    let mut h: Vec<&Value> = v.iter().filter(|e| filters.iter().any(|f| matches(e, f) && outside_ok(e, f))).collect();
+                    let mut h: Vec<&Value> = v.iter().filter(|e| filters.iter().any(|f| matches(e, f) && outside_ok(e, f) && !gives_away(e, f, &hide))).collect();
                     h.sort_unstable_by_key(|e| std::cmp::Reverse(e.get("created_at").and_then(Value::as_i64).unwrap_or(0)));
                     h.truncate(cap);
                     h.into_iter().cloned().collect()
@@ -1841,11 +1879,13 @@ pub async fn serve_with(mut ws: WebSocket, ip: Option<std::net::IpAddr>, private
                 hits.sort_by_key(|e| -(e.get("created_at").and_then(Value::as_i64).unwrap_or(0)));
                 hits.truncate(cap);
                 // 11-12 부하 시험: 글마다 내보내기(flush)하지 않고 쌓았다가 EOSE 와 함께 한 번에 내보낸다.
+                let sent_before = out_window.1;
                 for e in hits {
                     let line = json!(["EVENT", sub, e]).to_string();
                     out_window.1 += line.len();
                     let _ = futures_util::SinkExt::feed(&mut ws, Message::Text(line.into())).await;
                 }
+                if home { HOME_OUT.lock().unwrap_or_else(|e| e.into_inner()).add(now_secs(), out_window.1 - sent_before); }
                 // 🔴 EOSE 를 안 보내면 부르는 쪽이 **영원히 기다린다.**
                 let _ = ws
                     .send(Message::Text(json!(["EOSE", sub]).to_string().into()))
@@ -2269,6 +2309,36 @@ mod tests {
         assert_eq!(others_n, MAX_EVENTS, "남의 글 한도가 지켜지지 않았다");
         *TEST_OWNER.lock().unwrap() = None;
         *STORE.lock().unwrap() = None;
+    }
+
+    /// 집 컴퓨터가 모두 합쳐 바깥에 내주는 양은 1분·하루로 묶인다.
+    #[test]
+    fn a_home_computer_has_a_total_upload_limit() {
+        use super::*;
+        let mut h = HomeOut::default();
+        let t = 1_800_000_000;
+        assert!(!h.full(t));
+        h.add(t, HOME_BYTES_PER_MINUTE as usize);
+        assert!(h.full(t), "1분 몫을 다 썼다");
+        assert!(!h.full(t + 60), "다음 1분에는 다시 준다");
+        let mut now = t;
+        for _ in 0..(HOME_BYTES_PER_DAY / HOME_BYTES_PER_MINUTE + 1) { h.add(now, HOME_BYTES_PER_MINUTE as usize); now += 60; }
+        assert!(h.full(now), "하루 몫을 다 썼다");
+        assert!(!h.full(now + 86_400));
+    }
+
+    /// 창구만 연 컴퓨터의 넓은 물음에는 주인 글이 안 섞인다. 그 사람을 적어 물으면 답한다.
+    #[test]
+    fn a_post_window_does_not_say_whose_computer_it_is() {
+        use super::*;
+        let me = "a".repeat(64);
+        let e = json!({ "pubkey": me, "kind": 1 });
+        let hide = Some(me.clone());
+        for f in [json!({ "kinds": [1] }), json!({ "authors": ["b".repeat(64)] }), json!({ "authors": [] })] { assert!(gives_away(&e, &f, &hide), "{f}"); }
+        assert!(!gives_away(&e, &json!({ "authors": [me] }), &hide));
+        assert!(!gives_away(&e, &json!({ "kinds": [1] }), &None), "가게·릴레이 나누기를 켠 컴퓨터는 예전 그대로");
+        assert!(!gives_away(&json!({ "pubkey": "b".repeat(64) }), &json!({}), &hide));
+        assert_eq!(hidden_owner(true), None, "이 컴퓨터 안에서는 안 가린다");
     }
 
     /// 11-23 「나만·친구만」: 주인 비공개 글(4470)·열쇠 꾸러미는 지켜 두되 바깥(터널) REQ 에는 안 내준다. 남의 4470 은 안 받는다.

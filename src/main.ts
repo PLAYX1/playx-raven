@@ -4842,8 +4842,9 @@ async function paintPartBody(): Promise<void> {
         //    상태를 보여 주는 자리가 곧 고치는 자리다.
         `<div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
            <button id="pt-out-go" style="min-height:48px;font-size:16px">
-             ${o?.running ? t("바깥 연결 끄기") : o?.installed ? t("지금 켜기") : t("준비물 받고 켜기")}
+             ${o?.running ? t("바깥 연결 끄기") : o?.post ? t("손님 화면도 열기") : o?.installed ? t("지금 켜기") : t("준비물 받고 켜기")}
            </button>
+           ${o?.post ? `<button class="ghost" id="pt-post-off" style="min-height:48px">${copyHtml("쪽지 창구 닫기")}</button>` : ""}
            ${o?.url ? `<button class="ghost" id="pt-out-copy" style="min-height:48px">${copyHtml("주소 복사")}</button>` : ""}
          </div>
          <p class="meta" id="pt-out-say" style="margin-top:8px">${escapeHtml(outSay)}</p>`;
@@ -4867,7 +4868,7 @@ async function paintPartBody(): Promise<void> {
                 await invoke("tunnel_install");
               }
               say(t("켜는 중입니다…"));
-              await invoke("tunnel_start", { port: 8790 });
+              await invoke("tunnel_start");
               say(t("켰습니다. 이제 밖에서도 손님이 들어옵니다."));
             }
           } catch (e) {
@@ -4878,6 +4879,15 @@ async function paintPartBody(): Promise<void> {
           }
         };
       }
+      // 창구만 열린 컴퓨터에서 끄려던 사람이 「켜기」를 눌러 손님 화면까지 열지 않게 — 닫는 단추를 따로 둔다.
+      const off = document.getElementById("pt-post-off") as HTMLButtonElement | null;
+      if (off) off.onclick = async () => {
+        off.disabled = true;
+        try {
+          await invoke("tunnel_stop");
+          say(t("닫았어요. 앱을 다시 켜면 다시 열려요. 계속 닫아 두려면 설정에서 「쪽지 전해 주기」를 꺼 주세요."));
+        } catch (e) { say(errText(e)); } finally { void paintPart(); }
+      };
       const cp = document.getElementById("pt-out-copy");
       if (cp && o?.url) {
         cp.addEventListener("click", async () => {
@@ -17745,7 +17755,7 @@ async function toggleTunnel() {
       await invoke("tunnel_stop");
     } else {
       $$("tn-detail").textContent = "주소를 받는 중… (몇 초 걸립니다)";
-      await invoke("tunnel_start", { port: 8790 });
+      await invoke("tunnel_start");
       // 이미 내놓은 것들의 링크가 옛 주소를 가리키고 있으므로 다시 게시한다.
       for (const o of offers) o.link = "";
     }

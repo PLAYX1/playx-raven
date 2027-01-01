@@ -41,7 +41,9 @@ function backend(d) {
   window.__set = []; window.__got = []; window.__po = { ...d.state }; window.__waiting = d.waiting;
   const real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-    if (/^tunnel_(install|start|stop)$/.test(cmd)) { window.__got.push(cmd); return {}; }
+    if (/^tunnel_(install|start|stop)$/.test(cmd)) { window.__got.push(cmd); if (cmd === 'tunnel_stop') window.__tunnel = { installed: true, running: false, post: false, url: null }; return {}; }
+    if (cmd === 'tunnel_status' && window.__tunnel) return { ...window.__tunnel };
+    if (cmd === 'post_office_get' && window.__locked) throw new Error('잠겨 있습니다');
     if (cmd === 'boot_first_state') return { waiting: window.__waiting };
     if (cmd === 'post_office_get') return { ...window.__po };
     if (cmd === 'post_office_set') { window.__set.push(args.on); Object.assign(window.__po, { on: args.on, notice: false, tell: false, opening: args.on }); return { ...window.__po }; }
@@ -116,4 +118,22 @@ test('설정 카드: 요금이 드는 망과 열린 뒤를 사실대로 말한�
   assert.match((await card(o.page)).find, /데이터 요금/); assert.equal((await card(o.page)).get, false); await o.page.close();
   o = await open({ notice: false, tell: false, outside: true, announced: true, pause: null });
   assert.match((await card(o.page)).find, /알렸어요/); await o.page.close();
+});
+
+// 01-02 보안 검토: 창구만 열린 컴퓨터에서 끄려던 사람이 「켜기」를 눌러 손님 화면까지 열던 자리.
+test('바깥 연결 화면: 창구만 열렸으면 닫는 단추가 따로 있고, 닫으면 손님 화면을 열지 않는다', async () => {
+  for (const [lang, width] of [['ko', 1440], ['ko', 400], ['en', 800]]) {
+    const { page, errors } = await open({ notice: false, tell: false, outside: true, announced: true, pause: null }, { lang, width });
+    await page.evaluate(() => { window.__tunnel = { installed: true, running: false, post: true, url: null }; document.querySelector('#d-out-row').click(); });
+    await page.waitForSelector('#pt-post-off', { timeout: 8000 });
+    const r = await page.evaluate(() => ['#pt-out-go', '#pt-post-off'].map((s) => { const b = document.querySelector(s), k = b.getBoundingClientRect(); return { text: b.textContent.trim(), ok: k.height >= 44 && k.right <= innerWidth && b.scrollWidth <= b.clientWidth + 1 }; }));
+    assert.ok(r.every((x) => x.ok), JSON.stringify(r));
+    if (lang === 'ko') assert.deepEqual(r.map((x) => x.text), ['손님 화면도 열기', '쪽지 창구 닫기']); else assert.doesNotMatch(r.map((x) => x.text).join(), /[가-힣]/);
+    await shot(page, 'outside-' + lang + width);
+    await page.evaluate(() => document.querySelector('#pt-post-off').click());
+    await page.waitForFunction(() => !document.querySelector('#pt-post-off'), { timeout: 8000 });
+    assert.deepEqual(await page.evaluate(() => window.__got), ['tunnel_stop']);
+    if (lang === 'ko') assert.match(await page.evaluate(() => document.querySelector('#pt-out-say').textContent), /닫았어요/);
+    assert.deepEqual(errors, []); await page.close();
+  }
 });

@@ -704,7 +704,7 @@ fn state_json() -> Value {
     let f = if cfg!(test) { crate::outside::Facts::default() } else { crate::outside::facts() };
     json!({ "on": s.on, "notice": s.notice, "tell": crate::outside::should_tell(&f), "tool": crate::tunnel::find_cloudflared().is_some(),
         // 창구를 여는 중인가(도구를 받는 몇 분 포함) · 요금이 드는 망이라 안 여는가.
-        "opening": !outside && crate::outside::plan(&f) == crate::outside::Door::Post, "metered": f.metered, "count": n, "bytes": bytes, "max_count": c.wrap_items, "max_bytes": effective_wrap_bytes(),
+        "opening": !outside && crate::outside::plan(&f) == crate::outside::Door::Post && (cfg!(test) || !crate::outside::gave_up()), "metered": f.metered, "count": n, "bytes": bytes, "max_count": c.wrap_items, "max_bytes": effective_wrap_bytes(),
         "outside": outside, "announced": s.on && announced,
         "role": s.role.as_str(), "region": s.region,
         "peers": s.peers.iter().map(|p| json!({ "url": p.url, "pubkey": p.pubkey })).collect::<Vec<_>>(),
@@ -721,6 +721,8 @@ pub fn post_office_get() -> Value { state_json() }
 #[tauri::command(async)]
 pub fn post_office_set(on: bool) -> Value {
     set_on(on);
+    // 사람이 켰으면 앞서 누른 「바깥 연결 끄기」도 풀린다.
+    if on { crate::tunnel::release(); }
     // 켜면 창구를 열고(도구가 없으면 받고), 끄면 닫는다.
     crate::outside::kick();
     crate::relay_share::kick_now();

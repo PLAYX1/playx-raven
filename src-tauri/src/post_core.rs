@@ -177,7 +177,17 @@ pub fn parse_nmcli_metered(out: &str) -> bool {
     out.lines().any(|l| l.split(':').nth(1).is_some_and(|v| v.trim().starts_with("yes")))
 }
 
+/// 아이폰 핫스팟인가 — 아이폰은 늘 172.20.10.0/28 을 나눠 준다. 맥에는 「요금이 드는 망」을 묻는 길이 없어 이것으로 본다.
+/// (안드로이드 핫스팟은 윈도우·리눅스가 스스로 아는 때만 가린다 — 주소만으로는 집 공유기와 구별이 안 된다.)
+pub fn is_phone_hotspot(ip: &str) -> bool {
+    ip.parse::<std::net::Ipv4Addr>().is_ok_and(|a| { let o = a.octets(); o[..3] == [172, 20, 10] && o[3] < 16 })
+}
+
 fn metered_now() -> bool {
+    crate::server::lan_ip().is_some_and(|ip| is_phone_hotspot(&ip)) || metered_by_os()
+}
+
+fn metered_by_os() -> bool {
     #[cfg(target_os = "windows")]
     {
         return crate::quiet::cmd("powershell")
@@ -260,7 +270,9 @@ pub fn health_json() -> Value {
     let (held, held_bytes) = crate::post_office::counts();
     let (free, total) = disk_free_total().unwrap_or((0, 0));
     let pause = advertise_pause();
-    json!({
+    // 창구만 연 컴퓨터는 누구 것인지 짚이는 값(디스크 크기·켜진 시간·지역)을 내놓지 않는다.
+    let quiet = crate::relay_share::nameless_post();
+    let mut v = json!({
         "ok": crate::server::relay_live(),
         "version": env!("CARGO_PKG_VERSION"),
         "role": s.role.as_str(),
@@ -280,12 +292,21 @@ pub fn health_json() -> Value {
         "nip77": true,
         "core_peers": peer_stats_public(),
         "bridge": crate::post_bridge::state_json(),
-    })
+    });
+    if quiet {
+        if let Some(m) = v.as_object_mut() { for k in NAMELESS_HIDES { m.remove(k); } }
+    }
+    v
 }
+/// 창구만 연 컴퓨터가 건강 상태에서 빼는 값.
+const NAMELESS_HIDES: [&str; 5] = ["disk_free", "disk_total", "uptime_secs", "region", "held_max_bytes"];
 
 pub fn nip11_json() -> Value {
     let s = crate::post_office::setting();
-    let pk = crate::talk::key_on_disk().and_then(|(sk, _, _)| crate::shopkey::pubkey_of(&sk).ok());
+    // 창구만 연 컴퓨터의 소개에는 이야기 이름을 적지 않는다 — 주소와 사람이 이어진다.
+    let pk = if crate::relay_share::nameless_post() { None } else {
+        crate::talk::key_on_disk().and_then(|(sk, _, _)| crate::shopkey::pubkey_of(&sk).ok())
+    };
     let mut v = json!({
         "name": if s.role == crate::post_office::Role::Core { "RavenVault post office (core)" } else { "RavenVault post office" },
         "description": "RavenVault desktop relay: shop notes, RavenVault talk rooms, and NIP-17 gift wraps (kind 1059) held for recipients.",
@@ -839,6 +860,8 @@ mod tests {
         assert!(!parse_win_battery(""));
         assert!(parse_win_cost("Fixed\r\n") && parse_win_cost("Variable"));
         assert!(!parse_win_cost("Unrestricted") && !parse_win_cost(""));
+        assert!(is_phone_hotspot("172.20.10.2") && is_phone_hotspot("172.20.10.14"));
+        assert!(!is_phone_hotspot("172.20.10.40") && !is_phone_hotspot("192.168.0.5") && !is_phone_hotspot("") && !is_phone_hotspot("fe80::1"));
         assert!(parse_nmcli_metered("GENERAL.METERED:yes (guessed)\nGENERAL.METERED:no"));
         assert!(!parse_nmcli_metered("GENERAL.METERED:no\nGENERAL.METERED:unknown"));
     }

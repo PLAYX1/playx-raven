@@ -291,11 +291,12 @@ async function tunnelOn() {
   const say = (k: string) => { if (msg) setCopyText(msg, () => t(k)); };
   if (btn) btn.disabled = true;
   try {
-    const st = await invoke<{ running?: boolean; installed?: boolean }>("tunnel_status");
-    if (!st?.running) {
+    const st = await invoke<{ running?: boolean; installed?: boolean; post?: boolean }>("tunnel_status");
+    // 쪽지 창구가 이미 열려 있으면 릴레이는 그것으로 충분하다 — 손님 화면까지 열지 않는다.
+    if (!st?.running && !st?.post) {
       if (!st?.installed) { say("준비물을 받는 중입니다. 1~2분 걸립니다."); await invoke("tunnel_install"); }
       say("켜는 중입니다…");
-      await invoke("tunnel_start", { port: 8790 });
+      await invoke("tunnel_start");
     }
     say("바깥 접속을 켰어요. 곧 내 릴레이 주소를 알릴게요.");
     await setSwitch({ enabled: true });
