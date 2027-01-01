@@ -72,12 +72,12 @@ const card = (page) => page.evaluate(() => {
 test('처음 안내: 도구를 받는다는 것까지 말하고, 누르기 전에는 아무것도 받지 않는다', async () => {
   const { page, errors } = await open();
   const said = await note(page);
-  assert.match(said, /잠긴 쪽지를 잠깐 맡아요/); assert.match(said, /내용은 볼 수 없어요/); assert.match(said, /연결 도구/);
+  assert.match(said, /다른 사람들의 채팅/); assert.match(said, /내용은 볼 수 없어요/); assert.match(said, /연결 도구/); assert.match(said, /잠시 뒤 켜져요/); assert.match(said, /지갑은 그대로/);
   assert.deepEqual(await page.evaluate(() => [window.__set, window.__got]), [[], []]);
   const box = await page.evaluate(() => { const r = document.querySelector('.po-note').getBoundingClientRect(); return { in: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, tall: [...document.querySelectorAll('.po-note button')].every((b) => b.getBoundingClientRect().height >= 48) }; });
   assert.deepEqual(box, { in: true, tall: true });
   await shot(page, 'notice');
-  await press(page, '알겠어요');
+  await press(page, '쪽지 전해 주기 켜기');
   assert.deepEqual(await page.evaluate(() => window.__set), [true]);
   assert.equal(await note(page), '');
   assert.match((await card(page)).find, /여는 중이에요/); assert.equal((await card(page)).get, false);
@@ -87,7 +87,7 @@ test('처음 안내: 도구를 받는다는 것까지 말하고, 누르기 전�
 test('「끄기」를 누르면 꺼지고 바깥 창구를 열지 않는다', async () => {
   const { page } = await open({ tool: true });
   assert.doesNotMatch(await note(page), /연결 도구/, '도구가 있으면 받는다는 말을 하지 않는다');
-  await press(page, '끄기');
+  await press(page, '안 할래요');
   assert.deepEqual(await page.evaluate(() => [window.__set, window.__got]), [[false], []]);
   assert.equal((await card(page)).on, false); await page.close();
 });

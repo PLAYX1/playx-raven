@@ -26,7 +26,9 @@ export const POST_OFFICE_CARD = "post-office-card";
 export const POST_OFFICE_TEXT = "이 컴퓨터가 다른 사람의 잠긴 글을 잠깐 맡았다가 전해 줘요. 내용은 이 컴퓨터도 못 읽어요. 사진·파일은 맡지 않아요. 끄면 맡은 글을 지우고, 내 글만 지켜요.";
 
 /** 처음 한 번 알리는 말. 도구가 아직 없으면 받는다는 것까지 말한다 — 말없이 내려받지 않는다. */
-export const POST_OFFICE_NOTICE = "채팅이 끊기지 않게 이 컴퓨터가 잠긴 쪽지를 잠깐 맡아요. 내용은 볼 수 없어요.";
+export const POST_OFFICE_NOTICE = "다른 사람들의 채팅이 끊기지 않게, 이 컴퓨터가 잠긴 쪽지를 잠깐 맡았다가 전해 줘요.";
+export const POST_OFFICE_NOTICE_SAFE = "쪽지 내용은 볼 수 없어요. 내 대화와 지갑은 그대로예요.";
+export const POST_OFFICE_NOTICE_WAIT = "그대로 두면 잠시 뒤 켜져요. 설정에서 끌 수 있어요.";
 export const POST_OFFICE_NOTICE_GET = "처음 한 번 연결 도구(약 20~55MB)를 받아요.";
 export const POST_OFFICE_DOOR = "가게를 안 하는 컴퓨터는 쪽지 창구 하나만 바깥에 열려요. 이 길은 클라우드플레어를 지나가요.";
 /** 안내를 이만큼 보여 주고 아무것도 안 누르면 켠 것으로 친다(초). 창이 가려진 동안은 세지 않는다. */
@@ -181,16 +183,19 @@ async function noticeOnce() {
 function showNotice() {
   const box = document.createElement("div");
   box.className = "po-note"; box.setAttribute("role", "status");
-  const p = document.createElement("p"), row = document.createElement("div");
-  const words = () => t(POST_OFFICE_NOTICE) + (state?.tool ? "" : " " + t(POST_OFFICE_NOTICE_GET));
-  setCopyText(p, words);
+  const row = document.createElement("div");
+  for (const [i, words] of [() => t(POST_OFFICE_NOTICE), () => t(POST_OFFICE_NOTICE_SAFE), () => (state?.tool ? "" : t(POST_OFFICE_NOTICE_GET) + " ") + t(POST_OFFICE_NOTICE_WAIT)].entries()) {
+    const p = document.createElement("p");
+    if (!i) p.className = "po-note-what";
+    setCopyText(p, words); box.append(p);
+  }
   const btn = (label: string, on: boolean, cls: string) => {
     const b = document.createElement("button");
     b.type = "button"; b.className = cls; setCopyText(b, () => t(label)); b.onclick = () => done(on);
     return b;
   };
-  row.append(btn("알겠어요", true, ""), btn("끄기", false, "ghost"));
-  box.append(p, row);
+  row.append(btn("쪽지 전해 주기 켜기", true, ""), btn("안 할래요", false, "ghost"));
+  box.append(row);
   let left = NOTICE_SECS;
   const timer = window.setInterval(() => { if (document.visibilityState === "visible" && --left <= 0) done(true); }, 1000);
   function done(on: boolean) { window.clearInterval(timer); box.remove(); void setOn(on); }

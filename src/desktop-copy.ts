@@ -2946,7 +2946,10 @@ export const SETTINGS_TALK_090_COPY: Record<string, [string, string, string]> = 
   "끄기": ["Turn off", "オフにする", "关闭"],
 // 01-02 설치하면 우체국(src/post-office-ui.ts · src-tauri/src/outside.rs)
   "쪽지 창구만 열려 있어요": ["Only the message window is open", "メッセージの窓口だけ開いています", "只开放了消息窗口"],
-  "채팅이 끊기지 않게 이 컴퓨터가 잠긴 쪽지를 잠깐 맡아요. 내용은 볼 수 없어요.": ["This computer briefly holds locked messages so chats keep working. It can’t read them.", "チャットが途切れないよう、このパソコンが鍵のかかったメッセージを少しの間預かります。内容は見られません。", "为了让聊天不中断，这台电脑会短暂代管已加密的消息。它看不到内容。"],
+  "다른 사람들의 채팅이 끊기지 않게, 이 컴퓨터가 잠긴 쪽지를 잠깐 맡았다가 전해 줘요.": ["To keep other people’s chats from being cut off, this computer briefly holds locked messages and passes them on.", "ほかの人のチャットが途切れないよう、このパソコンが鍵のかかったメッセージを少し預かって届けます。", "为了让其他人的聊天不中断，这台电脑会短暂代管已加密的消息并转交。"],
+  "쪽지 내용은 볼 수 없어요. 내 대화와 지갑은 그대로예요.": ["It can’t read the messages. Your own chats and wallet stay as they are.", "メッセージの内容は見られません。自分のチャットとウォレットはそのままです。", "它看不到消息内容。你自己的聊天和钱包不受影响。"],
+  "그대로 두면 잠시 뒤 켜져요. 설정에서 끌 수 있어요.": ["If you leave it, it turns on shortly. You can turn it off in Settings.", "そのままにすると、まもなくオンになります。設定でオフにできます。", "如果不操作，稍后会自动开启。可以在设置中关闭。"],
+  "안 할래요": ["No thanks", "しない", "不用了"],
   "처음 한 번 연결 도구(약 20~55MB)를 받아요.": ["It downloads a connection tool once (about 20–55 MB).", "最初に一度だけ接続ツール（約20〜55MB）をダウンロードします。", "首次会下载一次连接工具（约 20~55MB）。"],
   "가게를 안 하는 컴퓨터는 쪽지 창구 하나만 바깥에 열려요. 이 길은 클라우드플레어를 지나가요.": ["On a computer that isn’t running a shop, only the message window is open to the outside. This path goes through Cloudflare.", "お店をしていないパソコンでは、メッセージの窓口だけが外部に開きます。この経路はCloudflareを通ります。", "没有开店的电脑只对外开放消息窗口。这条通道经过 Cloudflare。"],
   "바깥 창구를 여는 중이에요. 처음에는 도구를 받느라 몇 분 걸려요.": ["Opening the message window. The first time takes a few minutes to download the tool.", "外部の窓口を開いています。初回はツールのダウンロードに数分かかります。", "正在打开对外窗口。首次需要几分钟下载工具。"],
