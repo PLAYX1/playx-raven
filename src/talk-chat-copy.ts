@@ -31,6 +31,7 @@ export const TALK_CHAT_COPY: Record<string, [string, string, string]> = {
   "{0}명에게 보내기": ["Send to {0} people", "{0}人に送る", "发给 {0} 人"],
   "{0}시": ["{0}", "{0}時", "{0}点"],
   "{0}에게 보냈어요. 약속은 각자와의 대화에 있어요.": ["Sent to {0}. Each promise is in your own chat with that person.", "{0}に送りました。約束はそれぞれとの会話にあります。", "已发送给 {0}。约定在与各人的单独对话里。"],
+  "{0}에게는 못 보냈어요. 그 사람과의 대화에서 「다시 보내기」를 눌러 주세요.": ["Couldn’t send to {0}. Open your chat with that person and tap “Send again”.", "{0}には送れませんでした。その人との会話で「もう一度送る」を押してください。", "未能发送给 {0}。请打开与该联系人的对话，点击“重新发送”。"],
   "「{0}」로 바꾸기": ["Change to “{0}”", "「{0}」に変える", "改成“{0}”"],
   "각자와의 대화로 한 장씩 보내요. 답도 따로 받아요.": ["Sent to each person privately. Each one answers separately.", "一人ずつ二人の会話に送ります。返事も別々に届きます。", "分别发到各自的对话，也分别收到回复。"],
   "고르기": ["Choose", "選ぶ", "选择"],

@@ -109,6 +109,12 @@ pub async fn nostr_publish(event: Value) -> Result<Value, String> {
     Ok(json!({ "ok": ok, "failed": failed }))
 }
 
+/// 이 컴퓨터 릴레이 말고 **바깥** 한 곳이라도 받았나. 인터넷이 끊겨도 내 릴레이는 받으므로, 쪽지는 이것으로 「갔다」를 정한다.
+pub(crate) fn went_outside(sent: &Value) -> bool {
+    let all = targets();
+    all.len() < 2 || sent["ok"].as_array().is_some_and(|ok| ok.iter().any(|u| u.as_str() != Some(all[0].as_str())))
+}
+
 /// 11-23 대표 결정: PLAY X 릴레이(N100)는 남의 「나만·친구만」을 받지 않는다 → 비공개 글·꾸러미는 **공용 릴레이에만**(폰과 같다).
 /// 이 컴퓨터 릴레이(주인 글 지키기)에는 따로 바로 둔다.
 fn private_targets() -> Vec<String> {

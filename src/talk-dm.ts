@@ -23,7 +23,7 @@ import { forgetPhoto, keepPhoto, loadPhoto, movePhoto, photoUrl, shrinkPhoto, ta
 import { cardAnswered, cardFold, cardHtml, chipHtml, openPromiseSheet, P_ICON, promiseText, saidHtml, sayText, type CardAct } from "./talk-promise";
 import { askCardHtml, asksHtml, friendLineHtml, friendLinkIn, friendNoteOf, inviteFor, INVITE_ICON, inviteSince, inviteTokens, offerCardHtml, openInvite, refusedOf, refuseFriend, rememberInvite, sortThreads, unknownHtml, type Ask } from "./talk-friend";
 import { encodeFriendAsk, encodeFriendYes, friendThread, requestKind, withoutFakeYes } from "./rv-core/talk/friend-request";
-import { isPromiseMessage, readPromises, type PromiseThread } from "./rv-core/promise/chat";
+import { isPromiseMessage, promiseOfMessage, readPromises, saidOfMessage, type PromiseThread } from "./rv-core/promise/chat";
 import { findPromise } from "./rv-core/promise/parse";
 
 export type DmMsg = { id: string; from: string; to: string; at: number; text: string; wrap: string; members?: string[]; subject?: string; photo?: boolean; /** 이 창이 열지 않는 사진 */ closed?: boolean; doc?: boolean; /** 답한 쪽지 번호 */ reply?: string; width?: number; height?: number };
@@ -137,9 +137,21 @@ export function wireTalkDm(d: DmDeps) {
   const avatar = (seed: string, label: string, group = false, pic = "") =>
     `<span class="tkc-av${group ? " grp" : ""}${pic ? " has-pic" : ""}" style="--h:${d.hue(seed)}" aria-hidden="true">${esc(Array.from(label || "레")[0] || "레")}${avatarImgHtml(pic)}</span>`;
   const snip = (s: string, n = 40) => { const one = String(s || "").replace(/\s+/g, " ").trim(); const a = Array.from(one); return a.slice(0, n).join("") + (a.length > n ? "…" : ""); };
+  const plainOf = new Map<string, string>(); // 서명 확인은 글마다 한 번
   /** 약속·친구 쪽지는 사람 말 한 줄만(표시 줄의 기호는 보이지 않는다). 다른 카드(문서·장부)도 첫 줄만. */
   const plain = (text: string) => {
-    if (isPromiseMessage(text) || friendNoteOf(text)) { const one = text.split("\n")[0], what = one.replace(/ · \d{4}\. .*$/, ""); return what === one ? t(one) : `${t("약속")} · ${what}`; }
+    if (friendNoteOf(text)) return t(text.split("\n")[0]);
+    if (isPromiseMessage(text)) {
+      let line = plainOf.get(text);
+      if (line === undefined) {
+        const f = promiseOfMessage(text);
+        // 서명이 안 맞는 가짜는 카드가 아니다 — 사람이 쓴 글은 다 보이고 기호 줄만 뺀다.
+        line = f ? `${t("약속")} · ${f.card.what}` : saidOfMessage(text) ? t(text.split("\n")[0]) : text.split("\n").filter((x) => !/^rv[a-z-]+:v\d+:/.test(x)).join("\n");
+        if (plainOf.size > 400) plainOf.clear();
+        plainOf.set(text, line);
+      }
+      return line;
+    }
     return text.replace(/\n새 레이븐볼트에서[^\n]*\nrv[a-z-]+:v\d+:[^\n]*$/, "");
   };
   const lineOf = (m: DmMsg, n = 40) => m.photo ? t("사진") : m.doc ? t("파일") : snip(plain(m.text).replace(/:ravi_[a-z]+:/g, t("이모티콘")), n);
@@ -500,22 +512,34 @@ export function wireTalkDm(d: DmDeps) {
         kept.delete(id);
       };
     });
-    box.querySelectorAll<HTMLElement>("[data-pic]").forEach((b) => {
-      const id = String(b.dataset.pic);
-      const load = () => void loadPhoto(d.invoke, id).then(() => { if (open === o) paintThread(); });
-      if (b.dataset.auto === "1") load();
-      b.onclick = () => {
-        const u = photoUrl(id);
-        if (u) return zoomPhoto(u, t("사진"), t("닫기"));
-        forgetPhoto(id); b.classList.add("wait"); load();
-      };
-    });
+    eye?.disconnect();
+    eye = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { eye?.unobserve(e.target); loadPhoto(d.invoke, String((e.target as HTMLElement).dataset.pic), fillPhoto); } }), { root: box, rootMargin: "300px 0px" });
+    box.querySelectorAll<HTMLElement>("[data-pic]").forEach(wirePhoto);
     box.querySelectorAll<HTMLElement>("[data-pgo]").forEach((b) => { b.onclick = () => showMsg(String(b.dataset.pgo)); });
     box.querySelectorAll<HTMLElement>("[data-react]").forEach((b) => { b.onclick = () => void react(String(b.dataset.rid), String(b.dataset.react)); });
     box.querySelectorAll<HTMLElement>("[data-pchip]").forEach((b) => { b.onclick = () => openPromise(chip?.guess ?? null, String(b.dataset.pchip)); });
     box.querySelectorAll<HTMLButtonElement>("[data-pact]").forEach((b) => { b.onclick = () => void cardAct(String(b.dataset.pcard), JSON.parse(String(b.dataset.pact)) as CardAct, b); });
   }
 
+  /** 사진은 **보이는 것만** 받고, 받으면 그 칸만 바꾼다. 대화를 통째로 다시 그리면 사진이 많을 때 창이 멈춘다(01-01 검토). */
+  let eye: IntersectionObserver | null = null;
+  function wirePhoto(b: HTMLElement) {
+    const id = String(b.dataset.pic);
+    if (b.dataset.auto === "1") eye?.observe(b);
+    b.onclick = () => {
+      const u = photoUrl(id);
+      if (u) return zoomPhoto(u, t("사진"), t("닫기"));
+      forgetPhoto(id); b.classList.add("wait"); loadPhoto(d.invoke, id, fillPhoto);
+    };
+  }
+  function fillPhoto(id: string) {
+    const b = $("tk-list").querySelector<HTMLElement>(`[data-pic="${CSS.escape(id)}"]`), m = open && (msgs.get(open.key) || []).find((x) => x.id === id);
+    if (!b || !m) return;
+    const hold = document.createElement("template");
+    hold.innerHTML = photoHtml(m, false);
+    const now = hold.content.firstElementChild as HTMLElement;
+    b.replaceWith(now); wirePhoto(now);
+  }
   /** 사진 칸 — 크기를 알면 받기 전에도 같은 자리를 잡는다. 모르는 사람이 보낸 사진은 누를 때만 받는다. */
   function photoHtml(m: DmMsg, auto: boolean): string {
     if (m.closed) return `<span class="tkc-photo">${copyHtml("이 창에서는 열 수 없는 사진이에요")}</span>`;
@@ -554,8 +578,13 @@ export function wireTalkDm(d: DmDeps) {
         const out: { to: string; text: string }[] = [];
         for (const c of cards) out.push({ to: c.b, text: await promiseText(d.invoke, me, c) });
         if (from) noChip.add(from);
-        for (const x of out) void deliver(group ? { key: x.to, with: x.to, members: [], subject: "" } : o, { text: x.text });
-        if (group) $("tk-note").textContent = tf("{0}에게 보냈어요. 약속은 각자와의 대화에 있어요.", out.map((x) => d.nameOf(x.to)).join(", "));
+        if (!group) return void deliver(o, { text: out[0].text });
+        void Promise.all(out.map((x) => deliver({ key: x.to, with: x.to, members: [], subject: "" }, { text: x.text }))).then((ok) => {
+          if (open !== o) return;
+          const names = (y: boolean) => out.filter((_, i) => ok[i] === y).map((x) => d.nameOf(x.to)).join(", ");
+          const [went, left] = [names(true), names(false)];
+          $("tk-note").innerHTML = (went ? esc(tf("{0}에게 보냈어요. 약속은 각자와의 대화에 있어요.", went)) : "") + (left ? ` <span class="danger">${esc(tf("{0}에게는 못 보냈어요. 그 사람과의 대화에서 「다시 보내기」를 눌러 주세요.", left))}</span>` : "");
+        });
       },
     });
   }
@@ -613,7 +642,7 @@ export function wireTalkDm(d: DmDeps) {
   }
 
   /** 한 통 보내기 — 글·약속·친구 쪽지·사진이 모두 이 길로 간다. 누른 즉시 그리고, 못 보내면 그 자리에 「다시 보내기」. */
-  async function deliver(o: Open, x: { text?: string; reply?: string; at?: number; photo?: Ready }): Promise<void> {
+  async function deliver(o: Open, x: { text?: string; reply?: string; at?: number; photo?: Ready }): Promise<boolean> {
     const to = o.members.length > 2 ? o.members.filter((m) => m !== d.me()) : [o.with];
     const temp: DmMsg = { id: `pending:${Date.now()}:${Math.random()}`, from: d.me(), to: to[0] || "", at: x.at ?? Math.floor(Date.now() / 1000), text: x.text || "", wrap: "", ...(x.reply ? { reply: x.reply } : {}), ...(x.photo ? { photo: true, width: x.photo.width, height: x.photo.height } : {}) };
     if (x.photo) keepPhoto(temp.id, x.photo.url);
@@ -631,12 +660,14 @@ export function wireTalkDm(d: DmDeps) {
       if (Array.isArray(r?.failed) && r.failed.length) $("tk-note").textContent = tf("{0}명에게는 아직 못 갔어요. 잠시 뒤 다시 보내 주세요.", r.failed.length);
       if (open?.key === o.key) paintThread();
       void refresh(true);
+      return true;
     } catch (e) {
       const id = `pending:x:${temp.id}`;
       if (x.photo) { kept.set(id, x.photo); movePhoto(temp.id, id); }
       msgs.set(o.key, (msgs.get(o.key) || []).map((m) => m.id === temp.id ? { ...m, id } : m));
       if (open?.key === o.key) paintThread();
       $("tk-note").innerHTML = `<span class="danger">${esc(d.errText(e))}</span>`;
+      return false;
     }
   }
   /** 골라 둔 사진을 줄여 보낸다. 읽지 못하면 false(고른 것을 그대로 둔다). */

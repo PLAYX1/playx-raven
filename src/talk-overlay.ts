@@ -1,7 +1,7 @@
 /** 대화 위에 뜨는 창(초대장·약속 만들기·사진 크게) 공통 — Esc·바깥 누르기로 닫고, 닫으면 손이 있던 자리로 돌아간다. */
 let top: { el: HTMLElement; close: () => void } | null = null;
 if (typeof document !== "undefined") document.addEventListener("keydown", (ev) => {
-  if (!top || !top.el.isConnected) return;
+  if (!top || !top.el.isConnected || document.activeElement?.closest(".cd-wrap, #askwrap")) return;
   if (ev.key === "Escape" && !ev.isComposing) { ev.preventDefault(); ev.stopImmediatePropagation(); top.close(); return; }
   if (ev.key !== "Tab") return;
   const all = [...top.el.querySelectorAll<HTMLElement>("button, input, [tabindex='0']")].filter((x) => !(x as HTMLButtonElement).disabled && x.offsetParent !== null);

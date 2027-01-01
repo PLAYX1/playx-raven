@@ -59,19 +59,23 @@ if (isPackLang(lang) && !loadPackSync(lang)) lang = "en";
 /** 예전 이름 그대로 — 켤 때 읽기는 이미 끝났다. */
 export const packReady: Promise<void> = Promise.resolve();
 
+/** 사전에 **제 이름으로 든 글자**만. 남이 쓴 말 「constructor」가 자바스크립트 내장 함수로 나와 화면이 멈춘 일(01-01). */
+const own = (d: Record<string, string> | undefined, s: string): string | undefined => {
+  const v: unknown = d && Object.prototype.hasOwnProperty.call(d, s) ? d[s] : undefined;
+  return typeof v === "string" ? v : undefined;
+};
 /** 한 마디를 옮긴다. 없으면 **한국어 그대로** — 빈 자리보다 낫다. 유럽어에 없으면 영어. */
 export function t(s: string): string {
   if (lang === "ko") return s;
-  if (isPackLang(lang)) return packText(lang, s) || DICT.en?.[s] || s;
-  const d = DICT[lang];
-  return (d && d[s]) || s;
+  if (isPackLang(lang)) return packText(lang, s) || own(DICT.en, s) || s;
+  return own(DICT[lang], s) || s;
 }
 
 /** 이 말의 사전에 한국어 원문이 있나(영어로 내려가지 않고 정말 번역돼 있나). 시험·보고용. */
 export function hasOwnTranslation(s: string, l: Lang = lang): boolean {
   if (l === "ko") return true;
   if (isPackLang(l)) return !!packText(l, s);
-  return !!DICT[l]?.[s];
+  return !!own(DICT[l], s);
 }
 
 /** 라비 음성 받아쓰기 문구(ravi-voice-copy). 유럽어 사전에 없으면 undefined. */

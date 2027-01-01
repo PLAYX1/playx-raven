@@ -8700,18 +8700,24 @@ function tk임시풍선(text: string): HTMLElement | null {
   return wrap;
 }
 
+/** 방금 복구 단어 확인을 마친 글(사진 앞에서 물었으면 두 번 묻지 않는다). */
+let tkSeedOk = "";
 /** again = 「다시 보내기」로 보내는 옛 글. 없으면 입력칸의 글을 보낸다(쓰던 새 글을 덮어쓰지 않는다). */
 async function talkSend(again?: string) {
   if (tkDmUi?.active()) {
     // 01-01 쪽지 사진 = 잠근 사진(폰과 같은 kind 15). 사진 한 통, 글이 있으면 이어서 한 통.
     const p = tkPhoto;
     if (p) {
-      const send = $("tk-send") as HTMLButtonElement;
+      const send = $("tk-send") as HTMLButtonElement, at = draftAt(), words = ($("tk-text") as HTMLTextAreaElement).value.trim();
       if (send.disabled) return;
+      if (words && !(await confirmSeedLeak(words))) return;
+      if (draftAt() !== at || tkPhoto !== p) return;
       send.disabled = true;
       const ok = await tkDmUi.sendPhoto(p).finally(() => { send.disabled = false; });
-      if (!ok) return;
-      if (tkPhoto === p) tkClearPhoto();
+      if (tkPhoto === p && ok) tkClearPhoto();
+      // 🔴 사진을 줄이는 사이 다른 대화로 옮겼으면 글은 보내지 않는다 — 거기에 쓰다 만 글이 나가게 된다(01-01 검토). 글은 원래 대화에 남아 있다.
+      if (!ok || draftAt() !== at) return;
+      tkSeedOk = words;
     }
     return void tkDmUi.send();
   }
@@ -21756,7 +21762,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     },
     openSquare: () => openFeed(),
     showPerson: (pk) => void tkShowPerson(pk),
-    seedGuard: (text: string) => confirmSeedLeak(text),
+    seedGuard: (text: string) => { const ok = !!text && text === tkSeedOk; tkSeedOk = ""; return ok ? Promise.resolve(true) : confirmSeedLeak(text); },
     follows: async () => { if (!tkFollows) await tkLoadFollows(); return tkFollows; },
     follow: async (pk) => {
       const r = await invoke<any>("talk_follow_set", { pubkey: pk, follow: true });

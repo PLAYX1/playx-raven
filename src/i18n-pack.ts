@@ -54,7 +54,8 @@ export function loadPackSync(l: string): boolean {
 export const packLoaded = (l: string): boolean => isPackLang(l) && !!packs[l];
 /** 유럽어 사전의 번역(없으면 undefined → 부르는 쪽이 영어로 내린다). 유럽어가 아니면 undefined. */
 export function packText(l: string, s: string): string | undefined {
-  return isPackLang(l) ? packs[l]?.dict[s] : undefined;
+  const d = isPackLang(l) ? packs[l]?.dict : undefined, v: unknown = d && Object.prototype.hasOwnProperty.call(d, s) ? d[s] : undefined;
+  return typeof v === "string" ? v : undefined;
 }
 /** 라비 음성 받아쓰기 문구(ravi-voice-copy). */
 export function packVoice(l: string, key: string): string | undefined {

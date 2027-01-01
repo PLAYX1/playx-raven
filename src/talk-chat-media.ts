@@ -29,8 +29,31 @@ export function tally(list: readonly Reaction[], me: string): Map<string, Tally[
 export type Ready = { bytes: Uint8Array; url: string; width: number; height: number };
 const EDGE = 1600, PNG_MAX = 2 * 1024 * 1024;
 const sizeOf = (url: string) => new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("JPG·PNG·GIF·WebP 사진만 보낼 수 있어요.")); i.src = url; });
+/** GIF 에서 그림과 반복 표시만 남긴다(적어 둔 글·앱 정보·끝에 붙은 것은 뗀다). 모양이 어긋나면 보내지 않는다. */
+export function cleanGif(b: Uint8Array): Uint8Array {
+  const bad = () => new Error("사진을 읽지 못했습니다.");
+  const keep: Uint8Array[] = [];
+  const table = (flag: number) => flag & 0x80 ? 3 * (2 << (flag & 7)) : 0;
+  const blocks = (p: number) => { while (b[p]) p += b[p] + 1; if (p >= b.length) throw bad(); return p + 1; };
+  let p = 13 + table(b[10]);
+  keep.push(b.subarray(0, p));
+  while (p < b.length && b[p] !== 0x3b) {
+    const from = p;
+    if (b[p] === 0x2c) { p = blocks(p + 10 + table(b[p + 9]) + 1); keep.push(b.subarray(from, p)); continue; }
+    if (b[p] !== 0x21) throw bad();
+    const kind = b[p + 1];
+    p = blocks(p + 2);
+    const loop = kind === 0xff && /^(NETSCAPE2\.0|ANIMEXTS1\.0)$/.test(String.fromCharCode(...b.subarray(from + 3, from + 14))) && p - from === 19;
+    if (kind === 0xf9 || loop) keep.push(b.subarray(from, p));
+  }
+  const out = new Uint8Array(keep.reduce((n, x) => n + x.length, 1));
+  let at = 0;
+  for (const x of keep) { out.set(x, at); at += x.length; }
+  out[at] = 0x3b;
+  return out;
+}
 /**
- * 보내기 전에 줄인다(긴 쪽 1600). 다시 그리므로 사진에 붙은 **찍은 곳·기기 정보가 떨어진다.** 움직이는 그림(GIF)만 그대로 보낸다.
+ * 보내기 전에 줄인다(긴 쪽 1600). 다시 그리므로 사진에 붙은 **찍은 곳·기기 정보가 떨어진다.** 움직이는 그림(GIF)은 그림만 남기고 적힌 정보를 뗀다(cleanGif).
  */
 export async function shrinkPhoto(src: Blob): Promise<Ready> {
   const head = new Uint8Array(await src.slice(0, 8).arrayBuffer());
@@ -39,7 +62,7 @@ export async function shrinkPhoto(src: Blob): Promise<Ready> {
   try {
     const img = await sizeOf(url), w = img.naturalWidth, h = img.naturalHeight;
     if (!w || !h) throw new Error("JPG·PNG·GIF·WebP 사진만 보낼 수 있어요.");
-    if (gif) return { bytes: new Uint8Array(await src.arrayBuffer()), url: URL.createObjectURL(src), width: w, height: h };
+    if (gif) { const bytes = cleanGif(new Uint8Array(await src.arrayBuffer())); return { bytes, url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/gif" })), width: w, height: h }; }
     const k = Math.min(1, EDGE / Math.max(w, h)), c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
     const g = c.getContext("2d")!;
@@ -58,7 +81,7 @@ export async function shrinkPhoto(src: Blob): Promise<Ready> {
 }
 
 /** 푼 사진(이 창이 켜져 있는 동안 · 최근 60장). 값이 "" 이면 못 연 것. */
-const shown = new Map<string, string>(), loading = new Map<string, Promise<string>>();
+const shown = new Map<string, string>(), loading = new Set<string>();
 export const photoUrl = (id: string): string | undefined => shown.get(id);
 export function keepPhoto(id: string, url: string) {
   const old = shown.get(id);
@@ -76,17 +99,19 @@ function blobOf(data: string): string {
   for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i);
   return URL.createObjectURL(new Blob([b], { type: m[1] }));
 }
-export function loadPhoto(invoke: <T>(c: string, a?: Record<string, unknown>) => Promise<T>, id: string): Promise<string> {
-  const was = loading.get(id);
-  if (was) return was;
-  const run = (async () => {
+/** 사진 받기 — 한 번에 셋까지. 같은 사진을 다시 부르면 아무것도 하지 않는다(받은 뒤 done 은 **한 번만**). */
+const waiting: (() => void)[] = [];
+let busy = 0;
+export function loadPhoto(invoke: <T>(c: string, a?: Record<string, unknown>) => Promise<T>, id: string, done: (id: string) => void) {
+  if (loading.has(id)) return;
+  loading.add(id);
+  const run = async () => {
     let url = "";
     try { const d = await invoke<string | null>("talk_dm_photo", { id }); url = d ? blobOf(d) : ""; } catch { /* 아래 빈 값 */ }
-    keepPhoto(id, url);
-    return url;
-  })().finally(() => loading.delete(id));
-  loading.set(id, run);
-  return run;
+    keepPhoto(id, url); loading.delete(id); busy--; waiting.shift()?.(); done(id);
+  };
+  const go = () => { busy++; void run(); };
+  if (busy < 3) go(); else waiting.push(go);
 }
 
 /** 사진 크게 보기. */

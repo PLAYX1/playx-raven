@@ -203,6 +203,38 @@ pub(crate) fn local_cipher(hash: &str) -> Option<Vec<u8>> {
 pub(crate) fn is_image(b: &[u8]) -> bool { image_kind(b).is_some() }
 pub(crate) fn image_mime(b: &[u8]) -> Option<&'static str> { image_kind(b).map(|(_, m)| m) }
 
+/// 머리글에 적힌 가로·세로(JPG·PNG·GIF·WebP). 못 읽으면 None.
+pub(crate) fn dims(b: &[u8]) -> Option<(u64, u64)> {
+    let be = |i: usize, n: usize| b.get(i..i + n).map(|s| s.iter().fold(0u64, |a, x| a << 8 | *x as u64));
+    let le = |i: usize, n: usize| b.get(i..i + n).map(|s| s.iter().rev().fold(0u64, |a, x| a << 8 | *x as u64));
+    match image_mime(b)? {
+        "image/png" => Some((be(16, 4)?, be(20, 4)?)),
+        "image/gif" => Some((le(6, 2)?, le(8, 2)?)),
+        "image/webp" => match b.get(12..16)? {
+            b"VP8X" => Some((le(24, 3)? + 1, le(27, 3)? + 1)),
+            b"VP8L" => { let v = le(21, 4)?; Some(((v & 0x3fff) + 1, (v >> 14 & 0x3fff) + 1)) }
+            b"VP8 " => Some((le(26, 2)? & 0x3fff, le(28, 2)? & 0x3fff)),
+            _ => None,
+        },
+        "image/jpeg" => {
+            let mut i = 2;
+            loop {
+                if *b.get(i)? != 0xff { return None; }
+                let m = *b.get(i + 1)?;
+                if m == 0xff { i += 1; continue; }
+                if matches!(m, 0xc0..=0xcf) && !matches!(m, 0xc4 | 0xc8 | 0xcc) { return Some((be(i + 7, 2)?, be(i + 5, 2)?)); }
+                if m == 0x01 || matches!(m, 0xd0..=0xd8) { i += 2; continue; }
+                i += 2 + be(i + 2, 2)?.max(2) as usize;
+            }
+        }
+        _ => None,
+    }
+}
+/// 펼쳐도 괜찮은 크기인가(5천만 점까지 — 요즘 폰 사진은 들어간다).
+pub(crate) fn fair_size(b: &[u8]) -> bool {
+    dims(b).is_some_and(|(w, h)| w > 0 && h > 0 && w <= 20_000 && h <= 20_000 && w * h <= 50_000_000)
+}
+
 /// 받을 것 하나: (주소, 지문, 종류, 출처 글 번호).
 type Want = (String, String, &'static str, String);
 
@@ -446,5 +478,22 @@ mod tests {
         FULL.store(false, std::sync::atomic::Ordering::Relaxed);
         std::env::remove_var("PLAYX_RAVEN_HOME");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// 01-01 머리글 크기 — 눌러 담은 초대형 그림은 열지 않는다.
+    #[test]
+    fn photo_size_from_header() {
+        let png = |w: u32, h: u32| { let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec(); b.extend(w.to_be_bytes()); b.extend(h.to_be_bytes()); b };
+        assert_eq!(dims(&png(1600, 800)), Some((1600, 800)));
+        assert!(fair_size(&png(8000, 6000)) && !fair_size(&png(20_000, 20_000)) && !fair_size(&png(30_000, 10)) && !fair_size(&png(0, 10)));
+        assert_eq!(dims(b"GIF89a\x40\x01\xf0\x00"), Some((320, 240)));
+        // JPG: 앞에 다른 덩어리(APP0)가 있어도 크기 칸을 찾는다.
+        let jpg = [&[0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 1][..], &[0xff, 0xff, 0xc2, 0, 11, 8, 0x03, 0x20, 0x06, 0x40, 3]].concat();
+        assert_eq!(dims(&jpg), Some((1600, 800)));
+        let webp = |tag: &[u8], rest: &[u8]| [b"RIFF\0\0\0\0WEBP", tag, rest].concat();
+        assert_eq!(dims(&webp(b"VP8X", &[10, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0x06, 0, 0x1f, 0x03, 0])), Some((1600, 800)));
+        assert_eq!(dims(&webp(b"VP8 ", &[0, 0, 0, 0, 0, 0, 0, 0x9d, 1, 0x2a, 0x40, 0x06, 0x20, 0x03])), Some((1600, 800)));
+        assert_eq!(dims(&webp(b"VP8L", &[0, 0, 0, 0, 0x2f, 0x3f, 0xc6, 0xc7, 0])), Some((1600, 800)));
+        for bad in [&b"GIF89a"[..], &[0xff, 0xd8, 0xff], b"RIFF\0\0\0\0WEBPxxxx", b""] { assert!(!fair_size(bad)); }
     }
 }

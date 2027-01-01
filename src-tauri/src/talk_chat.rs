@@ -54,7 +54,19 @@ pub fn talk_dropped_photo(path: String) -> Result<tauri::ipc::Response, String> 
 
 /// 못 보낸 사진을 다시 보낼 때 같은 암호문을 쓴다 — 첫 번이 사실은 닿았어도 같은 쪽지 번호라 두 번 안 보인다.
 /// 열쇠를 돌려쓰지 않게 **같은 사람·같은 시각·같은 사진**일 때만.
-static LAST: Mutex<Option<(String, DmFile)>> = Mutex::new(None);
+/// 여러 장이 밀려 있어도 저마다 제 암호문을 쓴다(최근 16장).
+static LAST: Mutex<Vec<(String, DmFile)>> = Mutex::new(Vec::new());
+fn tried_file(same: &str) -> Option<DmFile> {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == same).map(|(_, f)| f.clone())
+}
+fn keep_tried(same: &str, f: Option<&DmFile>) {
+    let mut v = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|(k, _)| k != same);
+    if let Some(f) = f {
+        v.push((same.to_string(), f.clone()));
+        if v.len() > 16 { v.remove(0); }
+    }
+}
 
 /// 사진 한 장 보내기(1:1·단톡 · NIP-17 kind 15). 사진은 이 안에서 잠근 뒤 올라간다.
 #[tauri::command]
@@ -70,14 +82,13 @@ pub async fn talk_dm_photo_send(to: Vec<String>, subject: Option<String>, bytes:
     let same = format!("{}|{t}|{}", who.join(","), hex::encode(Sha256::digest(&bytes)));
     let mut sk = crate::talk::signing_key()?;
     let out = async {
-        let old = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| *k == same).map(|(_, f)| f.clone());
-        let file = match old {
+        let file = match tried_file(&same) {
             Some(f) => f,
             None => {
                 let mut f = crate::talk_private::upload_sealed(&sk, &bytes, mime).await?;
                 let fit = |n: Option<u64>| n.filter(|n| (1..=20_000).contains(n)).unwrap_or(0);
                 (f.width, f.height) = (fit(width), fit(height));
-                *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((same, f.clone()));
+                keep_tried(&same, Some(&f));
                 f
             }
         };
@@ -86,7 +97,7 @@ pub async fn talk_dm_photo_send(to: Vec<String>, subject: Option<String>, bytes:
     .await;
     crate::words::wipe_bytes(&mut sk);
     if out.is_ok() {
-        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        keep_tried(&same, None);
     }
     out
 }
@@ -247,5 +258,19 @@ mod tests {
         assert!(sign_say(&key(1), &h, "pay", 1).is_err());
         assert!(sign_say(&key(1), "짧은 글", "agree", 1).is_err());
         assert!(sign_say(&key(1), &h, "agree", 0).is_err());
+    }
+
+    /// 01-01 밀린 사진이 여러 장이어도 저마다 제 암호문으로 다시 간다 · 보낸 것만 잊는다.
+    #[test]
+    fn each_waiting_photo_keeps_its_cipher() {
+        let f = |w: u64| DmFile { width: w, ..Default::default() };
+        keep_tried("t-a", Some(&f(1)));
+        keep_tried("t-b", Some(&f(2)));
+        keep_tried("t-b", None);
+        assert_eq!(tried_file("t-a").map(|x| x.width), Some(1));
+        assert!(tried_file("t-b").is_none());
+        for i in 0..20 { keep_tried(&format!("t-{i}"), Some(&f(i))); }
+        assert!(tried_file("t-a").is_none() && tried_file("t-19").is_some());
+        assert!(LAST.lock().unwrap_or_else(|e| e.into_inner()).len() <= 16);
     }
 }

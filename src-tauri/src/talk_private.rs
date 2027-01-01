@@ -51,7 +51,7 @@ fn tag_d(e: &Value) -> Option<&str> {
 // ── 암호 사진(DmFile) ────────────────────────────────────────────────
 
 /// 쪽지 암호 사진과 같은 모양(폰 cleanDmFile).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DmFile { pub url: String, pub mime: String, pub key: String, pub nonce: String, pub sha256: String, pub plain_sha256: String, pub size: u64, pub width: u64, pub height: u64 }
 
 impl DmFile {
@@ -441,6 +441,8 @@ pub(crate) async fn data_url(f: &DmFile) -> Result<Option<String>, String> {
     let Some(plain) = open_photo(&cipher, f) else { return Ok(None) };
     // 🔴 적힌 종류가 아니라 바이트로 본 종류를 쓴다.
     let Some(mime) = crate::my_photos::image_mime(&plain) else { return Ok(None) };
+    // 몇 MB 로 눌러 담은 초대형 그림이 저절로 열려 창이 죽지 않게.
+    if !crate::my_photos::fair_size(&plain) { return Ok(None); }
     Ok(Some(format!("data:{};base64,{}", mime, base64::engine::general_purpose::STANDARD.encode(&plain))))
 }
 

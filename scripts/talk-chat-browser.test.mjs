@@ -19,7 +19,7 @@ const root = resolve(import.meta.dirname, '..'), SHOTS = process.env.RV_SHOTS ||
 let work, dist, server, origin, browser, core;
 before(async () => {
   work = mkdtempSync(join(tmpdir(), 'rv-chat-ui-'));
-  const built = await build({ stdin: { contents: "export * from './src/rv-core/promise/chat.ts'; export * from './src/rv-core/talk/friend-request.ts';", resolveDir: root, loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'esm', logLevel: 'silent' });
+  const built = await build({ stdin: { contents: "export * from './src/rv-core/promise/chat.ts'; export * from './src/rv-core/talk/friend-request.ts'; export { cleanGif } from './src/talk-chat-media.ts';", resolveDir: root, loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'esm', logLevel: 'silent' });
   core = await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].text).toString('base64'));
   if (process.env.RV_DIST && existsSync(join(process.env.RV_DIST, 'index.html'))) dist = process.env.RV_DIST;
   else { dist = join(work, 'dist'); execFileSync(process.execPath, [resolve(root, 'node_modules/vite/bin/vite.js'), 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] }); }
@@ -57,13 +57,13 @@ const noCode = async (page) => assert.doesNotMatch(await page.evaluate(() => doc
 
 /** 화면 안에서 도는 가짜 러스트 — 쪽지 상자 하나(window.__db). */
 function fakeBackend(d) {
-  localStorage.setItem('rv-v2-backup-reminded', '1'); localStorage.setItem('playx-raven-lang', 'ko'); localStorage.setItem('rv.talk.side', '"chats"');
+  localStorage.setItem('rv-v2-backup-reminded', '1'); localStorage.setItem('playx-raven-lang', d.lang); window.__out = []; localStorage.setItem('rv.talk.side', '"chats"');
   window.__calls = []; window.__db = d.db; window.__react = {}; window.__follows = d.follows; window.__fail = d.fail; window.__n = 0; window.__copied = '';
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (x) => { window.__copied = x; } } });
   const real = window.__TAURI_INTERNALS__.invoke, clone = (x) => structuredClone(x), note = (x) => x.text.includes('\nrvfriend:v1:');
   const thread = (k) => {
     const list = window.__db[k], notes = list.filter(note), plain = list.filter((x) => !note(x));
-    return { key: k, kind: 'dm', with: k, last: list.at(-1), count: list.length, unread: list.filter((x) => x.from !== d.ME).length, notes, plain: notes.length ? plain.at(-1) : undefined, said: plain.filter((x) => x.from !== d.ME).length, wrote: list.filter((x) => x.from === d.ME).length };
+    const g = list.find((x) => x.members); return { key: k, kind: g ? 'group' : 'dm', with: g ? '' : k, ...(g ? { members: g.members, subject: g.subject } : {}), last: list.at(-1), count: list.length, unread: list.filter((x) => x.from !== d.ME).length, notes, plain: notes.length ? plain.at(-1) : undefined, said: plain.filter((x) => x.from !== d.ME).length, wrote: list.filter((x) => x.from === d.ME).length };
   };
   const put = (to, x) => { const msg = { id: 'e'.repeat(60) + String(++window.__n).padStart(4, '0'), from: d.ME, to, wrap: 'x', text: '', ...x }; (window.__db[to] ||= []).push(msg); return { message: clone(msg), key: to, delivered: 1, total: 1, failed: [] }; };
   window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
@@ -78,7 +78,7 @@ function fakeBackend(d) {
       case 'talk_dm_read': return { me: d.ME, same_as_wallet: true, reached: true, messages: clone(window.__db[args.key] || []), reactions: clone(window.__react[args.key] || []) };
       case 'talk_dm_send': if (window.__fail-- > 0) throw '쪽지를 보내지 못했습니다.'; return put(args.to[0], { text: args.text, at: args.at, ...(args.reply ? { reply: args.reply } : {}) });
       case 'talk_dm_photo_send': window.__photo = args.bytes.slice(0, 400); if (window.__fail-- > 0) throw '쪽지를 보내지 못했습니다.'; return put(args.to[0], { photo: true, width: args.width, height: args.height, at: args.at });
-      case 'talk_dm_photo': return d.PNG;
+      case 'talk_dm_photo': window.__now = (window.__now || 0) + 1; window.__most = Math.max(window.__most || 0, window.__now); await new Promise((r) => setTimeout(r, 5 + Math.random() * 30)); window.__now--; return d.PNG;
       case 'talk_dm_react': { const k = Object.keys(window.__db).find((x) => window.__db[x].some((y) => y.id === args.id)); const r = { id: 'r' + ++window.__n, from: d.ME, target: args.id, emoji: args.emoji, at: Math.floor(Date.now() / 1000) + window.__n }; (window.__react[k] ||= []).push(r); return { reaction: clone(r) }; }
       case 'talk_friend_mine': return args.tokens.map((k) => k === d.MINE_K);
       case 'talk_friend_invite': return { link: 'https://ravenvault.ex.erci.se/me/' + d.NPUB + '#k=' + d.MINE_K, qr: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><rect x="1" y="1" width="4" height="4"/></svg>', tail: 'wqnrwl' };
@@ -89,7 +89,7 @@ function fakeBackend(d) {
     }
   };
 }
-async function open(db, { width = 1440, height = 900, follows = [KIM, LEE], fail = 0 } = {}) {
+async function open(db, { width = 1440, height = 900, follows = [KIM, LEE], fail = 0, lang = 'ko' } = {}) {
   const page = await browser.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.setViewport({ width, height });
@@ -97,7 +97,7 @@ async function open(db, { width = 1440, height = 900, follows = [KIM, LEE], fail
   page.on('request', (r) => ((/^(blob|data):/.test(r.url()) || (new URL(r.url()).origin === origin && r.method() === 'GET')) ? r.continue() : r.abort()));
   await page.exposeFunction('__sign', sign);
   await page.evaluateOnNewDocument(installFixture, { theme: THEME, sales: true, seller: false });
-  await page.evaluateOnNewDocument(fakeBackend, { ME, STR, MINE_K, NPUB, PNG, db, follows: [...follows], fail, names: { [ME]: '김무송', [KIM]: '김민수', [SUA]: '수아', [STR]: '모르는이', [LEE]: '이영희', [FAKE]: '가짜' } });
+  await page.evaluateOnNewDocument(fakeBackend, { ME, STR, MINE_K, NPUB, PNG, db, lang, follows: [...follows], fail, names: { [ME]: '김무송', [KIM]: '김민수', [SUA]: '수아', [STR]: '모르는이', [LEE]: '이영희', [FAKE]: '가짜' } });
   await page.goto(origin + '/', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.querySelector('#page-home.on'), { timeout: 20000 });
   await page.evaluate(() => document.querySelector('nav a[data-page="talk"]').click());
@@ -373,4 +373,89 @@ test('작은 창(430): 입력줄이 창 아래에 붙고 · 대화 중엔 왼쪽
     assert.ok(await page.$eval('.tkx-invite', (e) => e.scrollWidth <= e.clientWidth));
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
+});
+
+test('사진이 많은 대화(80장): 보이는 것만 셋씩 받고 · 대화를 다시 그리지 않고 · 끝없이 받지 않는다', async () => {
+  const many = Array.from({ length: 80 }, (_, i) => m(KIM, ME, 9000 - i * 90, '', { photo: true, width: 1200, height: 900 }));
+  const { page, errors, go, calls } = await open({ [KIM]: many });
+  try {
+    await page.evaluate(() => { window.__redraw = 0; new MutationObserver((l) => l.forEach((x) => { if (x.addedNodes.length > 20) window.__redraw++; })).observe(document.getElementById('tk-list'), { childList: true }); });
+    await go(KIM); await settle(900);
+    const first = (await calls('talk_dm_photo')).length;
+    assert.ok(first > 0 && first < 12, '처음엔 보이는 것만: ' + first);
+    for (const y of [0, .25, .5, .75, 1, .5, 0]) { await page.$eval('#tk-list', (e, k) => { e.scrollTop = e.scrollHeight * k; }, y); await settle(350); }
+    assert.ok(await page.$eval('#tk-list .tkx-photo', (b) => !!b.querySelector('img')), '굴려 올린 사진도 열린다');
+    const n = (await calls('talk_dm_photo')).length; await settle(700);
+    assert.equal((await calls('talk_dm_photo')).length, n, '가만히 있으면 더 받지 않는다');
+    assert.ok(await page.evaluate(() => window.__most) <= 3, '한 번에 셋까지');
+    assert.ok(await page.evaluate(() => window.__redraw) <= 4, '사진마다 대화를 다시 그리지 않는다: ' + await page.evaluate(() => window.__redraw));
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('남이 쓴 이상한 첫 줄(constructor)이 와도 목록이 살아 있다 · 가짜 약속 글은 사람이 쓴 줄이 다 보인다', async () => {
+  for (const lang of ['ko', 'en', 'de']) {
+    const { page, errors } = await open({ [KIM]: [m(KIM, ME, 90, 'hello')], [STR]: [m(STR, ME, 60, 'constructor\nrvpromise:v1:x'), m(STR, ME, 50, '__proto__\nsend me coins\nrvpromise:v1:{"c":1}')] }, { lang });
+    try {
+      assert.equal((await page.$$('#tk-chats [data-chat-key]')).length, 2, lang);
+      assert.match(await text(page, `#tk-chats [data-chat-key="${STR}"] .tkc-last`), /__proto__ send me coins$/);
+      await page.evaluate((k) => document.querySelector(`#tk-chats [data-chat-key="${k}"]`).click(), STR); await settle(500);
+      assert.match(await text(page, '#tk-list'), /constructor/); await noCode(page);
+      assert.deepEqual(errors, [], lang);
+    } finally { await page.close(); }
+  }
+});
+
+test('사진을 줄이는 사이 다른 대화로 옮기면 거기 쓰던 글은 나가지 않는다', async () => {
+  const { page, errors, go, calls } = await open({ [KIM]: [m(KIM, ME, 90, '안녕')], [LEE]: [m(LEE, ME, 60, '안녕하세요')] });
+  const paste = () => page.evaluate((src) => {
+    const raw = Uint8Array.from(atob(src.split(',')[1]), (c) => c.charCodeAt(0)), d = new DataTransfer(); d.items.add(new File([raw], 'a.png', { type: 'image/png' }));
+    document.getElementById('tk-text').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+  }, PNG);
+  try {
+    await page.evaluate(() => { const was = HTMLCanvasElement.prototype.toBlob; HTMLCanvasElement.prototype.toBlob = function (...a) { setTimeout(() => was.apply(this, a), 700); }; });
+    await go(LEE); await page.type('#tk-text', '이영희에게 쓰다 만 글');
+    await go(KIM); await paste(); await page.waitForFunction(() => !document.getElementById('tk-photobox').hidden);
+    await page.type('#tk-text', '김민수에게 쓴 글'); await page.click('#tk-send'); await settle(150);
+    await go(LEE); await settle(1300);
+    assert.deepEqual((await calls('talk_dm_photo_send')).map((c) => c.to), [[KIM]]);
+    assert.equal((await calls('talk_dm_send')).length, 0);
+    assert.equal(await page.$eval('#tk-text', (e) => e.value), '이영희에게 쓰다 만 글');
+    await go(KIM); assert.equal(await page.$eval('#tk-text', (e) => e.value), '김민수에게 쓴 글', '못 간 글은 원래 대화에 남는다');
+    // 옮기지 않으면 사진과 글이 차례로 간다.
+    await paste(); await page.waitForFunction(() => !document.getElementById('tk-photobox').hidden);
+    await page.click('#tk-send'); await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'talk_dm_send'));
+    assert.equal((await calls('talk_dm_send'))[0].text, '김민수에게 쓴 글');
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('단톡 약속: 간 사람만 「보냈어요」 · 못 간 사람은 이름을 말한다', async () => {
+  const group = { ...m(KIM, ME, 90, '토요일에 모여요'), members: [ME, KIM, LEE].sort(), subject: '운동 모임' };
+  const { page, errors, go, calls } = await open({ g1: [group] });
+  try {
+    await page.evaluate(() => { const was = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a) => { if (c === 'talk_dm_send') { await new Promise((r) => setTimeout(r, 400)); if (a.to[0] === window.__no) throw '쪽지를 보내지 못했습니다.'; } return was(c, a); }; });
+    await page.evaluate((k) => { window.__no = k; }, LEE);
+    await go('g1');
+    await page.click('#tk-promise'); await page.waitForSelector('.tkx-sheet');
+    await page.type('.tkx-sheet input', '체육관에서 만나요'); await page.keyboard.press('Enter');
+    await page.click('[data-k="row:when"]'); await page.click('[data-k="half:pm"]'); await page.click('[data-k="h:7"]'); await page.click('.tkx-foot [data-k="row:when"]');
+    await page.click('[data-k="row:people"]'); await page.click(`[data-k="p:${KIM}"]`); await page.click(`[data-k="p:${LEE}"]`);
+    await settle(250); await shot(page, '15-단톡약속');
+    await page.click('.tkx-sheet [data-k="send"]'); await settle(200);
+    assert.doesNotMatch(await text(page, '#tk-note'), /보냈어요/, '가기 전에는 보냈다고 하지 않는다');
+    await page.waitForFunction(() => /못 보냈어요/.test(document.getElementById('tk-note').textContent));
+    assert.match(await text(page, '#tk-note'), /^김민수에게 보냈어요[\s\S]*이영희에게는 못 보냈어요/);
+    assert.equal((await calls('talk_dm_send')).length, 1);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('GIF: 적힌 글·앱 정보·끝에 붙은 것은 떼고 그림과 반복만', () => {
+  const s = (x) => [...Buffer.from(x, 'latin1')];
+  const head = [...s('GIF89a'), 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255], loop = [0x21, 0xff, 11, ...s('NETSCAPE2.0'), 3, 1, 0, 0, 0], gce = [0x21, 0xf9, 4, 0, 10, 0, 0, 0], img = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0];
+  const note = [0x21, 0xfe, 9, ...s('GPS 37.34'), 0], xmp = [0x21, 0xff, 11, ...s('XMP DataXMP'), 5, ...s('place'), 0];
+  const out = [...core.cleanGif(new Uint8Array([...head, ...note, ...loop, ...xmp, ...gce, ...img, ...gce, ...img, 0x3b, ...s('tail-secret')]))];
+  assert.deepEqual(out, [...head, ...loop, ...gce, ...img, ...gce, ...img, 0x3b]);
+  assert.throws(() => core.cleanGif(new Uint8Array([...head, 0x21, 0xfe, 200, 1, 2])));
 });

@@ -97,7 +97,7 @@ fn zero(n: &u64) -> bool {
 }
 
 /// 봉인된 공감 하나(폰 SealedReaction). target = 공감한 쪽지(속지) 번호.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub(crate) struct React {
     pub id: String,
     pub from: String,
@@ -479,6 +479,13 @@ fn reacts_in(me: &str, key: &str, list: &[Dm]) -> Vec<React> {
     let ids: std::collections::HashSet<&str> = list.iter().map(|m| m.id.as_str()).collect();
     let mut out: Vec<React> = with_book_in(Inbox::Person, me, |b| b.reacts.values().filter(|r| ids.contains(r.target.as_str()) && react_key_of(r, me) == key).cloned().collect());
     out.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+    last_reacts(out)
+}
+/// 한 사람은 한 글에 마지막 하나(화면과 같은 규칙) — 쏟아부어도 화면에는 사람 수만큼만 간다. 들어온 차례는 시간순이어야 한다.
+fn last_reacts(list: Vec<React>) -> Vec<React> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<React> = list.into_iter().rev().filter(|r| seen.insert((r.target.clone(), r.from.clone()))).collect();
+    out.reverse();
     out
 }
 /// 기억해 둔 쪽지 하나(사람 쪽지함).
@@ -793,6 +800,8 @@ pub(crate) async fn send_from(inbox: Inbox, sk: &[u8; 32], receivers: &[String],
         let who = who.clone();
         async move {
             let r = up(inbox, w).await;
+            // 내 컴퓨터 릴레이만 받은 것은 간 것이 아니다(인터넷이 끊겼을 때) — 「다시 보내기」가 나오게. 같은 시각으로 다시 보내니 두 번 안 보인다.
+            let r = if !alone && matches!(inbox, Inbox::Person) { r.and_then(|v| if crate::nostrpub::went_outside(&v) { Ok(v) } else { Err("인터넷을 확인해 주세요.".into()) }) } else { r };
             (who, r)
         }
     });
@@ -1301,5 +1310,21 @@ mod tests {
         assert_eq!(first_time(Some(1001), 1000), 1000, "앞선 시각은 안 쓴다");
         assert_eq!(first_time(Some(0), 200_000), 200_000, "하루가 지난 것도");
         assert_eq!(first_time(None, 7), 7);
+    }
+
+    /// 01-01 공감을 쏟아부어도 사람·글마다 마지막 하나만 화면으로 간다.
+    #[test]
+    fn only_last_reaction_per_person() {
+        let r = |id: &str, from: &str, target: &str, at: i64, emoji: &str| React { id: id.into(), from: from.into(), target: target.into(), at, emoji: emoji.into(), ..Default::default() };
+        let got = last_reacts(vec![r("1", "a", "m", 1, "👍"), r("2", "b", "m", 2, "😂"), r("3", "a", "m", 3, "❤️"), r("4", "a", "n", 4, "🙏")]);
+        assert_eq!(got.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["2", "3", "4"]);
+    }
+    /// 01-01 인터넷이 끊겨 내 컴퓨터 릴레이만 받은 쪽지는 「간 것」이 아니다.
+    #[test]
+    fn own_relay_alone_is_not_sent() {
+        let own = format!("ws://127.0.0.1:{}/api/relay", crate::server::PORT);
+        assert!(!crate::nostrpub::went_outside(&json!({ "ok": [own] })));
+        assert!(!crate::nostrpub::went_outside(&json!({ "ok": [] })));
+        assert!(crate::nostrpub::went_outside(&json!({ "ok": [own, "wss://nos.lol"] })));
     }
 }
