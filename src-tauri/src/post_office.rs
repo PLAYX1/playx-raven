@@ -541,16 +541,13 @@ pub fn classify(e: &Value, me: Option<&str>) -> Option<Kind> {
 /// 받은 것이 우체국 것이면 이 답이 붙는다(OK true). 「새로 저장」과 달리 열린 구독에 밀지 않는다.
 pub const TOOK: &str = "post: 맡았습니다";
 
-/// 맡는다. 돌려주는 값은 relay.rs `store` 와 같다(받았나, 까닭).
-pub fn take(e: Value, kind: Kind) -> (bool, String) {
-    if !on() {
-        return (false, "이 릴레이는 가게 글만 받습니다".into());
+/// 맡을 수 있는 모양인가 → (서명이 덮는 일곱 칸만 남긴 글, 누구 칸, 크기). 안 되면 까닭.
+fn checked(e: &Value, kind: Kind, now: i64) -> Result<(Value, String, usize), &'static str> {
+    if !crate::relay::verify(e) {
+        return Err("invalid: 서명이 맞지 않습니다");
     }
-    if !crate::relay::verify(&e) {
-        return (false, "invalid: 서명이 맞지 않습니다".into());
-    }
-    if kind == Kind::Note && crate::relay::is_gone(&e) {
-        return (false, "blocked: 지운 글입니다".into());
+    if kind == Kind::Note && crate::relay::is_gone(e) {
+        return Err("blocked: 지운 글입니다");
     }
     // 서명이 덮는 일곱 칸만(relay.rs 와 같다).
     let e = json!({
@@ -559,25 +556,48 @@ pub fn take(e: Value, kind: Kind) -> (bool, String) {
     });
     let size = serde_json::to_vec(&e).map(|b| b.len()).unwrap_or(usize::MAX);
     if size > crate::relay::MAX_EVENT_BYTES {
-        return (false, "invalid: 글이 너무 큽니다".into());
+        return Err("invalid: 글이 너무 큽니다");
     }
     let Some(key) = key_of(&e, kind) else {
-        return (false, "invalid: 받는 사람이 하나 적혀 있어야 합니다".into());
+        return Err("invalid: 받는 사람이 하나 적혀 있어야 합니다");
     };
-    let now = now_secs();
     let at = e.get("created_at").and_then(Value::as_i64).unwrap_or(0);
     if at > now + 900 {
-        return (false, "invalid: 시각이 미래입니다".into());
+        return Err("invalid: 시각이 미래입니다");
     }
-    // 겉봉 시각은 이틀까지 앞당겨진다 — 그만큼 너그럽게.
     let too_old = match kind {
-        Kind::Wrap => at < now - WRAP_KEEP_SECS - 2 * 86_400,
+        Kind::Wrap => wrap_too_old(&e, now),
         Kind::Note => at < now - NOTE_KEEP_SECS,
         Kind::Circle => false,
     };
     if too_old {
-        return (false, "invalid: 너무 오래된 글입니다".into());
+        return Err("invalid: 너무 오래된 글입니다");
     }
+    Ok((e, key, size))
+}
+
+/// 남의 것이면 맡지 않거나 벌써 지웠을 겉봉인가. 겉봉 시각은 이틀까지 앞당겨진다 — 그만큼 너그럽게.
+pub(crate) fn wrap_too_old(e: &Value, now: i64) -> bool {
+    e.get("created_at").and_then(Value::as_i64).unwrap_or(0) < now - WRAP_KEEP_SECS - 2 * 86_400
+}
+
+/// 이 겉봉을 우체국이 거절할 까닭(있으면). 창구만 연 컴퓨터는 주인 것에도 같은 잣대를 댄다(relay.rs) —
+/// 주인 것만 너그럽게 받으면 이름을 잔뜩 적은 겉봉 한 통으로 주인이 그중에 있는지 알아낸다.
+pub(crate) fn wrap_refused(e: &Value) -> Option<&'static str> {
+    checked(e, Kind::Wrap, now_secs()).err()
+}
+
+/// 맡는다. 돌려주는 값은 relay.rs `store` 와 같다(받았나, 까닭).
+pub fn take(e: Value, kind: Kind) -> (bool, String) {
+    if !on() {
+        return (false, "이 릴레이는 가게 글만 받습니다".into());
+    }
+    let now = now_secs();
+    let (e, key, size) = match checked(&e, kind, now) {
+        Ok(x) => x,
+        Err(why) => return (false, why.into()),
+    };
+    let at = e.get("created_at").and_then(Value::as_i64).unwrap_or(0);
     if kind == Kind::Wrap {
         return crate::post_wraps::take(&e, &key, now);
     }
@@ -624,7 +644,9 @@ pub(crate) fn forget(pairs: &[(String, String)]) {
 
 // ── 내주기 ───────────────────────────────────────────────────────────────────
 
-fn list<'a>(f: &'a Value, key: &str) -> Vec<&'a str> {
+/// 물음에 적은 이름들 — 앞 64개까지. 주인 것이든 맡은 것이든 읽기·밀기·맞추기가 모두 이것 하나로 센다
+/// (세는 법이 다르면 그 차이로 주인이 드러난다).
+pub(crate) fn list<'a>(f: &'a Value, key: &str) -> Vec<&'a str> {
     f.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(MAX_LOOKUP_KEYS).collect()).unwrap_or_default()
 }
 

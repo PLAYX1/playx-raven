@@ -3145,6 +3145,18 @@ async fn api_order(
     )
 }
 
+/// 같은 와이파이의 기기(내 폰)가 이 컴퓨터의 **숫자 주소**로 곧바로 붙었나. 터널로 온 것, 다른 웹사이트가 연 연결은 아니다.
+/// 폰 앱은 Origin 에 붙은 주소를 그대로 적는다 — 그래서 「Origin 이 없거나 Host 와 같을 때」로 본다.
+fn same_wifi(peer: Option<std::net::IpAddr>, h: &HeaderMap) -> bool {
+    let text = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
+    let host = text("host");
+    let numeric = host.parse::<std::net::SocketAddr>().is_ok() || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok();
+    peer.is_some_and(|ip| !ip.is_loopback() && !crate::relay_share::ip_is_public(ip))
+        && !from_outside(h) && !h.contains_key("cf-connecting-ip") && !h.contains_key("x-forwarded-for")
+        && numeric
+        && (!h.contains_key("origin") || text("origin").split_once("://").is_some_and(|(_, o)| o == host))
+}
+
 /// 릴레이로 붙는 자리. 웹소켓으로 올라탄다.
 async fn relay_upgrade(req: axum::extract::Request) -> axum::response::Response {
     use axum::extract::FromRequestParts;
@@ -3164,10 +3176,11 @@ async fn relay_upgrade(req: axum::extract::Request) -> axum::response::Response 
                 // 01-02: 브라우저는 웹페이지가 연 연결에 늘 Origin 을 붙인다. 아무 웹사이트나 이 컴퓨터의 릴레이에 「안쪽 사람」으로 붙던 길이다.
                 //   우리 앱은 러스트에서 붙어 Origin 이 없다 — 있으면 바깥 사람으로 본다.
                 && !parts.headers.contains_key("origin");
+            let near = same_wifi(peer.map(|p| p.ip()), &parts.headers);
             // 11-28 부하 시험: 연결마다 읽기·쓰기 버퍼가 기본 128KB 씩이라 연결 1만 개에 2GB 를 잡았다 → 16KB · 밀린 쓰기 4MB 상한(느린 폰 하나가 메모리를 못 채우게).
             ws.max_message_size(512 * 1024).max_frame_size(512 * 1024)
                 .read_buffer_size(crate::relay::WS_BUFFER).write_buffer_size(crate::relay::WS_BUFFER).max_write_buffer_size(crate::relay::WS_MAX_BACKLOG)
-                .on_upgrade(move |s| crate::relay::serve_with(s, ip, private_ok)).into_response()
+                .on_upgrade(move |s| crate::relay::serve_near(s, ip, private_ok, near)).into_response()
         }
         Err(e) => e.into_response(),
     }
@@ -7752,6 +7765,21 @@ mod lan_mount_in_phone_router {
         b.push(0);
         std::fs::write(&tool, b).unwrap();
         assert!(crate::tunnel::find_cloudflared().is_none(), "바뀐 파일은 실행하지 않는다");
+    }
+
+    #[test]
+    fn only_my_phone_on_the_same_wifi_counts_as_near() {
+        let near = |ip: &str, hs: &[(&'static str, &str)]| {
+            let mut h = axum::http::HeaderMap::new();
+            for (k, v) in hs { h.insert(*k, v.parse().unwrap()); }
+            super::same_wifi(Some(ip.parse().unwrap()), &h)
+        };
+        let host = ("host", "192.168.0.5:8790");
+        assert!(near("192.168.0.9", &[host]) && near("192.168.0.9", &[host, ("origin", "http://192.168.0.5:8790")]));
+        assert!(!near("192.168.0.9", &[host, ("origin", "https://evil.example")]), "다른 웹사이트가 연 연결");
+        assert!(!near("192.168.0.9", &[("host", "evil.example:8790"), ("origin", "http://evil.example:8790")]), "이름을 이 컴퓨터로 돌린 웹사이트");
+        assert!(!near("127.0.0.1", &[host]) && !near("8.8.8.8", &[host]));
+        assert!(!near("192.168.0.9", &[host, ("cf-connecting-ip", "8.8.8.8")]) && !near("192.168.0.9", &[host, ("x-forwarded-for", "8.8.8.8")]));
     }
 
     /// 아무 웹사이트가 이 컴퓨터의 릴레이에 붙어도 「안쪽 사람」이 아니다 — 비공개 글을 넓게 물으면 안 나온다.
