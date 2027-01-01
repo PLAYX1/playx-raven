@@ -123,6 +123,7 @@ mod talk_social;
 mod talk_media; // 11-13 링크 미리보기(우리 사이트만) · 방 사진 · 내 사진 이름표
 mod talk_fast;
 mod talk_dm;
+mod talk_chat; // 01-01 대화 속 사진·공감·약속 서명·친구 초대장
 mod talk_push;
 #[cfg(test)]
 mod talk_bench;
@@ -1035,6 +1036,13 @@ pub fn run() {
             talk_dm::talk_dm_send,
             talk_dm::talk_dm_peers,
             talk_dm::talk_dm_group_key,
+            talk_chat::talk_dropped_photo,
+            talk_chat::talk_dm_photo_send,
+            talk_chat::talk_dm_photo,
+            talk_chat::talk_dm_react,
+            talk_chat::talk_promise_sign,
+            talk_chat::talk_friend_invite,
+            talk_chat::talk_friend_mine,
             talk_dm::shop_dm_threads,
             talk_dm::shop_dm_read,
             talk_dm::shop_dm_send,

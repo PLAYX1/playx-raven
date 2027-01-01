@@ -68,6 +68,23 @@ impl DmFile {
             && f.url.rsplit('/').next().and_then(|l| l.split('.').next()) == Some(f.sha256.as_str());
         ok.then_some(f)
     }
+    /// 쪽지 속지(kind 15)의 주소·표 → 사진(폰 nip17.fileOf).
+    pub(crate) fn of_tags(content: &str, tags: &[Value]) -> Option<DmFile> {
+        let t = |k: &str| crate::talk_dm::tag_value(tags, k);
+        if t("encryption-algorithm") != "aes-gcm" { return None; }
+        let dim = |i: usize| t("dim").split('x').nth(i).filter(|n| (1..=5).contains(&n.len())).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        let size = if t("size").is_empty() { 0 } else { t("size").parse::<u64>().ok()? };
+        let (w, h) = if t("dim").split('x').count() == 2 { (dim(0), dim(1)) } else { (0, 0) };
+        DmFile::of(&json!({ "url": content.trim(), "mime": t("file-type"), "key": t("decryption-key"), "nonce": t("decryption-nonce"),
+            "sha256": t("x"), "plainSha256": t("ox"), "size": size, "width": w, "height": h }))
+    }
+    /// 쪽지 속지에 넣을 표(폰 fileTags 와 같은 차례).
+    pub(crate) fn tags(&self) -> Vec<Value> {
+        let mut v = vec![json!(["file-type", self.mime]), json!(["encryption-algorithm", "aes-gcm"]), json!(["decryption-key", self.key]),
+            json!(["decryption-nonce", self.nonce]), json!(["x", self.sha256]), json!(["ox", self.plain_sha256]), json!(["size", self.size.to_string()])];
+        if self.width > 0 && self.height > 0 { v.push(json!(["dim", format!("{}x{}", self.width, self.height)])); }
+        v
+    }
     fn json(&self) -> Value {
         json!({ "url": self.url, "mime": self.mime, "key": self.key, "nonce": self.nonce, "sha256": self.sha256,
                 "plainSha256": self.plain_sha256, "size": self.size, "width": self.width, "height": self.height })
@@ -413,13 +430,18 @@ pub async fn talk_private_photo(sha256: String) -> Result<Option<String>, String
     let file = NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         .and_then(|(_, v)| v.iter().flat_map(|n| n.photos.iter()).find(|f| f.sha256 == sha256).cloned());
     let Some(f) = file else { return Ok(None) };
-    let cipher = match crate::my_photos::local_cipher(&sha256) {
+    data_url(&f).await
+}
+/// 암호 사진 → data: 주소. 메모리에서만 풀고, 풀어 보니 사진이 아니면 None(쪽지 사진도 같은 길).
+pub(crate) async fn data_url(f: &DmFile) -> Result<Option<String>, String> {
+    let cipher = match crate::my_photos::local_cipher(&f.sha256) {
         Some(b) => b,
         None => crate::upload::download_talk_cipher(&f.url).await?,
     };
-    let Some(plain) = open_photo(&cipher, &f) else { return Ok(None) };
-    if !crate::my_photos::is_image(&plain) { return Ok(None); }
-    Ok(Some(format!("data:{};base64,{}", f.mime, base64::engine::general_purpose::STANDARD.encode(&plain))))
+    let Some(plain) = open_photo(&cipher, f) else { return Ok(None) };
+    // 🔴 적힌 종류가 아니라 바이트로 본 종류를 쓴다.
+    let Some(mime) = crate::my_photos::image_mime(&plain) else { return Ok(None) };
+    Ok(Some(format!("data:{};base64,{}", mime, base64::engine::general_purpose::STANDARD.encode(&plain))))
 }
 
 /// 내 「친구만」 볼 사람들(내가 고른 친구). 못 읽으면 오류.
@@ -460,7 +482,7 @@ pub async fn talk_circle_set(friend: String, add: bool) -> Result<Value, String>
 }
 
 /// 사진 한 장 잠가 올리기(쪽지 암호 사진 길 · 사진 열쇠 서명 → nostr.download).
-async fn upload_sealed(sk: &[u8; 32], plain: &[u8], mime: &str) -> Result<DmFile, String> {
+pub(crate) async fn upload_sealed(sk: &[u8; 32], plain: &[u8], mime: &str) -> Result<DmFile, String> {
     let (cipher, file) = seal_photo(plain, mime)?;
     let mut pk = crate::talk_media::photo_upload_key(sk, &file.sha256)?;
     let t = now();

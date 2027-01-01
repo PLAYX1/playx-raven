@@ -24,8 +24,14 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use crate::talk_private::DmFile;
+
 pub(crate) const KIND_DM: i64 = 14;
 pub(crate) const KIND_FILE: i64 = 15;
+/// 봉인된 공감(NIP-25 kind 7 을 속지로 · 폰 11-29). 🔴 쪽지에 공개 kind 7 은 쓰지 않는다 — 번호가 드러난다.
+pub(crate) const KIND_REACT: i64 = 7;
+/// 고를 수 있는 공감(폰 REACTION_EMOJI 와 같은 6개 · 같은 순서).
+pub(crate) const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 const KIND_SEAL: i64 = 13;
 const KIND_WRAP: i64 = 1059;
 /// 단톡 최대 인원(나 포함) — 폰 MAX_GROUP_MEMBERS.
@@ -55,8 +61,9 @@ fn event_id(pubkey: &str, created_at: i64, kind: i64, tags: &Value, content: &st
     hex::encode(Sha256::digest(serde_json::to_string(&json!([0, pubkey, created_at, kind, tags, content])).unwrap_or_default().as_bytes()))
 }
 
-/// 푼 쪽지 하나. `members` 는 단톡(셋 이상)일 때만 · `photo` = 암호 사진(kind 15, 이 창은 아직 안 그린다).
-#[derive(Debug, Clone, Serialize, PartialEq)]
+/// 푼 쪽지 하나. `members` 는 단톡(셋 이상)일 때만 · `photo` = 암호 사진(kind 15) · `doc` = 문서 파일(글은 「[파일]」).
+/// `reply` = 답한 쪽지 번호(속지의 첫 `e` 표). 🔴 `file`(사진 주소·열쇠)은 화면으로 안 나간다 — 화면은 쪽지 번호로만 사진을 부른다.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub(crate) struct Dm {
     pub id: String,
     pub from: String,
@@ -70,6 +77,46 @@ pub(crate) struct Dm {
     pub subject: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub photo: bool,
+    /// 우리 사진 길이 아니거나 모양이 어긋나 이 창이 열지 않는 사진.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub doc: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reply: String,
+    /// 사진 크기(모르면 0) — 받기 전에 자리를 잡아 글이 밀리지 않게.
+    #[serde(skip_serializing_if = "zero")]
+    pub width: u64,
+    #[serde(skip_serializing_if = "zero")]
+    pub height: u64,
+    #[serde(skip)]
+    pub file: Option<DmFile>,
+}
+fn zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// 봉인된 공감 하나(폰 SealedReaction). target = 공감한 쪽지(속지) 번호.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub(crate) struct React {
+    pub id: String,
+    pub from: String,
+    pub target: String,
+    pub emoji: String,
+    pub at: i64,
+    #[serde(skip)]
+    pub members: Vec<String>,
+}
+/// 겉봉 하나에서 나온 것.
+pub(crate) enum Opened {
+    Msg(Box<Dm>),
+    React(React),
+}
+/// 보낼 것 하나(폰 ChatContent).
+pub(crate) enum Body<'a> {
+    Text { text: &'a str, reply: &'a str },
+    Photo(&'a DmFile),
+    React { emoji: &'a str, target: &'a str },
 }
 
 /// 단톡 대화 열쇠(폰 groupKey): 「g:」 + sha256(정렬·중복 없는 멤버를 쉼표로) 앞 32자.
@@ -88,7 +135,15 @@ pub(crate) fn chat_key_of(m: &Dm, me: &str) -> String {
     if m.from == me { m.to.clone() } else { m.from.clone() }
 }
 
-fn tag_value<'a>(tags: &'a [Value], name: &str) -> &'a str {
+/// 이 공감이 속한 대화 열쇠(chat_key_of 와 같은 규칙).
+pub(crate) fn react_key_of(r: &React, me: &str) -> String {
+    if r.members.len() > 2 {
+        return group_key(&r.members);
+    }
+    r.members.iter().find(|p| *p != me).cloned().unwrap_or_else(|| me.to_string())
+}
+
+pub(crate) fn tag_value<'a>(tags: &'a [Value], name: &str) -> &'a str {
     tags.iter()
         .find(|t| t.get(0).and_then(Value::as_str) == Some(name) && t.get(1).and_then(Value::as_str).is_some())
         .and_then(|t| t.get(1).and_then(Value::as_str))
@@ -108,14 +163,38 @@ fn file_ok(content: &str, tags: &[Value]) -> bool {
         && hexn(tag_value(tags, "x"), 64)
 }
 
+/// 받은 문서 파일(폰 DOC_FILE_MIMES · 20MB) — 이 창은 이름만 보이고 열지 않는다.
+fn doc_ok(content: &str, tags: &[Value]) -> bool {
+    const DOCS: [&str; 10] = [
+        "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/x-hwp",
+        "application/haansofthwp", "application/vnd.hancom.hwp", "application/vnd.hancom.hwpx", "application/hwp+zip",
+    ];
+    if !DOCS.contains(&tag_value(tags, "file-type")) {
+        return false;
+    }
+    let as_image: Vec<Value> = tags.iter().map(|t| if t.get(0).and_then(Value::as_str) == Some("file-type") { json!(["file-type", "image/png"]) } else { t.clone() }).collect();
+    DmFile::of_tags(content, &as_image).is_some_and(|f| f.size <= 20 * 1024 * 1024 + 64)
+}
+
 /// 겉봉 → 쪽지(폰 nip17.unwrap 과 같은 검사). 못 열거나(남의 것) 서명·보낸 이가 안 맞으면 None — 오류가 아니다.
 pub(crate) fn open_wrap(my: &[u8; 32], gift: &Value) -> Option<Dm> {
-    open_wrap_with_file(my, gift).map(|(m, _)| m)
+    match open_any(my, gift)? {
+        Opened::Msg(m) => Some(*m),
+        Opened::React(_) => None,
+    }
 }
 
 /// 11-23 내 사진 사본(my_photos.rs)용: 쪽지 + (사진 쪽지면) 암호문 주소·지문(x).
-/// 🔴 열쇠(decryption-key·nonce)는 내보내지 않는다 — 데스크탑은 암호문을 **그대로** 지킬 뿐 풀지 않는다.
+/// 사진 사본 쪽은 암호문을 **그대로** 지킬 뿐 열쇠를 쓰지 않는다.
 pub(crate) fn open_wrap_with_file(my: &[u8; 32], gift: &Value) -> Option<(Dm, Option<(String, String)>)> {
+    let m = open_wrap(my, gift)?;
+    let file = m.file.as_ref().map(|f| (f.url.clone(), f.sha256.clone()));
+    Some((m, file))
+}
+
+/// 겉봉 → 쪽지 또는 공감. 검사는 둘이 같다(폰 unwrap · unwrapReaction).
+pub(crate) fn open_any(my: &[u8; 32], gift: &Value) -> Option<Opened> {
     use crate::wallet_link::{conv_key, nip44_decrypt};
     if gift.get("kind")?.as_i64()? != KIND_WRAP || !crate::relay::verify(gift) {
         return None;
@@ -127,7 +206,7 @@ pub(crate) fn open_wrap_with_file(my: &[u8; 32], gift: &Value) -> Option<(Dm, Op
     let from = seal.get("pubkey")?.as_str()?.to_string();
     let rumor: Value = serde_json::from_str(&nip44_decrypt(seal.get("content")?.as_str()?, &conv_key(my, &from)?)?).ok()?;
     let kind = rumor.get("kind")?.as_i64()?;
-    if kind != KIND_DM && kind != KIND_FILE {
+    if kind != KIND_DM && kind != KIND_FILE && kind != KIND_REACT {
         return None;
     }
     let content = rumor.get("content")?.as_str()?;
@@ -158,22 +237,38 @@ pub(crate) fn open_wrap_with_file(my: &[u8; 32], gift: &Value) -> Option<(Dm, Op
     let mut members: Vec<String> = std::iter::once(from.clone()).chain(pk).collect();
     members.sort_unstable();
     members.dedup();
-    let photo = kind == KIND_FILE;
+    let id = rumor.get("id")?.as_str()?.to_string();
+    let e_tags = || tags.iter().filter(|t| t.get(0).and_then(Value::as_str) == Some("e")).filter_map(|t| t.get(1).and_then(Value::as_str)).filter(|x| hex64(x));
+    if kind == KIND_REACT {
+        if !REACTIONS.contains(&content) {
+            return None;
+        }
+        let target = e_tags().last()?.to_string();
+        return Some(Opened::React(React { id, from, target, emoji: content.to_string(), at, members }));
+    }
+    let doc = kind == KIND_FILE && doc_ok(content, tags);
+    let photo = kind == KIND_FILE && !doc;
     if photo && !file_ok(content, tags) {
         return None;
     }
-    let file = photo.then(|| (content.trim().to_string(), tag_value(tags, "x").to_string()));
-    Some((Dm {
-        id: rumor.get("id")?.as_str()?.to_string(),
+    let file = if photo { DmFile::of_tags(content, tags) } else { None };
+    Some(Opened::Msg(Box::new(Dm {
+        id,
         from,
         to,
         at,
-        text: if photo { String::new() } else { content.chars().take(8000).collect() },
+        text: if photo { String::new() } else if doc { "[파일]".into() } else { content.chars().take(8000).collect() },
         wrap: gift.get("id")?.as_str()?.to_string(),
         members: if members.len() > 2 { members } else { vec![] },
         subject: tag_value(tags, "subject").trim().chars().take(60).collect(),
         photo,
-    }, file))
+        closed: photo && file.is_none(),
+        doc,
+        reply: if kind == KIND_DM { e_tags().next().unwrap_or_default().to_string() } else { String::new() },
+        width: file.as_ref().map(|f| f.width).unwrap_or(0),
+        height: file.as_ref().map(|f| f.height).unwrap_or(0),
+        file,
+    })))
 }
 
 /// 글 속 라비 짧은 이름마다 emoji 표 하나(폰 stickerTags 와 같다 — 같은 것은 한 번, 모르는 이름은 표 없음).
@@ -205,16 +300,38 @@ pub(crate) fn sticker_tags(text: &str) -> Vec<Value> {
 }
 
 /// 속지(서명 없음, 폰 rumorOf).
+#[cfg(test)]
 fn rumor_of(me: &str, receivers: &[String], text: &str, subject: &str, at: i64) -> Value {
+    body_rumor(me, receivers, &Body::Text { text, reply: "" }, subject, at)
+}
+/// 표 차례는 폰과 같다: p… · subject · (답글 e | 사진 표 | 공감 e·k) · emoji.
+fn body_rumor(me: &str, receivers: &[String], body: &Body, subject: &str, at: i64) -> Value {
     let mut tags: Vec<Value> = receivers.iter().map(|p| json!(["p", p])).collect();
     let subject: String = subject.trim().chars().take(60).collect();
     if !subject.is_empty() {
         tags.push(json!(["subject", subject]));
     }
-    tags.extend(sticker_tags(text));
+    let (kind, content) = match body {
+        Body::Text { text, reply } => {
+            if hex64(reply) {
+                tags.push(json!(["e", reply, ""]));
+            }
+            tags.extend(sticker_tags(text));
+            (KIND_DM, *text)
+        }
+        Body::Photo(f) => {
+            tags.extend(f.tags());
+            (KIND_FILE, f.url.as_str())
+        }
+        Body::React { emoji, target } => {
+            tags.push(json!(["e", target]));
+            tags.push(json!(["k", KIND_DM.to_string()]));
+            (KIND_REACT, *emoji)
+        }
+    };
     let tags = Value::Array(tags);
-    let id = event_id(me, at, KIND_DM, &tags, text);
-    json!({ "pubkey": me, "created_at": at, "kind": KIND_DM, "content": text, "tags": tags, "id": id })
+    let id = event_id(me, at, kind, &tags, content);
+    json!({ "pubkey": me, "created_at": at, "kind": kind, "content": content, "tags": tags, "id": id })
 }
 
 /// 이미 만든 속지를 한 사람(for_whom)이 열 겉봉 하나로 싼다(폰 sealAndWrap).
@@ -238,7 +355,11 @@ fn seal_and_wrap(my: &[u8; 32], rumor: &Value, for_whom: &str, at: i64) -> Resul
 
 /// 1:1 또는 단톡 겉봉들(폰 wrapChat): 받는 사람마다 한 장 + 마지막에 내 사본 한 장(같은 속지·같은 시각).
 /// 돌려줌 (겉봉들, 속지). 겉봉 순서 = 받는 사람 순서, 마지막이 내 것.
+#[cfg(test)]
 pub(crate) fn wrap_chat(my: &[u8; 32], receivers: &[String], text: &str, subject: &str, at: i64) -> Result<(Vec<(String, Value)>, Value), String> {
+    wrap_body(my, receivers, &Body::Text { text, reply: "" }, subject, at)
+}
+pub(crate) fn wrap_body(my: &[u8; 32], receivers: &[String], body: &Body, subject: &str, at: i64) -> Result<(Vec<(String, Value)>, Value), String> {
     let me = crate::shopkey::pubkey_of(my)?;
     let mut others: Vec<String> = Vec::new();
     for p in receivers {
@@ -253,11 +374,11 @@ pub(crate) fn wrap_chat(my: &[u8; 32], receivers: &[String], text: &str, subject
         return Err("단톡은 30명까지예요.".into());
     }
     if others.is_empty() {
-        let rumor = rumor_of(&me, std::slice::from_ref(&me), text, subject, at);
+        let rumor = body_rumor(&me, std::slice::from_ref(&me), body, subject, at);
         let w = seal_and_wrap(my, &rumor, &me, at)?;
         return Ok((vec![(me, w)], rumor));
     }
-    let rumor = rumor_of(&me, &others, text, subject, at);
+    let rumor = body_rumor(&me, &others, body, subject, at);
     let mut out = Vec::with_capacity(others.len() + 1);
     for p in &others {
         out.push((p.clone(), seal_and_wrap(my, &rumor, p, at)?));
@@ -281,6 +402,8 @@ struct Book {
     /// 겉봉 번호 → 푼 속지 번호(못 연 겉봉은 None — 다시 풀지 않는다).
     tried: HashMap<String, Option<String>>,
     msgs: HashMap<String, Dm>,
+    /// 푼 공감(번호 → 공감 · 메모리에만).
+    reacts: HashMap<String, React>,
     /// 마지막으로 바깥을 끝까지 읽기 시작한 시각(다음엔 그 이틀 전부터만 묻는다).
     remote_at: i64,
 }
@@ -307,9 +430,9 @@ fn ingest_in(inbox: Inbox, my: &[u8; 32], me: &str, wraps: &[Value]) -> Vec<Dm> 
     if fresh.is_empty() {
         return vec![];
     }
-    let opened: Vec<(String, Option<Dm>)> = fresh
+    let opened: Vec<(String, Option<Opened>)> = fresh
         .into_iter()
-        .map(|w| (w.get("id").and_then(Value::as_str).unwrap_or_default().to_string(), open_wrap(my, w)))
+        .map(|w| (w.get("id").and_then(Value::as_str).unwrap_or_default().to_string(), open_any(my, w)))
         .collect();
     with_book_in(inbox, me, |b| {
         if b.tried.len() > MAX_TRIED {
@@ -317,11 +440,20 @@ fn ingest_in(inbox: Inbox, my: &[u8; 32], me: &str, wraps: &[Value]) -> Vec<Dm> 
         }
         let mut added = Vec::new();
         for (wid, m) in opened {
-            b.tried.insert(wid, m.as_ref().map(|m| m.id.clone()));
-            if let Some(m) = m {
-                if !b.msgs.contains_key(&m.id) {
-                    b.msgs.insert(m.id.clone(), m.clone());
-                    added.push(m);
+            match m {
+                None => {
+                    b.tried.insert(wid, None);
+                }
+                Some(Opened::React(r)) => {
+                    b.tried.insert(wid, Some(r.id.clone()));
+                    b.reacts.entry(r.id.clone()).or_insert(r);
+                }
+                Some(Opened::Msg(m)) => {
+                    b.tried.insert(wid, Some(m.id.clone()));
+                    if !b.msgs.contains_key(&m.id) {
+                        b.msgs.insert(m.id.clone(), (*m).clone());
+                        added.push(*m);
+                    }
                 }
             }
         }
@@ -340,6 +472,25 @@ fn remember_sent_in(inbox: Inbox, me: &str, m: Dm) {
         b.tried.insert(m.wrap.clone(), Some(m.id.clone()));
         b.msgs.entry(m.id.clone()).or_insert(m);
     });
+}
+
+/// 이 대화의 공감 — 그 대화 사람들끼리 주고받은 것만(다른 대화에서 남이 내 쪽지 번호를 적어 보내도 안 붙는다).
+fn reacts_in(me: &str, key: &str, list: &[Dm]) -> Vec<React> {
+    let ids: std::collections::HashSet<&str> = list.iter().map(|m| m.id.as_str()).collect();
+    let mut out: Vec<React> = with_book_in(Inbox::Person, me, |b| b.reacts.values().filter(|r| ids.contains(r.target.as_str()) && react_key_of(r, me) == key).cloned().collect());
+    out.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+    out
+}
+/// 기억해 둔 쪽지 하나(사람 쪽지함).
+pub(crate) fn msg_of(me: &str, id: &str) -> Option<Dm> {
+    with_book_in(Inbox::Person, me, |b| b.msgs.get(id).cloned())
+}
+/// 이 쪽지의 대화에서 나를 뺀 사람들(나에게 쓴 것이면 나).
+pub(crate) fn receivers_of(m: &Dm, me: &str) -> Vec<String> {
+    let all = if m.members.len() > 2 { m.members.clone() } else { vec![m.from.clone(), m.to.clone()] };
+    let mut v: Vec<String> = all.into_iter().filter(|p| p != me).collect();
+    v.dedup();
+    if v.is_empty() { vec![me.to_string()] } else { v }
 }
 
 fn all_msgs(me: &str) -> Vec<Dm> {
@@ -412,7 +563,18 @@ pub(crate) struct Thread {
     pub last: Dm,
     pub count: usize,
     pub unread: usize,
+    /// 1:1 에서만 — 친구 맺기 쪽지(글 끝에 `rvfriend:v1:`). 무슨 뜻인지는 화면(core/talk/friend-request)이 정한다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Dm>,
+    /// 친구 맺기 쪽지 말고 상대가 쓴 수 · 내가 쓴 모든 쪽지 수 · 그것들을 뺀 마지막 쪽지.
+    pub said: usize,
+    pub wrote: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plain: Option<Dm>,
 }
+const FRIEND_MARK: &str = "\nrvfriend:v1:";
+/// 상대가 친구 쪽지를 쏟아부어도 이만큼만 화면에 넘긴다(내 것은 모두).
+const MAX_NOTES: usize = 200;
 
 /// 쪽지 → 대화 목록(폰 conversationsFrom + chatRows 의 쪽지 부분). 최근 대화가 앞.
 /// 안 읽은 수 = 읽음 시각(read[key]) 이후에 **남이** 쓴 글 수. muted = 안 보기 한 사람(1:1 은 통째로 뺀다).
@@ -434,7 +596,17 @@ pub(crate) fn threads_from(msgs: &[Dm], me: &str, read: &HashMap<String, i64>, m
             let unread = list.iter().filter(|m| m.from != me && !muted.contains(&m.from) && m.at > seen).count();
             let members = if group { list.iter().rev().find(|m| m.members.len() > 2).map(|m| m.members.clone()).unwrap_or_default() } else { vec![] };
             let subject = if group { list.iter().rev().find(|m| !m.subject.is_empty()).map(|m| m.subject.clone()).unwrap_or_default() } else { String::new() };
+            let note = |m: &Dm| m.text.contains(FRIEND_MARK);
+            let theirs = list.iter().filter(|m| !group && m.from != me && note(m)).count();
+            let mut skip = theirs.saturating_sub(MAX_NOTES);
+            let notes: Vec<Dm> = if group { vec![] } else {
+                list.iter().filter(|m| note(m)).filter(|m| m.from == me || { let keep = skip == 0; skip = skip.saturating_sub(1); keep }).map(|m| (*m).clone()).collect()
+            };
             Some(Thread {
+                said: list.iter().filter(|m| m.from != me && !note(m)).count(),
+                wrote: list.iter().filter(|m| m.from == me).count(),
+                plain: if notes.is_empty() { None } else { list.iter().rev().find(|m| !note(m)).map(|m| (*m).clone()) },
+                notes,
                 with: if group { String::new() } else { key.clone() },
                 kind: if group { "group" } else { "dm" },
                 key,
@@ -525,6 +697,7 @@ pub async fn talk_dm_read(key: String, local: Option<bool>) -> Result<Value, Str
     let skip = list.len().saturating_sub(300);
     let list: Vec<Dm> = list.into_iter().skip(skip).collect();
     let mut v = identity_view(&me);
+    v["reactions"] = json!(reacts_in(&me, &key, &list));
     v["messages"] = json!(list);
     v["reached"] = json!(reached);
     if let Some(w) = why {
@@ -567,9 +740,10 @@ pub fn talk_dm_group_key(members: Vec<String>) -> Result<String, String> {
 
 /// 쪽지 보내기. `to` = 받는 사람들(나 빼고 · 1명이면 1:1, 둘 이상이면 단톡) · `subject` = 단톡 이름.
 /// 받는 사람마다 겉봉 하나 + 내 사본 하나를 **한꺼번에** 올린다. 내 사본은 이 컴퓨터 릴레이에도 곧바로 둔다.
+/// `reply` = 답하는 쪽지 번호 · `at` = 처음 누른 때(다시 보내기면 같은 값 — 첫 번이 사실은 닿았어도 같은 번호라 두 번 안 보인다).
 /// 돌려줌 `{ message, delivered, total, failed }` — 한 사람에게도 못 갔으면 Err.
 #[tauri::command]
-pub async fn talk_dm_send(to: Vec<String>, text: String, subject: Option<String>) -> Result<Value, String> {
+pub async fn talk_dm_send(to: Vec<String>, text: String, subject: Option<String>, reply: Option<String>, at: Option<i64>) -> Result<Value, String> {
     let text = text.trim().to_string();
     if text.is_empty() {
         return Err("보낼 말을 적어 주세요.".into());
@@ -577,36 +751,48 @@ pub async fn talk_dm_send(to: Vec<String>, text: String, subject: Option<String>
     if text.chars().count() > MAX_TEXT_CHARS {
         return Err(format!("쪽지가 너무 깁니다. {MAX_TEXT_CHARS}자 아래로 나눠 보내 주세요."));
     }
+    let receivers = clean_receivers(&to)?;
+    let mut sk = crate::talk::signing_key()?;
+    let body = Body::Text { text: &text, reply: reply.as_deref().unwrap_or("") };
+    let out = send_from(Inbox::Person, &sk, &receivers, &body, subject.as_deref().unwrap_or(""), first_time(at, now())).await;
+    crate::words::wipe_bytes(&mut sk);
+    out
+}
+
+pub(crate) fn clean_receivers(to: &[String]) -> Result<Vec<String>, String> {
     let mut receivers = Vec::new();
-    for p in &to {
+    for p in to {
         receivers.push(clean_pub(p).ok_or("받는 사람 이야기 아이디를 확인해 주세요.")?);
     }
     if receivers.is_empty() {
         return Err("받는 사람을 골라 주세요.".into());
     }
-    let mut sk = crate::talk::signing_key()?;
-    let out = send_from(Inbox::Person, &sk, &receivers, &text, subject.as_deref().unwrap_or("")).await;
-    crate::words::wipe_bytes(&mut sk);
-    out
+    Ok(receivers)
+}
+/// 처음 누른 때 — 하루 안의 지난 시각일 때만 쓴다.
+pub(crate) fn first_time(at: Option<i64>, now: i64) -> i64 {
+    at.filter(|t| *t <= now && now - t < 86_400).unwrap_or(now)
 }
 
 /// 봉해 올리고 기억한다(사람 쪽지·가게 쪽지 공통). 가게는 가게 칸 연결로 올린다(nostrpub::shop_publish).
-async fn send_from(inbox: Inbox, sk: &[u8; 32], receivers: &[String], text: &str, subject: &str) -> Result<Value, String> {
+pub(crate) async fn send_from(inbox: Inbox, sk: &[u8; 32], receivers: &[String], body: &Body<'_>, subject: &str, at: i64) -> Result<Value, String> {
     let me = crate::shopkey::pubkey_of(sk)?;
-    let (wraps, rumor) = wrap_chat(sk, receivers, text, subject, now())?;
-    let mine = wraps.last().map(|(_, w)| w.clone());
-    // 🔴 내 사본을 **먼저** 이 컴퓨터 릴레이에 둔다 — 다음에 켜도 내가 보낸 말이 보인다.
-    if let Some(w) = &mine {
-        crate::relay::absorb(vec![w.clone()]);
+    let (wraps, _) = wrap_body(sk, receivers, body, subject, at)?;
+    let mine = wraps.last().map(|(_, w)| w.clone()).ok_or("쪽지를 만들지 못했습니다.")?;
+    async fn up(inbox: Inbox, w: Value) -> Result<Value, String> {
+        match inbox {
+            Inbox::Person => crate::nostrpub::nostr_publish(w).await,
+            Inbox::Shop => crate::nostrpub::shop_publish(w).await,
+        }
     }
-    let runs = wraps.iter().map(|(who, w)| {
+    // 🔴 01-01: 내 사본은 **한 사람에게라도 간 뒤에** 남긴다. 예전에는 먼저 남겨서, 못 보낸 쪽지가 다음에 켰을 때 「보낸 쪽지」로 보였다.
+    //    나에게만 쓰는 쪽지는 그 한 장이 곧 보내는 것이다.
+    let alone = wraps.len() == 1;
+    let runs = wraps.iter().filter(|(who, _)| alone || *who != me).map(|(who, w)| {
         let w = w.clone();
         let who = who.clone();
         async move {
-            let r = match inbox {
-                Inbox::Person => crate::nostrpub::nostr_publish(w).await,
-                Inbox::Shop => crate::nostrpub::shop_publish(w).await,
-            };
+            let r = up(inbox, w).await;
             (who, r)
         }
     });
@@ -622,6 +808,13 @@ async fn send_from(inbox: Inbox, sk: &[u8; 32], receivers: &[String], text: &str
     if total == 0 && results.iter().all(|(_, r)| r.is_err()) {
         return Err("쪽지를 올리지 못했습니다. 인터넷을 확인해 주세요.".into());
     }
+    crate::relay::absorb(vec![mine.clone()]);
+    if !alone {
+        let w = mine.clone();
+        tokio::spawn(async move {
+            let _ = up(inbox, w).await;
+        });
+    }
     // 받는 사람 폰 알림을 곧바로(제미나이 D2 · 폰 pokeNow 와 같다) — 올라간 남의 겉봉만, 내 사본은 빼고.
     let sent_wraps: Vec<Value> = wraps.iter().zip(results.iter())
         .filter(|((who, _), (_, r))| *who != me && r.is_ok()).map(|((_, w), _)| w.clone()).collect();
@@ -629,22 +822,16 @@ async fn send_from(inbox: Inbox, sk: &[u8; 32], receivers: &[String], text: &str
     // 받는 사람이 정해 둔 우체국에도(뒤에서 · 실패해도 보낸 것은 보낸 것).
     crate::dm_relays::deliver_later(matches!(inbox, Inbox::Shop), wraps.iter().zip(results.iter())
         .filter(|((who, _), (_, r))| *who != me && r.is_ok()).map(|(w, _)| w.clone()).collect());
-    let tags = rumor.get("tags").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut members: Vec<String> = std::iter::once(me.clone())
-        .chain(tags.iter().filter(|t| t.get(0).and_then(Value::as_str) == Some("p")).filter_map(|t| t.get(1).and_then(Value::as_str).map(str::to_string)))
-        .collect();
-    members.sort_unstable();
-    members.dedup();
-    let m = Dm {
-        id: rumor["id"].as_str().unwrap_or_default().to_string(),
-        from: me.clone(),
-        to: tags.iter().find(|t| t.get(0).and_then(Value::as_str) == Some("p")).and_then(|t| t.get(1).and_then(Value::as_str)).unwrap_or_default().to_string(),
-        at: rumor["created_at"].as_i64().unwrap_or(0),
-        text: text.to_string(),
-        wrap: mine.as_ref().and_then(|w| w.get("id").and_then(Value::as_str)).unwrap_or_default().to_string(),
-        members: if members.len() > 2 { members } else { vec![] },
-        subject: tag_value(&tags, "subject").to_string(),
-        photo: false,
+    // 보낸 것도 받은 것과 같은 길로 읽는다 — 화면에 그리는 것과 다음에 켰을 때 보이는 것이 늘 같다.
+    let m = match open_any(sk, &mine).ok_or("보낸 쪽지를 다시 열지 못했습니다.")? {
+        Opened::React(r) => {
+            with_book_in(inbox, &me, |b| {
+                b.tried.insert(mine["id"].as_str().unwrap_or_default().to_string(), Some(r.id.clone()));
+                b.reacts.insert(r.id.clone(), r.clone());
+            });
+            return Ok(json!({ "reaction": r, "delivered": delivered, "total": total }));
+        }
+        Opened::Msg(m) => *m,
     };
     remember_sent_in(inbox, &me, m.clone());
     Ok(json!({ "message": m, "key": chat_key_of(&m, &me), "delivered": delivered, "total": total, "failed": failed }))
@@ -761,7 +948,7 @@ pub async fn shop_dm_send(to: String, text: String) -> Result<Value, String> {
         crate::words::wipe_bytes(&mut sk);
         return Err("먼저 말을 건 손님에게만 가게 이름으로 답할 수 있어요.".into());
     }
-    let out = send_from(Inbox::Shop, &sk, std::slice::from_ref(&to), &text, "").await;
+    let out = send_from(Inbox::Shop, &sk, std::slice::from_ref(&to), &Body::Text { text: &text, reply: "" }, "", now()).await;
     crate::words::wipe_bytes(&mut sk);
     out
 }
@@ -894,7 +1081,7 @@ mod tests {
         let me = pubk(1);
         let (b, c) = (pubk(2), pubk(3));
         let dm = |id: &str, from: &str, to: &str, at: i64, members: Vec<String>, subject: &str| Dm {
-            id: id.into(), from: from.into(), to: to.into(), at, text: id.into(), wrap: format!("w{id}"), members, subject: subject.into(), photo: false,
+            id: id.into(), from: from.into(), to: to.into(), at, text: id.into(), wrap: format!("w{id}"), members, subject: subject.into(), ..Default::default()
         };
         let mut g = vec![me.clone(), b.clone(), c.clone()];
         g.sort();
@@ -926,7 +1113,7 @@ mod tests {
         let shop = pubk(1);
         let (a, b, c) = (pubk(2), pubk(3), pubk(4));
         let dm = |id: &str, from: &str, to: &str, at: i64, members: Vec<String>| Dm {
-            id: id.into(), from: from.into(), to: to.into(), at, text: id.into(), wrap: format!("w{id}"), members, subject: String::new(), photo: false,
+            id: id.into(), from: from.into(), to: to.into(), at, text: id.into(), wrap: format!("w{id}"), members, subject: String::new(), ..Default::default()
         };
         let mut g = vec![shop.clone(), a.clone(), c.clone()];
         g.sort();
@@ -956,7 +1143,7 @@ mod tests {
         let _g = BOOK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let me = "d".repeat(64);
         let shop = "e".repeat(64);
-        let m = |who: &str| Dm { id: format!("id-{who}"), from: who.into(), to: who.into(), at: 1, text: "t".into(), wrap: format!("w-{who}"), members: vec![], subject: String::new(), photo: false };
+        let m = |who: &str| Dm { id: format!("id-{who}"), from: who.into(), to: who.into(), at: 1, text: "t".into(), wrap: format!("w-{who}"), members: vec![], subject: String::new(), ..Default::default() };
         remember_sent_in(Inbox::Person, &me, m(&me));
         remember_sent_in(Inbox::Shop, &shop, m(&shop));
         assert_eq!(all_msgs_in(Inbox::Shop, &shop).len(), 1, "가게를 열어도 사람 기억이 안 비워진다");
@@ -992,9 +1179,127 @@ mod tests {
         let _g = BOOK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let a = "a".repeat(64);
         let b = "b".repeat(64);
-        remember_sent(&a, Dm { id: "x".into(), from: a.clone(), to: a.clone(), at: 1, text: "t".into(), wrap: "w".into(), members: vec![], subject: String::new(), photo: false });
+        remember_sent(&a, Dm { id: "x".into(), from: a.clone(), to: a.clone(), at: 1, text: "t".into(), wrap: "w".into(), members: vec![], subject: String::new(), ..Default::default() });
         assert_eq!(all_msgs(&a).len(), 1);
         assert!(all_msgs(&b).is_empty());
         assert!(all_msgs(&a).is_empty(), "다른 주인으로 바뀐 뒤 옛 글이 안 남는다");
+    }
+
+    fn chat_vectors() -> Value {
+        serde_json::from_str(include_str!("../../scripts/fixtures/talk-chat-vectors.json")).unwrap()
+    }
+
+    #[test]
+    fn 폰이_보낸_답장_사진_문서_공감을_연다() {
+        let v = chat_vectors();
+        let bob = key(v["bobSecret"].as_str().unwrap());
+        let (a, b) = (v["alice"].as_str().unwrap(), v["bob"].as_str().unwrap());
+        let m = open_wrap(&bob, &v["reply"]["wrap"]).unwrap();
+        assert_eq!((m.reply.as_str(), m.text.as_str()), (v["reply"]["target"].as_str().unwrap(), "네 :ravi_ok:"));
+        let m = open_wrap(&bob, &v["photo"]["wrap"]).unwrap();
+        assert!(m.photo && !m.closed && !m.doc && m.text.is_empty());
+        assert_eq!((m.width, m.height), (1200, 900));
+        let f = m.file.clone().unwrap();
+        assert_eq!(f.url, v["photo"]["file"]["url"].as_str().unwrap());
+        assert_eq!(f.key, v["photo"]["file"]["key"].as_str().unwrap());
+        // 화면으로 나가는 글에는 사진 주소도 열쇠도 없다.
+        let out = json!(m).to_string();
+        assert!(!out.contains(&f.key) && !out.contains("nostr.download") && !out.contains(&f.nonce));
+        assert_eq!(open_wrap(&bob, &v["photo"]["group"]).unwrap().members.len(), 3);
+        let d = open_wrap(&bob, &v["doc"]["wrap"]).unwrap();
+        assert!(d.doc && !d.photo && d.file.is_none());
+        assert_eq!(d.text, "[파일]");
+        // 공감은 쪽지로 세지 않고, 같은 대화 열쇠를 갖는다.
+        assert!(open_wrap(&bob, &v["react"]["wrap"]).is_none());
+        let Some(Opened::React(r)) = open_any(&bob, &v["react"]["wrap"]) else { panic!("react") };
+        assert_eq!((r.from.as_str(), r.emoji.as_str(), r.target.as_str()), (a, "❤️", v["react"]["target"].as_str().unwrap()));
+        assert_eq!(react_key_of(&r, b), a);
+        let Some(Opened::React(g)) = open_any(&bob, &v["react"]["group"]) else { panic!("group react") };
+        assert!(react_key_of(&g, b).starts_with("g:"));
+    }
+
+    #[test]
+    fn 여기서_보낸_답장_사진_공감도_폰과_같은_번호가_된다() {
+        let v = chat_vectors();
+        let alice = key(v["aliceSecret"].as_str().unwrap());
+        let bob = key(v["bobSecret"].as_str().unwrap());
+        let b = v["bob"].as_str().unwrap().to_string();
+        let at = v["now"].as_i64().unwrap();
+        let id = v["reply"]["target"].as_str().unwrap();
+        let f = open_wrap(&bob, &v["photo"]["wrap"]).unwrap().file.unwrap();
+        // 번호(sha256)가 같다 = 표의 차례·글자까지 폰과 같다.
+        let phone = |w: &Value| match open_any(&bob, w).unwrap() { Opened::Msg(m) => m.id, Opened::React(r) => r.id };
+        for (body, want) in [
+            (Body::Text { text: "네 :ravi_ok:", reply: id }, &v["reply"]["wrap"]),
+            (Body::Photo(&f), &v["photo"]["wrap"]),
+            (Body::React { emoji: "❤️", target: id }, &v["react"]["wrap"]),
+        ] {
+            let (w, rumor) = wrap_body(&alice, std::slice::from_ref(&b), &body, "", at).unwrap();
+            assert_eq!(rumor["id"].as_str().unwrap(), phone(want));
+            assert_eq!(phone(&w[0].1), phone(want));
+            crate::nostrpub::validate_publish_event(&w[0].1).expect("relay accepts");
+        }
+    }
+
+    #[test]
+    fn 이상한_공감은_버린다() {
+        let (a, b) = (pubk(1), pubk(2));
+        let to = std::slice::from_ref(&b);
+        let id = "c".repeat(64);
+        let open = |body: Body| {
+            let r = body_rumor(&a, to, &body, "", 1_793_600_000);
+            open_any(&sk(2), &seal_and_wrap(&sk(1), &r, &b, 1_793_600_000).unwrap()).is_some()
+        };
+        assert!(open(Body::React { emoji: "🙏", target: &id }));
+        assert!(!open(Body::React { emoji: "💩", target: &id }), "여섯 개 밖");
+        assert!(!open(Body::React { emoji: "공감입니다", target: &id }));
+        assert!(!open(Body::React { emoji: "👍", target: "짧음" }), "대상 번호 모양");
+        // 사칭: 남이 봉인한 공감.
+        let r = body_rumor(&a, to, &Body::React { emoji: "👍", target: &id }, "", 1_793_600_000);
+        assert!(open_any(&sk(2), &seal_and_wrap(&sk(3), &r, &b, 1_793_600_000).unwrap()).is_none());
+    }
+
+    #[test]
+    fn 다른_대화에서_온_공감은_안_붙는다() {
+        let _g = BOOK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (me, b, c) = (pubk(1), pubk(2), pubk(3));
+        let m = Dm { id: "a".repeat(64), from: b.clone(), to: me.clone(), at: 5, text: "안녕".into(), wrap: "w1".into(), ..Default::default() };
+        remember_sent(&me, m.clone());
+        let re = |from: &str, id: &str| React { id: id.into(), from: from.into(), target: m.id.clone(), emoji: "👍".into(), at: 6, members: vec![from.to_string(), me.clone()] };
+        with_book_in(Inbox::Person, &me, |k| {
+            k.reacts.insert("r1".into(), re(&b, "r1"));
+            k.reacts.insert("r2".into(), re(&c, "r2"));
+        });
+        let got = reacts_in(&me, &b, &[m.clone()]);
+        assert_eq!(got.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["r1"], "이 대화 사람이 보낸 것만");
+        assert_eq!(receivers_of(&m, &me), vec![b.clone()]);
+        assert_eq!(msg_of(&me, &m.id).unwrap().text, "안녕");
+        assert!(msg_of(&me, "x").is_none());
+        let _ = all_msgs(&"f".repeat(64));
+    }
+
+    #[test]
+    fn 친구_쪽지는_따로_모아_주고_쏟아부어도_막힌다() {
+        let (me, b) = (pubk(1), pubk(2));
+        let dm = |id: String, from: &str, to: &str, at: i64, text: &str| Dm { id, from: from.into(), to: to.into(), at, text: text.into(), wrap: String::new(), ..Default::default() };
+        let ask = chat_vectors()["ask"].as_str().unwrap().to_string();
+        let mut msgs = vec![dm("mine".into(), &me, &b, 1, &ask), dm("hello".into(), &b, &me, 2, "안녕하세요")];
+        msgs.extend((0..500).map(|i| dm(format!("n{i:03}"), &b, &me, 10 + i, &ask)));
+        let t = &threads_from(&msgs, &me, &HashMap::new(), &[])[0];
+        assert_eq!(t.notes.len(), 201, "상대 것은 마지막 200개 + 내 것 모두");
+        assert_eq!(t.notes[0].id, "mine");
+        assert_eq!(t.notes[1].id, "n300");
+        assert_eq!((t.said, t.wrote, t.count), (1, 1, 502));
+        assert_eq!(t.plain.as_ref().unwrap().id, "hello");
+        let only = &threads_from(&msgs[1..2], &me, &HashMap::new(), &[])[0];
+        assert!(only.notes.is_empty() && only.plain.is_none());
+    }
+
+    #[test]
+    fn 다시_보내기는_처음_누른_때를_쓴다() {
+        assert_eq!(first_time(Some(900), 1000), 900);
+        assert_eq!(first_time(Some(1001), 1000), 1000, "앞선 시각은 안 쓴다");
+        assert_eq!(first_time(Some(0), 200_000), 200_000, "하루가 지난 것도");
+        assert_eq!(first_time(None, 7), 7);
     }
 }
