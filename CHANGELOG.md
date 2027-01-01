@@ -1,5 +1,29 @@
 # 변경 기록
 
+## 0.9.89
+
+### 한국어
+
+- 친구 맺기가 쉬워졌어요. 내 초대장을 QR이나 링크로 보내면, 받은 사람이 「친구 하고 싶어요」를 누르고 내가 받으면 친구가 돼요. 저절로 친구가 되는 일은 없어요.
+- 대화에서 약속을 만들 수 있어요. 무엇을 언제 할지 카드로 보내고, 상대가 「약속해요」를 누르면 둘이 약속한 거예요. 시간이 지나면 만났는지 서로 답해요. 단톡에서는 사람을 골라 따로따로 보내요.
+- 대화에서 사진을 보내고, 글에 답장하고, 공감을 누를 수 있어요. 사진은 줄이고 찍은 곳 정보를 뺀 뒤 잠가서 보내요.
+- 쪽지를 보내고 받을 때, 약속했을 때 짧은 소리가 나요. 알림 소리를 끄면 나지 않아요.
+- 이 컴퓨터가 우체국이 되어요. 다른 사람들의 잠긴 쪽지를 잠깐 맡았다가 전해 줘서 채팅이 덜 끊겨요. 쪽지 내용은 볼 수 없고, 바깥에서는 쪽지 창구만 보여요. 처음 한 번 안내가 나오고, 그대로 두면 잠시 뒤 켜져요. 안내에서 「안 할래요」를 누르거나 설정에서 언제든 끌 수 있어요.
+- 우체국을 켜면 바깥 연결 도구(클라우드플레어 cloudflared, 20~55MB)를 공식 배포에서 한 번 받아요. 공식 파일과 다르면 쓰지 않아요.
+- 고친 것: 못 보낸 글이 입력칸에 가려지던 것, 보내는 순간 말풍선이 옆으로 움직이던 것.
+- 알아 두세요: 약속 카드와 친구 초대는 상대도 새 판이나 웹 지갑을 써야 제대로 보여요. 안드로이드 앱은 다음 판부터 돼요. 대화 안에서 찾기와 파일 보내기는 아직 없어요.
+
+### English
+
+- Adding friends is easier. Share your invite as a QR code or link. The other person asks to be friends, and you become friends once you accept. Nobody is added automatically.
+- Make promises in a chat. Send a card saying what you will do and when. Once the other person agrees, it is a promise between the two of you, and afterwards you both say whether you met. In group chats, pick people and send each of them their own card.
+- Send photos, reply to a message and react to it. Photos are made smaller, location details are removed, and they are locked before sending.
+- Short sounds play when you send or receive a message and when you make a promise. They stay silent if notification sounds are off.
+- This computer becomes a post office. It briefly holds other people's locked messages and passes them on, so chats are interrupted less often. It cannot read them, and only the message counter is visible from outside. A notice appears once, and if you leave it, this turns on shortly afterwards. Say no in the notice or turn it off in settings at any time.
+- When the post office turns on, the app downloads a connection tool (Cloudflare cloudflared, 20 to 55 MB) once from its official release. A file that does not match the official one is never used.
+- Fixed: unsent messages hidden behind the input box, and message bubbles shifting sideways while sending.
+- Good to know: promise cards and friend invites show properly only if the other person uses the new version or the web wallet. The Android app gets them in its next version. Searching inside a chat and sending files are not available yet.
+
 ## 0.9.88
 
 ### 한국어
