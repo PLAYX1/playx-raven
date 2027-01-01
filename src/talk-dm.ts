@@ -139,7 +139,7 @@ export function wireTalkDm(d: DmDeps) {
   const snip = (s: string, n = 40) => { const one = String(s || "").replace(/\s+/g, " ").trim(); const a = Array.from(one); return a.slice(0, n).join("") + (a.length > n ? "…" : ""); };
   /** 약속·친구 쪽지는 사람 말 한 줄만(표시 줄의 기호는 보이지 않는다). 다른 카드(문서·장부)도 첫 줄만. */
   const plain = (text: string) => {
-    if (isPromiseMessage(text) || friendNoteOf(text)) { const one = text.split("\n")[0]; return t(one); }
+    if (isPromiseMessage(text) || friendNoteOf(text)) { const one = text.split("\n")[0], what = one.replace(/ · \d{4}\. .*$/, ""); return what === one ? t(one) : `${t("약속")} · ${what}`; }
     return text.replace(/\n새 레이븐볼트에서[^\n]*\nrv[a-z-]+:v\d+:[^\n]*$/, "");
   };
   const lineOf = (m: DmMsg, n = 40) => m.photo ? t("사진") : m.doc ? t("파일") : snip(plain(m.text).replace(/:ravi_[a-z]+:/g, t("이모티콘")), n);
@@ -246,7 +246,11 @@ export function wireTalkDm(d: DmDeps) {
     on("fopen", (p) => void openThread({ key: p, with: p, members: [], subject: "" }));
     on("fyes", (p, b) => void befriend(p, b, true));
     on("fask", (p, b) => void befriend(p, b, false));
-    on("fno", (p) => { refuseFriend(d.me(), p); close(false); d.repaint(); setSide("chats"); void refresh(true); talkIdle(true); });
+    on("fno", (p) => {
+      refuseFriend(d.me(), p);
+      if (open?.key === p) { close(false); d.repaint(); setSide("chats"); talkIdle(true); } // 목록에서 거절하면 보고 있던 다른 대화는 그대로
+      void refresh(true);
+    });
   }
   /** 받기(yes) 또는 부탁하기 — 친구 목록에 먼저 넣고(실패하면 여기서 멈춘다) 쪽지 한 통. */
   async function befriend(p: string, b: HTMLButtonElement, yes: boolean) {

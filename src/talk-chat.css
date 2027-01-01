@@ -18,13 +18,13 @@ button[class*="tkx-"]:focus-visible { outline:3px solid color-mix(in srgb, var(-
 
 /* 친구 요청 — 목록 맨 위 */
 .tkx-reqs { margin:2px 10px 8px; padding:10px 12px; border-radius:18px; background:var(--tkx-soft); }
-.tkx-req { display:flex; align-items:center; gap:10px; min-height:52px; }
+.tkx-req { display:flex; flex-direction:column; gap:8px; } .tkx-req + .tkx-req { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); } .tkx-req .tkx-two > button { min-height:44px !important; }
 .tkx-who { display:flex; align-items:center; gap:10px; min-width:0; flex:1 1 auto; }
 button.tkx-who { min-height:48px !important; padding:0 !important; border:0 !important; background:transparent !important; color:var(--text) !important; text-align:left; }
 .tkx-who .tkc-av { width:42px; height:42px; flex:none; border-radius:50%; display:grid; place-items:center; font-weight:800; font-size:17px; color:#fff; background:hsl(var(--h,260) 45% 50%); position:relative; overflow:hidden; }
 .tkx-who b { display:block; font-size:16px; font-weight:800; line-height:1.35; overflow:hidden; text-overflow:ellipsis; }
 .tkx-who small { display:block; font-size:14px; font-weight:400; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.tkx-reqs .tkx-who b { white-space:nowrap; } .tkx-reqs .tkx-hint { margin-top:6px; }
+.tkx-reqs .tkx-who b { white-space:nowrap; } .tkx-reqs .tkx-hint { margin-top:10px; }
 button.tkx-unknown { display:flex !important; align-items:center; gap:8px; width:calc(100% - 20px); min-height:48px !important; margin:8px 10px !important; padding:0 14px !important; border:1px dashed var(--tkx-edge) !important; border-radius:14px !important; background:transparent !important; color:var(--text) !important; font-size:15px !important; font-weight:600 !important; flex:none; }
 .tkx-unknown em { margin-left:auto; font-style:normal; font-weight:700; color:var(--tkx-ink); }
 
@@ -69,6 +69,7 @@ button.tkx-said { display:inline-flex !important; align-items:center; gap:8px; m
 button.tkx-chip { display:inline-flex !important; align-items:center; gap:8px; min-height:44px !important; padding:0 16px !important; border:1px solid var(--tkx-edge) !important; border-radius:22px !important; background:var(--panel) !important; color:var(--tkx-ink) !important; font-size:16px !important; font-weight:700 !important; }
 #tk-list .tk-flash > :is(.tkx-card, .tkx-fold), #tk-list .bub.tk-flash { outline:3px solid var(--tkx-ink); outline-offset:2px; }
 
+#page-talk .composer textarea::placeholder { color:var(--muted); opacity:1; }
 /* 입력줄: 라비 · 이모티콘 · 사진 · 약속(넓은 창·작은 창 같은 차례) */
 #page-talk .composer #tk-promise { display:none; }
 #page-talk.dmon .composer #tk-promise { flex:none; display:inline-flex; align-items:center; gap:6px; height:44px; min-height:44px !important; margin:0; padding:0 12px !important; border:0 !important; border-radius:12px; background:var(--tkx-soft) !important; color:var(--tkx-ink) !important; font-size:16px !important; font-weight:700; white-space:nowrap; box-shadow:none; }
@@ -105,7 +106,7 @@ button.tkx-day { min-height:40px !important; padding:0 !important; border:0 !imp
 .tkx-invite { position:absolute; inset:0; z-index:9; overflow:auto; display:flex; flex-direction:column; color:#fff; background:#1e1645 url("/ravi/sky.webp") center / cover no-repeat; }
 .tkx-ihead { display:flex; align-items:center; gap:10px; padding:16px 24px; font-size:18px; } .tkx-ihead b, .tkx-ihead span { text-shadow:0 1px 8px #1e1645; white-space:nowrap; } .tkx-ihead span { font-size:16px; } .tkx-ihead button { margin-left:auto !important; }
 .tkx-ibody { flex:1 0 auto; display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:24px; align-items:center; padding:0 40px 32px; }
-.tkx-hello { align-self:stretch; display:flex; flex-direction:column; padding-top:24px; } .tkx-hello h2 { margin:0; font-size:clamp(28px, 3.4vw, 42px); line-height:1.25; font-weight:800; letter-spacing:-.02em; color:#fff; text-shadow:0 2px 14px #1e1645cc; word-break:keep-all; } .tkx-hello p { max-width:360px; margin:14px 0 0; font-size:18px; line-height:1.6; word-break:keep-all; text-shadow:0 1px 10px #1e1645; }
+.tkx-hello { align-self:stretch; display:flex; flex-direction:column; padding-top:24px; } .tkx-hello h2 { margin:0; text-wrap:balance; font-size:clamp(28px, 3.4vw, 42px); line-height:1.25; font-weight:800; letter-spacing:-.02em; color:#fff; text-shadow:0 2px 14px #1e1645cc; word-break:keep-all; } .tkx-hello p { max-width:360px; margin:14px 0 0; font-size:18px; line-height:1.6; word-break:keep-all; text-shadow:0 1px 10px #1e1645; }
 .tkx-hello img { width:min(300px, 80%); margin:auto auto 0; filter:drop-shadow(0 14px 26px #0006); }
 .tkx-qr { display:flex; flex-direction:column; align-items:center; gap:8px; padding:22px; border-radius:28px; background:#faf8f4; color:#1e1830; box-shadow:0 20px 60px #0005; }
 .tkx-code { width:260px; max-width:100%; aspect-ratio:1; background:#fff; border-radius:12px; } .tkx-code svg { display:block; width:100%; height:100%; }
@@ -122,3 +123,4 @@ button.tkx-day { min-height:40px !important; padding:0 !important; border:0 !imp
 @media (max-width:519px) {
   html body:has(#page-talk.on.dmon:not(.tk-listview):not(.idle)) > nav { display:none !important; }
 }
+#page-talk:not(.feedon) #tk-list .line:has(> .tkx-pic) + .line { margin-top:6px; }

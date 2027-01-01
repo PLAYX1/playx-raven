@@ -234,6 +234,7 @@ export function wireTalkDesk(d: DeskDeps) {
     menu.style.left = "0px"; menu.style.top = "0px";
     const r = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+    if (dmId) { const b = bub.getBoundingClientRect(), under = b.bottom + 6; y = under + r.height + 8 <= innerHeight ? under : b.top - r.height - 6 >= 8 ? b.top - r.height - 6 : y; } // 읽던 글을 가리지 않는다
     menu.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
     menu.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
   };

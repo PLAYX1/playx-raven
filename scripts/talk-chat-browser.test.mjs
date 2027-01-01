@@ -118,7 +118,7 @@ test('친구 요청: 내 초대장은 맨 위 카드 · 모르는 사람은 접�
   try {
     await page.waitForSelector('.tkx-req');
     assert.equal((await page.$$('.tkx-req')).length, 1);
-    assert.match(await text(page, '.tkx-reqs'), /수아[\s\S]*친구 하기[\s\S]*아는 분만 받아 주세요/);
+    assert.match(await text(page, '.tkx-reqs'), /수아[\s\S]*이름표 번호 [a-z0-9]{6}[\s\S]*친구 하기[\s\S]*거절하기[\s\S]*아는 분만 받아 주세요/);
     const list = await text(page, '#tk-chats');
     assert.match(list, /모르는 사람 요청 1/);
     assert.doesNotMatch(list, /모르는이|가짜/);
@@ -140,6 +140,22 @@ test('친구 요청: 내 초대장은 맨 위 카드 · 모르는 사람은 접�
     assert.equal(await page.$('.tkx-req'), null);
     await noCode(page);
     await shot(page, '02-받은뒤');
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('목록에서 거절: 보고 있던 다른 대화는 그대로 · 보내는 것 없음 · 약속 미리보기는 사람 말', async () => {
+  const c = core.newChatPromise({ a: KIM, b: ME, by: 'both', what: '체육관에서 만나요', due: now + 86400, z: 540, at: now - 50 });
+  const { page, errors, go, calls } = await open({ [KIM]: [m(KIM, ME, 50, core.encodePromise(key(2), c))], [SUA]: [m(SUA, ME, 300, core.encodeFriendAsk(MINE_K))] });
+  try {
+    assert.match(await text(page, '#tk-chats'), /약속 · 체육관에서 만나요/);
+    await go(KIM);
+    assert.ok(await page.$eval('.tkx-req small', (e) => e.scrollWidth <= e.clientWidth), '이름표 번호가 잘리지 않는다');
+    await page.click('.tkx-req [data-fno]'); await settle(500);
+    assert.equal(await page.$('.tkx-req'), null);
+    assert.equal(await text(page, '#tk-title'), '김민수');
+    assert.ok(await page.$('#page-talk.dmon .tkx-card'));
+    assert.equal((await calls('talk_dm_send')).length + (await calls('talk_follow_set')).length, 0);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });

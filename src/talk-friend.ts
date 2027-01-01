@@ -65,10 +65,11 @@ const PEOPLE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 export const INVITE_ICON = PEOPLE;
 type Face = { avatar: (pub: string) => string; name: (pub: string) => string; tail: (pub: string) => string; tag: (pub: string) => string };
 const tailLine = (x: string) => `<small translate="no">${esc(tf("이름표 번호 {0}", x))}</small>`;
+const refuseBtn = (p: string) => `<button type="button" class="tkx-sub" data-fno="${esc(p)}" title="${esc(t("상대에게 알리지 않아요"))}">${copyHtml("거절하기")}</button>`;
 /** 목록 맨 위 — 내 초대장으로 온 사람 셋까지. 안내는 모두에게 한 번만. */
 export function asksHtml(list: Ask[], d: Face, preview: (m: DmMsg) => string): string {
   if (!list.length) return "";
-  return `<div class="tkx-reqs">${list.slice(0, 3).map((a) => { const p = a.thread.with!; return `<div class="tkx-req"><button type="button" class="tkx-who" data-fopen="${esc(p)}" aria-label="${esc(tf("{0} 님과의 대화 열기", d.name(p)))}">${d.avatar(p)}<span class="tkx-grow"><b translate="no">${esc(d.name(p))}</b>${d.tag(p)}${a.line ? `<small translate="no">${esc(preview(a.line))}</small>` : tailLine(d.tail(p))}</span></button><button type="button" class="tkx-main" data-fyes="${esc(p)}">${copyHtml("친구 하기")}</button></div>`; }).join("")}` +
+  return `<div class="tkx-reqs">${list.slice(0, 3).map((a) => { const p = a.thread.with!; return `<div class="tkx-req"><button type="button" class="tkx-who" data-fopen="${esc(p)}" aria-label="${esc(tf("{0} 님과의 대화 열기", d.name(p)))}">${d.avatar(p)}<span class="tkx-grow"><b translate="no">${esc(d.name(p))}</b>${d.tag(p)}${a.line ? `<small translate="no">${esc(preview(a.line))}</small>` : tailLine(d.tail(p))}</span></button><div class="tkx-two"><button type="button" class="tkx-main" data-fyes="${esc(p)}">${copyHtml("친구 하기")}</button>${refuseBtn(p)}</div></div>`; }).join("")}` +
     `<p class="tkx-hint">${copyHtml("친구 하자고 해요. 아는 분만 받아 주세요. 친구 목록은 누구나 볼 수 있어요.")}</p></div>`;
 }
 export function unknownHtml(list: Ask[], open: boolean, d: Face): string {
@@ -80,7 +81,7 @@ export function unknownHtml(list: Ask[], open: boolean, d: Face): string {
 export function askCardHtml(p: string, invited: boolean, d: Face): string {
   return `<div class="tkx-cardline"><div class="tkx-card" role="group"><div class="tkx-who">${d.avatar(p)}<span class="tkx-grow"><b translate="no">${esc(tf("{0} 님이 친구 하자고 해요", d.name(p)))}</b>${d.tag(p)}${tailLine(d.tail(p))}</span></div>` +
     `<p class="tkx-note">${copyHtml(invited ? "내 초대장으로 왔어요. 초대장은 남에게 전해질 수 있으니 아는 분일 때만 받아 주세요." : "내 초대장 없이 온 사람이에요. 아는 분일 때만 받아 주세요.")}</p>` +
-    `<p class="tkx-hint">${copyHtml("친구가 되면 친구 목록은 누구나 볼 수 있어요.")}</p><div class="tkx-two"><button type="button" class="tkx-main" data-fyes="${esc(p)}">${copyHtml("친구 하기")}</button><button type="button" class="tkx-sub" data-fno="${esc(p)}" title="${esc(t("상대에게 알리지 않아요"))}">${copyHtml("거절하기")}</button></div></div></div>`;
+    `<p class="tkx-hint">${copyHtml("친구가 되면 친구 목록은 누구나 볼 수 있어요.")}</p><div class="tkx-two"><button type="button" class="tkx-main" data-fyes="${esc(p)}">${copyHtml("친구 하기")}</button>${refuseBtn(p)}</div></div></div>`;
 }
 /** 초대장(또는 아이디)으로 연 첫 대화 — 내가 부탁하는 카드. */
 export function offerCardHtml(p: string, d: Face): string {

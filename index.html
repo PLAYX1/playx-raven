@@ -321,6 +321,8 @@
         color: hsl(var(--h, 220) 62% 34%); }
       @media (prefers-color-scheme: dark) {
         .who { color: hsl(var(--h, 220) 58% 72%); } }
+      :root[data-theme="dark"] .who { color: hsl(var(--h, 220) 62% 78%); }
+      :root[data-theme="light"] .who { color: hsl(var(--h, 220) 62% 30%); }
       /* 이름을 안 정한 사람. 열쇠 앞자리는 이름이 아니므로 색을 안 준다. */
       .who .key { font-weight: 600; font-size: 14px; color: var(--muted); }
 

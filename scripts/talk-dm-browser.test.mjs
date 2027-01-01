@@ -301,7 +301,9 @@ test('말풍선 오른쪽 클릭: 방은 답장·복사·번역…(있는 단추
     const items = await page.$$eval('#tk-ctx button', (b) => b.map((x) => x.textContent.trim()));
     assert.deepEqual(items, ['👍', '❤️', '😂', '😮', '😢', '🙏', '답장', '복사', '신고'], '01-01 쪽지 메뉴: 공감 여섯 · 답장');
     const box = await page.$eval('#tk-ctx', (m) => { const r = m.getBoundingClientRect(); return { x: r.left, y: r.top }; });
-    assert.ok(Math.abs(box.x - at.x) < 4 && Math.abs(box.y - at.y) < 4, '커서 자리에');
+    assert.ok(Math.abs(box.x - at.x) < 4, '커서 자리에');
+    const hide = await page.evaluate(() => { const m = document.getElementById('tk-ctx').getBoundingClientRect(), b = document.querySelector('#tk-list .tk-ctxon').getBoundingClientRect(); return m.top < b.bottom && m.bottom > b.top; });
+    assert.equal(hide, false, '01-01 메뉴가 읽던 말풍선을 가리지 않는다');
     await page.evaluate(() => [...document.querySelectorAll('#tk-ctx button')].find((b) => b.textContent.trim() === '복사').click());
     await page.waitForFunction(() => window.__copied.length === 1);
     assert.equal(await page.evaluate(() => window.__copied[0]), '감사합니다! 도복 챙겨 갈게요', '받은 글자 그대로');
