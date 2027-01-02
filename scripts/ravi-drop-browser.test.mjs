@@ -55,6 +55,9 @@ async function open({ width = 1280, height = 860, theme = 'light', lang = 'ko', 
       for (let i = 0; i < 9; i++) { g.fillStyle = `hsl(${4 + i * 3} 75% ${42 + i}%)`; g.beginPath(); g.arc(500 + (i % 3) * 700, 400 + Math.floor(i / 3) * 500, 260, 0, 7); g.fill(); } return blobOf(c);
     };
     const mine = async (c, a = {}) => {
+      if (window.__deskFail && c === 'od_list') { window.__calls.push([c, a]); throw '못 읽음'; }
+      if (c === 'ipfs_add_file' && window.__slow) await new Promise(r => setTimeout(r, window.__slow));
+      if (c === 'ravi_agent_chat') { window.__calls.push([c, a]); return { text: '네', sources: [], tool_calls: [] }; }
       if (c === 'plugin:event|listen') { (window.__on ??= {})[a.event] ??= []; window.__on[a.event].push(a.handler); return base(c, a); }
       window.__calls.push([c, a]);
       if (c === 'creator_dropped_read') { const f = d.files[a.root.split(/[\\/]/).pop()]; if (!f) throw '파일을 찾지 못했어요.'; return { size: 1, data: f.b64 ?? (f.text !== undefined ? btoa(String.fromCharCode(...new TextEncoder().encode(f.text))) : await draw(f)) }; }
@@ -159,6 +162,41 @@ test('고치기는 올리기 화면으로 · 그만둘래 · 말로 고치기 ·
   await press(page, 'fix'); await page.waitForFunction(() => document.querySelector('#page-shop.on') && document.querySelector('#gb-box form')); assert.ok(await page.$$eval('#gb-box input', x => x.some(i => i.value === '꿀사과 5kg'))); await shot(page, '16-고치기');
   assert.equal((await calls(page, /shop_save/)).length, 0); assert.deepEqual(page.errors, []); await page.close();
   const stop = await open({ courier: false }); await say(stop, '꿀사과 5kg 29,000원 20상자 공동구매 올려 줘'); await has(stop, '이렇게 보여요'); await say(stop, '그만할래'); await has(stop, '올린 것은 없어요'); await done(stop);
+});
+test('폰에서 고친 가게를 덮어쓰지 않는다 · PC에서 방금 지운 메뉴가 되살아나지 않는다', async () => {
+  const page = await open({ courier: false, groups: [{ name: '아메리카노', price: 4000 }, { name: '옛 메뉴', price: 1000 }] });
+  await say(page, '꿀사과 5kg 29,000원 20상자 공동구매 올려 줘'); await has(page, '이렇게 보여요');
+  await page.evaluate(() => { window.__db.menu = [{ name: '아메리카노', price: 4500 }]; }); // 폰 관리자 화면이 파일을 고쳤다
+  await press(page, 'post'); await has(page, '올렸어요!');
+  assert.deepEqual(await page.evaluate(() => window.__saved.at(-1).menu.map(m => [m.name, Number(m.price)])), [['아메리카노', 4500], ['꿀사과 5kg', 29000]]); await done(page);
+  const del = await open({ courier: false, groups: [{ name: '아메리카노', price: 4000 }, { name: '옛 메뉴', price: 1000 }] }); await say(del, '꿀사과 5kg 29,000원 20상자 공동구매 올려 줘'); await has(del, '이렇게 보여요');
+  await del.evaluate(() => { const b = [...document.querySelectorAll('[data-mndel]')]; if (b.length !== 2) throw new Error('삭제 단추 ' + b.length); b[1].click(); [...document.querySelectorAll('.rd:not(.rd-old) [data-rd="post"]')].at(-1).click(); });
+  await has(del, '올렸어요!'); await wait(900); assert.deepEqual(await del.evaluate(() => window.__db.menu.map(m => m.name)), ['아메리카노', '꿀사과 5kg']); await done(del);
+});
+test('손님 정보가 든 글은 못 맞춰도 AI 로 안 간다', async () => {
+  const page = await open();
+  for (const x of ['박서준 6012-3456-7890', '박서준 010-7777-1234 서울시 마포구 12 송장 12345678901234', '김하늘 EE123456789KR 010-1234-5678']) { await say(page, x); await page.waitForFunction(() => !document.querySelector('#chat-q').value); await wait(300); }
+  await page.evaluate(() => { window.__deskFail = true; }); await say(page, '송장\n김하늘 010-1234-5678 612345678901\n이바다 010-2222-7777 612345678902'); await has(page, 'AI로 보내지 않았어요'); await shot(page, '18-손님글'); await done(page);
+});
+test('지갑 단어는 사진과 같이 적어도 · txt 로 줘도 보이지 않는다', async () => {
+  const words = ['legal', 'winner', 'thank', 'year', 'wave', 'sausage', 'worth', 'useful', 'legal', 'winner', 'thank', 'yellow'], listed = words.map((w, i) => `${i + 1}. ${w}`).join('\n');
+  const page = await open({ files: { 'a.jpg': { photo: 1 }, 's.txt': { text: listed + '\n2만원' } } });
+  await drop(page, ['s.txt']); await has(page, '읽지 않았어요. 어디에도'); await drop(page, ['a.jpg'], words.join(' ') + ' 2만원'); await has(page, '이걸로 무엇을 할까요?');
+  const all = await page.$eval('#chat-log', e => e.innerText); assert.ok(!/winner|sausage/.test(all), all); assert.equal(await page.$eval('#chat-q', e => e.value), ''); await done(page);
+});
+test('잡담·송금·노래 팔기는 상품 칸이 가져가지 않는다', async () => {
+  const page = await open({ courier: false, files: { 'a.jpg': { photo: 1 } } }); await say(page, '꿀사과 5kg 29,000원 20상자 공동구매 올려 줘'); await has(page, '이렇게 보여요'); const n = await page.$$eval('.rd', x => x.length);
+  for (const x of ['민수한테 500 RVN 이체해 줘', '점심에 5만원 썼어', '어제 커피 2병 마셨어', '내 노래 5000원에 팔고 싶어']) { await say(page, x); await wait(700); assert.equal(await page.$$eval('.rd', x => x.length), n, x); }
+  assert.ok((await page.$eval('.rd:not(.rd-old)', e => e.innerText)).includes('29,000원')); await page.close();
+  const two = await open({ courier: false, files: { 'a.jpg': { photo: 1 } } }); await drop(two, ['a.jpg']); await press(two, 'sell'); await has(two, '어떤 상품인지'); await say(two, '고마워'); await wait(700); assert.ok(!(await two.$$eval('.rd .rd-t', x => x.map(e => e.textContent))).includes('고마워')); await two.close();
+});
+test('올리는 중에 새 상품을 줘도 둘 다 산다 · 사진 60장 넘으면 알린다', async () => {
+  const files = { 'a.jpg': { photo: 1 } }; for (let i = 0; i < 62; i++) files[`w${i}.jpg`] = { bar: String(612345678900 + i) };
+  const page = await open({ courier: false, files }); await page.evaluate(() => { window.__slow = 1500; });
+  await drop(page, ['a.jpg'], '꿀사과 5kg 29,000원 20상자'); await has(page, '이렇게 보여요'); await press(page, 'post'); await wait(200); await drop(page, ['a.jpg'], '한라봉 3kg 15,000원 10상자'); await has(page, '올렸어요!');
+  await page.waitForFunction(() => [...document.querySelectorAll('.rd:not(.rd-old) [data-rd="post"]')].some(b => !b.disabled)); await press(page, 'post'); await page.waitForFunction(() => window.__db.menu.length === 2, { timeout: 15000 });
+  assert.deepEqual(await page.evaluate(() => window.__db.menu.map(m => m.name)), ['꿀사과 5kg', '한라봉 3kg']);
+  await drop(page, Object.keys(files).filter(x => x[0] === 'w')); await has(page, '앞의 60장만 읽었어요'); await done(page);
 });
 test('라비 창 밖에 놓으면 예전 길 · ＋ 메뉴', async () => {
   const page = await open({ files: { 'a.jpg': { photo: 1 } } });

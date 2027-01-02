@@ -26,7 +26,6 @@ export const DROP_COPY: Record<string, string[]> = {
   "아래 칸에 적어 주세요.": ["Please type it in the box below.", "下の欄に書いてください。", "请写在下面的框里。"],
   "다 됐어요. 손님에게는 이렇게 보여요.": ["All set. This is what customers will see.", "できました。お客さんにはこう見えます。", "好了，顾客看到的是这样。"],
   "{0}은 제가 넣었어요. 맞는지 봐 주세요.": ["I filled in {0}. Please check it.", "{0}は私が入れました。合っているか見てください。", "{0}是我填的，请看看对不对。"],
-  "먹거리면 「원산지 청송」, 「소비기한 1월 30일」처럼 적어 주세요.": ["For food, add lines like “origin Spain” or “use by 30 January (1/30)”.", "食べ物なら「原産地 青森」「消費期限 1月30日」のように書いてください。", "如果是食品，请写上「产地 山东」「保质期 1月30日」。"],
   "이대로 올리기": ["Post it like this", "このまま載せる", "就这样上架"],
   "약 {0}원": ["About ₩{0}", "約{0}ウォン", "约 {0} 韩元"],
   "사진 올리는 중 {0}/{1}": ["Uploading photos {0}/{1}", "写真を送信中 {0}/{1}", "正在上传照片 {0}/{1}"],
@@ -105,4 +104,9 @@ export const DROP_COPY: Record<string, string[]> = {
   "손님에게는 이렇게 보여요.": ["This is what customers will see.", "お客さんにはこう見えます。", "顾客看到的是这样。"],
   "받을 때 내요(착불)": ["Paid on delivery", "受け取り時に支払い（着払い）", "收货时付（到付）"],
   "받을 때 {0}": ["{0} on delivery", "受け取り時に{0}", "收货时付 {0}"],
+  "먹거리면 원산지와 소비기한도 적어 주세요.": ["For food, please add the origin and use-by date too.", "食べ物なら原産地と消費期限も書いてください。", "如果是食品，请也写上产地和保质期。"],
+  "송장 {0}개를 모두 맞췄어요. 확인하고 넣어 주세요.": ["All {0} matched. Check them, then enter.", "送り状{0}個をすべて合わせました。確認して入れてください。", "{0} 个运单号全部匹配好了，请确认后填入。"],
+  "아니요, 공동구매에 올리기": ["No, post as a group buy", "いいえ、共同購入に載せる", "不是，发布团购"],
+  "송장 번호나 전화번호가 있는 글이라 AI로 보내지 않았어요. 맞는 주문은 찾지 못했어요.": ["This has a tracking or phone number, so I didn’t send it to AI. I found no matching order.", "送り状番号か電話番号があるのでAIには送りませんでした。合う注文は見つかりませんでした。", "里面有运单号或电话号码，所以没有发送给 AI。没有找到匹配的订单。"],
+  "사진이 너무 많아 앞의 {0}장만 읽었어요. 나머지 {1}장은 다시 주세요.": ["Too many photos, so I read only the first {0}. Please give me the other {1} again.", "写真が多いので最初の{0}枚だけ読みました。残りの{1}枚はもう一度ください。", "照片太多，只读了前 {0} 张。其余 {1} 张请再给我一次。"],
 };

@@ -7,7 +7,8 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 const root = resolve(import.meta.dirname, '..'), out = join(mkdtempSync(join(tmpdir(), 'rv-drop-')), 'read.mjs');
 execFileSync(join(root, 'node_modules/.bin/esbuild'), [join(root, 'src/ravi-drop-read.ts'), '--bundle', '--format=esm', `--outfile=${out}`, '--log-level=error']);
-const { readWords, readAnswer, wantsSell, wantsStop, isQuestion } = await import(out);
+const R = await import(out);
+const { readWords, readAnswer, wantsSell, wantsStop, isQuestion } = R;
 const T = '2027-01-02'; // 토요일
 const r = s => readWords(s, T);
 
@@ -37,7 +38,31 @@ test('택배비는 상품 값으로 읽지 않는다', () => {
   assert.equal(r('귤 5kg 25,000원, 택배비 4천원 착불').info.ship, '받을 때 4,000원');
   assert.equal(r('귤 25,000원 무료배송').info.ship, '가격에 포함');
 });
-test('날짜만 적은 것은 표시해 둔다', () => { assert.equal(r('내일 비 온대').loose, true); assert.equal(r('귤 내일까지').loose, undefined); });
+test('「까지」 없는 날짜는 마감으로 넘겨짚지 않는다', () => {
+  const a = r('내일 비 온대'); assert.equal(a.deadline, undefined); assert.ok(a.day); assert.deepEqual(a.unsure, ['deadline']); assert.ok(r('귤 내일까지').deadline);
+  const b = r('오늘 딴 딸기 1만원 20상자 올려줘'); assert.equal(b.name, '오늘 딴 딸기'); assert.equal(b.deadline, undefined); assert.equal(b.unsure, undefined);
+  assert.equal(r('금요일에 수확한 배추 3천원').name, '금요일에 수확한 배추'); const c = r('한우 1/2마리 3만원 5개'); assert.equal(c.name, '한우 1/2마리'); assert.equal(c.max, '5'); assert.equal(c.deadline, undefined);
+  assert.match(r('사과 1만원 이번 달 말까지').deadline, /-(28|29|30|31)$/); assert.deepEqual(r('사과 1만원 연말까지').unsure, ['deadline']); assert.equal(r('사과 1만원 연말까지').name, '사과');
+});
+test('배송비를 공짜라고 잘못 약속하지 않는다', () => {
+  for (const x of ['사과 1만원 5만원 이상 무료배송', '사과 1만원 택배비 별도', '사과 1만원 배송비 미포함']) { const w = r(x); assert.equal(w.info.ship, undefined, x); assert.equal(w.price, '10000', x); assert.equal(w.name, '사과', x); }
+  for (const x of ['무료 아니야', '포함 안 돼', '5만원 이상 무료배송']) assert.deepEqual(R.readAnswer('ship', x, '2027-01-02', 'KRW'), { info: {}, unsure: ['ship'] }, x);
+});
+test('범위·묶음·단위는 넘겨짚지 않는다', () => {
+  for (const x of ['사과 25,000~29,000원', '사과 2~3만원', '사과 10개에 3만원']) { assert.equal(r(x).price, undefined, x); assert.equal(r(x).name, '사과', x); }
+  assert.equal(r('사과 1개에 3만원').price, '30000'); assert.equal(r('사과 10~20상자').max, undefined); assert.equal(r('사과 29.000원').price, '29000'); assert.equal(r('3만 명이 본 소설책 9천원').price, '9000'); assert.equal(R.readAnswer('max', '1만 개', '2027-01-02', 'KRW').max, '10000');
+});
+test('돈 이야기·잡담은 상품 칸이 아니다', () => {
+  for (const x of ['민수한테 500 RVN 이체해 줘', '500 RVN 전송해 줘', '5000원 부쳐줘', '친구에게 29,000 RVN 보내 줄래?', '친구에게 보내']) assert.ok(R.moneyTalk(x), x);
+  for (const x of ['고마워', '점심에 5만원 썼어', '어제 커피 2병 마셨어', '안녕 라비야']) { assert.ok(R.isChat(x), x); assert.ok(!R.wantsEdit(x), x); assert.equal(R.readAnswer('price', x, '2027-01-02', 'KRW'), null, x); }
+  for (const x of ['가격 27,000원으로 바꿔', '수량 30개', '원산지 청송']) assert.ok(R.wantsEdit(x) && !R.moneyTalk(x), x);
+  for (const x of ['내 노래 5000원에 팔고 싶어', '내 레이븐코인 500 RVN 팔아 줘', 'PLAYX 자산 100 RVN에 장터에 올려 줘']) assert.ok(!R.wantsSell(x, r(x)), x);
+});
+test('손님 정보가 든 글', () => {
+  for (const x of ['박서준 6012-3456-7890', '박서준 010-7777-1234 서울시 마포구 12 송장 12345678901234', '김하늘 EE123456789KR', '김하늘 010-1234-5678 612345678901', '+82 10 1234 5678 김하늘']) assert.ok(R.carriesPersonal(x), x);
+  for (const x of ['가게 전화번호 010-1234-5678로 바꿔 줘', '2027-01-02 2027-01-09 일정', 'RFcq8pKQVtP4bk9yqsDhUJgpaVjetvaV9k 봐 줘', '1,234,567,890원', '잔액 3456789 맞아']) assert.ok(!R.carriesPersonal(x), x);
+  const t = Date.now(); r('1'.repeat(190000)); R.carriesPersonal('1 '.repeat(90000)); assert.ok(Date.now() - t < 500);
+});
 test('이름의 끝 글자를 잘라 먹지 않는다', () => {
   assert.equal(r('가을 2만원').name, '가을'); assert.equal(r('햇마늘은 2만원').name, '햇마늘'); assert.equal(r('노을 사진 2만원').name, '노을');
   assert.equal(r('참기름 2만원 10병').name, '참기름'); assert.equal(r('한라봉 3kg 2만원').name, '한라봉 3kg');

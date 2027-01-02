@@ -71,7 +71,7 @@ import { mountRaviLifecycle } from "./ravi-lifecycle";
 import { createPromoCard } from "./ravi-promo-card";
 import { isPromoRequest } from "./ravi-promo";
 import { mountRaviMenu } from "./ravi-menu";
-import { raviReadsFile } from "./ravi-drop-read";
+import { raviReadsFile, carriesPersonal } from "./ravi-drop-read";
 import { voiceCopy } from "./ravi-voice-copy";
 import { isRaviHelp, raviHelpHtml, raviStarterHtml, RAVI_GREETING, RAVI_ACTIONS, RAVI_SCREENS, raviActionAllowed, containsRaviSecret } from "./ravi-guide";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -131,7 +131,7 @@ import { requireWalletBackup, restoreIsComplete } from "./backup-result";
 import { paintWalletNotes, walletWelcome } from "./wallet-notes";
 import { wireSeedCheck } from "./seed-check";
 import { wireWordsRestore } from "./words-restore";
-import { confirmSeedLeak } from "./seed-leak";
+import { confirmSeedLeak, looksLikeSeedWords } from "./seed-leak";
 import { wireOrderDesk } from "./order-desk";
 import { mountGroupBuy, type GroupBuy } from "./group-buy";
 import { walletOriginLine } from "./wallet-origin";
@@ -5237,7 +5237,7 @@ let groupBuy: GroupBuy | null = null;
 /** 메뉴판 품목이 바뀌었다 — 이 컴퓨터에 **먼저 적고**(공동구매 현황이 이 파일을 읽는다) 손님 화면까지 올린다. */
 async function gbCommit(): Promise<boolean> {
   clearTimeout(shopSaveTimer);
-  await invoke("shop_save", { shop: shopSnapshot() });
+  await invoke("shop_save", { shop: shopSnapshot() }); shopDirty = false;
   // 방금 공동구매로 바꾸거나 내린 품목에는 「읽은 개수」가 없다. 다음 저장이 팔린 만큼을 되살리지 않게 지금 적어 둔다.
   menuItems.forEach((m) => { if (m.stock_seen === undefined && m.stock != null) m.stock_seen = m.stock; });
   const live = await pushShopLive();
@@ -5298,13 +5298,17 @@ function raviDropMount() {
       me: (html) => { raviHome?.sent(); chatHtml("me", html); },
       ai: (text) => { chatSay("ai", text); return $("chat-log").lastElementChild!.querySelector<HTMLElement>(".msgtxt")!; },
       today: () => { const v = String(todayYmd()); return `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}`; },
-      // 🔴 올리기는 가게 정보 전체를 다시 적는다(shopSnapshot). 화면이 아직 저장된 가게를 못 읽었으면 먼저 읽고, 그래도 다르면 올리지 않는다.
+      // 🔴 올리기는 가게 정보 전체를 다시 적는다(shopSnapshot). 폰 관리자 화면도 같은 파일을 고치므로, 늘 파일에서 다시 읽은 뒤에 올린다.
+      //    여기서 방금 고친 것(0.6초 기다리는 저장)이 있으면 그것부터 적는다 — 안 그러면 지운 메뉴가 되살아난다.
       shop: async () => {
-        let disk: any; try { disk = await invoke<any>("shop_load"); } catch { return { ok: false, why: "read" }; }
-        if (!disk || !(disk.name || disk.name_en)) return { ok: false, why: "none" };
-        const same = () => !!(($("sh-ko") as HTMLInputElement).value.trim() || ($("sh-en") as HTMLInputElement).value.trim()) && menuItems.length >= (Array.isArray(disk.menu) ? disk.menu.length : 0);
-        if (!same()) await loadShop();
-        if (!same()) return { ok: false, why: "read" };
+        try {
+          if (shopDirty) { clearTimeout(shopSaveTimer); await invoke("shop_save", { shop: shopSnapshot() }); shopDirty = false; }
+          const disk = await invoke<any>("shop_load");
+          if (!disk || !(disk.name || disk.name_en)) return { ok: false, why: "none" };
+          await loadShop();
+          const plain = (m: any[]) => JSON.stringify(m.map(({ stock_seen: _, ...x }) => x));
+          if (shopDirty || plain(menuItems) !== plain(Array.isArray(disk.menu) ? disk.menu : []) || (disk.name && ($("sh-ko") as HTMLInputElement).value.trim() !== String(disk.name).trim())) return { ok: false, why: "read" };
+        } catch { return { ok: false, why: "read" }; }
         return { ok: true, courier: ($("sh-delivery") as HTMLInputElement)?.checked ?? false, currency: ($("mn-cur") as HTMLSelectElement)?.value || "KRW" };
       },
       book: async () => { const b = groupBook(); await b.refresh(); return b; },
@@ -5314,7 +5318,7 @@ function raviDropMount() {
       openGroup: () => { showPage("shop"); shopTab("group"); },
       phoneScan: () => { showPage("shop"); shopTab("orders"); setTimeout(() => document.querySelector<HTMLButtonElement>('#od-bulk [data-sh="phone"][aria-expanded="false"]')?.click(), 600); },
       ordersChanged: () => { void orderDesk?.refresh(); },
-      secret: containsRaviSecret, focus: () => input.focus({ preventScroll: true }), reveal: (m) => raviHome?.reveal(m),
+      secret: (x) => containsRaviSecret(x) || looksLikeSeedWords(x), focus: () => input.focus({ preventScroll: true }), reveal: (m) => raviHome?.reveal(m),
     });
     r.onPick((files) => void raviGive(() => r.files(files, input.value)));
     return r;
@@ -13355,7 +13359,14 @@ async function chatSendExisting() {
   //   라비 글은 AI 회사로 나갈 수 있다. 기본은 「보내지 않기」, 「그래도 보내기」는 3초 뒤에야 눌린다.
   if (!(await confirmSeedLeak(q, "ravi"))) return;
   // 01-02 송장이 적힌 글·상품 칸 채우기는 기기 안에서 바로(ravi-drop.ts). 라비가 맡은 글은 AI 로 가지 않는다.
-  if (await raviDropMount().then((r) => r.say(q)).catch(() => false)) { ($("chat-q") as HTMLInputElement).value = ""; return; }
+  // 잔액·노래 올리기·화면 설정처럼 라비가 이미 하던 일의 말은 상품으로 읽지 않고 아래 예전 길로 보낸다.
+  const ownRoad = !!(raviSettingIntent(q) || raviFixedAddressIntent(q) || raviShopLinkTellIntent(q) || raviTalkIntent(q) || raviInstantIntent(q));
+  if (await raviDropMount().then((r) => r.say(q, ownRoad)).catch(() => false)) { ($("chat-q") as HTMLInputElement).value = ""; return; }
+  // 🔴 송장·전화번호가 든 글은 주문과 못 맞췄거나 위에서 오류가 나도 AI 로 보내지 않는다.
+  if (!ownRoad && carriesPersonal(q)) {
+    ($("chat-q") as HTMLInputElement).value = ""; raviHome?.sent(); chatHtml("me", `<span translate="no">${escapeHtml(q).replace(/\n/g, "<br />")}</span>`);
+    chatSay("ai", t("송장 번호나 전화번호가 있는 글이라 AI로 보내지 않았어요. 맞는 주문은 찾지 못했어요.")); return;
+  }
   // 11-10 화면 설정(글자·밝기·알림 소리·언어)은 라비+ 없이 라비가 바로 바꾼다(ravi-settings.ts).
   const setting = raviSettingIntent(q);
   if (setting) { ($("chat-q") as HTMLInputElement).value = ""; chatSay("me", q); void raviApplySetting(setting); return; }
@@ -18882,11 +18893,11 @@ async function healIcon(): Promise<void> {
 }
 
 // 글자 하나마다 파일을 쓰지는 않는다. 손을 멈추면 쓴다.
-let shopSaveTimer: number | undefined;
+let shopSaveTimer: number | undefined, shopDirty = false;
 function saveShop() {
-  clearTimeout(shopSaveTimer);
+  clearTimeout(shopSaveTimer); shopDirty = true;
   shopSaveTimer = setTimeout(() => {
-    invoke("shop_save", { shop: shopSnapshot() }).catch(() => {});
+    shopDirty = false; invoke("shop_save", { shop: shopSnapshot() }).catch(() => { shopDirty = true; });
     // 🔴 **손님 화면까지 같이 고친다.**
     //
     // 여태 `shop_save` 만 했다 — 그건 이 컴퓨터의 파일에만 적는 것이고,

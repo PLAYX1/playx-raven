@@ -10,16 +10,16 @@ import { addDays, draftProblem, emptyDraft, INFO, MAX_PHOTOS, type Draft, type G
 import { DICT } from "./dict";
 import { t } from "./i18n";
 import { DROP_COPY } from "./ravi-drop-copy";
-import { anyWord, IMAGE, isQuestion, readAnswer, readWords, wantsSell, wantsStop, SHEET, TEXT, type Asked, type Words } from "./ravi-drop-read";
+import { anyWord, IMAGE, isQuestion, readAnswer, readWords, wantsSell, wantsStop, SHEET, TEXT, type Asked, type Words, carriesPersonal, isChat, moneyTalk, wantsEdit } from "./ravi-drop-read";
 import { carrierFor, fillFromGrid, fillFromText, sharedBoxes, trackingIn, type Fill, type FillResult, type WaitOrder } from "./ship-fill";
-import { failText, rememberCarrier, rememberedCarrier, WHY, type ShipAnswer } from "./ship-preview";
+import { failText, shipAll, rememberCarrier, rememberedCarrier, WHY, type ShipAnswer } from "./ship-preview";
 import "./ravi-drop.css";
 
 for (const [source, values] of Object.entries(DROP_COPY)) (["en", "ja", "zh"] as const).forEach((language, i) => { DICT[language][source] ??= values[i]; });
 const tf = (s: string, ...v: (string | number)[]) => t(s).replace(/\{(\d)\}/g, (_, i) => String(v[+i] ?? ""));
 
 export type DropShop = { ok: true; courier: boolean; currency: string } | { ok: false; why: "none" | "off" | "read" };
-type Desk = { orders: { order: string; items: { name?: string; qty?: number }[]; ship: { name: string; phone: string }; sent: { number: string } | null }[]; carriers: string[] };
+type Desk = { orders: { order: string; items: { name?: string; qty?: number }[]; ship: { name: string; phone: string; address?: string }; sent: { number: string } | null }[]; carriers: string[] };
 export type RaviDropDeps = {
   invoke: <T = any>(name: string, args?: Record<string, unknown>) => Promise<T>;
   errText: (e: unknown) => string;
@@ -44,8 +44,8 @@ export type RaviDropDeps = {
   reveal: (msg: HTMLElement) => void;
 };
 type Row = Fill & { out?: boolean };
-type Ship = { rows: Row[]; sent: { name: string; what: string; number: string; carrier: string }[]; orders: WaitOrder[]; carriers: string[]; carrier: string; old: number; cut: number; find: string; open: boolean; fix: boolean; busy: boolean; say: string; card: HTMLElement };
-type Product = { draft: Draft; photos: { file: File; url: string; cid?: string }[]; asked: Asked | null; auto: { deadline: boolean; pickup: boolean }; courier: boolean; unsure: Set<Asked>; busy: boolean; card: HTMLElement | null };
+type Ship = { rows: Row[]; sent: { name: string; what: string; number: string; carrier: string }[]; count: number; orders: WaitOrder[]; carriers: string[]; carrier: string; old: number; cut: number; find: string; open: boolean; fix: boolean; busy: boolean; say: string; lead: string; where: Map<string, string>; to: Map<string, string>; card: HTMLElement };
+type Product = { draft: Draft; photos: { file: File; url: string; cid?: string }[]; at: number; asked: Asked | null; auto: { deadline: boolean; pickup: boolean }; courier: boolean; unsure: Set<Asked>; busy: boolean; card: HTMLElement | null };
 
 const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif", avif: "image/avif", bmp: "image/bmp", gif: "image/gif" };
 const svg = (d: string, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -83,6 +83,8 @@ export function mountRaviDrop(d: RaviDropDeps) {
   /** 방금 한 말을 보이게 민다. */
   const look = (el: HTMLElement) => { const m = el.closest<HTMLElement>(".msg"); if (m) d.reveal(m); };
   const tell = (text: string) => look(d.ai(text));
+  /** 이미 한 말을 지금 형편에 맞게 바꾼다 — 다 맞췄는데 「나머지는 골라 주세요」가 남지 않게. 옛말을 읽는 스피커도 뗀다. */
+  const resay = (el: HTMLElement, text: string) => { const m = el.closest(".msg"), at = m?.querySelector(".msgtxt > span"); if (at && at.textContent !== text) { at.textContent = text; m!.querySelector(".ravi-say")?.remove(); } };
   const retire = (el: HTMLElement | null | undefined) => { if (el) { el.setAttribute("inert", ""); el.classList.add("rd-old"); } };
   const inTurn = <R>(run: () => Promise<R>): Promise<R> => { const p = line.then(run, run); line = p.catch(() => {}); return p; };
 
@@ -118,14 +120,14 @@ export function mountRaviDrop(d: RaviDropDeps) {
       el.onclick = (e) => { const a = act(e); if (a) (a.dataset.rd === "seller" ? d.openSeller : d.openShop)(); };
       return;
     }
-    retire(product?.card); held = [];
-    product = { draft: emptyDraft(d.today(), s.currency), photos: photos.slice(0, MAX_PHOTOS), asked: null, auto: { deadline: true, pickup: true }, courier: s.courier, unsure: new Set(), busy: false, card: null };
+    if (!product?.busy) retire(product?.card); held = [];
+    product = { draft: emptyDraft(d.today(), s.currency), photos: photos.slice(0, MAX_PHOTOS), at: Date.now(), asked: null, auto: { deadline: true, pickup: true }, courier: s.courier, unsure: new Set(), busy: false, card: null };
     merge(product, words, true);
     await step(anyWord(words) ? "채웠어요. 하나만 알려 주세요." : "어떤 상품인지 적어 주세요.");
   }
   /** 모자란 것이 있으면 하나만 묻고, 없으면 손님에게 보일 모양을 보여 준다. */
   async function step(lead = ""): Promise<void> {
-    const p = product!, x = p.draft;
+    const p = product!, x = p.draft; p.at = Date.now();
     retire(p.card); p.asked = gap(p);
     const top = `<div class="rd-top">${p.photos[0] ? `<img src="${p.photos[0].url}" alt="" />` : ""}<div><b class="rd-t">${x.name ? esc(x.name) : T("새 상품")}</b><span>${p.photos.length ? F("사진 {0}장", p.photos.length) : T("사진 없음")}</span></div></div>`;
     if (p.asked) {
@@ -139,7 +141,8 @@ export function mountRaviDrop(d: RaviDropDeps) {
     const auto = [p.auto.deadline ? t("주문 마감일") : "", p.auto.pickup ? t("손님이 받는 날") : ""].filter(Boolean);
     p.card = card(`${lead ? `${t(lead)} ` : ""}${t(lead ? "손님에게는 이렇게 보여요." : "다 됐어요. 손님에게는 이렇게 보여요.")}`, `<div class="rd-card">${p.photos[0] ? `<div class="rd-wide"><img src="${p.photos[0].url}" alt="" />${p.photos.length > 1 ? `<span>${F("사진 {0}장", p.photos.length)}</span>` : ""}</div>` : ""}<b class="rd-t">${esc(x.name)}</b><div class="rd-sum"><b class="rd-price">${esc(money(x.price, x.currency))}</b><span data-rd-rate></span></div>
       ${rowsHtml(p)}${auto.length ? `${p.auto.deadline ? `<div class="rd-kv"><span>${T("주문 마감일")}</span><b>${esc(day(x.deadline))}</b></div>` : ""}${p.auto.pickup ? `<div class="rd-kv"><span>${T("손님이 받는 날")}</span><b>${esc(day(x.pickup))}</b></div>` : ""}<p class="rd-warn">${F("{0}은 제가 넣었어요. 맞는지 봐 주세요.", auto.join(" · "))}</p>` : ""}
-      <p class="rd-err" role="alert"></p><div class="rd-r">${btn("fix", T("고치기"), "", I.pen)}${btn("post", T("이대로 올리기"), "rd-go")}</div></div>${x.info.origin && x.info.expiry ? "" : `<p class="rd-hint">${T("먹거리면 「원산지 청송」, 「소비기한 1월 30일」처럼 적어 주세요.")}</p>`}`);
+      ${x.info.origin && x.info.expiry ? "" : `<p class="rd-hint">${T("먹거리면 원산지와 소비기한도 적어 주세요.")}</p>`}
+      <p class="rd-err" role="alert"></p><div class="rd-r">${btn("fix", T("고치기"), "", I.pen)}${btn("post", T("이대로 올리기"), "rd-go")}</div></div>`);
     wire(p);
     const cur = x.currency === "RVN" ? "KRW" : x.currency, at = p.card.querySelector("[data-rd-rate]")!;
     void d.invoke<any>("rvn_rate", { currency: cur }).then((r) => { const v = Number(r?.rate || 0); if (v > 0) at.textContent = x.currency === "RVN" ? tf("약 {0}원", Math.round(Number(x.price) * v).toLocaleString("en-US")) : tf("약 {0} RVN", Math.round(Number(x.price) / v).toLocaleString("en-US")); }).catch(() => {});
@@ -170,19 +173,19 @@ export function mountRaviDrop(d: RaviDropDeps) {
       const x = p.draft, early = post ? draftProblem(x, [], d.today(), "", 0, p.courier) : null;
       if (early) { if (early.field === "pickup" || early.field === "deadline") { p.busy = false; p.unsure.add(early.field); tell(t(early.text)); await step(); return; } return stop(t(early.text)); }
       x.photos = await put(p.photos, (i) => { label.textContent = tf("사진 올리는 중 {0}/{1}", i, p.photos.length); });
-      if (product !== p) return;
+      if (product !== p && !post) return;
       const book = await d.book();
       if (!post) {
         d.openGroup();
         if (!book.show(x)) return stop(t("올리기 화면에 적던 상품이 있어요. 그것을 먼저 끝내 주세요."));
-        retire(p.card); product = null; tell(tf("채운 것을 올리기 화면에 펼쳐 두었어요. 고친 뒤 「{0}」를 눌러 주세요.", t("상품 올리기"))); return;
+        retire(p.card); if (product === p) product = null; tell(tf("채운 것을 올리기 화면에 펼쳐 두었어요. 고친 뒤 「{0}」를 눌러 주세요.", t("상품 올리기"))); return;
       }
       label.textContent = t("올리는 중…");
       // 🔴 올리기 직전에 가게를 한 번 더 맞춰 본다 — 물건을 채우는 사이 가게 정보가 바뀌었을 수 있다.
       const s = await d.shop(); if (!s.ok) return stop(t("저장된 가게 정보를 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요."));
       const r = await book.publish(x);
       if (!r.ok) { if (r.field === "name") { p.busy = false; x.name = ""; tell(r.why); await step(); return; } return stop(r.why); }
-      retire(p.card); product = null; done(x, r.live, p.photos[0]?.url);
+      retire(p.card); if (product === p) product = null; done(x, r.live, p.photos[0]?.url);
     } catch (e) { stop(d.errText(e)); }
   }
   function done(x: Draft, live: boolean, url?: string): void {
@@ -208,8 +211,8 @@ export function mountRaviDrop(d: RaviDropDeps) {
     el.onclick = (e) => {
       const b = act(e); if (!b) return;
       const use = held.length ? held : photos;
-      if (b.dataset.rd === "sell") { retire(el); void begin(use, { info: {} }); }
-      else if (b.dataset.rd === "bill") { retire(el); held = []; unreadable(); }
+      if (b.dataset.rd === "sell") { retire(el); d.me(T("공동구매에 올리기")); void begin(use, { info: {} }); }
+      else if (b.dataset.rd === "bill") { retire(el); d.me(T("송장 사진이에요")); held = []; unreadable(use.length, use); }
       else if (b.dataset.rd === "more") el.innerHTML = `<p>${T("어느 상품에 더할까요?")}</p><div class="rd-list">${d.groups().slice(0, 12).map((n) => btn("to", esc(n), "", "", n)).join("")}</div><p class="rd-err" role="alert"></p>`;
       else if (b.dataset.rd === "to") void (async () => {
         const all = [...el.querySelectorAll("button")], err = el.querySelector(".rd-err")!; all.forEach((x) => { x.disabled = true; }); err.textContent = t("사진을 올리는 중이에요…");
@@ -228,9 +231,9 @@ export function mountRaviDrop(d: RaviDropDeps) {
   const desk = async (): Promise<Desk | null> => { try { return await d.invoke<Desk>("od_list"); } catch { return null; } };
   const waitOf = (v: Desk): WaitOrder[] => v.orders.filter((o) => !o.sent).map((o) => ({ order: o.order, name: o.ship.name, phone: o.ship.phone, items: o.items }));
   const usedOf = (v: Desk) => new Set(v.orders.flatMap((o) => (o.sent ? [o.sent.number.replace(/\D/g, "")] : [])));
-  function unreadable(n = 1): void {
-    const el = card(t(n > 1 ? "사진 여러 장에서 송장 번호를 못 읽었어요. 어떻게 할까요?" : "사진에서 송장 번호를 못 읽었어요. 어떻게 할까요?"), `<div class="rd-list">${btn("pick", T("다른 사진 고르기"), "", I.plus)}${btn("phone", T("폰으로 바로 찍기"), "", I.cam)}${btn("type", T("번호 직접 적기"), "", I.pen)}</div><p class="rd-hint">${T("아직 아무것도 넣지 않았어요.")}</p>`);
-    el.onclick = (e) => { const b = act(e); if (!b) return; if (b.dataset.rd === "pick") choose(); else if (b.dataset.rd === "phone") d.phoneScan(); else { tell(t("송장번호를 아래 칸에 적어 주세요.")); d.focus(); } };
+  function unreadable(n: number, photos: Product["photos"]): void {
+    const el = card(t(n > 1 ? "사진 여러 장에서 송장 번호를 못 읽었어요. 어떻게 할까요?" : "사진에서 송장 번호를 못 읽었어요. 어떻게 할까요?"), `<div class="rd-list">${btn("pick", T("다른 사진 고르기"), "", I.plus)}${btn("phone", T("폰으로 바로 찍기"), "", I.cam)}${btn("type", T("번호 직접 적기"), "", I.pen)}${btn("sell", T("아니요, 공동구매에 올리기"), "", I.bag)}</div><p class="rd-hint">${T("아직 아무것도 넣지 않았어요.")}</p>`);
+    el.onclick = (e) => { const b = act(e); if (!b) return; if (b.dataset.rd === "pick") choose(); else if (b.dataset.rd === "sell") { retire(el); void begin(photos, { info: {} }); } else if (b.dataset.rd === "phone") d.phoneScan(); else { tell(t("송장번호를 아래 칸에 적어 주세요.")); d.focus(); } };
   }
   function openShip(v: Desk, r: FillResult | null, photos: string[] = []): void {
     const orders = waitOf(v), carrier = rememberedCarrier(v.carriers);
@@ -243,17 +246,18 @@ export function mountRaviDrop(d: RaviDropDeps) {
     const left = rows.filter((f) => !f.orders.length).length, total = rows.length;
     const lead = !r ? t(total > 1 ? "송장 번호를 읽었어요. 하나씩 누구 것인지 골라 주세요." : "송장 번호를 읽었어요. 누구에게 보낸 상자인가요?") : left ? tf("{0}개 중 {1}개를 맞췄어요. 나머지는 골라 주세요.", total, total - left) : tf("송장 {0}개를 모두 맞췄어요.", total);
     const el = card(old ? `${lead} ${tf("이미 넣은 {0}개는 뺐어요.", old)}` : lead, "");
-    ship = { rows, sent: [], orders, carriers: v.carriers, carrier, old, cut: r?.cut || 0, find: "", open: false, fix: false, busy: false, say: "", card: el };
+    ship = { rows, sent: [], count: 0, orders, carriers: v.carriers, carrier, old, cut: r?.cut || 0, find: "", open: false, fix: false, busy: false, say: "", lead: old ? `${lead} ${tf("이미 넣은 {0}개는 뺐어요.", old)}` : lead, where: new Map(v.orders.map((o) => [o.order, String(o.ship.address || "").trim().split(/\s+/).slice(0, 2).join(" ")])), to: new Map(v.orders.map((o) => [o.order, String(o.ship.address || "").replace(/\s/g, "")])), card: el };
     paintShip(ship); look(el);
   }
   const taken = (s: Ship) => new Set(s.rows.flatMap((f) => f.orders));
   /** 고를 수 있는 사람들. 같은 분의 주문이 둘이면 한 상자로 묶은 것을 먼저 보인다. */
   function choices(s: Ship, f: Row, find: string): string[][] {
-    const used = taken(s), boxes = sharedBoxes(s.orders), one = (id: string) => [boxes.find((g) => g.includes(id) && g.every((x) => !used.has(x))), [id]].filter((x): x is string[] => !!x);
+    const used = taken(s), boxes = sharedBoxes(s.orders).filter((g) => new Set(g.map((id) => s.to.get(id))).size === 1), one = (id: string) => [boxes.find((g) => g.includes(id) && g.every((x) => !used.has(x))), [id]].filter((x): x is string[] => !!x);
     const ids = (!find && f.near.length ? f.near : s.orders.filter((o) => { const q = find.replace(/\s/g, "").toLowerCase(); return !q || o.name.replace(/\s/g, "").toLowerCase().includes(q) || last4(o).includes(q) || things(o).replace(/\s/g, "").toLowerCase().includes(q); }).map((o) => o.order)).filter((id) => !used.has(id));
     return [...new Map(ids.flatMap(one).map((g) => [g.join(","), g])).values()];
   }
-  const who = (s: Ship, g: string[]) => { const list = g.map((id) => s.orders.find((o) => o.order === id)!), o = list[0]; return { name: `${o.name}${last4(o) ? ` · ${tf("전화 끝 {0}", last4(o))}` : ""}`, what: g.length > 1 ? tf("주문 {0}건을 한 상자에", g.length) : things(o) }; };
+  const who = (s: Ship, g: string[]) => { const list = g.map((id) => s.orders.find((o) => o.order === id)!), o = list[0]; const twin = s.orders.some((x) => x.order !== o.order && !g.includes(x.order) && x.name.replace(/\s/g, "") === o.name.replace(/\s/g, "")) ? s.where.get(o.order) : "";
+    return { name: `${o.name}${last4(o) ? ` · ${tf("전화 끝 {0}", last4(o))}` : ""}`, what: [twin, g.length > 1 ? tf("주문 {0}건을 한 상자에", g.length) : "", list.map(things).filter(Boolean).join(", ")].filter(Boolean).join(" · ") }; };
   function listHtml(s: Ship, f: Row): string {
     const all = choices(s, f, s.find);
     return all.slice(0, 6).map((g) => { const w = who(s, g); return `<button type="button" class="rd-who" data-rd="who" data-v="${esc(g.join(","))}"><b>${esc(w.name)}</b><span>${esc(w.what)}</span></button>`; }).join("")
@@ -262,17 +266,19 @@ export function mountRaviDrop(d: RaviDropDeps) {
   function paintShip(s: Ship): void {
     const open = s.rows.filter((f) => !f.out && !f.orders.length), ready = s.rows.filter((f) => !f.out && f.orders.length), f = open[0], n = taken(s).size;
     const guess = s.rows.some((x) => !x.out && x.guess), names = ready.filter((x) => x.byName).length;
-    const pick = f ? `<div class="rd-num">${svg(I.truck, 22)}${s.fix ? `<input data-rd-num inputmode="numeric" maxlength="16" value="${esc(f.number)}" aria-label="${T("송장번호")}" />${btn("numok", T("확인"))}` : `<b>${esc(shown(f.number))}</b>${btn("num", T("고치기"))}`}</div>
-      ${f.why && f.why !== "none" ? `<p class="rd-warn">${T(WHY[f.why])}</p>` : ""}${f.seen ? `<p class="rd-hint rd-cut">${esc(f.seen)}</p>` : ""}
-      ${open.length > 1 ? `<p class="rd-hint">${F("고를 송장 {0}개 남았어요", open.length)}</p>` : ""}
-      <input class="rd-find" data-rd-find value="${esc(s.find)}" placeholder="${T("이름이나 전화 끝 번호로 찾기")}" aria-label="${T("이름이나 전화 끝 번호로 찾기")}" /><div class="rd-whos">${listHtml(s, f)}</div>${btn("out", T("이 송장은 빼기"))}` : "";
-    const sum = ready.length ? `${f ? '<hr />' : ""}${ready.length > 3 && !s.open ? btn("open", F("맞춘 {0}개 펼쳐 보기", ready.length), "rd-link") : `<div class="rd-rows">${ready.map((x) => { const w = who(s, x.orders); return `<div class="rd-row">${svg(I.ok, 20)}<div><b>${esc(w.name)}</b><span>${esc(w.what)}</span><span>${esc(x.carrier)} ${esc(shown(x.number))}</span>${x.byName ? `<span class="rd-warn">${T("이름만 보고 맞췄어요")}</span>` : ""}</div>${btn("undo", T("빼기"), "", "", x.number)}</div>`; }).join("")}</div>`}
-      ${names && ready.length > 3 && !s.open ? `<p class="rd-warn">${F("이름만 보고 맞춘 것이 {0}개 있어요. 펼쳐서 확인해 주세요.", names)}</p>` : ""}` : "";
     const carrier = guess && s.carriers.length > 1 ? `<label class="rd-car"><span>${T("택배사")}</span><select data-rd-carrier>${s.carriers.map((c) => `<option ${c === s.carrier ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>` : "";
+    const pick = f ? `<div class="rd-num">${svg(I.truck, 22)}${s.fix ? `<input data-rd-num inputmode="numeric" maxlength="16" value="${esc(f.number)}" aria-label="${T("송장번호")}" />${btn("numok", T("확인"))}` : `<b>${esc(shown(f.number))}</b>${btn("num", T("고치기"))}`}</div>
+      ${carrier}${f.why && f.why !== "none" ? `<p class="rd-warn">${T(WHY[f.why])}</p>` : ""}${f.seen ? `<p class="rd-hint rd-cut">${esc(f.seen)}</p>` : ""}
+      ${open.length > 1 ? `<p class="rd-hint">${F("고를 송장 {0}개 남았어요", open.length)}</p>` : ""}
+      <input class="rd-find" data-rd-find value="${esc(s.find)}" placeholder="${T("이름이나 전화 끝 번호로 찾기")}" aria-label="${T("이름이나 전화 끝 번호로 찾기")}" /><div class="rd-whos">${listHtml(s, f)}</div>${btn("out", T("이 송장은 빼기"), "rd-link")}` : "";
+    const sum = ready.length ? `${f ? '<hr />' : ""}${ready.length > 3 && !s.open ? btn("open", F("맞춘 {0}개 펼쳐 보기", ready.length), "rd-link") : `<div class="rd-rows">${ready.map((x) => { const w = who(s, x.orders); return `<div class="rd-row">${svg(I.ok, 20)}<div><b>${esc(w.name)}</b><span>${esc(w.what)}</span><span>${esc(x.carrier)} ${esc(shown(x.number))}</span>${x.byName ? `<span class="rd-warn">${T("이름만 보고 맞췄어요")}</span>` : ""}</div>${btn("undo", T("바꾸기"), "", "", x.number)}</div>`; }).join("")}</div>`}
+      ${names && ready.length > 3 && !s.open ? `<p class="rd-warn">${F("이름만 보고 맞춘 것이 {0}개 있어요. 펼쳐서 확인해 주세요.", names)}</p>` : ""}` : "";
     const go = ready.length ? btn("save", f ? F("맞춘 {0}개만 먼저 넣기", ready.length) : F("송장 {0}개 넣고 손님에게 알리기", ready.length), f ? "" : "rd-go") + `<p class="rd-hint rd-mid">${F("넣으면 주문 {0}건이 「보냈어요」로 바뀌어요", n)}</p>` : "";
-    s.card.innerHTML = `<div class="rd-card">${pick}${sum}${carrier}${go}<p class="rd-err" role="alert">${esc(s.say)}</p></div>${s.cut ? `<p class="rd-warn">${F("엑셀이 줄여 버린 번호 {0}개는 읽지 못했어요. 엑셀에서 그 칸을 「텍스트」로 바꿔 다시 저장해 주세요.", s.cut)}</p>` : ""}${safe("이름과 전화번호는 이 컴퓨터 안에서만 맞춰요")}`;
+    s.card.innerHTML = `<div class="rd-card">${pick}${sum}${f ? "" : carrier}${go}<p class="rd-err" role="alert">${esc(s.say)}</p></div>${s.cut ? `<p class="rd-warn">${F("엑셀이 줄여 버린 번호 {0}개는 읽지 못했어요. 엑셀에서 그 칸을 「텍스트」로 바꿔 다시 저장해 주세요.", s.cut)}</p>` : ""}${safe("이름과 전화번호는 이 컴퓨터 안에서만 맞춰요")}`;
     if (!f && !ready.length) s.card.querySelector(".rd-card")!.innerHTML = s.sent.length ? `<div class="rd-rows">${s.sent.slice(0, 30).map((w) => `<div class="rd-row">${svg(I.ok, 20)}<div><b>${esc(w.name)}</b><span>${esc(w.what)}</span><span>${esc(w.carrier)} ${esc(shown(w.number))}</span></div></div>`).join("")}</div>` : `<p>${T("넣을 송장이 없어요.")}</p>`;
     if (s.busy) s.card.querySelectorAll<HTMLButtonElement>("button,input,select").forEach((b) => { b.disabled = true; });
+    const skipped = s.old && !s.sent.length ? ` ${tf("이미 넣은 {0}개는 뺐어요.", s.old)}` : "";
+    resay(s.card, f ? (ready.length || s.sent.length ? tf("{0}개 중 {1}개를 맞췄어요. 나머지는 골라 주세요.", open.length + ready.length, ready.length) + skipped : s.lead) : ready.length ? tf("송장 {0}개를 모두 맞췄어요. 확인하고 넣어 주세요.", ready.length) + skipped : s.sent.length ? tf("주문 {0}건에 송장을 넣었어요. 손님 화면에 「보냈어요」가 보여요.", s.count) : s.lead);
     const again = () => { s.say = ""; paintShip(s); };
     s.card.oninput = (e) => { const i = e.target as HTMLInputElement; if (i.dataset.rdFind !== undefined && f) { s.find = i.value; s.card.querySelector(".rd-whos")!.innerHTML = listHtml(s, f); } };
     s.card.onchange = (e) => { const i = e.target as HTMLSelectElement; if (i.dataset.rdCarrier !== undefined) { s.carrier = i.value; rememberCarrier(i.value); s.rows = s.rows.map((x) => (x.guess ? { ...x, carrier: i.value } : x)); again(); } };
@@ -282,7 +288,7 @@ export function mountRaviDrop(d: RaviDropDeps) {
       switch (b.dataset.rd) {
         case "who": if (f) { f.orders = b.dataset.v!.split(","); f.why = ""; f.byName = false; s.find = ""; s.fix = false; again(); } break;
         case "out": if (f) { f.out = true; s.find = ""; s.fix = false; again(); } break;
-        case "undo": { const x = s.rows.find((r) => r.number === b.dataset.v && !r.out && r.orders.length); if (x) { x.orders = []; x.out = true; again(); } break; }
+        case "undo": { const x = s.rows.find((r) => r.number === b.dataset.v && !r.out && r.orders.length); if (x) { x.orders = []; x.near = []; x.why = "none"; x.byName = false; s.rows = [x, ...s.rows.filter((r) => r !== x)]; s.find = ""; s.fix = false; again(); look(s.card); } break; }
         case "open": s.open = true; again(); break;
         case "num": s.fix = true; again(); s.card.querySelector<HTMLInputElement>("[data-rd-num]")?.select(); break;
         case "numok": {
@@ -299,21 +305,19 @@ export function mountRaviDrop(d: RaviDropDeps) {
   async function save(s: Ship, ready: Row[]): Promise<void> {
     s.busy = true; s.say = ""; paintShip(s);
     const rows = ready.flatMap((f) => f.orders.map((order) => ({ order, carrier: f.carrier, number: f.number })));
-    let a: ShipAnswer = { done: [], failed: [] };
-    try {
-      for (let i = 0; i < rows.length; i += 500) { const x = await d.invoke<ShipAnswer>("od_ship_many", { rows: rows.slice(i, i + 500), nowUnix: Math.floor(Date.now() / 1000) }); a = { done: [...a.done, ...x.done], failed: [...a.failed, ...x.failed] }; }
-    } catch (e) { s.say = d.errText(e); }
+    const a = await shipAll(rows, (part) => d.invoke<ShipAnswer>("od_ship_many", { rows: part, nowUnix: Math.floor(Date.now() / 1000) }));
     s.busy = false; d.ordersChanged();
+    if (a.broke) s.say = d.errText(a.broke);
     const ok = new Set(a.done);
     for (const f of ready) { const g = f.orders.filter((id) => ok.has(id)); if (g.length) s.sent.push({ ...who(s, g), number: f.number, carrier: f.carrier }); }
     // 들어간 것은 표에서 뺀다. 못 들어간 것은 남겨 까닭을 보여 준다.
     s.rows = s.rows.map((f) => ({ ...f, orders: f.orders.filter((id) => !ok.has(id)), out: f.out || (f.orders.length > 0 && f.orders.every((id) => ok.has(id))) }));
-    s.orders = s.orders.filter((o) => !ok.has(o.order));
-    if (a.failed.length) s.say = tf("{0}건 넣었어요", ok.size) + failText(t, a);
+    s.orders = s.orders.filter((o) => !ok.has(o.order)); s.count += ok.size;
+    if (a.failed.length) s.say = (a.broke ? `${s.say} · ` : "") + tf("{0}건 넣었어요", ok.size) + failText(t, a);
     const left = s.rows.some((f) => !f.out);
     paintShip(s);
-    if (!left) { retire(s.card); ship = null; }
-    if (ok.size) tell(tf("주문 {0}건에 송장을 넣었어요. 손님 화면에 「보냈어요」가 보여요.", ok.size));
+    if (!left) { retire(s.card); if (ship === s) ship = null; }
+    look(s.card);
   }
   /** 송장이 적힌 글인가. 아니면 null — 상품 글이나 다른 말로 읽는다. */
   async function shipText(text: string): Promise<{ v: Desk; r: FillResult } | "none" | null> {
@@ -326,80 +330,92 @@ export function mountRaviDrop(d: RaviDropDeps) {
 
   // ── 들어오는 길 ───────────────────────────────────────────────────
   const clip = (s: string) => esc(s.length > 600 ? `${s.slice(0, 600)}…` : s).replace(/\n/g, "<br />");
-  /** 대화칸에 적은 글. 라비가 맡았으면 true(그 글은 AI 로 가지 않는다). */
-  async function say(q: string): Promise<boolean> {
+  /**
+   * 대화칸에 적은 글. 라비가 맡았으면 true(그 글은 AI 로 가지 않는다).
+   * other: 잔액·노래 올리기·화면 설정처럼 예전부터 라비가 하던 일의 말이다 — 송장만 보고 상품으로는 읽지 않는다.
+   * 🔴 손님 정보가 든 글은 여기서 못 맡아도 본체(main.ts carriesPersonal)가 AI 로 보내지 않는다.
+   */
+  async function say(q: string, other = false): Promise<boolean> {
     const s = await shipText(q);
     if (s) { d.me(`<span translate="no">${clip(q)}</span>`); if (s === "none") tell(t("지금은 보낼 곳이 없어요. 주문이 들어온 뒤 다시 주세요.")); else openShip(s.v, s.r); return true; }
-    const p = product, mine = () => d.me(`<span translate="no">${clip(q)}</span>`);
-    // 🔴 돈을 보내거나 돌려주라는 말은 상품 칸을 묻는 중이어도 라비가 가져가지 않는다 — 그 금액이 상품 값이 되면 안 된다.
-    if (/보내\s*(?:줘|주|라|기)|송금|환불|잔액|\bsend\b|\brefund\b/i.test(q)) return false;
-    const other = /매출|주문|알려|보여|열어|켜\s*줘|꺼\s*줘|찾아|읽어/.test(q);
-    if (p && !p.busy) {
+    if (other || carriesPersonal(q)) return false;
+    const mine = () => d.me(`<span translate="no">${clip(q)}</span>`);
+    // 한참 전에 펼쳐 둔 카드는 더 이상 말을 가져가지 않는다(단추는 그대로 눌린다).
+    const p = product && !product.busy && Date.now() - product.at < 20 * 60_000 ? product : null;
+    if (p) {
       if (wantsStop(q)) { mine(); retire(p.card); product = null; tell(t("그만둘게요. 올린 것은 없어요.")); return true; }
-      const first = !p.draft.name && !p.draft.price, w = first ? (isQuestion(q) || (other && !/\d/.test(q)) ? null : readWords(q, d.today())) : p.asked ? readAnswer(p.asked, q, d.today(), p.draft.currency) : null;
-      // 다른 부탁(보내 줘·환불·주문 보여 줘)을 상품 고치기로 읽지 않는다. 날짜도 「까지·마감·받는 날」이 붙었을 때만.
-      const fix = w ?? (isQuestion(q) || q.length > 120 || other ? null : readWords(q, d.today()));
-      const named = first || p.asked === "name" || /이름/.test(q), use = fix && !first && fix !== w && fix.loose ? { ...fix, deadline: undefined, unsure: undefined } : fix;
-      if (use && (anyWord({ ...use, name: named ? use.name : undefined }) || (use.unsure?.length && p.asked))) { mine(); merge(p, use, named); await step(p.asked ? "" : "고쳤어요."); return true; }
+      const first = !p.draft.name && !p.draft.price, selling = p.asked === "ship" || /공동구매|공구/.test(q);
+      if (moneyTalk(q, selling) || isQuestion(q) || isChat(q) || /매출|주문|알려|보여|열어|켜\s*줘|꺼\s*줘|찾아|읽어/.test(q)) return false;
+      let w = first ? readWords(q, d.today()) : p.asked ? readAnswer(p.asked, q, d.today(), p.draft.currency) : null, named = first || p.asked === "name";
+      // 묻지 않은 칸은 「가격·수량·바꿔」처럼 고치겠다는 말이 있을 때만 고친다.
+      if (!w && q.length <= 120 && wantsEdit(q)) { w = readWords(q, d.today()); if (w.day) w = { ...w, unsure: undefined }; named = /이름/.test(q); }
+      if (w && (anyWord({ ...w, name: named ? w.name : undefined }) || (w.unsure?.length && p.asked))) { mine(); merge(p, w, named); await step(p.asked ? "" : "고쳤어요."); return true; }
       return false;
     }
-    if (p?.busy) return false;
-    const w = isQuestion(q) ? null : readWords(q, d.today());
-    if (held.length && w && (w.price || w.max)) { mine(); retire(asking); await begin(held, w); return true; }
-    if (w && wantsSell(q, w)) { mine(); await begin([], w); return true; }
+    if (isQuestion(q) || isChat(q)) return false;
+    const w = readWords(q, d.today());
+    if (held.length && (w.price || w.max) && !moneyTalk(q, true)) { mine(); retire(asking); await begin(held, w); return true; }
+    if (wantsSell(q, w)) { mine(); await begin([], w); return true; }
     return false;
   }
+  /** 하나씩 연다 — 큰 사진 수십 장을 한꺼번에 올려 두지 않는다. */
+  type Give = { name: string; type: string; open: () => Promise<File> };
+  const MANY = 60, kind = (f: Give) => IMAGE.test(f.name) || f.type.startsWith("image/") ? "image" : SHEET.test(f.name) ? "sheet" : TEXT.test(f.name) ? "text" : "";
+  const fileTag = (name: string) => d.me(`<span class="rd-file" translate="no">${svg(I.sheet, 26)}<b>${esc(name)}</b></span>`);
   /** 던진 파일들. text 는 대화칸에 적어 둔 글. 글을 썼으면 true. */
-  async function take(files: File[], text = ""): Promise<boolean> {
-    const images = files.filter((f) => IMAGE.test(f.name) || f.type.startsWith("image/")), sheets = files.filter((f) => SHEET.test(f.name)), notes = files.filter((f) => TEXT.test(f.name));
-    let used = false;
-    for (const f of sheets) {
-      d.me(`<span class="rd-file" translate="no">${svg(I.sheet, 26)}<b>${esc(f.name)}</b></span>`);
+  async function take(files: Give[], text = ""): Promise<boolean> {
+    let used = false; const images = files.filter((f) => kind(f) === "image");
+    // 🔴 지갑 단어는 읽지도, 화면에 다시 보이지도 않는다 — 상품 이름이 되면 온 세상에 올라간다.
+    if (text.trim() && d.secret(text)) { text = ""; used = true; tell(t("지갑 단어나 비밀 번호 같아 보여서 읽지 않았어요. 어디에도 보내지 않았어요.")); }
+    for (const f of files.filter((f) => kind(f) === "sheet")) {
+      fileTag(f.name);
       try {
         const v = await desk(); if (!v) throw new Error(t("들어온 주문을 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요."));
-        const grid = (await import("./cert-roster")).readGridFile(f.name, await f.arrayBuffer());
+        const file = await f.open(); if (file.size > 20_000_000) throw new Error(t("이 파일은 읽지 못했어요."));
+        const grid = (await import("./cert-roster")).readGridFile(f.name, await file.arrayBuffer());
         openShip(v, fillFromGrid(grid, waitOf(v), rememberedCarrier(v.carriers), usedOf(v)));
       } catch (e) { tell(d.errText(e)); }
     }
-    for (const f of notes) {
-      const body = f.size > 200_000 ? "" : (await f.text()).trim();
-      if (!body || d.secret(body)) { d.me(`<span class="rd-file" translate="no">${svg(I.sheet, 26)}<b>${esc(f.name)}</b></span>`); tell(t(body ? "지갑 단어나 비밀 번호 같아 보여서 읽지 않았어요. 어디에도 보내지 않았어요." : "이 파일은 읽지 못했어요.")); continue; }
-      if (!(await say(body))) { d.me(`<span class="rd-file" translate="no">${svg(I.sheet, 26)}<b>${esc(f.name)}</b></span>`); const w = readWords(body, d.today()); if (w.price) await begin(held, w); else tell(t("이 글에서 송장이나 상품을 찾지 못했어요.")); }
+    for (const f of files.filter((f) => kind(f) === "text")) {
+      let body = ""; try { const file = await f.open(); body = file.size > 200_000 ? "" : (await file.text()).trim(); } catch (e) { fileTag(f.name); tell(d.errText(e)); continue; }
+      if (!body || d.secret(body)) { fileTag(f.name); tell(t(body ? "지갑 단어나 비밀 번호 같아 보여서 읽지 않았어요. 어디에도 보내지 않았어요." : "이 파일은 읽지 못했어요.")); continue; }
+      if (await say(body)) continue;
+      fileTag(f.name); const w = carriesPersonal(body) ? null : readWords(body, d.today());
+      if (w?.price && w.name) await begin(held, w); else tell(t("이 글에서 송장이나 상품을 찾지 못했어요."));
     }
     if (!images.length) return used;
-    const wait = d.ai(t(images.length > 1 ? "사진들을 보고 있어요…" : "사진을 보고 있어요…")).closest(".msg");
-    const { waybillIn } = await import("./ship-barcode"), nums: string[] = [], photos: Product["photos"] = []; let bad = 0;
-    for (const f of images.slice(0, 60)) {
-      const n = await waybillIn(f).catch(() => ""); if (n) { nums.push(n); continue; }
-      try { const s = await shrink(f); photos.push({ file: s, url: URL.createObjectURL(s) }); } catch { bad++; }
+    const wait = d.ai(t(images.length > 1 ? "사진들을 보고 있어요…" : "사진을 보고 있어요…")).closest<HTMLElement>(".msg"); if (wait) d.reveal(wait);
+    const { waybillIn } = await import("./ship-barcode"), nums: string[] = [], photos: Product["photos"] = []; let bad = 0, more = 0;
+    for (const f of images.slice(0, MANY)) {
+      let file: File; try { file = await f.open(); } catch { bad++; continue; }
+      const n = await waybillIn(file).catch(() => ""); if (n) { nums.push(n); continue; }
+      if (photos.length >= MAX_PHOTOS) { more++; continue; }
+      try { const s = await shrink(file); photos.push({ file: s, url: URL.createObjectURL(s) }); } catch { bad++; }
     }
     wait?.remove();
-    const pics = [...photos.map((p) => p.url)];
-    const words = text.trim() && !isQuestion(text) ? readWords(text, d.today()) : null, sell = !!words && !!(words.price || words.max || (words.name && photos.length)) && !nums.length;
-    d.me(`${pics.length ? `<span class="rd-pics">${pics.slice(0, 5).map((u) => `<img src="${u}" alt="" />`).join("")}</span>` : ""}${nums.length ? `<span class="rd-file">${svg(I.truck, 26)}<b>${F("송장 사진 {0}장", nums.length)}</b></span>` : ""}${!pics.length && !nums.length ? `<span>${F("사진 {0}장", images.length)}</span>` : ""}${sell ? `<span translate="no">${clip(text)}</span>` : ""}`);
+    const words = text.trim() && !isQuestion(text) && !carriesPersonal(text) ? readWords(text, d.today()) : null, sell = !!words && !!(words.price || words.max || (words.name && photos.length)) && !nums.length;
+    d.me(`${photos.length ? `<span class="rd-pics">${photos.map((p) => `<img src="${p.url}" alt="" />`).join("")}</span>` : ""}${nums.length ? `<span class="rd-file">${svg(I.truck, 26)}<b>${F("송장 사진 {0}장", nums.length)}</b></span>` : ""}${!photos.length && !nums.length ? `<span>${F("사진 {0}장", images.length)}</span>` : ""}${sell ? `<span translate="no">${clip(text)}</span>` : ""}`);
+    if (images.length > MANY) tell(tf("사진이 너무 많아 앞의 {0}장만 읽었어요. 나머지 {1}장은 다시 주세요.", MANY, images.length - MANY));
     if (bad) tell(tf("사진 {0}장은 읽지 못했어요. JPG나 PNG 사진으로 주세요.", bad));
-    if (nums.length) { const v = await desk(); if (!v) tell(t("들어온 주문을 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요.")); else { openShip(v, null, nums); if (photos.length) tell(tf("사진 {0}장에서는 송장 번호를 못 읽었어요. 가까이에서 다시 찍어 주세요.", photos.length)); } return used; }
+    if (nums.length) { const v = await desk(); if (!v) tell(t("들어온 주문을 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요.")); else { openShip(v, null, nums); if (photos.length) d.ai(tf("사진 {0}장에서는 송장 번호를 못 읽었어요. 가까이에서 다시 찍어 주세요.", photos.length + more)); } return used; }
     if (!photos.length) return used;
-    if (photos.length > MAX_PHOTOS) tell(tf("상품 사진은 {0}장까지예요. 앞의 {0}장만 쓸게요.", MAX_PHOTOS));
+    if (more) tell(tf("상품 사진은 {0}장까지예요. 앞의 {0}장만 쓸게요.", MAX_PHOTOS));
     if (sell) { used = true; await begin([...held, ...photos], words!); }
     else if (product && !product.busy) { product.photos = [...product.photos, ...photos].slice(0, MAX_PHOTOS); await step("사진을 더했어요."); }
     else await askPhotos([...held, ...photos].slice(0, MAX_PHOTOS));
     return used;
   }
+  const gives = (files: File[]): Give[] => files.map((f) => ({ name: f.name, type: f.type, open: async () => f }));
   /** 창에 놓은 경로들. 러스트가 「방금 놓은 것」만 읽어 준다. */
-  async function paths(list: string[], text = ""): Promise<boolean> {
-    const files: File[] = [];
-    for (const path of list.slice(0, 60)) {
-      const name = path.split(/[\\/]/).pop() || "file", ext = (name.split(".").pop() || "").toLowerCase();
-      try {
-        const r = await d.invoke<{ data: string }>("creator_dropped_read", { root: path, rel: "" }), raw = atob(r.data), bytes = new Uint8Array(raw.length);
-        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-        files.push(new File([bytes], name, { type: MIME[ext] || "" }));
-      } catch (e) { tell(d.errText(e)); }
-    }
-    return files.length ? take(files, text) : false;
-  }
-  let picked: (files: File[]) => void = (files) => { void inTurn(() => take(files)); };
+  const paths = (list: string[], text = ""): Promise<boolean> => take(list.map((path) => {
+    const name = path.split(/[\\/]/).pop() || "file", type = MIME[(name.split(".").pop() || "").toLowerCase()] || "";
+    return { name, type, open: async () => {
+      const r = await d.invoke<{ data: string }>("creator_dropped_read", { root: path, rel: "" }), raw = atob(r.data), bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      return new File([bytes], name, { type });
+    } };
+  }), text);
+  let picked: (files: File[]) => void = (files) => { void inTurn(() => take(gives(files))); };
   function choose(): void {
     const i = document.createElement("input"); i.type = "file"; i.multiple = true; i.accept = "image/*,.heic,.heif,.xlsx,.xls,.xlsm,.ods,.csv,.tsv,.txt";
     i.onchange = () => { const f = [...(i.files || [])]; if (f.length) picked(f); }; i.click();
@@ -416,7 +432,7 @@ export function mountRaviDrop(d: RaviDropDeps) {
       zone.hidden = !show; zone.classList.toggle("on", over);
     },
     open: () => !!panel && !panel.hidden,
-    say: (q: string) => inTurn(() => say(q)), files: (f: File[], text = "") => inTurn(() => take(f, text)), paths: (p: string[], text = "") => inTurn(() => paths(p, text)), choose,
+    say: (q: string, other = false) => inTurn(() => say(q, other)), files: (f: File[], text = "") => inTurn(() => take(gives(f), text)), paths: (p: string[], text = "") => inTurn(() => paths(p, text)), choose,
     /** 사진을 고른 뒤 대화칸 글도 같이 쓰게 본체가 바꿔 넣는다. */
     onPick: (run: (files: File[]) => void) => { picked = run; },
   };
