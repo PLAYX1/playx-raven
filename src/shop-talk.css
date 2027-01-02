@@ -80,3 +80,4 @@ html body #shoptab-talk .st-th.on { box-shadow: inset 3px 0 0 var(--brand); }
 #shoptab-talk .st-senditem select { flex: 1; min-width: 0; }
 html body #shoptab-talk .st-card2 button, html body #shoptab-talk #st-item-send { min-height: 44px !important; height: 44px; padding: 0 16px; }
 #shoptab-talk .st-msgs { max-height: max(360px, min(620px, 62vh)); }
+#shoptab-talk .st-about { font-weight: 400; color: var(--muted); }

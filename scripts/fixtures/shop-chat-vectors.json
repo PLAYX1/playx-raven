@@ -32,7 +32,7 @@
   }
  },
  {
-  "text": "25 RVN을 보내면 참여가 끝나요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"pay\",\"id\":\"0123456789abcdef0123456789abcdef\",\"a\":\"RWsrT3q2XvWFS17pb7cmtMWvjCq6NPVkRW\",\"rvn\":\"2500000000\",\"fee\":\"25000000\",\"until\":2000,\"won\":21000}",
+  "text": "25 RVN을 보내면 참여가 확정돼요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"pay\",\"id\":\"0123456789abcdef0123456789abcdef\",\"a\":\"RWsrT3q2XvWFS17pb7cmtMWvjCq6NPVkRW\",\"rvn\":\"2500000000\",\"fee\":\"25000000\",\"until\":2000,\"won\":21000}",
   "note": {
    "t": "pay",
    "id": "0123456789abcdef0123456789abcdef",

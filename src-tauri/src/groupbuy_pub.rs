@@ -69,6 +69,8 @@ pub struct More {
     pub about: String,
     pub info: Vec<(String, String)>,
     pub thumb: String,
+    /// 「이 대화 열쇠는 이 가게 것」 — 대화 열쇠로 발행 주소에 서명(`talk_proof`).
+    pub proof: String,
 }
 pub const MORE_FORMAT: &str = "rv.groupbuy-more/1";
 pub const INFO_KEYS: [&str; 6] = ["origin", "amount", "maker", "storage", "expiry", "ship"];
@@ -78,16 +80,97 @@ pub const THUMB_MAX: usize = 12_000;
 
 /// 덧붙인 칸의 서명 대상(폰 `groupbuyMoreMessage` 와 글자 하나까지 같다).
 pub fn more_message(issuer: &str, g: &Gb, m: &More) -> String {
-    serde_json::to_string(&json!([MORE_FORMAT, issuer, g.slug, g.item, g.at, m.talk, m.about, m.info, m.thumb])).unwrap_or_default()
+    serde_json::to_string(&json!([MORE_FORMAT, issuer, g.slug, g.item, g.at, m.talk, m.about, m.info, m.thumb, m.proof])).unwrap_or_default()
 }
 
-/// 작은 사진 — webp·jpeg 자료만(주소·svg 는 안 된다).
+/// 대화 열쇠가 발행 주소에 하는 서명. 릴레이에 올리지 않는 쪽지 모양(kind 21406 · 시각 0) — 폰 `shopTalkProofId` 와 같다.
+pub fn talk_proof(talk_sk: &[u8; 32], issuer: &str) -> Option<String> {
+    crate::shopkey::sign_with(talk_sk, 21406, json!([]), &format!("rv.shop-talk/1:{issuer}"), 0).ok()?["sig"].as_str().map(str::to_string)
+}
+
+/// 작은 사진의 한 변 상한. 12KB 라도 펴면 16383×16383 인 그림은 보는 앱을 쓰러뜨린다.
+const THUMB_SIDE_MAX: u32 = 512;
+/// 머리글에서 읽은 진짜 크기(폰 `thumb-size.ts` 와 같은 규칙 · 시험 자료 공유). 읽지 못하면 None.
+fn thumb_size(webp: bool, b: &[u8]) -> Option<(u32, u32)> {
+    let at = |i: usize| b.get(i).map(|x| *x as u32);
+    if webp {
+        if b.len() < 30 || &b[..4] != b"RIFF" || &b[8..12] != b"WEBP" {
+            return None;
+        }
+        let (mut w, mut h, mut pictures, mut i) = (0, 0, 0, 12);
+        while i + 8 <= b.len() {
+            let n = u32::from_le_bytes(b[i + 4..i + 8].try_into().ok()?) as usize;
+            let d = i + 8;
+            let size = match &b[i..i + 4] {
+                b"ANIM" | b"ANMF" => return None,
+                b"VP8 " => {
+                    if d + 10 > b.len() || b[d] & 1 == 1 || b[d + 3..d + 6] != [0x9d, 1, 0x2a] {
+                        return None;
+                    }
+                    pictures += 1;
+                    (( at(d + 6)? | at(d + 7)? << 8) & 0x3fff, (at(d + 8)? | at(d + 9)? << 8) & 0x3fff)
+                }
+                b"VP8L" => {
+                    if d + 5 > b.len() || b[d] != 0x2f {
+                        return None;
+                    }
+                    pictures += 1;
+                    let v = u32::from_le_bytes(b[d + 1..d + 5].try_into().ok()?);
+                    (1 + (v & 0x3fff), 1 + (v >> 14 & 0x3fff))
+                }
+                b"VP8X" => {
+                    if d + 10 > b.len() || b[d] & 2 != 0 {
+                        return None;
+                    }
+                    (1 + (at(d + 4)? | at(d + 5)? << 8 | at(d + 6)? << 16), 1 + (at(d + 7)? | at(d + 8)? << 8 | at(d + 9)? << 16))
+                }
+                _ => (0, 0),
+            };
+            w = w.max(size.0);
+            h = h.max(size.1);
+            i = d.checked_add(n)?.checked_add(n % 2)?;
+        }
+        return (pictures == 1 && w > 0 && h > 0).then_some((w, h));
+    }
+    if b.get(..2)? != [0xff, 0xd8] {
+        return None;
+    }
+    let (mut size, mut i) = (None, 2);
+    while i + 4 <= b.len() {
+        if b[i] != 0xff {
+            return None;
+        }
+        let m = b[i + 1];
+        if m == 0xff {
+            i += 1;
+            continue;
+        }
+        if m == 0xda {
+            return size.filter(|s: &(u32, u32)| s.0 > 0 && s.1 > 0);
+        }
+        let n = (at(i + 2)? << 8 | at(i + 3)?) as usize;
+        if n < 2 || m < 0xc0 || (0xd0..=0xd9).contains(&m) {
+            return None;
+        }
+        if (0xc0..=0xcf).contains(&m) && !matches!(m, 0xc4 | 0xc8 | 0xcc) {
+            if size.is_some() || i + 9 > b.len() {
+                return None;
+            }
+            size = Some((at(i + 7)? << 8 | at(i + 8)?, at(i + 5)? << 8 | at(i + 6)?));
+        }
+        i += 2 + n;
+    }
+    None
+}
+/// 작은 사진 — webp·jpeg 자료만(주소·svg 는 안 된다), 펼친 크기까지 작은 것만.
 pub fn is_thumb(s: &str) -> bool {
-    let body = s.strip_prefix("data:image/webp;base64,").or_else(|| s.strip_prefix("data:image/jpeg;base64,"));
-    s.len() <= THUMB_MAX && body.is_some_and(|b| {
-        let t = b.trim_end_matches('=');
-        !t.is_empty() && b.len() - t.len() <= 2 && t.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
-    })
+    use base64::Engine;
+    let (webp, body) = match (s.strip_prefix("data:image/webp;base64,"), s.strip_prefix("data:image/jpeg;base64,")) {
+        (Some(b), _) => (true, b),
+        (_, Some(b)) => (false, b),
+        _ => return false,
+    };
+    s.len() <= THUMB_MAX && base64::engine::general_purpose::STANDARD.decode(body).ok().and_then(|b| thumb_size(webp, &b)).is_some_and(|(w, h)| w.max(h) <= THUMB_SIDE_MAX)
 }
 
 /// 글을 UTF-16 길이로 자르고 숨은 글자를 뺀다. `lines` 면 줄바꿈은 남긴다.
@@ -109,13 +192,14 @@ fn clean(s: &str, max: usize, lines: bool) -> String {
 }
 
 /// 메뉴 품목 → 덧붙인 칸.
-pub fn more_of(item: &Value, talk: &str, thumb: &str) -> More {
+pub fn more_of(item: &Value, talk: &str, thumb: &str, proof: &str) -> More {
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     More {
         talk: talk.to_string(),
         about: clean(&text(&item["desc"]), ABOUT_MAX, true),
         info: INFO_KEYS.iter().map(|k| (k.to_string(), clean(&text(&item["info"][k]), INFO_MAX, false))).filter(|(_, v)| !v.is_empty()).collect(),
         thumb: if is_thumb(thumb) { thumb.to_string() } else { String::new() },
+        proof: proof.to_string(),
     }
 }
 
@@ -400,12 +484,19 @@ pub(crate) fn current(slug: &str, now: i64) -> Vec<Gb> {
     let delivery = delivery_of(&shop);
     let mut open = open_items(&menu, &left, &crate::shop::currency(), &delivery, slug, today, now);
     // 가게 대화 열쇠가 있을 때만 대화로 잇는다. 없으면 예전처럼 가게 웹 화면으로 열린다.
-    if let Some(talk) = crate::shopkey::pubkey_on_disk() {
+    // 🔴 대화 주문 기록을 못 읽으면 답할 수 없다 — 그때도 대화로 잇지 않는다(손님이 기다리기만 하게 된다).
+    let signed = crate::map::own_shop_id().and_then(|id| {
+        let mut sk = crate::shopkey::key_on_disk()?;
+        let proof = talk_proof(&sk, id.split('/').next().unwrap_or(""));
+        crate::words::wipe_bytes(&mut sk);
+        crate::shopkey::pubkey_on_disk().zip(proof)
+    });
+    if let Some((talk, proof)) = signed.filter(|_| !crate::shop_chat::unreadable()) {
         let thumbs = thumbs();
         for g in open.iter_mut() {
             let Some(it) = menu.as_array().and_then(|m| m.iter().find(|x| x["name"].as_str().map(str::trim) == Some(g.title.as_str()))) else { continue };
             let cid = it["image"].as_str().unwrap_or("");
-            g.more = Some(more_of(it, &talk, thumbs[cid].as_str().unwrap_or("")));
+            g.more = Some(more_of(it, &talk, thumbs[cid].as_str().unwrap_or(""), &proof));
         }
     }
     open
@@ -555,22 +646,53 @@ mod tests {
     #[test]
     fn 덧붙인_칸도_폰과_같은_서명이고_첫_서명은_그대로다() {
         let signer = RvnSigner::new(&[0x15; 32]).unwrap();
-        let more = More { talk: "ab".repeat(32), about: "제주 서귀포 귤.\n\"껍질이 얇아요\"".into(), info: vec![("origin".into(), "제주 서귀포".into()), ("ship".into(), "가격에 포함".into())], thumb: "data:image/webp;base64,UklGRg==".into() };
+        let more = More { talk: crate::shopkey::pubkey_of(&[0x18; 32]).unwrap(), about: "제주 서귀포 귤.\n\"껍질이 얇아요\"".into(), info: vec![("origin".into(), "제주 서귀포".into()), ("ship".into(), "가격에 포함".into())], thumb: THUMB1.into(), proof: PROOF.into() };
+        assert!(is_thumb(THUMB1));
         let g = Gb { more: Some(more.clone()), ..vec_gb() };
         let ev = build_event(&signer, &[0x17; 32], "wydk3", &g).unwrap();
         let c: Value = serde_json::from_str(ev["content"].as_str().unwrap()).unwrap();
         assert_eq!(c["signature"], VEC_SIGNATURE, "옛 앱이 보는 서명은 안 바뀐다");
-        assert_eq!(c["moreSignature"], "1JrJPpcZbbpdnzl5jNMVe4ZekcFmNPAudiP8WFsxPxJU7Q2JXbZLQ8gmGh7b+AGvZh9v29ZlWyzLWcbz8PLfMg==", "폰 groupbuy.test.ts 와 같은 값");
+        assert_eq!(c["moreSignature"], "dE5Mqmk4OyILg/IfqepKzMfpXRoWy0Bc0y+7tDaQb9hxukhg+eXijCLXjkDXpc0IjU1s2Z6mpvaNjbshGt6tuw==", "폰 groupbuy.test.ts 와 같은 값");
         // 메뉴 → 칸: 숨은 글자를 빼고 길이를 자른다
         let it = json!({ "desc": format!("  꿀\u{202e}이에요\r\n{}", "가".repeat(700)), "info": { "ship": " 포함\n됨 ", "origin": "", "maker": "한라", "몰라": "x" } });
-        let m = more_of(&it, &"ab".repeat(32), "https://x.example.com/a.webp");
+        let m = more_of(&it, &"ab".repeat(32), "https://x.example.com/a.webp", "");
         assert!(m.about.starts_with("꿀이에요\n가") && js_len(&m.about) == ABOUT_MAX);
         assert_eq!(m.info, vec![("maker".to_string(), "한라".to_string()), ("ship".to_string(), "포함 됨".to_string())]);
         assert_eq!(m.thumb, "");
         assert!(!is_thumb("data:image/svg+xml;base64,AAAA") && !is_thumb("data:image/webp;base64,") && !is_thumb(&format!("data:image/webp;base64,{}", "A".repeat(THUMB_MAX))));
         // 사진을 가득 채워도 릴레이 한도(32 KB) 안이다
-        let full = Gb { at: now_unix(), more: Some(More { about: "가".repeat(600), info: INFO_KEYS.iter().map(|k| (k.to_string(), "가".repeat(80))).collect(), thumb: format!("data:image/webp;base64,{}", "A".repeat(THUMB_MAX - 24)), talk: "ab".repeat(32) }), ..vec_gb() };
+        let full = Gb { at: now_unix(), more: Some(More { about: "가".repeat(600), info: INFO_KEYS.iter().map(|k| (k.to_string(), "가".repeat(80))).collect(), thumb: format!("data:image/webp;base64,{}", "A".repeat(THUMB_MAX - 24)), talk: "ab".repeat(32), proof: "a".repeat(128) }), ..vec_gb() };
         assert_eq!(crate::nostrpub::validate_publish_event(&build_event(&signer, &[0x17; 32], "wydk3", &full).unwrap()), Ok(()));
+    }
+
+    const THUMB1: &str = "data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=";
+    /// 폰이 만든 증명(폰 groupbuy.test.ts 의 PROOF). 서명은 만들 때마다 달라질 수 있어 확인으로 견준다.
+    const PROOF: &str = "a8de614ac97b1bedba6553b871ec31d21c644d6d52759b49509f652d767d7b4fdd13f64fdcaa631cf2bc0c545c42f49cd6cd90f85017841d4873c4913f573a08";
+
+    #[test]
+    fn 대화_열쇠_증명은_폰과_같은_것에_서명한다() {
+        let talk = crate::shopkey::pubkey_of(&[0x18; 32]).unwrap();
+        for (sig, ok) in [(PROOF.to_string(), true), (talk_proof(&[0x18; 32], VEC_ISSUER).unwrap(), true), (talk_proof(&[0x18; 32], "Rother").unwrap(), false), (talk_proof(&[0x17; 32], VEC_ISSUER).unwrap(), false)] {
+            let mut ev = crate::shopkey::sign_with(&[0x18; 32], 21406, json!([]), &format!("rv.shop-talk/1:{VEC_ISSUER}"), 0).unwrap();
+            assert_eq!(ev["pubkey"], talk.as_str());
+            ev["sig"] = json!(sig);
+            assert_eq!(crate::relay::verify(&ev), ok);
+        }
+        assert_eq!(talk_proof(&[0x18; 32], VEC_ISSUER), talk_proof(&[0x18; 32], VEC_ISSUER), "늘 같아야 바뀐 것만 올린다");
+    }
+
+    #[test]
+    fn 펴면_어마어마한_사진은_받지_않는다() {
+        use base64::Engine;
+        let rows: Vec<Value> = serde_json::from_str(include_str!("../../scripts/fixtures/thumb-vectors.json")).unwrap();
+        for r in rows {
+            let b = base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().unwrap()).unwrap();
+            let want = r["size"].as_array().map(|s| (s[0].as_u64().unwrap() as u32, s[1].as_u64().unwrap() as u32));
+            assert_eq!(thumb_size(r["kind"] == "webp", &b), want, "{}", r["name"]);
+            for n in 0..b.len().min(200) { let _ = thumb_size(r["kind"] == "webp", &b[..n]); }
+            let uri = format!("data:image/{};base64,{}", r["kind"].as_str().unwrap(), r["data"].as_str().unwrap());
+            assert_eq!(is_thumb(&uri), want.is_some_and(|(w, h)| w.max(h) <= 512), "{}", r["name"]);
+        }
     }
 
     #[test]

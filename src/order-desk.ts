@@ -17,7 +17,7 @@ type Ship = { name: string; phone: string; address: string; memo: string; refund
 type Order = { order: string; at: number; items: { name?: string; qty?: number }[]; ship: Ship; got_at: number; sent: { carrier: string; number: string } | null };
 /** 돈은 왔는데 모자라거나 늦은 주문 — 사장이 정한다. */
 type Check = { order: string; at: number; items: Order["items"]; ship: Ship | null; got: number; want: number; short: boolean; gone?: boolean };
-export type DeskView = { orders: Order[]; check: Check[]; carriers: string[]; broken?: string | null; /** 대화로 온 주문 → 그 손님 대화 */ chats?: Record<string, string> };
+export type DeskView = { orders: Order[]; check: Check[]; carriers: string[]; broken?: string | null; /** 대화 주문 기록이 깨져 새로 시작했다(옮겨 둔 파일 이름) */ chat_broken?: string | null; /** 대화로 온 주문 → 그 손님 대화 */ chats?: Record<string, string> };
 export type OrderDeskDeps = {
   invoke: <T = any>(name: string, args?: Record<string, unknown>) => Promise<T>;
   errText: (e: unknown) => string;
@@ -71,9 +71,10 @@ export function deskHtml(v: DeskView, esc: (s: string) => string): string {
     </div>`;
   const wait = v.orders.filter((o) => !o.sent), sent = v.orders.filter((o) => o.sent);
   return (v.broken ? `<p class="warnbox">${esc(tf("주문 서랍 파일이 깨져서 따로 옮겨 두고 새로 시작했어요 · {0}", v.broken))}</p>` : "")
+    + (v.chat_broken ? `<p class="warnbox">${esc(tf("대화 주문 기록이 깨져서 따로 옮겨 두고 새로 시작했어요. 그전에 대화로 온 주문은 소식이 저절로 가지 않으니 손님에게 직접 알려 주세요 · {0}", v.chat_broken))}</p>` : "")
     + (v.check.length ? `<div class="card"><h3>${esc(t("확인이 필요한 돈"))}</h3>${v.check.map(checkCard).join("")}</div>` : "")
     + (v.orders.length ? `<div class="card"><h3>${esc(t("보낼 곳"))}</h3>
-      <p class="meta">${esc(tf("보내지 않은 주문 {0}건", wait.length))} · ${esc(t("보낸 뒤 90일이 지나면 받는 곳은 저절로 지워져요. 이 컴퓨터에만 있어요."))}</p>
+      <p class="meta">${esc(tf("보내지 않은 주문 {0}건", wait.length))} · ${esc(t("보낸 뒤 90일이 지나면 이 목록에서 받는 곳이 지워져요. 대화로 온 주문은 잠긴 쪽지에 남아요."))}</p>
       ${wait.length > 1 ? `<button type="button" class="ghost" data-odall="1">${esc(t("보낼 곳 모두 복사(엑셀에 붙이기)"))}</button>` : ""}
       ${wait.map(orderCard).join("")}${sent.length ? `<details><summary>${esc(t("발송함"))} ${sent.length}</summary>${sent.map(orderCard).join("")}</details>` : ""}</div>` : "")
     + `<p class="meta" id="od-say" role="status"></p>`;
@@ -94,7 +95,7 @@ export function wireOrderDesk(d: OrderDeskDeps): { refresh: () => Promise<void> 
     bulk.show(v);
     const badge = document.getElementById("od-badge");
     if (badge) { const n = v.check.length; badge.hidden = !n; badge.textContent = `! ${n}`; }
-    const html = v.orders.length || v.check.length || v.broken ? deskHtml(v, d.escapeHtml) : "";
+    const html = v.orders.length || v.check.length || v.broken || v.chat_broken ? deskHtml(v, d.escapeHtml) : "";
     if (!force && (html === drawn || typing(box))) return;
     drawn = html;
     const opened = [...box.querySelectorAll("details")].map((x) => x.open);

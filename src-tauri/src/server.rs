@@ -2897,7 +2897,11 @@ async fn make_order(state: ServerState, mut body: OrderBody) -> (StatusCode, Jso
             })
             .unwrap_or(false);
         if many {
-            crate::shop::price_rvn(&menu, &body.items, now).await.ok()
+            // 🔴 시세를 못 읽었으면 주문을 받지 않는다. 그냥 넘어가면 10(달러)을 10(가게 통화)으로 세어 아주 싸게 판다.
+            match crate::shop::price_rvn(&menu, &body.items, now).await {
+                Ok(v) => Some(v),
+                Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))),
+            }
         } else {
             None
         }

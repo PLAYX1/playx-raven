@@ -40,7 +40,7 @@ export function stepOf(o: ChatOrder | undefined): { text: string; tone: "calm" |
     default: return { text: t("낼 돈을 알려 주는 중이에요"), tone: "calm" };
   }
 }
-const WHY: Record<string, string> = { closed: "지금은 주문을 받지 않는 때예요", gone: "다 팔렸거나 마감됐어요", changed: "그사이 값이 바뀌었어요", busy: "참여가 몰려 잠시 쉬었어요", late: "이 컴퓨터가 꺼져 있을 때 온 참여예요", ship: "받는 곳이 맞지 않았어요", other: "주문을 만들지 못했어요" };
+const WHY: Record<string, string> = { closed: "지금은 주문을 받지 않는 때예요", gone: "다 팔렸거나 마감됐어요", changed: "그사이 값이 바뀌었어요", busy: "참여가 몰려 잠시 쉬었어요", late: "이 컴퓨터가 꺼져 있을 때 온 참여예요", ship: "받는 곳이 맞지 않았어요", unpaid: "아직 내지 않은 참여가 두 개 있어요", other: "주문을 만들지 못했어요" };
 
 /** 카드가 아닌 쪽지 한 줄(자동으로 나간 답 · 손님의 「잘 받았어요」). */
 export function pastLine(n: Note): string {
@@ -61,7 +61,11 @@ export function noteHtml(n: Note, mine: boolean, orders: Record<string, ChatOrde
   if (n.t !== "ask") return `<div class="st-past">${esc(pastLine(n))}</div>`;
   const o = orders[n.id || ""], step = stepOf(o), why = o?.s === "no" && o.why ? WHY[o.why] ?? WHY.other : "";
   const rows: [string, string][] = [];
-  if (o?.got && o.got !== "0") rows.push([t("받은 돈"), `${rvnText(o.got)} RVN`]); else if (o?.rvn) rows.push([t("받을 돈"), `${rvnText(o.rvn)} RVN`]);
+  if (o?.s === "short" && /^\d+$/.test(`${o.got ?? ""}`) && /^\d+$/.test(`${o.rvn ?? ""}`)) {
+    // 모자라게 온 돈은 셋을 나란히 — 얼마가 비는지 사장이 빼 보지 않게.
+    const lack = BigInt(o.rvn!) - BigInt(o.got!);
+    rows.push([t("받을 돈"), `${rvnText(o.rvn)} RVN`], [t("받은 돈"), `${rvnText(o.got)} RVN`], ...(lack > 0n ? [[t("모자란 돈"), `${rvnText(String(lack))} RVN`] as [string, string]] : []));
+  } else if (o?.got && o.got !== "0") rows.push([t("받은 돈"), `${rvnText(o.got)} RVN`]); else if (o?.rvn) rows.push([t("받을 돈"), `${rvnText(o.rvn)} RVN`]);
   if (o?.back && o.back !== "0") rows.push([t("돌려준 돈"), `${rvnText(o.back)} RVN`]);
   if (o?.ship) rows.push([o.ship.c, o.ship.no]);
   const go = o?.order && ["paid", "sent", "got", "short", "late"].includes(o.s);

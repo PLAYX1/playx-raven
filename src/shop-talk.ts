@@ -38,7 +38,7 @@ type Room = { id: string; name: string; about: string; created_at: number };
 type Notice = { id: string; at: number; text: string };
 type RoomView = { none?: boolean; shop?: string; npub?: string; fingerprint?: string; room?: Room | null; link?: string; notices?: Notice[]; recent?: number; per_day?: number; reached?: boolean; existed?: boolean };
 type Msg = { id: string; from: string; to: string; at: number; text: string; photo?: boolean; /** 대화 속 주문 쪽지(러스트가 규격을 확인하고 받는 곳을 뺀 것) */ note?: Note };
-type Thread = { key: string; with: string; with_fp?: string; last: Msg; count: number; unread: number; item?: string };
+type Thread = { key: string; with: string; with_fp?: string; /** 대화에서 마지막으로 이야기한 상품 */ about?: string; last: Msg; count: number; unread: number; item?: string };
 /** 주문 화면(web/customer.html)에서 온 질문 — order_desk.rs. 이야기 쪽지와 **한 목록**에 모은다. */
 type Ask = { id: number; item: string; last: number; open: boolean; msgs: { who: "c" | "s"; text: string; at: number }[] };
 type ThreadsView = { none?: boolean; shop?: string; fingerprint?: string; threads: Thread[]; reached?: boolean; why?: string };
@@ -271,7 +271,7 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     }
     ul.innerHTML = threads.map((th) => `
       <li><button type="button" class="st-th${th.key === openKey ? " on" : ""}" data-key="${esc(th.key)}">
-        <span class="st-who" translate="no">${esc(nameOf(th))}</span>
+        <span class="st-who" translate="no">${esc(nameOf(th))}${th.about || th.item ? `<span class="st-about"> · ${esc(th.about || th.item)}</span>` : ""}</span>
         <span class="st-last" translate="no">${esc((th.last.from !== th.with ? t("가게") + ": " : "") + (th.last.photo ? t("사진") : oneLine(th.last.text)))}</span>
         <span class="st-time">${esc(when(th.last.at))}</span>
         ${th.unread > 0 ? `<span class="st-badge">${th.unread > 99 ? "99+" : th.unread}</span>` : ""}

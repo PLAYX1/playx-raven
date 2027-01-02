@@ -33,6 +33,8 @@ export const SHOP_CHAT_COPY: Record<string, [string, string, string]> = {
   "상품을 보냈어요": ["You sent this item", "商品を送りました", "已发送商品"],
   "이 상품을 물어봤어요": ["Asked about this item", "この商品について聞いています", "咨询了此商品"],
   "받은 돈": ["Received", "受け取った金額", "已收"],
+  "모자란 돈": ["Still missing", "不足している金額", "还差"],
+  "아직 내지 않은 참여가 두 개 있어요": ["They already have two unpaid joins", "まだ支払っていない参加が2件あります", "对方已有两笔未付款的参加"],
   "받을 돈": ["To receive", "受け取る金額", "应收"],
   "돌려준 돈": ["Returned", "返した金額", "已退"],
   "{0}개": ["{0} pcs", "{0}個", "{0} 件"],

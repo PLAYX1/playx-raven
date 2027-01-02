@@ -891,6 +891,7 @@ pub async fn shop_dm_threads(local: Option<bool>, read: Option<HashMap<String, i
     let msgs = all_msgs_in(Inbox::Shop, &shop);
     let mut v = shop_view(&shop);
     // 손님 이름표(kind 0)는 묻지 않는다 — 가게 칸에서 손님 이름을 물으면 「이 가게 = 이 손님들」이 한 번 더 바깥에 남는다. 지문만 보인다.
+    let about = crate::shop_chat::about(msgs.iter().filter(|m| m.members.is_empty()), &shop);
     let threads: Vec<Value> = shop_threads_from(&msgs, &shop, &read.unwrap_or_default())
         .into_iter()
         .map(|t| {
@@ -899,6 +900,7 @@ pub async fn shop_dm_threads(local: Option<bool>, read: Option<HashMap<String, i
             crate::shop_chat::dress(&mut j["last"]);
             j["with_npub"] = json!(npub);
             j["with_fp"] = json!(crate::shop_room::fingerprint(&npub));
+            j["about"] = json!(about.get(&t.with));
             j
         })
         .collect();
