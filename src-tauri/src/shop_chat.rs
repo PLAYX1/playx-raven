@@ -295,7 +295,7 @@ pub(crate) fn orders_of(who: &str) -> Value {
             None => "new",
         };
         let min = a["min"].as_i64().unwrap_or(1);
-        (id, json!({ "order": order, "s": s, "why": a["answer"]["why"], "rvn": a["answer"]["rvn"], "got": step.map(|x| x.1.to_string()), "back": step.map(|x| x.2.to_string()), "min": min,
+        (id, json!({ "order": order, "s": s, "why": a["answer"]["why"], "rvn": atoms(&a["answer"]["rvn"]).zip(atoms(&a["answer"]["fee"])).map(|(t, f)| (t - f).to_string()), "got": step.map(|x| x.1.to_string()), "back": step.map(|x| x.2.to_string()), "min": min,
             "have": if min > 1 && s == "paid" { crate::groupbuy::joined_now(a["item"].as_str().unwrap_or("")) } else { 0 },
             "ship": ship.map(|x| json!({ "c": x["carrier"], "no": x["number"] })) }))
     }).collect();
