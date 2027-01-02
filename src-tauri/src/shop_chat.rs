@@ -24,7 +24,8 @@ const ASK_ANSWER: i64 = 7 * 86_400;
 const PER_MIN: usize = 3;
 const PER_DAY: usize = 20;
 const ALL_PER_MIN: usize = 10;
-const ALL_PER_DAY: usize = 2_000;
+/// 🔴 웹 주문의 하루 몫(`server::ORDERS_PER_DAY` 2,000)을 같이 쓴다 — 대화가 다 써서 매장 QR 손님이 못 사는 일이 없게 훨씬 작게.
+const ALL_PER_DAY: usize = 500;
 /// 한 손님이 안 낸 채 열어 둘 수 있는 참여. 남은 수를 여러 개 잡아 두고 안 내는 것을 막는다.
 const UNPAID: usize = 2;
 /// 기록을 두는 기간 — 돈이 온 주문은 받는 곳 보관(보낸 뒤 90일)보다 길게, 안 낸 주문은 2주(늦게 온 돈을 대화로 알릴 수 있는 만큼),
@@ -37,6 +38,8 @@ const MAX_ASKS: usize = 20_000;
 const NO_PER_DAY: usize = 20;
 /// 한 바퀴에 보내는 거절 답. 진짜 손님의 소식이 그 뒤에서 기다리지 않게.
 const NO_PER_ROUND: usize = 20;
+/// 한 바퀴에 새로 처리하는 참여. 남은 것은 소식·답을 보낸 뒤 곧바로 다음 바퀴에.
+const ASKS_PER_ROUND: usize = 30;
 /// 한꺼번에 나란히 보내는 쪽지.
 const SEND_AT_ONCE: usize = 6;
 
@@ -190,15 +193,19 @@ fn file() -> std::path::PathBuf {
 /// 🔴 깨졌으면 따로 옮겨 두고 새로 시작하되, 그때까지 온 참여(`since`)에는 다시 답하지 않는다 — 같은 참여로 주문을 두 번 만들지 않게.
 fn load() -> Result<Value, String> {
     match std::fs::read(file()) {
-        Ok(t) => {
-            if let Some(v) = serde_json::from_slice::<Value>(&t).ok().filter(|v| v["asks"].is_object()) {
+        Ok(t_raw) => {
+            if let Some(v) = serde_json::from_slice::<Value>(&t_raw).ok().filter(|v| v["asks"].is_object()) {
                 return Ok(v);
             }
             let t = now();
+            // 베껴 둔 뒤 그 자리에 새로 쓴다. 쓰기가 실패하면 깨진 파일이 그대로 남아 다음에 다시 한다(`since` 없이 빈 기록으로 시작하지 않는다).
             let aside = file().with_file_name(format!("shop-chat.broken-{t}.json"));
-            std::fs::rename(file(), &aside).map_err(|_| "가게 대화 기록이 깨졌어요.".to_string())?;
+            std::fs::write(&aside, &t_raw).map_err(|_| "가게 대화 기록이 깨졌어요.".to_string())?;
             let v = json!({ "asks": {}, "since": t, "broken": aside.file_name().and_then(|n| n.to_str()).unwrap_or("") });
-            crate::ai::write_private(&file(), &serde_json::to_vec(&v).unwrap_or_default())?;
+            if let Err(e) = crate::ai::write_private(&file(), &serde_json::to_vec(&v).unwrap_or_default()) {
+                let _ = std::fs::remove_file(&aside);
+                return Err(e);
+            }
             Ok(v)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({ "asks": {} })),
@@ -260,12 +267,16 @@ fn make_room(db: &mut Value, now: i64) {
     }
     db["floor"] = json!(floor);
 }
+/// 다시 볼 것 없는 참여 — 너무 오래됐거나 · 너무 앞날이거나 · 기록을 새로 시작하기 전 것이거나 · 이미 비운 것.
+fn stale(db: &Value, at: i64, now: i64) -> bool {
+    at <= db["since"].as_i64().unwrap_or(0) || now - at > ASK_ANSWER || at - now > 86_400 || (now - at > ASK_FRESH && at <= db["floor"].as_i64().unwrap_or(0))
+}
 fn take(db: &mut Value, id: &str, from: &str, at: i64, now: i64) -> Take {
     let full = match db["asks"].as_object() {
         Some(m) if !m.contains_key(id) => m.len() >= MAX_ASKS,
         _ => return Take::Skip,
     };
-    if at <= db["since"].as_i64().unwrap_or(0) || now - at > ASK_ANSWER || at - now > 86_400 || (now - at > ASK_FRESH && at <= db["floor"].as_i64().unwrap_or(0)) {
+    if stale(db, at, now) {
         return Take::Skip;
     }
     if full {
@@ -341,14 +352,32 @@ fn state_note(id: &str, v: i64, step: (&str, u64, u64), have: i64, min: i64, shi
     (json!({ "t": "state", "id": id, "v": v, "s": step.0, "have": have.clamp(0, 1_000_000), "min": min, "got": step.1.to_string(), "back": step.2.to_string(), "ship": sent }), same)
 }
 
+/// 주문 서랍과 공동구매 명단을 한 번만 읽어 둔 것 — 주문 수만큼 파일을 다시 읽지 않게.
+struct Book { orders: Value, group: Value }
+impl Book {
+    fn read() -> Self {
+        Self { orders: crate::order_desk::chat_views(), group: crate::groupbuy::snapshot() }
+    }
+    fn order(&self, a: &str) -> Option<Value> {
+        self.orders.get(a).cloned()
+    }
+    fn ship(&self, a: &str) -> Option<Value> {
+        crate::groupbuy::ship_for(&self.group, a)
+    }
+    fn joined(&self, name: &str) -> i64 {
+        crate::groupbuy::live_qty(&self.group, name)
+    }
+}
+
 /// 이 손님이 대화로 한 참여들 — 화면의 주문 카드(번호 → 어디까지 왔나). 받는 곳은 없다.
 pub(crate) fn orders_of(who: &str) -> Value {
     let asks = with_db(|db| db["asks"].as_object().cloned().unwrap_or_default()).unwrap_or_default();
     let t = now();
+    let book = Book::read();
     let out: Map<String, Value> = asks.into_iter().filter(|(_, a)| a["pub"] == who).map(|(id, a)| {
         let order = a["order"].as_str().unwrap_or("");
-        let ship = if order.is_empty() { None } else { crate::groupbuy::public_ship(order) };
-        let step = if order.is_empty() { None } else { crate::order_desk::chat_view(order).and_then(|o| step_of(&o, ship.as_ref())) };
+        let ship = if order.is_empty() { None } else { book.ship(order) };
+        let step = if order.is_empty() { None } else { book.order(order).and_then(|o| step_of(&o, ship.as_ref())) };
         let s = match step {
             Some((s, _, _)) => s,
             None if a["answer"]["t"] == "pay" => if a["answer"]["until"].as_i64().unwrap_or(0) < t { "over" } else { "pay" },
@@ -357,7 +386,7 @@ pub(crate) fn orders_of(who: &str) -> Value {
         };
         let min = a["min"].as_i64().unwrap_or(1);
         (id, json!({ "order": order, "s": s, "why": a["answer"]["why"], "rvn": atoms(&a["answer"]["rvn"]).zip(atoms(&a["answer"]["fee"])).map(|(t, f)| (t - f).to_string()), "got": step.map(|x| x.1.to_string()), "back": step.map(|x| x.2.to_string()), "min": min,
-            "have": if min > 1 && s == "paid" { crate::groupbuy::joined_now(a["item"].as_str().unwrap_or("")) } else { 0 },
+            "have": if min > 1 && s == "paid" { book.joined(a["item"].as_str().unwrap_or("")) } else { 0 },
             "ship": ship.map(|x| json!({ "c": x["carrier"], "no": x["number"] })) }))
     }).collect();
     Value::Object(out)
@@ -402,14 +431,16 @@ async fn send(to: &str, note: &Value) -> Result<(), String> {
     crate::talk_dm::shop_dm_send(to.to_string(), encode(note)?).await.map(|_| ())
 }
 
-async fn on_ask(st: &crate::server::ServerState, dm: &Dm, ask: &Value) {
+/// 새로 적은 참여면 true.
+async fn on_ask(st: &crate::server::ServerState, dm: &Dm, ask: &Value) -> bool {
     let id = ask["id"].as_str().unwrap_or_default().to_string();
     let t = now();
-    let Ok(what) = with_db(|db| take(db, &id, &dm.from, dm.at, t)) else { return };
+    let Ok(what) = with_db(|db| take(db, &id, &dm.from, dm.at, t)) else { return false };
     let no = |why: &str| json!({ "t": "no", "id": id, "why": why });
     let (mut order, mut name, mut min) = (String::new(), String::new(), 1);
     let answer = match what {
-        Take::Skip | Take::Mute => return,
+        Take::Skip => return false,
+        Take::Mute => return true,
         Take::No(why) => no(why),
         Take::Make => {
             let shop = crate::shop::shop_load();
@@ -444,6 +475,7 @@ async fn on_ask(st: &crate::server::ServerState, dm: &Dm, ask: &Value) {
         a["min"] = json!(min);
         a["answer"] = answer.clone();
     });
+    true
 }
 
 /// 오래된 기록을 지운다.
@@ -482,6 +514,7 @@ async fn tell() {
         m.clone()
     }) else { return };
     let pays: Vec<_> = answers(&asks).into_iter().map(|(id, to, n)| (id, to, n, ())).collect();
+    let book = Book::read();
     let mut news = Vec::new();
     for (id, a) in &asks {
         let order = a["order"].as_str().unwrap_or("");
@@ -489,19 +522,20 @@ async fn tell() {
         if a["told"] != true || order.is_empty() || a["last"].as_str().is_some_and(|l| l.starts_with("refund|") || l.starts_with("end|")) {
             continue;
         }
-        let Some(o) = crate::order_desk::chat_view(order) else { continue };
-        let ship = crate::groupbuy::public_ship(order);
+        let Some(o) = book.order(order) else { continue };
+        let ship = book.ship(order);
         let Some(step) = step_of(&o, ship.as_ref()) else { continue };
         let v = a["v"].as_i64().unwrap_or(0) + 1;
-        let (note, same) = state_note(id, v, step, crate::groupbuy::joined_now(a["item"].as_str().unwrap_or("")), a["min"].as_i64().unwrap_or(1), ship.as_ref());
+        let (note, same) = state_note(id, v, step, book.joined(a["item"].as_str().unwrap_or("")), a["min"].as_i64().unwrap_or(1), ship.as_ref());
         if a["last"] != same.as_str() {
-            news.push((id.clone(), a["pub"].as_str().unwrap_or("").to_string(), note, (v, same)));
+            news.push((id.clone(), a["pub"].as_str().unwrap_or("").to_string(), note, same));
         }
     }
-    send_all(&news, |a, (v, same)| {
-        a["v"] = json!(v);
-        a["last"] = json!(same);
-    }).await;
+    // 번호를 먼저 올려 적는다 — 갔는데 답만 끊긴 소식과 그다음 소식이 같은 번호면 손님 폰이 뒤의 것을 버린다.
+    if !news.is_empty() && with_db(|db| for (id, _, note, _) in &news { db["asks"][id]["v"] = note["v"].clone(); }).is_err() {
+        return;
+    }
+    send_all(&news, |a, same| a["last"] = json!(same)).await;
     send_all(&pays, |a, _| a["told"] = json!(true)).await;
 }
 
@@ -518,19 +552,38 @@ fn on_got(st: &crate::server::ServerState, dm: &Dm, id: &str) {
     }
 }
 
+/// 손님마다 돌아가며 하나씩(첫째 것들 먼저, 그다음 둘째…). 한 사람이 수천 통을 쏟아도 남의 참여가 그 뒤에 서지 않는다.
+fn by_turns(list: Vec<(&Dm, Value)>) -> Vec<(&Dm, Value)> {
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    let mut out: Vec<(usize, (&Dm, Value))> = list.into_iter().map(|x| {
+        let n = seen.entry(x.0.from.clone()).or_insert(0);
+        *n += 1;
+        (*n, x)
+    }).collect();
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|x| x.1).collect()
+}
+
 /// 한 바퀴: 새 쪽지를 보고, 답하고, 바뀐 것을 알린다.
 pub(crate) async fn round(st: &crate::server::ServerState, far: bool) {
     let Some((shop, msgs)) = crate::talk_dm::shop_msgs(far).await else { return };
     let mut list: Vec<(&Dm, Value)> = msgs.iter().filter(|m| m.from != shop && m.to == shop).filter_map(|m| parse(&m.text).map(|v| (m, v))).collect();
     list.sort_by(|a, b| a.0.at.cmp(&b.0.at).then(a.0.id.cmp(&b.0.id)));
+    let list = by_turns(list);
     // 기록은 한 번만 읽고, 이미 본 참여·끝난 주문은 건너뛴다(쪽지가 쌓여도 바퀴마다 파일을 수천 번 읽지 않게).
-    let Ok(seen) = with_db(|db| db["asks"].as_object().cloned().unwrap_or_default()) else { return };
-    let t = now();
+    let Ok(seen) = with_db(|db| db.clone()) else { return };
+    let (t, mut new) = (now(), 0);
     for (m, v) in list {
         let id = v["id"].as_str().unwrap_or("");
-        let old = seen.get(id);
+        let old = seen["asks"].get(id);
         match v["t"].as_str() {
-            Some("ask") if old.is_none() && t - m.at <= ASK_ANSWER => on_ask(st, m, &v).await,
+            Some("ask") if old.is_none() && !stale(&seen, m.at, t) => {
+                if new >= ASKS_PER_ROUND {
+                    WAKE.notify_one();
+                    break;
+                }
+                new += on_ask(st, m, &v).await as usize;
+            }
             Some("got") if old.is_some_and(|a| !a["last"].as_str().is_some_and(|l| ["got|", "end|", "refund|"].iter().any(|x| l.starts_with(x)))) => on_got(st, m, id),
             _ => {}
         }
@@ -725,6 +778,16 @@ mod tests {
         std::env::remove_var("PLAYX_RAVEN_HOME");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(two, [Take::Skip, Take::Make]);
+    }
+
+    #[test]
+    fn 한_사람이_쏟아도_남의_참여가_먼저_처리된다() {
+        let dm = |from: &str, at: i64| Dm { id: format!("{from}{at}"), from: from.into(), to: "s".into(), at, ..Default::default() };
+        let all: Vec<Dm> = (0..100).map(|n| dm("a", n)).chain([dm("b", 500), dm("b", 501)]).collect();
+        let got: Vec<String> = by_turns(all.iter().map(|d| (d, json!({}))).collect()).into_iter().take(4).map(|x| x.0.id.clone()).collect();
+        assert_eq!(got, ["a0", "b500", "a1", "b501"]);
+        assert!(stale(&json!({ "since": 50 }), 50, 60) && !stale(&json!({ "since": 50 }), 51, 60));
+        assert!(stale(&json!({}), 90_000, 0), "앞날 시각으로 줄을 막지 못한다");
     }
 
     #[test]

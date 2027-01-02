@@ -638,9 +638,10 @@ pub fn joined_with(db: &Value, menu: &Value) -> Value {
 }
 
 /// 이 품목에 지금까지 결제한 수(가게 대화가 「다 모였어요」를 알릴 때).
-pub(crate) fn joined_now(name: &str) -> i64 {
+/// 명단 전체를 한 번 읽는다(`shop_chat.rs` 가 주문마다 다시 읽지 않게).
+pub(crate) fn snapshot() -> Value {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    live_qty(&load(), name)
+    load()
 }
 
 pub fn joined(menu: &Value) -> Value {

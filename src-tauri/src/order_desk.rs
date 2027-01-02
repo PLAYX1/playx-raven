@@ -395,6 +395,13 @@ pub(crate) fn chat_view(order: &str) -> Option<Value> {
     Some(json!({ "key": o["key"], "paid": o["paid"], "got_at": o["got_at"], "closed_at": o["closed_at"], "money": o["money"], "want": o["want"], "refunded": o["refunded"] }))
 }
 
+/// 위와 같은 것을 모든 주문에 대해 한 번에(주문 주소 → 내용). 못 읽으면 빈 것.
+pub(crate) fn chat_views() -> Value {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let db = load().unwrap_or_else(|_| empty());
+    Value::Object(db["orders"].as_object().into_iter().flatten().map(|(a, o)| (a.clone(), json!({ "paid": o["paid"], "got_at": o["got_at"], "closed_at": o["closed_at"], "money": o["money"], "want": o["want"], "refunded": o["refunded"] }))).collect())
+}
+
 pub fn public_got(order: &str, key: &str, handed: bool, now: i64) -> Result<bool, String> {
     with_db(|db| got(db, order, key, handed, now))
 }

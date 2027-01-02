@@ -56,9 +56,9 @@ export function deskHtml(v: DeskView, esc: (s: string) => string): string {
       <div class="warn">${esc(t(o.gone ? "물건이나 자리가 다른 손님에게 먼저 갔어요" : o.short ? "돈이 모자라게 왔어요" : "정한 시간이 지난 뒤 돈이 왔어요"))}</div>
       <div>${esc(tf("받은 돈 {0} RVN", rvn(o.got)))}${o.want > 0 ? ` · ${esc(tf("받을 돈 {0} RVN", rvn(o.want)))}` : ""}</div>
       ${o.ship ? `<div style="white-space:pre-wrap;overflow-wrap:anywhere;user-select:text">${esc(shipText(o.ship))}</div>` : ""}
-      <div class="row" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-odok="${esc(o.order)}">${esc(t("이대로 받기"))}</button>
+      <div class="row" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${o.short && v.chats?.[o.order] ? talk(o.order).replace('class="ghost" ', "") : ""}<button type="button" class="${o.short ? "ghost" : ""}" data-odok="${esc(o.order)}">${esc(t("이대로 받기"))}</button>
       <button type="button" class="ghost" data-odrefund="${esc(o.order)}">${esc(t("환불"))}</button>
-      <button type="button" class="ghost" data-odclose="${esc(o.order)}">${esc(t("목록에서 내리기"))}</button>${talk(o.order)}</div>
+      <button type="button" class="ghost" data-odclose="${esc(o.order)}">${esc(t("목록에서 내리기"))}</button>${o.short ? "" : talk(o.order)}</div>
     </div>`;
   const orderCard = (o: Order) => `<div class="od-row" style="border-top:1px solid var(--line);padding:12px 0">
       <b>${what(o)}</b>
