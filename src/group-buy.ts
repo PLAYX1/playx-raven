@@ -355,7 +355,7 @@ export function mountGroupBuy(box: HTMLElement, d: GroupBuyDeps): { refresh: () 
     tell(""); paint();
     const i0 = was ? items.indexOf(was) : -1; if (was && i0 < 0) return stop(t("이 상품이 다른 곳에서 바뀌었어요. 목록에서 다시 열어 주세요."));
     if (was) items[i0] = next; else items.push(next);
-    try { unsent = !(await d.commit()); draft = null; say = unsent ? "" : t("올렸어요. 이제 손님에게 알려 보세요."); }
+    try { unsent = !(await d.commit()); draft = null; say = unsent ? "" : t("올렸어요. 이제 손님에게 알려 보세요."); window.dispatchEvent(new Event("rv-group-saved")); }
     catch (e) { const i = items.indexOf(next); if (i >= 0) { if (was) items[i] = was; else items.splice(i, 1); } say = d.errText(e); }
     busy = false; if (draft) paint(); else await refresh();
   }

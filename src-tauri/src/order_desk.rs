@@ -502,7 +502,9 @@ fn desk_view(db: &Value, ship_of: impl Fn(&str) -> Option<Value>) -> Value {
 
 #[tauri::command(async)]
 pub fn od_list(state: tauri::State<'_, crate::server::ServerState>) -> Result<Value, String> {
-    desk_for(&state)
+    let mut v = desk_for(&state)?;
+    v["chats"] = crate::shop_chat::chats();
+    Ok(v)
 }
 
 pub(crate) fn desk_for(state: &crate::server::ServerState) -> Result<Value, String> {

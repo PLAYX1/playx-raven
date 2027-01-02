@@ -391,7 +391,7 @@ fn now_unix() -> i64 {
 }
 
 /// 지금 열린 공동구매(이 가게 메뉴 · 결제 장부 · 잡아 둔 재고 기준).
-fn current(slug: &str, now: i64) -> Vec<Gb> {
+pub(crate) fn current(slug: &str, now: i64) -> Vec<Gb> {
     let shop = crate::shop::shop_load();
     let menu = shop.get("menu").cloned().unwrap_or(json!([]));
     let adjusted = crate::groupbuy::customer_menu(&menu, None, crate::ledger::local_ymd(now, crate::server::local_tz_offset_min()), now);
@@ -430,6 +430,28 @@ fn group_cids(menu: &Value) -> Vec<String> {
 pub fn gb_thumb_need() -> Vec<String> {
     let have = thumbs();
     group_cids(&crate::shop::shop_load()["menu"]).into_iter().filter(|c| have[c].is_null()).collect()
+}
+
+/// 줄일 원본 사진(자료 주소로). 지금 공동구매에 쓰는 내 사진만 — 화면은 이 컴퓨터 서버를 직접 읽어 그림을 줄일 수 없다(출처가 달라 막힌다).
+#[tauri::command]
+pub async fn gb_thumb_src(cid: String) -> Result<String, String> {
+    use base64::Engine;
+    const MAX: usize = 15_000_000;
+    let none = || "사진을 읽지 못했어요.".to_string();
+    if !group_cids(&crate::shop::shop_load()["menu"]).contains(&cid) {
+        return Err(none());
+    }
+    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|_| none())?;
+    let r = c.get(format!("{}/ipfs/{cid}", crate::ports::IPFS_GW)).send().await.map_err(|_| none())?;
+    let kind = r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").to_string();
+    if !r.status().is_success() || !matches!(kind.as_str(), "image/jpeg" | "image/png" | "image/webp" | "image/gif") || r.content_length().is_some_and(|n| n as usize > MAX) {
+        return Err(none());
+    }
+    let b = r.bytes().await.map_err(|_| none())?;
+    if b.len() > MAX {
+        return Err(none());
+    }
+    Ok(format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(&b)))
 }
 
 /// 화면이 줄인 그림 하나를 적는다. 지금 공동구매에 쓰는 사진만 — 안 쓰는 것은 이때 지운다.

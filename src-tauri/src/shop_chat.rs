@@ -143,6 +143,31 @@ pub(crate) fn parse(text: &str) -> Option<Value> {
     (old == OLD_APP_LINE && note_ok(&v) && first_line(&v) == first).then_some(v)
 }
 
+/// 화면에 줄 쪽지: 첫 줄과 내용. 🔴 받는 곳은 뺀다(보낼 곳 목록 한 곳에만) — 택배인지만 남긴다. 규격이 아니면 None.
+pub(crate) fn for_screen(text: &str) -> Option<(String, Value)> {
+    let mut v = parse(text)?;
+    let first = first_line(&v);
+    if v["t"] == "ask" {
+        let courier = !v["to"].is_null();
+        if let Some(o) = v.as_object_mut() {
+            o.remove("to");
+            o.insert("courier".into(), json!(courier));
+        }
+    }
+    Some((first, v))
+}
+/// 쪽지 JSON(`Dm`) 하나를 화면용으로: 규격 쪽지는 첫 줄만, 깨진 쪽지는 기계 줄만 뺀다.
+pub(crate) fn dress(m: &mut Value) {
+    let Some(text) = m["text"].as_str().filter(|t| t.contains(MARK)).map(str::to_string) else { return };
+    match for_screen(&text) {
+        Some((first, note)) => {
+            m["text"] = json!(first);
+            m["note"] = note;
+        }
+        None => m["text"] = json!(text.lines().filter(|l| !l.trim_start().starts_with(MARK)).collect::<Vec<_>>().join("\n")),
+    }
+}
+
 // ── 기록 ────────────────────────────────────────────────────────────────
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -253,6 +278,49 @@ fn state_note(id: &str, v: i64, step: (&str, u64, u64), have: i64, min: i64, shi
     let full = step.0 == "paid" && min > 1 && have >= min;
     let same = format!("{}|{full}|{}|{}", step.0, step.2, sent.as_ref().map(|s| s["no"].as_str().unwrap_or("").to_string()).unwrap_or_default());
     (json!({ "t": "state", "id": id, "v": v, "s": step.0, "have": have.clamp(0, 1_000_000), "min": min, "got": step.1.to_string(), "back": step.2.to_string(), "ship": sent }), same)
+}
+
+/// 이 손님이 대화로 한 참여들 — 화면의 주문 카드(번호 → 어디까지 왔나). 받는 곳은 없다.
+pub(crate) fn orders_of(who: &str) -> Value {
+    let asks = with_db(|db| db["asks"].as_object().cloned().unwrap_or_default()).unwrap_or_default();
+    let t = now();
+    let out: Map<String, Value> = asks.into_iter().filter(|(_, a)| a["pub"] == who).map(|(id, a)| {
+        let order = a["order"].as_str().unwrap_or("");
+        let ship = if order.is_empty() { None } else { crate::groupbuy::public_ship(order) };
+        let step = if order.is_empty() { None } else { crate::order_desk::chat_view(order).and_then(|o| step_of(&o, ship.as_ref())) };
+        let s = match step {
+            Some((s, _, _)) => s,
+            None if a["answer"]["t"] == "pay" => if a["answer"]["until"].as_i64().unwrap_or(0) < t { "over" } else { "pay" },
+            None if a["answer"]["t"] == "no" => "no",
+            None => "new",
+        };
+        let min = a["min"].as_i64().unwrap_or(1);
+        (id, json!({ "order": order, "s": s, "why": a["answer"]["why"], "rvn": a["answer"]["rvn"], "got": step.map(|x| x.1.to_string()), "back": step.map(|x| x.2.to_string()), "min": min,
+            "have": if min > 1 && s == "paid" { crate::groupbuy::joined_now(a["item"].as_str().unwrap_or("")) } else { 0 },
+            "ship": ship.map(|x| json!({ "c": x["carrier"], "no": x["number"] })) }))
+    }).collect();
+    Value::Object(out)
+}
+/// 주문 주소 → 그 손님의 대화 열쇠(「대화하기」 단추). 대화로 온 주문만.
+pub(crate) fn chats() -> Value {
+    let asks = with_db(|db| db["asks"].as_object().cloned().unwrap_or_default()).unwrap_or_default();
+    Value::Object(asks.into_iter().filter(|(_, a)| a["order"].as_str().is_some_and(|o| !o.is_empty())).map(|(_, a)| (a["order"].as_str().unwrap_or("").to_string(), a["pub"].clone())).collect())
+}
+
+/// 대화에서 보낼 수 있는 상품 — 지금 참여를 받는 공동구매.
+#[tauri::command(async)]
+pub fn shop_chat_items() -> Vec<Value> {
+    let Some((_, slug)) = crate::map::own_shop_id().and_then(|s| s.split_once('/').map(|(a, b)| (a.to_string(), b.to_string()))) else { return Vec::new() };
+    crate::groupbuy_pub::current(&slug, now()).into_iter().filter(|g| g.state == "open" && g.left > 0)
+        .map(|g| json!({ "item": g.item, "name": g.title, "price": g.price, "cur": g.currency, "image": g.image })).collect()
+}
+/// 상품 카드 한 장 보내기 — 손님은 대화에서 바로 「참여하기」를 누른다.
+#[tauri::command]
+pub async fn shop_chat_send_item(to: String, item: String) -> Result<Value, String> {
+    let shop = crate::map::own_shop_id().ok_or("가게를 지도에 올린 뒤 보낼 수 있어요.")?;
+    let it = shop_chat_items().into_iter().find(|i| i["item"] == item.as_str()).ok_or("지금 모으는 상품이 아니에요.")?;
+    let note = json!({ "t": "item", "shop": shop, "item": it["item"], "name": it["name"], "price": it["price"], "cur": it["cur"] });
+    crate::talk_dm::shop_dm_send(to, encode(&note)?).await
 }
 
 // ── 돌기 ────────────────────────────────────────────────────────────────
@@ -446,6 +514,28 @@ async fn watch(url: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 화면으로 나가는 쪽지에 받는 곳(이름·전화·주소·환불 주소)과 기계 줄이 없다.
+    #[test]
+    fn screen_note_hides_address() {
+        let to = json!({ "name": "김하늘", "phone": "010-1234-5678", "address": "경기 의왕시 시험로 12", "memo": "문 앞", "refund": "RFcq8pKQVtP4bk9yqsDhUJgpaVjetvaV9k", "agree": true });
+        let ask = json!({ "t": "ask", "id": "1".repeat(32), "shop": "RFcq8pKQVtP4bk9yqsDhUJgpaVjetvaV9k/honey", "item": "0123456789abcdef", "name": "꿀", "price": "100", "cur": "RVN", "n": 2, "to": to });
+        let mut m = json!({ "id": "a", "text": encode(&ask).unwrap() });
+        dress(&mut m);
+        assert_eq!(m["text"], "「꿀」 2개 참여할게요.");
+        assert_eq!((m["note"]["courier"].clone(), m["note"]["n"].clone()), (json!(true), json!(2)));
+        let all = m.to_string();
+        for bad in ["김하늘", "010-", "시험로", "문 앞", "refund", MARK, OLD_APP_LINE] {
+            assert!(!all.contains(bad), "{bad}");
+        }
+        // 첫 줄을 바꾼 쪽지는 카드로 믿지 않지만, 기계 줄(주소가 들어 있다)은 그래도 뺀다.
+        let mut fake = json!({ "text": encode(&ask).unwrap().replace("2개", "1개") });
+        dress(&mut fake);
+        assert!(fake["note"].is_null() && !fake.to_string().contains("시험로"));
+        let mut plain = json!({ "text": "안녕하세요\n둘째 줄" });
+        dress(&mut plain);
+        assert_eq!(plain["text"], "안녕하세요\n둘째 줄");
+    }
 
     fn vectors() -> Vec<Value> {
         serde_json::from_str(include_str!("../../scripts/fixtures/shop-chat-vectors.json")).unwrap()

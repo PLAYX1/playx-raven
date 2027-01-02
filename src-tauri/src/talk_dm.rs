@@ -896,6 +896,7 @@ pub async fn shop_dm_threads(local: Option<bool>, read: Option<HashMap<String, i
         .map(|t| {
             let npub = crate::talk_social::npub_of(&t.with).unwrap_or_default();
             let mut j = json!(t);
+            crate::shop_chat::dress(&mut j["last"]);
             j["with_npub"] = json!(npub);
             j["with_fp"] = json!(crate::shop_room::fingerprint(&npub));
             j
@@ -930,7 +931,10 @@ pub async fn shop_dm_read(key: String, local: Option<bool>) -> Result<Value, Str
     let npub = crate::talk_social::npub_of(&key).unwrap_or_default();
     v["with_npub"] = json!(npub);
     v["with_fp"] = json!(crate::shop_room::fingerprint(&npub));
-    v["messages"] = json!(list);
+    let mut list = json!(list);
+    list.as_array_mut().into_iter().flatten().for_each(crate::shop_chat::dress);
+    v["messages"] = list;
+    v["orders"] = crate::shop_chat::orders_of(&key);
     v["can_reply"] = json!(can_reply);
     v["reached"] = json!(reached);
     if let Some(w) = why {
