@@ -1,5 +1,27 @@
 # 변경 기록
 
+## 0.9.90
+
+### 한국어
+
+- 공동구매와 대화가 이어졌어요. 손님이 상품에서 「묻기」를 누르면 그 상품이 붙은 채로 가게 대화가 열리고, 대화 안에서 바로 RVN으로 참여해요.
+- 대화로 온 참여에는 이 컴퓨터가 저절로 답해요. 남은 수량과 값을 확인해 낼 돈을 알려 주고, 참여·다 모임·보냄·도착 소식을 같은 대화로 보내요. 이 컴퓨터가 켜져 있어야 답이 가요.
+- 가게 대화에서 상품을 골라 보낼 수 있어요. 손님은 사진과 값을 보고 그 자리에서 참여해요.
+- 대화에서 주문으로, 주문에서 대화로 바로 오갈 수 있어요. 송장을 넣으면 손님 대화에 「보냈어요」가 떠요.
+- 돈이 모자라게 오면 받은 돈과 받을 돈을 함께 보여 줘요. 먼저 대화하고, 이대로 받거나 돌려줄 수 있어요.
+- 환율을 읽지 못하면 다른 통화로 적은 상품의 주문을 받지 않아요. 틀린 값에 팔리는 일을 막아요.
+- 알아 두세요: 대화에서 참여하려면 손님도 새 웹 지갑을 써야 해요. 안드로이드 앱은 다음 판부터 돼요. 그 전에는 지금처럼 가게 화면에서 주문해요. 환불은 판매자가 직접 보내요.
+
+### English
+
+- Group buys and chat now work together. When a buyer taps “Ask” on an item, the shop chat opens with that item attached, and they can join with RVN right there.
+- This computer answers join requests in chat by itself. It checks stock and price, tells the buyer how much to pay, and sends updates in the same chat when they have joined, when enough people have joined, when the item ships and when it arrives. The computer has to be on to answer.
+- Send an item from a shop chat. The buyer sees the photo and price and can join on the spot.
+- Jump from a chat to its order and back. When you enter a tracking number, the buyer's chat shows that the item has shipped.
+- If a payment is short, you see both the amount received and the amount due. Talk to the buyer first, then accept it as is or refund it.
+- If the exchange rate cannot be read, orders for items priced in another currency are not accepted, so nothing sells at a wrong price.
+- Good to know: buyers need the new web wallet to join from chat. The Android app gets this in its next version. Until then, orders go through the shop page as before. Refunds are sent by the seller.
+
 ## 0.9.89
 
 ### 한국어
