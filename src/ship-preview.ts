@@ -22,9 +22,19 @@ export const who = (o: WaitOrder) => [o.name, (o.items || []).map((i) => `${i.na
 const last4 = (o: WaitOrder) => (o.phone || "").replace(/\D/g, "").slice(-4);
 /** 이름만으로는 동명이인을 못 가린다 — 전화 끝 네 자리를 늘 붙인다. */
 const short = (o: WaitOrder) => (last4(o) ? `${o.name}(${last4(o)})` : o.name || "");
+/** 컴퓨터는 한 번에 500건까지 받는다. 한 상자의 줄은 떨어지지 않게 번호 단위로 나눈다. 중간에 막히면 거기까지만 넣고 까닭(broke)을 준다. */
+export async function shipAll(rows: ShipRow[], save: (rows: ShipRow[]) => Promise<ShipAnswer>): Promise<ShipAnswer & { broke: unknown }> {
+  const a: ShipAnswer & { broke: unknown } = { done: [], failed: [], broke: null };
+  for (let from = 0; from < rows.length;) {
+    let to = Math.min(rows.length, from + 500);
+    while (to < rows.length && to > from + 1 && rows[to].number === rows[to - 1].number) to--;
+    try { const got = await save(rows.slice(from, to)); a.done.push(...got.done); a.failed.push(...got.failed); from = to; } catch (e) { a.broke = e; break; }
+  }
+  return a;
+}
 export const failText = (t: (s: string) => string, a: ShipAnswer) => a.failed.length ? " · " + t("{0}건은 못 넣었어요 · {1}").replace("{0}", String(a.failed.length)).replace("{1}", [...new Set(a.failed.map((f) => t(f.why)))].join(" ")) : "";
 
-const WHY: Record<Fill["why"], string> = { "": "", none: "맞는 이름을 찾지 못했어요", many: "맞는 주문이 여럿이에요", phone: "이름은 같은데 전화번호가 달라요", name: "전화번호는 같은데 이름을 확인해 주세요", two: "한 줄에 번호가 둘이에요. 송장인 쪽만 골라 주세요", side: "이름이 번호 앞인지 뒤인지 헷갈려요", twice: "한 주문에 송장이 둘이에요" };
+export const WHY: Record<Fill["why"], string> = { "": "", none: "맞는 이름을 찾지 못했어요", many: "맞는 주문이 여럿이에요", phone: "이름은 같은데 전화번호가 달라요", name: "전화번호는 같은데 이름을 확인해 주세요", two: "한 줄에 번호가 둘이에요. 송장인 쪽만 골라 주세요", side: "이름이 번호 앞인지 뒤인지 헷갈려요", twice: "한 주문에 송장이 둘이에요" };
 
 export function mountBulk(box: HTMLElement, d: BulkDeps): { busy: () => boolean } {
   const t = d.t, tf = (s: string, ...v: unknown[]) => t(s).replace(/\{(\d)\}/g, (_, i) => String(v[+i] ?? ""));
@@ -89,14 +99,7 @@ export function mountBulk(box: HTMLElement, d: BulkDeps): { busy: () => boolean 
     if (save) save.onclick = async () => {
       save.disabled = true; saving = true;
       try {
-        const rows = now.fills.flatMap((f) => f.orders.map((order) => ({ order, carrier: f.carrier, number: f.number }))), a: ShipAnswer = { done: [], failed: [] };
-        let broke: unknown = null;
-        // 컴퓨터는 한 번에 500건까지 받는다. 한 상자의 줄은 떨어지지 않게 번호 단위로 나눈다.
-        for (let from = 0; from < rows.length;) {
-          let to = Math.min(rows.length, from + 500);
-          while (to < rows.length && to > from + 1 && rows[to].number === rows[to - 1].number) to--;
-          try { const got = await d.save(rows.slice(from, to)); a.done.push(...got.done); a.failed.push(...got.failed); from = to; } catch (e) { broke = e; break; }
-        }
+        const rows = now.fills.flatMap((f) => f.orders.map((order) => ({ order, carrier: f.carrier, number: f.number }))), a = await shipAll(rows, d.save), broke = a.broke;
         // 앞 묶음이라도 들어갔으면 그만큼은 화면에서 뺀다. 하나도 못 넣었으면 그대로 둔다.
         if (broke && !a.done.length) throw broke;
         grid = null; text.value = ""; now = { fills: now.fills.filter((f) => !f.orders.some((o) => a.done.includes(o))), cut: 0, old: 0 }; orders = d.orders();

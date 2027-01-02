@@ -158,7 +158,19 @@ const ICON = {
   pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
 };
 
-export function mountGroupBuy(box: HTMLElement, d: GroupBuyDeps): { refresh: () => Promise<void> } {
+export type Publish = { ok: true; live: boolean } | { ok: false; why: string; field?: Problem["field"] };
+export type GroupBuy = {
+  refresh: () => Promise<void>;
+  /** 라비가 채운 새 상품을 올린다 — 화면의 「상품 올리기」와 같은 검사·같은 저장. 사람이 단추를 눌렀을 때만 부른다. */
+  publish: (x: Draft) => Promise<Publish>;
+  /** 채운 것을 올리기 화면에 펼친다(고치기). 적던 것이 있으면 false. */
+  show: (x: Draft) => boolean;
+  /** 올린 상품을 열고 사진을 더한다. 저장은 사람이 누른다. 적던 것이 있으면 false. */
+  addTo: (name: string, photos: string[]) => Promise<boolean>;
+  /** 손님에게 보낼 소개 글. 가게 링크가 없으면 null. */
+  pitch: (name: string) => Promise<string | null>;
+};
+export function mountGroupBuy(box: HTMLElement, d: GroupBuyDeps): GroupBuy {
   const esc = d.escapeHtml, T = (s: string) => esc(t(s)), F = (s: string, ...a: (string | number)[]) => esc(tf(s, ...a));
   const photo = d.photoUrl || ((cid: string) => `http://127.0.0.1:8790/ipfs/${encodeURI(cid)}`);
   let view: GroupView | null = null, failed = false, draft: Draft | null = null, wasDeadline = "", wasMin = 0, busy = false, writing = false, undo: string | null = null, unsent = false, listed: boolean | null = null;
@@ -378,13 +390,32 @@ export function mountGroupBuy(box: HTMLElement, d: GroupBuyDeps): { refresh: () 
     try { unsent = !(await d.commit()); say = unsent ? t("아직 못 올렸어요.") : t("손님 화면에 올렸어요."); } catch (e) { say = d.errText(e); }
     busy = false; await refresh();
   }
-  async function share(name: string): Promise<void> {
-    const it = itemOf(name); if (!it) return;
-    const link = await d.link().catch(() => null);
-    if (!link) { tell(t("손님에게 보낼 가게 링크가 아직 없어요. 「가게 정보」에서 먼저 켜 주세요.")); return; }
-    const text = [tf("[공동구매] {0}", name), money(it.price, String(it.currency || d.shopCurrency())), Number(it.group?.min) > 1 ? tf("{0}개 모이면 진행해요", Number(it.group!.min)) : "", tf("{0}까지 주문", day(String(it.group?.deadline || ""))), `${link}#item=${encodeURIComponent(name)}`].filter(Boolean).join("\n");
-    try { await navigator.clipboard.writeText(text); tell(t("소개 글과 링크를 복사했어요. 채팅방에 붙여 넣으세요.")); } catch { tell(link); }
+  async function pitch(name: string): Promise<string | null> {
+    const it = itemOf(name), link = it ? await d.link().catch(() => null) : null;
+    if (!it || !link) return null;
+    return [tf("[공동구매] {0}", name), money(it.price, String(it.currency || d.shopCurrency())), Number(it.group?.min) > 1 ? tf("{0}개 모이면 진행해요", Number(it.group!.min)) : "", tf("{0}까지 주문", day(String(it.group?.deadline || ""))), `${link}#item=${encodeURIComponent(name)}`].filter(Boolean).join("\n");
   }
+  async function share(name: string): Promise<void> {
+    if (!itemOf(name)) return;
+    const text = await pitch(name);
+    if (!text) { tell(t("손님에게 보낼 가게 링크가 아직 없어요. 「가게 정보」에서 먼저 켜 주세요.")); return; }
+    try { await navigator.clipboard.writeText(text); tell(t("소개 글과 링크를 복사했어요. 채팅방에 붙여 넣으세요.")); } catch { tell(text.split("\n").pop()!); }
+  }
+  async function publish(x: Draft): Promise<Publish> {
+    if (busy) return { ok: false, why: t("다른 상품을 올리는 중이에요. 잠시 뒤 다시 눌러 주세요.") };
+    busy = true;
+    try {
+      await d.freshStock().catch(() => {});
+      const items = d.items(), p = draftProblem(x, items, d.today(), "", 0, d.ways().includes(t("택배")));
+      if (p) return { ok: false, why: t(p.text), field: p.field };
+      const next = applyDraft({ ...x, from: null, locked: false, paid: 0 }, undefined, d.shopCurrency());
+      items.push(next);
+      try { const live = await d.commit(); unsent = !live; window.dispatchEvent(new Event("rv-group-saved")); return { ok: true, live }; }
+      catch (e) { const i = items.indexOf(next); if (i >= 0) items.splice(i, 1); return { ok: false, why: d.errText(e) }; }
+    } finally { busy = false; if (!draft) void refresh(); }
+  }
+  /** 올리기 화면에 적던 글이 있나. 라비가 덮어쓰지 않는다. */
+  const typing = () => !!draft && (draft.from !== null || !!draft.name.trim() || !!draft.price || draft.photos.length > 0 || draft.up > 0);
 
   box.onclick = (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLElement>("button"); if (!b || !box.contains(b)) return; const s = b.dataset;
@@ -445,5 +476,14 @@ export function mountGroupBuy(box: HTMLElement, d: GroupBuyDeps): { refresh: () 
     const on = await d.listed().catch(() => null);
     if (on !== listed) { listed = on; if (!draft) paint(); }
   }
-  return { refresh };
+  return {
+    refresh, publish, pitch,
+    show: (x) => { if (busy || typing()) return false; wasDeadline = ""; wasMin = 0; open({ ...x, from: null }); return true; },
+    addTo: async (name, photos) => {
+      if (busy || typing()) return false;
+      draft = null; await edit(name); const x = draft as Draft | null;
+      if (!x || x.from !== name) return false;
+      x.photos = [...new Set([...x.photos, ...photos])].slice(0, MAX_PHOTOS); paint(); return true;
+    },
+  };
 }

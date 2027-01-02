@@ -78,6 +78,12 @@ export function createRaviPanel(send: () => void, changed: () => void, afterLand
       }
       if (!pending) fresh.hidden = true;
     },
+    /** 카드가 든 말을 보인다. 창보다 길면 묻는 말이 있는 첫 줄부터 — 맨 아래로 밀면 무엇을 묻는지 안 보인다. */
+    reveal(m: HTMLElement) {
+      if (!open || suspended || m.offsetHeight + 60 <= log.clientHeight) { bottom(); return; }
+      following = false; pending = false; fresh.hidden = true;
+      log.scrollTop += m.getBoundingClientRect().top - log.getBoundingClientRect().top - 10;
+    },
     sent() { bottom(); if (open && !suspended) input.focus({ preventScroll: true }); },
   };
 }

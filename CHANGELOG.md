@@ -1,5 +1,27 @@
 # 변경 기록
 
+## 0.9.91
+
+### 한국어
+
+- 라비에게 그냥 던지세요. 상품 사진과 몇 마디(「꿀사과 5kg 29,000원 20상자 공동구매 올려 줘」)를 라비 창에 놓거나 적으면 공동구매 칸을 채우고, 빠진 것만 하나씩 물어요. 라비가 스스로 넣은 값에는 「제가 넣었어요」라고 적혀 있어요. 「이대로 올리기」를 눌러야 올라가요.
+- 송장도 던지세요. 택배사 엑셀·글·송장 사진을 놓으면 들어온 주문과 맞춰 주고, 애매한 것만 물어요. 「보냈어요」는 직접 눌러야 해요.
+- 사진을 끌어 놓기 어려우면 라비 창의 ＋ 단추로 고르면 돼요.
+- 던진 사진과 파일은 이 컴퓨터 안에서만 읽어요. 손님 이름·전화·주소·송장 번호로 보이는 글은 AI로 보내지 않아요. 아주 드문 모양은 놓칠 수 있으니 손님 정보는 꼭 필요할 때만 적어 주세요.
+- 폰에서 고친 가게나 아직 저장하지 않은 메뉴가 있으면, 라비가 덮어쓰지 않고 먼저 물어요.
+- 고친 것: 독일어·스페인어·프랑스어·이탈리아어·포르투갈어·러시아어에서 가게 대화의 주문 카드가 영어로 나오던 것.
+- 알아 두세요: 이 기능은 데스크탑부터예요. 소수나 범위로 적은 값, 지난 날짜처럼 헷갈리는 것은 채우지 않고 물어요. 올리기 전에 카드를 한 번 읽어 주세요.
+
+### English
+
+- Just drop it on Ravi. Drop product photos and a few words (“Honey apples 5kg, 29,000 won, 20 boxes, post as a group buy”) on the Ravi panel. Ravi fills in the group-buy form and asks only for what is missing. Values Ravi chose are marked. Nothing is posted until you press the button.
+- Drop tracking numbers too. Give Ravi a courier spreadsheet, text or photos of waybills, and it matches them to your orders and asks only about unclear ones. You confirm before anything is marked as shipped.
+- If dragging is awkward, use the + button in the Ravi panel.
+- Photos and files you drop are read on this computer only. Text that looks like a customer's name, phone number, address or tracking number is not sent to AI. Unusual formats can be missed, so include customer details only when needed.
+- If the shop was changed on your phone, or a menu is not saved yet, Ravi asks first instead of overwriting it.
+- Fixed: order cards in shop chats appeared in English in German, Spanish, French, Italian, Portuguese and Russian.
+- Good to know: this starts on desktop. Ravi asks instead of guessing when something is unclear, such as a price range or a past date. Please read the card once before posting.
+
 ## 0.9.90
 
 ### 한국어
