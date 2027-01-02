@@ -106,6 +106,7 @@ mod booking;
 mod groupbuy;
 mod groupbuy_pub;
 mod order_desk;
+mod shop_chat;
 mod trade;
 mod walletx;
 mod wiring;
@@ -598,6 +599,8 @@ pub fn run() {
             booking::booking_slots,
             booking::booking_list,
             groupbuy::gb_overview,
+            groupbuy_pub::gb_thumb_need,
+            groupbuy_pub::gb_thumb_set,
             groupbuy::gb_window_set,
             groupbuy::gb_wait_cancel,
             groupbuy::gb_refund_mark,
@@ -1215,6 +1218,8 @@ pub fn run() {
             talk_push::start();
             // 11-23 제미나이 D1: 새 쪽지·방 글을 화면에 곧바로(talk_live.rs) — 화면의 묻기 바퀴는 끊겼을 때 대비로만.
             talk_live::start(app.handle().clone());
+            // 01-02 가게 대화로 온 공동구매 참여에 답하고 배송 소식을 보낸다(shop_chat.rs) — 창을 닫아도 돈다.
+            if single::alone() { shop_chat::start(app.handle().clone()); }
             relay_keeper::start();
             outside::setup(app.handle().clone());
             use tauri::Manager;

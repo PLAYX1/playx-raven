@@ -1,0 +1,536 @@
+//! 가게 대화 속 주문 — 손님이 **가게 대화**에서 공동구매에 참여하면 이 컴퓨터가 낼 돈을 알려 주고, 결제·배송 소식을
+//! 같은 대화로 보낸다(2027-01-02 · 정본 ravenvault `docs/SHOP-CHAT-ORDER.md`, 폰 `core/market/merchants/shop-chat.ts`).
+//!
+//! 🔴 주문은 `server::chat_order`(웹 주문과 같은 함수) 한 곳에서만 만든다. 값·남은 수·마감·영업 시간을 여기서 다시 정하지 않는다.
+//! 🔴 같은 번호(`id`)의 참여는 한 번만 주문이 된다. 먼저 적고(`asks`) 그다음 만든다 — 중간에 꺼져도 두 번 만들지 않는다.
+//! 🔴 받는 곳은 `shop-chat.json` 에도 진단에도 적지 않는다. `order-desk.json` 에만 있다.
+//! 🔴 돈을 보내지 않는다. 환불은 사람이 한다.
+//! 🔴 먼저 말 건 손님에게만 간다(`talk_dm::shop_dm_send` 의 규칙 그대로).
+
+use crate::talk_dm::Dm;
+use serde_json::{json, Map, Value};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::Manager;
+
+pub(crate) const MARK: &str = "rvshop:v1:";
+const OLD_APP_LINE: &str = "새 레이븐볼트에서 카드로 보여요.";
+const TEXT_MAX: usize = 3500;
+/// 이보다 오래된 참여에는 주소를 만들지 않는다(그사이 값과 남은 수가 바뀌었다).
+const ASK_FRESH: i64 = 600;
+/// 이보다 오래된 참여에는 답도 하지 않는다.
+const ASK_ANSWER: i64 = 7 * 86_400;
+/// 한 손님 · 가게 전체가 대화로 만들 수 있는 참여 수. 웹 주문 한도(`ORDERS_PER_MIN`)를 대화가 다 쓰지 못하게 더 작게.
+const PER_MIN: usize = 3;
+const PER_DAY: usize = 20;
+const ALL_PER_MIN: usize = 10;
+const ALL_PER_DAY: usize = 500;
+/// 끝난 기록을 두는 기간. 받는 곳 보관(보낸 뒤 90일)보다 길게.
+const KEEP: i64 = 180 * 86_400;
+const MAX_ASKS: usize = 20_000;
+
+// ── 쪽지 모양(폰과 글자 하나까지 같다 · 시험 벡터 공유) ─────────────────────────────
+
+fn hex(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn hidden(c: char) -> bool {
+    matches!(c as u32, 0..=0x1f | 0x7f | 0x200b..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069 | 0xfeff)
+}
+/// JS `trim` 이 떼는 글자(러스트와 조금 다르다 — U+0085 는 JS 가 안 떼고, U+FEFF 는 뗀다. FEFF 는 숨은 글자로 막힌다).
+fn js_trimmed(s: &str) -> bool {
+    let ws = |c: char| c.is_whitespace() && c != '\u{85}';
+    !s.starts_with(ws) && !s.ends_with(ws)
+}
+fn line(v: &Value, lo: usize, hi: usize) -> bool {
+    v.as_str().is_some_and(|s| js_trimmed(s) && (lo..=hi).contains(&s.encode_utf16().count()) && !s.chars().any(hidden))
+}
+fn int(v: &Value, lo: i64, hi: i64) -> bool {
+    v.as_i64().is_some_and(|n| (lo..=hi).contains(&n))
+}
+fn atoms(v: &Value) -> Option<u64> {
+    let s = v.as_str()?;
+    (!s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit()) && (s == "0" || !s.starts_with('0'))).then(|| s.parse().ok()).flatten().filter(|n| *n <= 9_007_199_254_740_991)
+}
+fn keys(o: &Map<String, Value>, want: &str) -> bool {
+    let mut a: Vec<&str> = o.keys().map(String::as_str).collect();
+    let mut b: Vec<&str> = want.split(',').collect();
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
+}
+fn is_price(s: &str) -> bool {
+    let (int, frac) = s.split_once('.').map_or((s, None), |(a, b)| (a, Some(b)));
+    (int == "0" || (!int.is_empty() && int.len() <= 12 && !int.starts_with('0') && int.bytes().all(|b| b.is_ascii_digit())))
+        && frac.is_none_or(|f| (1..=8).contains(&f.len()) && f.bytes().all(|b| b.is_ascii_digit()))
+}
+fn is_shop(s: &str) -> bool {
+    s.split_once('/').is_some_and(|(a, b)| (25..=40).contains(&a.len()) && a.bytes().all(|c| c.is_ascii_alphanumeric() && !b"0OIl".contains(&c)) && crate::map_format::is_slug(b))
+}
+
+fn note_ok(v: &Value) -> bool {
+    let Some(o) = v.as_object() else { return false };
+    let id = || v["id"].as_str().is_some_and(|s| hex(s, 32));
+    let product = || v["shop"].as_str().is_some_and(is_shop) && v["item"].as_str().is_some_and(|s| hex(s, 16)) && line(&v["name"], 1, 80)
+        && v["price"].as_str().is_some_and(is_price) && v["cur"].as_str().is_some_and(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase()));
+    let addr = |x: &Value| x.as_str().is_some_and(|a| crate::devfee::looks_like_address(a) || cfg!(feature = "regtest-harness"));
+    match v["t"].as_str().unwrap_or("") {
+        "item" => keys(o, "t,shop,item,name,price,cur") && product(),
+        "ask" => keys(o, "t,id,shop,item,name,price,cur,n,to") && id() && product() && int(&v["n"], 1, 999) && match &v["to"] {
+            Value::Null => true,
+            Value::Object(to) => keys(to, "name,phone,address,memo,refund,agree") && line(&v["to"]["name"], 1, 40) && line(&v["to"]["phone"], 8, 24) && line(&v["to"]["address"], 5, 200)
+                && line(&v["to"]["memo"], 0, 100) && (v["to"]["refund"] == "" || addr(&v["to"]["refund"])) && v["to"]["agree"] == true,
+            _ => false,
+        },
+        "pay" => keys(o, "t,id,a,rvn,fee,until,won") && id() && addr(&v["a"]) && atoms(&v["rvn"]).zip(atoms(&v["fee"])).is_some_and(|(t, f)| t > 0 && f < t) && int(&v["until"], 1, 9_999_999_999) && int(&v["won"], 0, 10_000_000_000_000),
+        "no" => keys(o, "t,id,why") && id() && matches!(v["why"].as_str(), Some("closed" | "gone" | "changed" | "busy" | "late" | "ship" | "other")),
+        "state" => keys(o, "t,id,v,s,have,min,got,back,ship") && id() && int(&v["v"], 1, 1_000_000) && matches!(v["s"].as_str(), Some("paid" | "short" | "late" | "sent" | "got" | "refund" | "end"))
+            && int(&v["have"], 0, 1_000_000) && int(&v["min"], 1, 1_000_000) && atoms(&v["got"]).is_some() && atoms(&v["back"]).is_some() && match &v["ship"] {
+                Value::Null => true,
+                Value::Object(sh) => keys(sh, "c,no") && line(&v["ship"]["c"], 1, 20) && v["ship"]["no"].as_str().is_some_and(|n| (8..=20).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())),
+                _ => false,
+            },
+        "got" => keys(o, "t,id") && id(),
+        _ => false,
+    }
+}
+
+fn atoms_text(v: &Value) -> String {
+    let n = atoms(v).unwrap_or(0);
+    let f = format!("{:08}", n % 100_000_000);
+    let f = f.trim_end_matches('0');
+    if f.is_empty() { (n / 100_000_000).to_string() } else { format!("{}.{f}", n / 100_000_000) }
+}
+
+/// 첫 줄(사람 말). 받는 곳은 적지 않는다.
+fn first_line(v: &Value) -> String {
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    match v["t"].as_str().unwrap_or("") {
+        "item" => format!("「{}」 상품이에요.", s("name")),
+        "ask" => format!("「{}」 {}개 참여할게요.", s("name"), v["n"]),
+        "pay" => format!("{} RVN을 보내면 참여가 끝나요.", atoms_text(&v["rvn"])),
+        "no" => "지금은 참여를 받을 수 없어요.".into(),
+        "got" => "잘 받았어요.".into(),
+        "state" => match v["s"].as_str().unwrap_or("") {
+            "sent" if !v["ship"].is_null() => format!("보냈어요 · {} {}", v["ship"]["c"].as_str().unwrap_or(""), v["ship"]["no"].as_str().unwrap_or("")),
+            "paid" if v["min"].as_i64() > Some(1) && v["have"].as_i64() >= v["min"].as_i64() => "참여했어요. 다 모였어요.".into(),
+            "paid" => "참여했어요.".into(),
+            "short" => "돈이 모자라게 왔어요.".into(),
+            "late" => "정한 시간이 지나 돈이 왔어요.".into(),
+            "sent" => "보냈어요.".into(),
+            "got" => "받으신 것을 확인했어요.".into(),
+            "refund" => "돈을 돌려드렸어요.".into(),
+            _ => "이 주문은 끝났어요.".into(),
+        },
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn encode(v: &Value) -> Result<String, String> {
+    if !note_ok(v) {
+        return Err("주문 쪽지를 만들지 못했어요.".into());
+    }
+    Ok(format!("{}\n{OLD_APP_LINE}\n{MARK}{}", first_line(v), serde_json::to_string(v).map_err(|e| e.to_string())?))
+}
+
+pub(crate) fn parse(text: &str) -> Option<Value> {
+    if text.encode_utf16().count() > TEXT_MAX {
+        return None;
+    }
+    let rows: Vec<&str> = text.split('\n').collect();
+    let [first, old, last] = rows[..] else { return None };
+    let v: Value = serde_json::from_str(last.strip_prefix(MARK)?).ok()?;
+    (old == OLD_APP_LINE && note_ok(&v) && first_line(&v) == first).then_some(v)
+}
+
+// ── 기록 ────────────────────────────────────────────────────────────────
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn file() -> std::path::PathBuf {
+    crate::paths::app_file("shop-chat.json")
+}
+/// 없으면 빈 기록. 🔴 못 읽거나 깨졌으면 Err — 빈 것으로 시작하면 지난 참여에 다시 답한다.
+fn load() -> Result<Value, String> {
+    match std::fs::read_to_string(file()) {
+        Ok(t) => serde_json::from_str::<Value>(&t).ok().filter(|v| v["asks"].is_object()).ok_or_else(|| "가게 대화 기록이 깨졌어요.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({ "asks": {} })),
+        Err(_) => Err("가게 대화 기록을 읽지 못했어요.".into()),
+    }
+}
+fn with_db<T>(f: impl FnOnce(&mut Value) -> T) -> Result<T, String> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut db = load()?;
+    let before = db.clone();
+    let out = f(&mut db);
+    if db != before {
+        if let Some(d) = file().parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        crate::ai::write_private(&file(), &serde_json::to_vec(&db).unwrap_or_default())?;
+    }
+    Ok(out)
+}
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// 이 참여를 처음 보는 것이면 적고 어떻게 할지 돌려준다.
+#[derive(Debug, PartialEq)]
+enum Take {
+    /// 이미 본 것 · 너무 오래된 것.
+    Skip,
+    No(&'static str),
+    Make,
+}
+fn take(db: &mut Value, id: &str, from: &str, at: i64, now: i64) -> Take {
+    let asks = db["asks"].as_object_mut().expect("asks");
+    if asks.contains_key(id) || now - at > ASK_ANSWER {
+        return Take::Skip;
+    }
+    if asks.len() >= MAX_ASKS {
+        return Take::Skip;
+    }
+    // 한도는 이미 주문을 만들려고 한 것만 센다(거절한 것까지 세면 한 사람이 가게를 막는다).
+    let made = |secs: i64, who: Option<&str>| asks.values().filter(|a| a["made"] == true && now - a["seen"].as_i64().unwrap_or(0) < secs && who.is_none_or(|w| a["pub"] == w)).count();
+    let out = if now - at > ASK_FRESH || at - now > ASK_FRESH { Take::No("late") }
+        else if made(60, Some(from)) >= PER_MIN || made(86_400, Some(from)) >= PER_DAY || made(60, None) >= ALL_PER_MIN || made(86_400, None) >= ALL_PER_DAY { Take::No("busy") }
+        else { Take::Make };
+    asks.insert(id.to_string(), json!({ "pub": from, "seen": now, "made": out == Take::Make, "order": "", "item": "", "min": 1, "answer": "", "told": false, "v": 0, "last": "" }));
+    out
+}
+
+/// 손님이 본 상품이 지금 메뉴에 그대로 있나. 맞으면 (이름, 값, 최소 수량).
+fn product(menu: &Value, currency: &str, ask: &Value) -> Result<(String, f64, i64), &'static str> {
+    let it = menu.as_array().into_iter().flatten()
+        .find(|i| crate::groupbuy::spec_of(i).is_some() && i["name"].as_str().map(|n| crate::groupbuy_pub::item_id(n.trim())).as_deref() == ask["item"].as_str())
+        .ok_or("gone")?;
+    let name = it["name"].as_str().unwrap_or("").to_string();
+    let price = it["price"].as_f64().unwrap_or(0.0);
+    let cur = it["currency"].as_str().unwrap_or(currency).to_uppercase();
+    if crate::groupbuy_pub::price_text(price).as_deref() != ask["price"].as_str() || cur != ask["cur"].as_str().unwrap_or("") || name.trim() != ask["name"].as_str().unwrap_or("") {
+        return Err("changed");
+    }
+    Ok((name, price, crate::groupbuy::spec_of(it).map(|s| s.min).unwrap_or(1).clamp(1, 1_000_000)))
+}
+
+fn to_atoms(rvn: f64) -> u64 {
+    (rvn * 1e8).round().max(0.0) as u64
+}
+
+/// `make_order` 의 답 → 손님에게 보낼 쪽지.
+fn answer_of(id: &str, won: i64, code: u16, v: &Value, had_ship: bool) -> Value {
+    let no = |why: &str| json!({ "t": "no", "id": id, "why": why });
+    match code {
+        200 => {
+            let (total, fee) = (to_atoms(v["quote"]["rvn"].as_f64().unwrap_or(0.0)), to_atoms(v["fee"]["fee"].as_f64().unwrap_or(0.0)));
+            let n = json!({ "t": "pay", "id": id, "a": v["address"], "rvn": total.to_string(), "fee": fee.to_string(), "until": v["quote"]["expires_at"], "won": won });
+            if note_ok(&n) { n } else { no("other") }
+        }
+        409 if v["closed"] == true => no("closed"),
+        409 => no("gone"),
+        429 => no("busy"),
+        400 if had_ship => no("ship"),
+        _ => no("other"),
+    }
+}
+
+/// 이 주문이 지금 어디까지 왔나 → (단계, 들어온 돈, 돌려준 돈). 알릴 것이 없으면 None.
+fn step_of(o: &Value, ship: Option<&Value>) -> Option<(&'static str, u64, u64)> {
+    let f = |k: &str| o[k].as_f64().unwrap_or(0.0);
+    let at = |k: &str| o[k].as_i64().unwrap_or(0) > 0;
+    let (money, back) = (f("money"), f("refunded"));
+    let s = if back > 0.0 && back + 1e-8 >= money { "refund" }
+        else if o["paid"] == true { if at("got_at") { "got" } else if ship.is_some() { "sent" } else if at("closed_at") { "end" } else { "paid" } }
+        else if money > 0.0 { if at("closed_at") { "end" } else if f("want") > 0.0 && money - back + 1e-8 < f("want") { "short" } else { "late" } }
+        else { return None };
+    Some((s, to_atoms(money), to_atoms(back)))
+}
+
+/// 지금 상태 쪽지와 「같은 소식인가」 표. 모인 수가 늘 때마다 보내지 않는다 — 다 모였을 때 한 번만.
+fn state_note(id: &str, v: i64, step: (&str, u64, u64), have: i64, min: i64, ship: Option<&Value>) -> (Value, String) {
+    let sent = ship.filter(|_| matches!(step.0, "sent" | "got")).map(|s| json!({ "c": s["carrier"], "no": s["number"] }));
+    let full = step.0 == "paid" && min > 1 && have >= min;
+    let same = format!("{}|{full}|{}|{}", step.0, step.2, sent.as_ref().map(|s| s["no"].as_str().unwrap_or("").to_string()).unwrap_or_default());
+    (json!({ "t": "state", "id": id, "v": v, "s": step.0, "have": have.clamp(0, 1_000_000), "min": min, "got": step.1.to_string(), "back": step.2.to_string(), "ship": sent }), same)
+}
+
+// ── 돌기 ────────────────────────────────────────────────────────────────
+
+async fn send(to: &str, note: &Value) -> Result<(), String> {
+    crate::talk_dm::shop_dm_send(to.to_string(), encode(note)?).await.map(|_| ())
+}
+
+async fn on_ask(st: &crate::server::ServerState, dm: &Dm, ask: &Value) {
+    let id = ask["id"].as_str().unwrap_or_default().to_string();
+    let t = now();
+    let Ok(what) = with_db(|db| take(db, &id, &dm.from, dm.at, t)) else { return };
+    let no = |why: &str| json!({ "t": "no", "id": id, "why": why });
+    let (mut order, mut name, mut min) = (String::new(), String::new(), 1);
+    let answer = match what {
+        Take::Skip => return,
+        Take::No(why) => no(why),
+        Take::Make => {
+            let shop = crate::shop::shop_load();
+            if crate::map::own_shop_id().as_deref() != ask["shop"].as_str() {
+                no("gone")
+            } else {
+                match product(&shop["menu"], &crate::shop::currency(), ask) {
+                    Err(why) => no(why),
+                    Ok((n, price, m)) => {
+                        let qty = ask["n"].as_i64().unwrap_or(1);
+                        let total = price * qty as f64;
+                        let to = Some(ask["to"].clone()).filter(|v| !v.is_null());
+                        let had = to.is_some();
+                        let (code, v) = crate::server::chat_order(st, &n, qty, total, to).await;
+                        let won = if ask["cur"] == "KRW" { total.round() as i64 } else { 0 };
+                        let a = answer_of(&id, won, code, &v, had || v["error"].as_str().is_some_and(|e| e.contains("택배")));
+                        if a["t"] == "pay" {
+                            order = v["address"].as_str().unwrap_or("").to_string();
+                            name = n;
+                            min = m;
+                        }
+                        a
+                    }
+                }
+            }
+        }
+    };
+    let _ = with_db(|db| {
+        let a = &mut db["asks"][&id];
+        a["order"] = json!(order);
+        a["item"] = json!(name);
+        a["min"] = json!(min);
+        a["answer"] = answer.clone();
+    });
+}
+
+/// 보내지 못한 답과 바뀐 상태를 보낸다. 실패하면 적지 않는다 — 다음 바퀴에 다시.
+async fn tell(st: &crate::server::ServerState) {
+    let t = now();
+    let Ok(asks) = with_db(|db| {
+        let m = db["asks"].as_object_mut().expect("asks");
+        m.retain(|_, a| t - a["seen"].as_i64().unwrap_or(0) < KEEP);
+        // 주문을 만들다 꺼졌다. 주소를 모르니 낼 돈을 지어내지 않는다.
+        for (id, a) in m.iter_mut().filter(|(_, a)| a["answer"] == "" && t - a["seen"].as_i64().unwrap_or(0) > 120) {
+            a["answer"] = json!({ "t": "no", "id": id, "why": "other" });
+        }
+        m.clone()
+    }) else { return };
+    for (id, a) in asks {
+        let to = a["pub"].as_str().unwrap_or("");
+        if a["told"] != true {
+            if a["answer"] == "" || send(to, &a["answer"]).await.is_err() {
+                continue;
+            }
+            let _ = with_db(|db| db["asks"][&id]["told"] = json!(true));
+        }
+        let order = a["order"].as_str().unwrap_or("");
+        // 끝난 주문은 더 볼 것이 없다(받았어요 뒤의 환불은 본다).
+        if order.is_empty() || a["last"].as_str().is_some_and(|l| l.starts_with("refund|") || l.starts_with("end|")) {
+            continue;
+        }
+        let Some(o) = crate::order_desk::chat_view(order) else { continue };
+        let ship = crate::groupbuy::public_ship(order);
+        let Some(step) = step_of(&o, ship.as_ref()) else { continue };
+        let v = a["v"].as_i64().unwrap_or(0) + 1;
+        let (note, same) = state_note(&id, v, step, crate::groupbuy::joined_now(a["item"].as_str().unwrap_or("")), a["min"].as_i64().unwrap_or(1), ship.as_ref());
+        if a["last"] == same.as_str() || send(to, &note).await.is_err() {
+            continue;
+        }
+        let _ = with_db(|db| {
+            db["asks"][&id]["v"] = json!(v);
+            db["asks"][&id]["last"] = json!(same);
+        });
+        let _ = st;
+    }
+}
+
+/// 손님의 「받았어요」. 그 참여를 한 손님이 보낸 것만.
+fn on_got(st: &crate::server::ServerState, dm: &Dm, id: &str) {
+    let Ok(a) = with_db(|db| db["asks"][id].clone()) else { return };
+    let order = a["order"].as_str().unwrap_or("");
+    if order.is_empty() || a["pub"] != dm.from.as_str() {
+        return;
+    }
+    let Some(o) = crate::order_desk::chat_view(order) else { return };
+    if o["got_at"].as_i64().unwrap_or(0) == 0 {
+        let _ = crate::server::take_got(st, order, o["key"].as_str().unwrap_or(""));
+    }
+}
+
+/// 한 바퀴: 새 쪽지를 보고, 답하고, 바뀐 것을 알린다.
+pub(crate) async fn round(st: &crate::server::ServerState, far: bool) {
+    let Some((shop, msgs)) = crate::talk_dm::shop_msgs(far).await else { return };
+    let mut list: Vec<(&Dm, Value)> = msgs.iter().filter(|m| m.from != shop && m.to == shop).filter_map(|m| parse(&m.text).map(|v| (m, v))).collect();
+    list.sort_by(|a, b| a.0.at.cmp(&b.0.at).then(a.0.id.cmp(&b.0.id)));
+    for (m, v) in list {
+        match v["t"].as_str() {
+            Some("ask") => on_ask(st, m, &v).await,
+            Some("got") => on_got(st, m, v["id"].as_str().unwrap_or("")),
+            _ => {}
+        }
+    }
+    // 낼 돈을 기다리는 주문이 있으면 장부를 먼저 본다(웹 주문 화면이 하는 것과 같다).
+    let waiting = with_db(|db| db["asks"].as_object().is_some_and(|m| m.values().any(|a| a["order"] != "" && a["last"] == "" && now() - a["seen"].as_i64().unwrap_or(0) < 3_600))).unwrap_or(false);
+    if waiting {
+        crate::server::sweep_payments(st).await;
+    }
+    tell(st).await;
+}
+
+/// 대화로 받을 것이 있나 — 지도에 올린 가게이고 공동구매가 있거나, 아직 안 끝난 참여가 있을 때만 바깥에 묻는다.
+fn busy() -> bool {
+    let open = crate::map::own_shop_id().is_some() && crate::shop::shop_load()["menu"].as_array().is_some_and(|m| m.iter().any(|i| crate::groupbuy::spec_of(i).is_some()));
+    open || with_db(|db| db["asks"].as_object().is_some_and(|m| m.values().any(|a| a["order"] != "" && !a["last"].as_str().is_some_and(|l| l.starts_with("refund|") || l.starts_with("end|") || l.starts_with("got|"))))).unwrap_or(false)
+}
+
+static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub fn start(app: tauri::AppHandle) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        for url in crate::nostrpub::outside_relays() {
+            tauri::async_runtime::spawn(watch(format!("{}{url}", crate::relay_pool::LANE_SHOP)));
+        }
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            let mut n: u32 = 0;
+            loop {
+                if busy() {
+                    // 켰을 때와 5분마다 바깥까지, 나머지는 실시간으로 받아 둔 것만.
+                    round(&app.state::<crate::server::ServerState>(), n % 20 == 0).await;
+                    n = n.wrapping_add(1);
+                } else {
+                    n = 0;
+                }
+                let _ = tokio::time::timeout(Duration::from_secs(15), WAKE.notified()).await;
+            }
+        });
+    });
+}
+
+/// 가게 대화 열쇠로 온 겉봉을 실시간으로 받는다(가게 칸 연결 — 사람 열쇠 물음과 섞이지 않는다).
+async fn watch(url: String) {
+    use crate::relay_pool::Incoming;
+    let mut wait = Duration::from_secs(5);
+    loop {
+        let Some(shop) = crate::shopkey::pubkey_on_disk().filter(|_| busy()) else {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            continue;
+        };
+        let req = json!(["REQ", "sc", { "kinds": [1059], "#p": [shop], "since": now() - 2 * 86_400 - 600, "limit": 0 }]).to_string();
+        if let Ok(mut sub) = crate::relay_pool::subscribe(&url, &req, tokio::time::Instant::now() + Duration::from_secs(10)).await {
+            wait = Duration::from_secs(5);
+            while let Some(m) = sub.rx.recv().await {
+                match m {
+                    Incoming::Event(e) => {
+                        let mine = e["kind"] == 1059 && e["tags"].as_array().is_some_and(|t| t.iter().any(|x| x[0] == "p" && x[1] == shop.as_str()));
+                        if mine && crate::relay::verify(&e) {
+                            crate::relay::absorb(vec![e]);
+                            WAKE.notify_one();
+                        }
+                        if crate::shopkey::pubkey_on_disk().as_deref() != Some(shop.as_str()) { break; }
+                    }
+                    Incoming::Eose => {}
+                    Incoming::Closed(_) | Incoming::Gone(_) => break,
+                }
+            }
+            // 끊긴 사이 온 것은 다음 바퀴가 바깥에서 줍는다.
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(Duration::from_secs(120));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vectors() -> Vec<Value> {
+        serde_json::from_str(include_str!("../../scripts/fixtures/shop-chat-vectors.json")).unwrap()
+    }
+
+    #[test]
+    fn 폰과_글자_하나까지_같은_쪽지다() {
+        for v in vectors() {
+            let text = v["text"].as_str().unwrap();
+            assert_eq!(encode(&v["note"]).unwrap(), text);
+            assert_eq!(parse(text).as_ref(), Some(&v["note"]));
+        }
+    }
+
+    #[test]
+    fn 숨긴_글이나_다른_말이_섞이면_쪽지가_아니다() {
+        let pay = vectors()[2]["text"].as_str().unwrap().to_string();
+        for bad in [pay.replace("25 RVN", "1 RVN"), format!("{pay}\n더"), pay.replace("\"t\":\"pay\"", "\"t\":\"pay\",\"x\":1"), pay.replace("\"2500000000\"", "\"02500000000\"")] {
+            assert!(parse(&bad).is_none(), "{bad}");
+        }
+        let ask = vectors()[1]["note"].clone();
+        for (k, v) in [("agree", json!(false)), ("address", json!("가\n나다라마바")), ("phone", json!("12")), ("refund", json!("Rabc"))] {
+            let mut a = ask.clone();
+            a["to"][k] = v;
+            assert!(!note_ok(&a), "{k}");
+        }
+        assert!(!note_ok(&json!({ "t": "ask" })) && !note_ok(&json!([])));
+    }
+
+    #[test]
+    fn 같은_참여는_한_번만_주문이_되고_한도를_넘으면_거절한다() {
+        let mut db = json!({ "asks": {} });
+        let id = |n: usize| format!("{n:032x}");
+        assert_eq!(take(&mut db, &id(1), "a", 1000, 1000), Take::Make);
+        assert_eq!(take(&mut db, &id(1), "a", 1000, 1000), Take::Skip, "릴레이 여러 곳이 같은 것을 준다");
+        assert_eq!(take(&mut db, &id(1), "b", 1000, 1000), Take::Skip, "남이 같은 번호를 써도 새 주문이 안 된다");
+        assert_eq!(take(&mut db, &id(2), "a", 1000, 1000 + ASK_FRESH + 1), Take::No("late"));
+        assert_eq!(take(&mut db, &id(3), "a", 1000, 1000 + ASK_ANSWER + 1), Take::Skip);
+        for n in 10..12 { assert_eq!(take(&mut db, &id(n), "a", 1010, 1010), Take::Make); }
+        assert_eq!(take(&mut db, &id(12), "a", 1010, 1010), Take::No("busy"), "한 사람");
+        for n in 20..27 { assert_eq!(take(&mut db, &id(n), &format!("p{n}"), 1010, 1010), Take::Make); }
+        assert_eq!(take(&mut db, &id(30), "새 사람", 1010, 1010), Take::No("busy"), "대화가 웹 주문 몫까지 쓰지 못한다");
+        assert_eq!(take(&mut db, &id(31), "새 사람", 1100, 1100), Take::Make, "1분 뒤에는 된다");
+    }
+
+    #[test]
+    fn 손님이_본_값과_다르면_주문하지_않는다() {
+        let menu = json!([{ "name": "꿀", "price": 12.5, "currency": "RVN", "stock": 5, "group": { "pickup": "2027-02-01", "deadline": "2027-01-20", "min": 3 } }, { "name": "커피", "price": 1 }]);
+        let ask = |name: &str, price: &str, cur: &str| json!({ "item": crate::groupbuy_pub::item_id(name), "name": name, "price": price, "cur": cur });
+        assert_eq!(product(&menu, "KRW", &ask("꿀", "12.5", "RVN")), Ok(("꿀".into(), 12.5, 3)));
+        assert_eq!(product(&menu, "KRW", &ask("꿀", "1", "RVN")), Err("changed"));
+        assert_eq!(product(&menu, "KRW", &ask("꿀", "12.5", "KRW")), Err("changed"));
+        assert_eq!(product(&menu, "KRW", &ask("커피", "1", "KRW")), Err("gone"), "공동구매가 아닌 품목");
+    }
+
+    #[test]
+    fn 주문_답을_손님_쪽지로_바꾼다() {
+        let addr = vectors()[2]["note"]["a"].clone();
+        let id = "0123456789abcdef0123456789abcdef";
+        let ok = json!({ "address": addr, "quote": { "rvn": 25.0, "expires_at": 2000 }, "fee": { "fee": 0.25 } });
+        assert_eq!(answer_of(id, 21000, 200, &ok, true), vectors()[2]["note"], "낼 돈 벡터와 같다");
+        assert_eq!(answer_of(id, 0, 200, &json!({ "address": "", "quote": {}, "fee": {} }), false)["why"], "other");
+        for (code, v, ship, why) in [(409, json!({ "closed": true }), false, "closed"), (409, json!({}), false, "gone"), (429, json!({}), false, "busy"), (400, json!({}), true, "ship"), (503, json!({}), false, "other")] {
+            assert_eq!(answer_of(id, 0, code, &v, ship)["why"], why);
+        }
+    }
+
+    #[test]
+    fn 상태는_바뀐_때만_알린다() {
+        let o = |x: Value| { let mut b = json!({ "paid": false, "got_at": 0, "closed_at": 0, "money": 0.0, "want": 24.75, "refunded": 0.0 }); for (k, v) in x.as_object().unwrap() { b[k] = v.clone(); } b };
+        let ship = json!({ "carrier": "우체국", "number": "123412341234" });
+        let s = |x: Value, sh: Option<&Value>| step_of(&o(x), sh).map(|s| s.0);
+        assert_eq!(s(json!({}), None), None);
+        assert_eq!(s(json!({ "money": 1.0 }), None), Some("short"));
+        assert_eq!(s(json!({ "money": 24.75 }), None), Some("late"));
+        assert_eq!(s(json!({ "paid": true, "money": 24.75 }), None), Some("paid"));
+        assert_eq!(s(json!({ "paid": true, "money": 24.75 }), Some(&ship)), Some("sent"));
+        assert_eq!(s(json!({ "paid": true, "money": 24.75, "got_at": 9 }), Some(&ship)), Some("got"));
+        assert_eq!(s(json!({ "paid": true, "money": 24.75, "refunded": 24.75, "closed_at": 9 }), None), Some("refund"));
+        assert_eq!(s(json!({ "paid": true, "money": 24.75, "refunded": 5.0 }), None), Some("paid"), "일부 환불");
+        let id = "0123456789abcdef0123456789abcdef";
+        let n = |have, step| state_note(id, 1, step, have, 20, None).1;
+        assert_eq!(n(3, ("paid", 5, 0)), n(19, ("paid", 5, 0)), "한 명 늘 때마다 보내지 않는다");
+        assert_ne!(n(19, ("paid", 5, 0)), n(20, ("paid", 5, 0)), "다 모이면 한 번");
+        assert_ne!(n(3, ("paid", 5, 0)), n(3, ("paid", 5, 2)), "일부 환불도 알린다");
+        for step in ["paid", "short", "late", "sent", "got", "refund", "end"] { assert!(note_ok(&state_note(id, 1, (step, 5, 0), 3, 20, Some(&ship)).0), "{step}"); }
+    }
+}

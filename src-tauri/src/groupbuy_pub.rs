@@ -56,7 +56,67 @@ pub struct Gb {
     pub delivery: Vec<String>,
     #[serde(default)]
     pub image: Option<String>,
+    /// 01-02 덧붙인 칸 — 앱 안 상품 화면과 가게 대화가 바로 열리게(문서 §6.1). 따로 서명한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<More>,
     pub at: i64,
+}
+
+/// `talk` = 가게 대화 열쇠(공개키) · `info` = [이름, 값]들(INFO_KEYS 순서) · `thumb` = 작은 사진 자료(주소 아님) 또는 빈 글.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct More {
+    pub talk: String,
+    pub about: String,
+    pub info: Vec<(String, String)>,
+    pub thumb: String,
+}
+pub const MORE_FORMAT: &str = "rv.groupbuy-more/1";
+pub const INFO_KEYS: [&str; 6] = ["origin", "amount", "maker", "storage", "expiry", "ship"];
+const ABOUT_MAX: usize = 600;
+const INFO_MAX: usize = 80;
+pub const THUMB_MAX: usize = 12_000;
+
+/// 덧붙인 칸의 서명 대상(폰 `groupbuyMoreMessage` 와 글자 하나까지 같다).
+pub fn more_message(issuer: &str, g: &Gb, m: &More) -> String {
+    serde_json::to_string(&json!([MORE_FORMAT, issuer, g.slug, g.item, g.at, m.talk, m.about, m.info, m.thumb])).unwrap_or_default()
+}
+
+/// 작은 사진 — webp·jpeg 자료만(주소·svg 는 안 된다).
+pub fn is_thumb(s: &str) -> bool {
+    let body = s.strip_prefix("data:image/webp;base64,").or_else(|| s.strip_prefix("data:image/jpeg;base64,"));
+    s.len() <= THUMB_MAX && body.is_some_and(|b| {
+        let t = b.trim_end_matches('=');
+        !t.is_empty() && b.len() - t.len() <= 2 && t.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
+    })
+}
+
+/// 글을 UTF-16 길이로 자르고 숨은 글자를 뺀다. `lines` 면 줄바꿈은 남긴다.
+fn clean(s: &str, max: usize, lines: bool) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    for c in s.trim().replace("\r\n", "\n").chars() {
+        let c = if c == '\n' && !lines || c == '\t' { ' ' } else { c };
+        if hidden(c) && c != '\n' {
+            continue;
+        }
+        n += c.len_utf16();
+        if n > max {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim().to_string()
+}
+
+/// 메뉴 품목 → 덧붙인 칸.
+pub fn more_of(item: &Value, talk: &str, thumb: &str) -> More {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    More {
+        talk: talk.to_string(),
+        about: clean(&text(&item["desc"]), ABOUT_MAX, true),
+        info: INFO_KEYS.iter().map(|k| (k.to_string(), clean(&text(&item["info"][k]), INFO_MAX, false))).filter(|(_, v)| !v.is_empty()).collect(),
+        thumb: if is_thumb(thumb) { thumb.to_string() } else { String::new() },
+    }
 }
 
 /// 품목 id — `sha256("rv.groupbuy/1\n" ‖ 품목 이름)` hex 앞 16자.
@@ -181,6 +241,10 @@ pub fn build_event(signer: &RvnSigner, nostr_sk: &[u8; 32], area: &str, g: &Gb) 
     }
     m.insert("at".into(), json!(g.at));
     m.insert("signature".into(), json!(signature));
+    if let Some(more) = &g.more {
+        m.insert("more".into(), json!(more));
+        m.insert("moreSignature".into(), json!(signer.sign(&more_message(&signer.address, g, more))));
+    }
     m.insert("pubkey".into(), json!(signer.pubkey));
     let content = serde_json::to_string(&Value::Object(m)).unwrap_or_default();
     let tags = json!([
@@ -245,6 +309,7 @@ pub fn open_items(menu: &Value, left: &Value, shop_currency: &str, delivery: &[&
             left: left_now,
             delivery: delivery.iter().map(|s| s.to_string()).collect(),
             image,
+            more: None,
             at,
         };
         if problem(true, &gb).is_none() {
@@ -333,7 +398,56 @@ fn current(slug: &str, now: i64) -> Vec<Gb> {
     let left = crate::stock::stock_left(adjusted, now);
     let today = crate::ledger::local_ymd(now, crate::server::local_tz_offset_min());
     let delivery = delivery_of(&shop);
-    open_items(&menu, &left, &crate::shop::currency(), &delivery, slug, today, now)
+    let mut open = open_items(&menu, &left, &crate::shop::currency(), &delivery, slug, today, now);
+    // 가게 대화 열쇠가 있을 때만 대화로 잇는다. 없으면 예전처럼 가게 웹 화면으로 열린다.
+    if let Some(talk) = crate::shopkey::pubkey_on_disk() {
+        let thumbs = thumbs();
+        for g in open.iter_mut() {
+            let Some(it) = menu.as_array().and_then(|m| m.iter().find(|x| x["name"].as_str().map(str::trim) == Some(g.title.as_str()))) else { continue };
+            let cid = it["image"].as_str().unwrap_or("");
+            g.more = Some(more_of(it, &talk, thumbs[cid].as_str().unwrap_or("")));
+        }
+    }
+    open
+}
+
+// ── 작은 사진(장터에 바로 보이는 그림) ─────────────────────────────────────
+// 웹 지갑은 바깥 사진을 그리지 않는다(쫓는 길). 그래서 화면이 줄인 그림 자료를 쪽지에 같이 싣는다.
+
+fn thumb_file() -> std::path::PathBuf {
+    crate::paths::app_file("groupbuy_thumbs.json")
+}
+fn thumbs() -> Value {
+    std::fs::read_to_string(thumb_file()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or(json!({}))
+}
+fn group_cids(menu: &Value) -> Vec<String> {
+    menu.as_array().into_iter().flatten().filter(|i| crate::groupbuy::spec_of(i).is_some())
+        .filter_map(|i| i["image"].as_str().filter(|c| is_cid(c)).map(str::to_string)).take(MAX_ITEMS).collect()
+}
+
+/// 아직 작은 그림이 없는 공동구매 사진들.
+#[tauri::command(async)]
+pub fn gb_thumb_need() -> Vec<String> {
+    let have = thumbs();
+    group_cids(&crate::shop::shop_load()["menu"]).into_iter().filter(|c| have[c].is_null()).collect()
+}
+
+/// 화면이 줄인 그림 하나를 적는다. 지금 공동구매에 쓰는 사진만 — 안 쓰는 것은 이때 지운다.
+#[tauri::command(async)]
+pub fn gb_thumb_set(cid: String, data: String) -> Result<(), String> {
+    let using = group_cids(&crate::shop::shop_load()["menu"]);
+    if !using.contains(&cid) {
+        return Ok(());
+    }
+    if !is_thumb(&data) {
+        return Err("작은 사진을 만들지 못했어요.".into());
+    }
+    let mut all = thumbs();
+    if let Some(m) = all.as_object_mut() {
+        m.retain(|k, _| using.contains(k));
+        m.insert(cid, json!(data));
+    }
+    crate::ai::write_private(&thumb_file(), &serde_json::to_vec(&all).unwrap_or_default())
 }
 
 /// 한 박동(`map.rs tick`) — 바뀐 것만 올리고, 올린 것을 적어 둔다. `end_all` 이면 열린 것을 모두 `ended` 로 닫는다([내리기]).
@@ -394,6 +508,7 @@ mod tests {
             left: 28,
             delivery: vec!["store".into(), "courier".into()],
             image: Some("ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG".into()),
+            more: None,
             at: 1_790_000_300,
         }
     }
@@ -413,6 +528,27 @@ mod tests {
         let now = now_unix();
         let fresh = build_event(&signer, &[0x17; 32], "wydk3", &Gb { at: now, ..vec_gb() }).unwrap();
         assert_eq!(crate::nostrpub::validate_publish_event(&fresh), Ok(()), "중계 검사가 31406 을 받는다");
+    }
+
+    #[test]
+    fn 덧붙인_칸도_폰과_같은_서명이고_첫_서명은_그대로다() {
+        let signer = RvnSigner::new(&[0x15; 32]).unwrap();
+        let more = More { talk: "ab".repeat(32), about: "제주 서귀포 귤.\n\"껍질이 얇아요\"".into(), info: vec![("origin".into(), "제주 서귀포".into()), ("ship".into(), "가격에 포함".into())], thumb: "data:image/webp;base64,UklGRg==".into() };
+        let g = Gb { more: Some(more.clone()), ..vec_gb() };
+        let ev = build_event(&signer, &[0x17; 32], "wydk3", &g).unwrap();
+        let c: Value = serde_json::from_str(ev["content"].as_str().unwrap()).unwrap();
+        assert_eq!(c["signature"], VEC_SIGNATURE, "옛 앱이 보는 서명은 안 바뀐다");
+        assert_eq!(c["moreSignature"], "1JrJPpcZbbpdnzl5jNMVe4ZekcFmNPAudiP8WFsxPxJU7Q2JXbZLQ8gmGh7b+AGvZh9v29ZlWyzLWcbz8PLfMg==", "폰 groupbuy.test.ts 와 같은 값");
+        // 메뉴 → 칸: 숨은 글자를 빼고 길이를 자른다
+        let it = json!({ "desc": format!("  꿀\u{202e}이에요\r\n{}", "가".repeat(700)), "info": { "ship": " 포함\n됨 ", "origin": "", "maker": "한라", "몰라": "x" } });
+        let m = more_of(&it, &"ab".repeat(32), "https://x.example.com/a.webp");
+        assert!(m.about.starts_with("꿀이에요\n가") && js_len(&m.about) == ABOUT_MAX);
+        assert_eq!(m.info, vec![("maker".to_string(), "한라".to_string()), ("ship".to_string(), "포함 됨".to_string())]);
+        assert_eq!(m.thumb, "");
+        assert!(!is_thumb("data:image/svg+xml;base64,AAAA") && !is_thumb("data:image/webp;base64,") && !is_thumb(&format!("data:image/webp;base64,{}", "A".repeat(THUMB_MAX))));
+        // 사진을 가득 채워도 릴레이 한도(32 KB) 안이다
+        let full = Gb { at: now_unix(), more: Some(More { about: "가".repeat(600), info: INFO_KEYS.iter().map(|k| (k.to_string(), "가".repeat(80))).collect(), thumb: format!("data:image/webp;base64,{}", "A".repeat(THUMB_MAX - 24)), talk: "ab".repeat(32) }), ..vec_gb() };
+        assert_eq!(crate::nostrpub::validate_publish_event(&build_event(&signer, &[0x17; 32], "wydk3", &full).unwrap()), Ok(()));
     }
 
     #[test]

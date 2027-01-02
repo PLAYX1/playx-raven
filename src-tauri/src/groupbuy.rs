@@ -637,6 +637,12 @@ pub fn joined_with(db: &Value, menu: &Value) -> Value {
     Value::Object(out)
 }
 
+/// 이 품목에 지금까지 결제한 수(가게 대화가 「다 모였어요」를 알릴 때).
+pub(crate) fn joined_now(name: &str) -> i64 {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    live_qty(&load(), name)
+}
+
 pub fn joined(menu: &Value) -> Value {
     joined_with(&load(), menu)
 }

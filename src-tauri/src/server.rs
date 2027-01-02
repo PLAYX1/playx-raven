@@ -1586,21 +1586,30 @@ struct GotBody {
 
 /// 손님이 「받았어요」를 눌렀다. 판매자가 송장을 넣었거나 「나옴」으로 둔 결제 주문만 끝낸다.
 async fn api_order_got(State(st): State<ServerState>, Json(b): Json<GotBody>) -> impl IntoResponse {
-    let state_now = st.order_state.lock().ok().and_then(|m| m.get(&b.a).map(|x| x.0.clone())).unwrap_or_default();
-    let handed = state_now == "ready" || state_now == "done" || crate::groupbuy::public_ship(&b.a).is_some();
-    match crate::order_desk::public_got(&b.a, &b.k, handed, now_unix()) {
-        Ok(_) => {
-            if let Ok(mut m) = st.order_state.lock() {
-                if let Some(row) = m.get_mut(&b.a) {
-                    row.0 = "done".into();
-                    row.1 = now_unix();
-                }
-            }
-            persist_order_state(&st);
-            (StatusCode::OK, Json(json!({ "ok": true })))
-        }
+    match take_got(&st, &b.a, &b.k) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
     }
+}
+
+/// 「받았어요」 한 번(웹 주문 화면 · 가게 대화 공통). `key` = 그 주문의 비밀 번호.
+pub(crate) fn take_got(st: &ServerState, address: &str, key: &str) -> Result<(), String> {
+    let state_now = order_step(st, address);
+    let handed = state_now == "ready" || state_now == "done" || crate::groupbuy::public_ship(address).is_some();
+    crate::order_desk::public_got(address, key, handed, now_unix())?;
+    if let Ok(mut m) = st.order_state.lock() {
+        if let Some(row) = m.get_mut(address) {
+            row.0 = "done".into();
+            row.1 = now_unix();
+        }
+    }
+    persist_order_state(st);
+    Ok(())
+}
+
+/// 이 주문의 지금 상태 글자(모르면 빈 글).
+pub(crate) fn order_step(st: &ServerState, address: &str) -> String {
+    st.order_state.lock().ok().and_then(|m| m.get(address).map(|x| x.0.clone())).unwrap_or_default()
 }
 
 #[derive(serde::Deserialize)]
@@ -2705,10 +2714,18 @@ struct WaitRef {
 ///
 /// This is the one customer route that touches the wallet, and it touches only
 /// `getnewaddress`. Deriving a receiving address cannot spend anything.
-async fn api_order(
-    State(state): State<ServerState>,
-    Json(mut body): Json<OrderBody>,
-) -> impl IntoResponse {
+async fn api_order(State(state): State<ServerState>, Json(body): Json<OrderBody>) -> impl IntoResponse {
+    make_order(state, body).await
+}
+
+/// 가게 대화로 온 참여(`shop_chat.rs`)도 **같은 함수**로 주문을 만든다 — 값·남은 수·마감·영업 시간 판단이 한 곳이다.
+pub(crate) async fn chat_order(state: &ServerState, item: &str, qty: i64, total: f64, ship_to: Option<Value>) -> (u16, Value) {
+    let body = OrderBody { items: json!([{ "name": item, "qty": qty }]), total, at: None, currency: crate::shop::currency(), note: None, table: None, wait: None, ship_to };
+    let (code, Json(v)) = make_order(state.clone(), body).await;
+    (code.as_u16(), v)
+}
+
+async fn make_order(state: ServerState, mut body: OrderBody) -> (StatusCode, Json<Value>) {
     // 🔴 **개수를 먼저 바로잡는다.** 안 그러면 값을 세는 쪽과 물건을 내주는
     // 쪽이 같은 숫자를 다르게 읽는다 — 실제로 그랬다:
     //

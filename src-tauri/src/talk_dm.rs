@@ -963,6 +963,16 @@ pub async fn shop_dm_send(to: String, text: String) -> Result<Value, String> {
     out
 }
 
+/// 가게 쪽지함의 1:1 쪽지 전부(`shop_chat.rs`). `far` 면 바깥에서도 받아 온다. 가게 열쇠가 없으면 None.
+pub(crate) async fn shop_msgs(far: bool) -> Option<(String, Vec<Dm>)> {
+    let mut sk = crate::shopkey::key_on_disk()?;
+    let shop = crate::shopkey::pubkey_of(&sk).ok()?;
+    let _ = load_in(Inbox::Shop, &sk, &shop, !far).await;
+    crate::words::wipe_bytes(&mut sk);
+    let list = all_msgs_in(Inbox::Shop, &shop).into_iter().filter(|m| m.members.is_empty()).collect();
+    Some((shop, list))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

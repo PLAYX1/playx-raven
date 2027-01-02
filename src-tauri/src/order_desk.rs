@@ -387,6 +387,14 @@ pub fn mark_paid(order: &str, got: f64) {
     }
 }
 
+/// 가게 대화가 손님에게 알릴 것(`shop_chat.rs`). 받는 곳은 넘기지 않는다. 없는 주문이면 None.
+pub(crate) fn chat_view(order: &str) -> Option<Value> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let db = load().ok()?;
+    let o = db["orders"].get(order)?;
+    Some(json!({ "key": o["key"], "paid": o["paid"], "got_at": o["got_at"], "closed_at": o["closed_at"], "money": o["money"], "want": o["want"], "refunded": o["refunded"] }))
+}
+
 pub fn public_got(order: &str, key: &str, handed: bool, now: i64) -> Result<bool, String> {
     with_db(|db| got(db, order, key, handed, now))
 }
