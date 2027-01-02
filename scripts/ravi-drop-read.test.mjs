@@ -102,3 +102,23 @@ test('2차 검토: 택배비 별도 금액 · 제외 · 공동구매라고 말�
   for (const x of ['충전기', '함께 먹는 쿠키', '게임 의자', '코인 티셔츠']) { const q = `${x} 2만원 10개 공동구매 올려 줘`; assert.equal(r(q).name, x); assert.ok(R.wantsSell(q, r(q)), q); }
   assert.equal(r('귤 만원 10개').price, '10000'); assert.equal(r('귤 만원 10개').name, '귤');
 });
+test('3차 검토: 길게 되풀이한 글에도 멈추지 않는다', () => {
+  const B = ['ㅋ', 'ㅎ', '안녕 ', '네', '?', ' ', '.', '~', '1', '1 ', '1,', '1-', '010-', '만', '님 ', '서울 ', '동', '가', '가 ', '까지 ', '원 ', '12일 ', '무료 ', '보내 ', '*', '(', '/1', 'a', 'AB'];
+  for (const b of B) for (const tail of ['', ' 웃기다', ' 뭐 해']) {
+    const x = b.repeat(Math.ceil(4000 / b.length)) + tail;
+    for (const k of ['isChat', 'isQuestion', 'sendsMoney', 'moneyTalk', 'wantsEdit', 'wantsStop', 'withoutPhone', 'carriesPersonal', 'namesCustomer', 'read', 'answer']) { const t = performance.now(); k === 'read' ? r(x) : k === 'answer' ? A('price', x.slice(0, 199)) : R[k](x); const ms = performance.now() - t; assert.ok(ms < 250, `${k} 「${b}」 ${Math.round(ms)}ms`); }
+  }
+  for (const x of ['ㅋㅋㅋㅋ', 'ㅋㅋㅋ 고마워', '안녕 라비야', '고마워라비야', 'thank you', '네, 감사합니다!']) assert.ok(R.isChat(x), x);
+  assert.ok(!R.isChat('라비') && !R.isChat('그래놀라') && !R.isChat(''));
+});
+test('3차 검토: 남은 손님 정보 모양과 지나친 막음', () => {
+  for (const x of ['박서준 6012.3456.7890', '우리 가게 온 박서준 010-7777-1234', '김하늘 010_1234_5678', '김하늘 010/1234/5678', '김하늘 010·1234·5678', '김하늘 021234567', '김하늘 CJ601234567890', '사업자 김하늘 010-1234-5678', '김하늘 세종 한누리대로 2130']) assert.ok(R.carriesPersonal(x), x);
+  for (const x of ['블록 시간 1735689600', '해시율 12345678901234', '2018 2019 2020 2021 가격 비교', '가게 전화번호 010-1234-5678로 바꿔 줘', '사업자 번호 123-45-67890 넣어 줘', '노드 IP 192.168.0.100', '원주율 3.1415926535', '1/9 사과', '제주 귤 5kg 25,000원 30상자', '비율 0.025123456']) assert.ok(!R.carriesPersonal(x), x);
+  const c = R.withoutPhone('김하늘님 010-1234-5678 101동 202호 꿀사과 2상자 29,000원 공동구매 올려 줘'); assert.ok(R.namesCustomer(c));
+  for (const x of ['꿀사과 29,000원 고객님 감사합니다', '받는 날 1월 12일 꿀사과']) assert.ok(!R.namesCustomer(x), x);
+});
+test('3차 검토: 값을 묻는 중의 송금 말', () => {
+  for (const x of ['500 RVN 좀 보내 줘', '500 RVN 지금 보내줘', '500 RVN 민수 주소로 보내줘', '5만원 민수에게 줘', '500 RVN 보낼래']) for (const k of ['price', 'max', 'ship']) assert.equal(A(k, x), null, `${k} ${x}`);
+  for (const x of ['3만원이고 12일에 보내요', '3만원으로 해 줘']) assert.ok(A('price', x)?.price, x);
+  for (const x of ['무료로 해 줘', '무료', '포함', '공짜로 해요']) assert.equal(A('ship', x)?.info.ship, '가격에 포함', x);
+});

@@ -163,7 +163,9 @@ const say = (m: Money) => m.cur === "KRW" ? `${Number(m.value).toLocaleString("e
 
 /** 라비가 하나를 물은 뒤의 짧은 답. 맨숫자도 그 칸으로 읽는다. 못 알아들으면 null. */
 export function readAnswer(asked: Asked, raw: string, today: string, currency: string): Words | null {
-  const text = raw.trim(); if (!text || text.length > 200 || isQuestion(text) || isChat(text) || sendsMoney(text)) return null;
+  const text = raw.trim(); if (!text || text.length > 200 || isQuestion(text)) return null;
+  if (asked === "ship" && /^(?:가격에\s*)?(?:무료|공짜|포함)(?:으?로)?\s*(?:해|할게|하자|해\s*줘|해\s*주세요)?요?[\s.!~]*$/.test(text)) return { info: { ship: "가격에 포함" } };
+  if (isChat(text) || sendsMoney(text) || (asked !== "name" && paysSomeone(text))) return null;
   const w = readWords(text, today), bare = /^(\d[\d,]*(?:\.\d+)?)\s*(?:개|상자|박스|원)?$/.exec(text)?.[1], again: Words | null = w.unsure?.includes(asked) ? { info: {}, unsure: [asked] } : null;
   if (asked === "price") return w.price ? w : bare ? { info: {}, price: String(Number(num(bare))), currency } : again;
   if (asked === "max") return w.max ? { ...w, price: undefined, currency: undefined } : bare && /^[\d,]+$/.test(bare) ? { info: {}, max: String(Number(num(bare))) } : again;
@@ -180,21 +182,25 @@ export function readAnswer(asked: Asked, raw: string, today: string, currency: s
 }
 /** 「썼어·마셨네·왔는데」 — 받침 ㅆ 으로 끝나는 지난 일. 「20개 있어요·남았어요」는 답이다. */
 const past = (s: string) => { const m = /([가-힣])(?:어|네|는데|지|거든|다)(?:요)?[\s.!~]*$/.exec(s); return !!m && (m[1].charCodeAt(0) - 0xac00) % 28 === 20 && !/[있겠]|남았/.test(s.slice(Math.max(0, m.index - 1), m.index + 1)); };
-const HI = "고마워|고맙습니다|고맙네|감사|감사해|감사합니다|안녕|안녕하세요|응|응응|네|네네|넵|넹|예|아니|아니야|아니에요|아냐|그래|좋아|좋네|알겠어|알겠습니다|알았어|오케이|오키|ok|okay|잠깐|잠깐만|잠시만|기다려|기다려줘|헐|와|우와|와우|아하|ㅇㅋ|ㅇㅇ|[ㅎㅋ]+|hi|hello|thanks|thank you|yes|no";
-const GREET = new RegExp(`^(?:(?:${HI})(?:요)?[\\s,.!~]*(?:라비(?:야|님|씨)?)?[\\s,.!~]*)+$`, "i");
+const HI = "고마워|고맙습니다|고맙네|감사|감사해|감사합니다|안녕|안녕하세요|응|응응|네|네네|넵|넹|예|아니|아니야|아니에요|아냐|그래|좋아|좋네|알겠어|알겠습니다|알았어|오케이|오키|ok|okay|잠깐|잠깐만|잠시만|기다려|기다려줘|헐|와|우와|와우|아하|ㅇㅋ|ㅇㅇ|hi|hello|thanks|thank|you|yes|no";
+// 🔴 반복 안에 반복을 넣지 않는다 — 「ㅋㅋㅋ…」를 길게 치면 나누는 길이 두 배씩 늘어 화면이 멈췄다. 낱말로 나눠 하나씩 본다.
+const HELLO = new RegExp(`^(?:[ㅎㅋㅠㅜ]+|(?:${HI})요?(?:라비(?:야|님|씨)?)?[ㅎㅋㅠㅜ]*)$`, "i");
+const greets = (s: string) => { const w = s.split(/[\s,.!~]+/).filter((x) => x && !/^라비(?:야|님|씨)?$/.test(x)); return w.length > 0 && w.every((x) => HELLO.test(x)); };
 /** 상품 이야기가 아니라 그냥 하는 말. 「고마워」가 상품 이름이, 「점심에 5만원 썼어」가 값이 되지 않게. 「그래놀라」는 상품이다. */
-export const isChat = (s: string) => GREET.test(s.trim()) || (past(s.trim()) || (!/\d|까지|요일|내일|모레|만원/.test(s) && /(?:해\s*줘|심심해|배고파|싶어|싶다|[ㅋㅎ]+)(?:요)?[\s.!~]*$/.test(s.trim()))) && !/올려|팔|공동구매|공구|가격|수량|바꿔/.test(s);
+export const isChat = (s: string) => greets(s) || (past(s.trim().slice(-40)) || (!/\d|까지|요일|내일|모레|만원/.test(s) && /(?:해\s*줘|심심해|배고파|싶어|싶다|[ㅋㅎ])(?:요)?[\s.!~]*$/.test(s.trim().slice(-40)))) && !/올려|팔|공동구매|공구|가격|수량|바꿔/.test(s);
 const TO = "(?<!함)(?:에게|한테|께)(?=\\s|$|\\d)";
 /** 돈을 보내거나 돌려주는 이야기가 틀림없다. 라비가 값을 묻는 중이어도 가져가지 않는다 — 그 금액이 상품 값이 된다. */
 export const sendsMoney = (s: string) => new RegExp(`송금|이체|부쳐|부칠|부쳤|출금|환불|빌려|갚|\\bsend\\b|\\brefund\\b|\\btransfer\\b|\\bwithdraw\\b|\\d\\s*(?:만|천)?\\s*(?:RVN|레이븐코인|레이븐|원|달러)?\\s*(?:을|를|만)?\\s*(?:전송|보내\\s*(?:$|줘|주|줄|라|기|고\\s*싶|[.!~]))|${TO}[\\s\\S]*(?:보내|전송|쏴|입금|\\d\\s*(?:만|천)?\\s*(?:원|RVN|레이븐|달러))`, "i").test(s);
+/** 값을 묻는 중에 온 「500 RVN 민수 주소로 보내줘」 — 금액과 「보내」가 같이 있고 물건을 보내는 날 이야기가 아니면 답이 아니다. */
+const paysSomeone = (s: string) => moneyIn(s).length > 0 && (/보내|보낼|쏴|쏠/.test(s) || new RegExp(TO).test(s)) && !/택배|배송|발송|상품|물건|\d\s*일|요일|내일|모레|다음\s*주/.test(s);
 /** 그 밖에 돈·지갑 이야기로 보이는 말. 묻지 않았을 때는 상품으로 읽지 않는다. */
 export const moneyTalk = (s: string) => sendsMoney(s) || new RegExp(`${TO}|입금|잔액|충전\\s*(?:해|하|좀)|보내|전송|결제|\\bpay\\b`, "i").test(s);
 /** 이미 채운 상품을 고치려는 말인가. 묻지 않았을 때는 칸 이름이나 「바꿔」가 있어야 고친다. */
 export const wantsEdit = (s: string) => /가격|값|금액|수량|개수|이름|마감|까지|받는\s*날|발송|택배비|배송비|배송료|원산지|산지|소비\s*기한|유통\s*기한|보관|용량|중량|크기|제조|생산자|만든\s*(?:곳|사람)|최소|바꿔|바꾸|고쳐|수정|변경|말고|(?:으로|로)\s*(?:해|할게|하자)?[\s.!~]*$|\b(?:price|name|quantity|change|deadline)\b/i.test(s) && !isQuestion(s) && !isChat(s);
 
 /** 전화번호. 줄표·괄호·빈칸·별표로 적은 것까지. */
-const PHONE = /(?<!\d)(?:\+?82[\s.-]*)?\(?0?1[016789]\)?[\s.-]*(?:\d|\*){3,4}[\s.-]*\d{4}(?!\d)|(?<![\d.])\(?0(?:2|[3-6]\d|70|80|50\d?)\)?[\s.-]*\d{3,4}[\s.-]+\d{4}(?![\d.])/g;
-const even = (s: string) => s.normalize("NFKC").replace(/[‐‑‒–—―−]/g, "-").replace(/([\d*])\s*\)\s*/g, "$1-").replace(/\s*-\s*/g, "-");
+const PHONE = /(?<!\d)(?:\+?82[\s._/·-]*)?\(?0?1[016789]\)?[\s._/·-]*(?:\d|\*){3,4}[\s._/·-]*\d{4}(?!\d)|(?<![\d.])\(?0(?:2|[3-6]\d|70|80|50\d?)\)?[\s._/·-]*\d{3,4}[\s._/·-]+\d{4}(?![\d.])|(?<![\d.,])0(?:2\d{7,8}|[3-6]\d{8,9}|70\d{8}|80\d{7,8}|50\d{8,9})(?![\d.,])/g;
+const even = (s: string) => s.normalize("NFKC").replace(/[‐‑‒–—―−]/g, "-").replace(/[・‧•ㆍ]/g, "·").replace(/([\d*])\s*\)\s*/g, "$1-").replace(/\s*-\s*/g, "-");
 /** 판매 글에 적힌 문의 전화만 지운 글. 상품 칸은 기기 안에서 이것으로 읽는다. */
 export const withoutPhone = (raw: string) => { const s = even(raw); return s.search(PHONE) < 0 ? raw : s.replace(/\(?\s*(?:문의|연락처|연락|전화|전번|핸드폰|휴대폰|tel|phone)\s*(?:번호)?\s*[:：]?\s*(?=[+(]?\d)/gi, " ").replace(PHONE, " "); };
 /**
@@ -203,15 +209,22 @@ export const withoutPhone = (raw: string) => { const s = even(raw); return s.sea
  */
 export function carriesPersonal(raw: string): boolean {
   let s = even(raw.slice(0, 20_000)).replace(/20\d\d\s*[-./년]\s*\d{1,2}\s*[-./월]\s*\d{1,2}일?/g, " ").replace(/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/g, " ");
+  s = s.replace(/(?<!\d)(?:19|20)\d\d(?:[ ,/~-]+(?:19|20)\d\d)+(?!\d)/g, " ");
   let hits = 0; s = s.replace(PHONE, () => { hits++; return " # "; });
   // 돈(1,234,567)은 지운다. 줄표·서너 자리 묶음으로 이어진 열 자리 이상은 송장 번호로 본다.
-  s = s.replace(/(?<![\d,])\d{1,3}(?:,\d{3})+(?![\d,])/g, " ");
-  for (const m of s.matchAll(/(?<![A-Za-z\d])(?:\d{3,5}(?:[ -]\d{3,5}){1,4}(?: \d{1,2})?|\d+(?:-\d+)*)(?![A-Za-z\d])/g)) if (m[0].replace(/\D/g, "").length >= 10) hits++;
+  s = s.replace(/(?<![\d,])\d{1,3}(?:,\d{3})+(?![\d,])/g, " ").replace(/(?<![\d.])\d{1,3}\.\d+(?![\d.])/g, " ");
+  for (const m of s.matchAll(/(?<![A-Za-z\d])(?:[A-Za-z]{2,4}[ -]?(?=\d{10,14}(?![A-Za-z\d])))?(?:\d{3,5}(?:[ ._/·-]\d{3,5}){1,4}(?: \d{1,2})?|\d+(?:-\d+)*)(?![A-Za-z\d])/g)) if (m[0].replace(/\D/g, "").length >= 10) hits++;
   if (/(?<![A-Za-z\d])[A-Z]{2}\s?\d{9}\s?[A-Z]{2}(?![A-Za-z\d])/i.test(s)) hits++;
   if (/[가-힣]{2,}(?:시|도|군|구)(?:\s|$)/.test(s) && /[가-힣\d]+(?:로|길|동|리)\s?\d+(?:-\d+)?(?:\s|,|번|호|동|$)/.test(s)) hits++;
+  if (/(?:^|\s)(?:서울|부산|대구|인천|광주|대전|울산|세종|제주|경기|강원|충북|충남|전북|전남|경북|경남)\s+[가-힣\d]{2,}(?:로|길)\s?\d+(?:-\d+)?(?:\s|,|번|호|$)/.test(s)) hits++;
   if (!hits) return false;
-  return hits > 1 || !(/(?:우리|내|제)\s*(?:가게|매장|회사)|(?:^|\s)(?:가게|매장)\s*(?:전화|번호|연락처|주소)|사업자/.test(s) && !/송장|택배|운송|주문|손님|고객|받는|발송/.test(s));
+  const safe = !/송장|택배|운송|주문|손님|고객|받는|발송/.test(s);
+  // 「블록 시간 1735689600」「해시율 …」처럼 체인의 긴 숫자를 묻는 글.
+  if (hits === 1 && safe && !/(?<!\d)0\d/.test(raw) && /블록|해시|타임스탬프|난이도|논스|timestamp|nonce/i.test(s)) return false;
+  return hits > 1 || !(/(?:^|\s)(?:(?:우리|내|제)\s*)?(?:가게|매장|회사)\s*(?:대표\s*)?(?:전화|번호|연락처|주소)|사업자\s*(?:등록)?\s*번호/.test(s) && safe);
 }
+/** 전화는 지웠는데 받는 사람이 남은 글인가 — 「김하늘님 101동 202호 꿀사과」가 상품 이름이 되면 온 세상에 보인다. */
+export const namesCustomer = (s: string) => /(?:^|\s)(?!고객|회원|손님|사장|선생|이웃)[가-힣]{2,4}\s?님(?=[\s,]|$)|받는\s*(?:분|사람)|받으시는\s*분|\d\s*동\s*\d+\s*호/.test(s);
 export const isQuestion = (s: string) => /[?？]\s*$|(?:얼마|언제|어떻게|무엇|뭐|왜|어디|누구|몇)(?:\s|$|예|인|야|나|게|로|까|가|를|에|죠)/.test(s) || /(?:나요|까요|인가요|니|는지)\s*[.!~]*$/.test(s);
 /** 사진 없이 글만으로 올려 달라는 말인가. 값과 이름이 있고 팔겠다는 말이 분명할 때만. */
 export const wantsSell = (raw: string, w: Words) => !!w.name && !!w.price && /공동구매|공구|올려|팔아\s*(?:줘|주)|팔고\s*싶|팔래|팔게|판매해/.test(raw) && !/팔렸|환불|매출/.test(raw) && (/공동구매|공구/.test(raw) ? !sendsMoney(raw) : w.currency !== "RVN" && !moneyTalk(raw) && !/노래|음악|음원|게임|전자책|소설|자산|코인|토큰|장터/.test(raw)) && !isQuestion(raw);

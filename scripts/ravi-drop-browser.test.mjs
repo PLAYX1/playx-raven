@@ -188,6 +188,21 @@ test('저장 안 된 초안은 지우지 않고 묻는다', async () => {
   await press(page, 'post'); await has(page, '같이 저장할까요?'); assert.equal(await rows(), 3); assert.equal((await calls(page, /shop_save/)).length, 0); await shot(page, '19-초안'); assert.deepEqual(await broken(page), []);
   await press(page, 'keep'); await has(page, '올렸어요!'); assert.deepEqual(await page.evaluate(() => window.__db.menu.map(m => m.name)), ['아메리카노', '라떼', '녹차', '꿀사과 5kg']); assert.deepEqual(page.errors, []); await page.close();
 });
+test('저장된 재고를 메뉴판으로 올린 뒤에는 「저장하지 않은 것」이라고 하지 않는다', async () => {
+  const page = await open({ courier: false, groups: [{ name: '아메리카노', price: 4000, stock: 10 }] });
+  await page.evaluate(() => { document.querySelector('nav a[data-page="shop"]').click(); }); await page.waitForFunction(() => document.querySelector('#page-shop.on') && document.querySelector('[data-mn="stock"]'));
+  await page.evaluate(() => { const i = document.querySelector('[data-mn="stock"]'); i.value = '8'; for (const e of ['input', 'change']) i.dispatchEvent(new Event(e, { bubbles: true })); });
+  await page.waitForFunction(() => window.__saved.length); await wait(200);
+  await page.evaluate(() => document.querySelector('#mn-save').click()); await has(page, '메뉴판을 올렸습니다', '#mn-result');
+  await say(page, '꿀사과 5kg 29,000원 20상자 공동구매 올려 줘'); await has(page, '이렇게 보여요'); await press(page, 'post'); await has(page, '올렸어요!');
+  assert.ok(!(await page.$eval('#chat-log', e => e.innerText)).includes('같이 저장할까요')); assert.equal(await page.evaluate(() => window.__db.menu[0].stock), 8); await done(page);
+});
+test('물은 중의 다른 부탁은 이름이 되지 않는다 · 「ㅋㅋㅋ」를 길게 쳐도 멈추지 않는다', async () => {
+  const page = await open({ files: { 'a.jpg': { photo: 1 } } }); await drop(page, ['a.jpg']); await press(page, 'sell'); await has(page, '어떤 상품인지');
+  await say(page, '잔액 보여 줘'); await wait(700); assert.ok(!(await page.$eval('.rd:not(.rd-old)', e => e.innerText)).includes('잔액'));
+  const ms = await page.evaluate(async () => { const t = performance.now(); const q = document.querySelector('#chat-q'); q.value = 'ㅋ'.repeat(200) + ' 웃기다'; document.querySelector('#chat-go').click(); await new Promise(r => setTimeout(r, 300)); return performance.now() - t; });
+  assert.ok(ms < 1500, `${Math.round(ms)}ms`); assert.deepEqual(page.errors, []); await page.close();
+});
 test('물은 말에 평범하게 답하기 · 문의 전화가 든 판매 글', async () => {
   const page = await open({ files: { 'a.jpg': { photo: 1 } } }); await drop(page, ['a.jpg']); await press(page, 'sell'); await has(page, '어떤 상품인지');
   for (const [q, next] of [['그래놀라', '한 개에 얼마인가요?'], ['3만원으로 해 줘', '모두 몇 개를 파나요?'], ['20개 있어요', '택배비는 얼마인가요?'], ['무료', '이렇게 보여요'], ['주문 마감일 1월 30일까지로 바꿔', '고쳤어요']]) { await say(page, q); await has(page, next); }

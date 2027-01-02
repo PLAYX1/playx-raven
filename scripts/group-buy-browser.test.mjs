@@ -232,7 +232,7 @@ test('올리던 사진이 다른 상품과 섞이지 않고, 다 올라가야 �
   const page = await open({ db: none() }); await page.evaluate(() => { window.__slow = 900; }); await fresh(page); await pick(page);
   await click(page, '[data-gbback]'); await sleep(100); await fresh(page); await sleep(1500);
   assert.deepEqual([await page.$eval('.gb-save button', e => e.disabled), (await page.$$('.gb-wait')).length, (await page.$$('.gb-phimg')).length], [false, 0, 0]);
-  await fill(page); await pick(page); await sleep(300); await pick(page); await page.waitForFunction(() => document.querySelectorAll('.gb-phimg').length === 1);
+  await fill(page); await pick(page); await sleep(300); await page.evaluate(() => { window.__slow = 4000; }); await pick(page); await page.waitForFunction(() => document.querySelectorAll('.gb-phimg').length === 1);
   assert.equal(await page.$eval('.gb-save button', e => e.disabled), true, '둘째 장이 올라가는 중이면 아직 못 누른다');
   await page.waitForFunction(() => !document.querySelector('.gb-save button').disabled); await save(page); await page.waitForSelector('.gb-card');
   const m = await last(page, '귤'); assert.ok(m.image && m.images?.length === 1); await page.close();

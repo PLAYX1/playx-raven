@@ -19609,7 +19609,10 @@ async function saveMenu() {
       /* 아직 체인에 등록 안 했으면 알릴 간판이 없다. 메뉴는 저장됐다. */
     }
     // 이번에 올린 숫자가 이제 「읽은 숫자」다. 다음 저장에서 안 고친 칸으로 알아보게.
+    // 숫자의 기준만 바뀐 것이니, 저장 안 한 것이 없었다면 「저장된 모습」의 기준도 같이 옮긴다.
+    const kept = shopSeen !== null && shopMark() === shopSeen;
     menuItems.forEach((m) => { m.stock_seen = m.stock ?? undefined; });
+    if (kept) shopSeen = shopMark();
     $("mn-result").innerHTML =
       // 올린 것을 볼 수 없으면 올렸는지 알 수 없다. 주소만 보여 주던 자리다.
       `<div class="card" style="margin-top:12px"><h3>메뉴판을 올렸습니다</h3>

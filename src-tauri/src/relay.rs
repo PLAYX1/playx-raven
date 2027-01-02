@@ -2961,6 +2961,8 @@ mod tests {
     async fn live_push_and_pairing_rooms_stay_off_disk() {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as M;
+        // 저장소(STORE)를 비우는 다른 시험과 겹치지 않게 같은 잠금을 먼저 잡는다(OWNER → ENV 순서).
+        let _o = OWNER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _g = crate::paths::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let home = crate::paths::test_fixture_root().join(format!("rv6-relay-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();

@@ -10,7 +10,7 @@ import { addDays, draftProblem, emptyDraft, INFO, MAX_PHOTOS, type Draft, type G
 import { DICT } from "./dict";
 import { t } from "./i18n";
 import { DROP_COPY } from "./ravi-drop-copy";
-import { anyWord, IMAGE, isQuestion, readAnswer, readWords, wantsSell, wantsStop, SHEET, TEXT, type Asked, type Words, carriesPersonal, isChat, moneyTalk, sendsMoney, withoutPhone, wantsEdit } from "./ravi-drop-read";
+import { anyWord, IMAGE, isQuestion, readAnswer, readWords, wantsSell, wantsStop, SHEET, TEXT, type Asked, type Words, carriesPersonal, isChat, moneyTalk, sendsMoney, withoutPhone, wantsEdit, namesCustomer } from "./ravi-drop-read";
 import { carrierFor, fillFromGrid, fillFromText, sharedBoxes, trackingIn, type Fill, type FillResult, type WaitOrder } from "./ship-fill";
 import { failText, shipAll, rememberCarrier, rememberedCarrier, WHY, type ShipAnswer } from "./ship-preview";
 import "./ravi-drop.css";
@@ -349,7 +349,7 @@ export function mountRaviDrop(d: RaviDropDeps) {
     if (s) { d.me(`<span translate="no">${clip(q)}</span>`); if (s === "none") tell(t("지금은 보낼 곳이 없어요. 주문이 들어온 뒤 다시 주세요.")); else openShip(s.v, s.r); return true; }
     // 판매 글의 문의 전화는 지우고 기기 안에서 읽는다. 그러고도 손님 정보가 남으면 상품 글이 아니다.
     const text = withoutPhone(q), called = text !== q, mine = () => d.me(`<span translate="no">${clip(q)}</span>`);
-    if (carriesPersonal(text) || sendsMoney(q)) return false;
+    if (personal(q, text) || sendsMoney(q)) return false;
     // 한참 전에 펼쳐 둔 카드는 더 이상 말을 가져가지 않는다(단추는 그대로 눌린다).
     const p = product && !product.busy && Date.now() - product.at < 20 * 60_000 ? product : null;
     if (p && !called) {
@@ -357,7 +357,9 @@ export function mountRaviDrop(d: RaviDropDeps) {
       const first = !p.draft.name && !p.draft.price, fits = (w: Words | null, named: boolean) => !!w && (anyWord({ ...w, name: named ? w.name : undefined }) || !!(w.unsure?.length && p.asked));
       const use = async (w: Words, named: boolean, say: string) => { mine(); merge(p, w, named); await step(say); return true; };
       // 물은 칸의 답이 먼저다 — 「1월 12일에 보내요」「주문은 9일까지」도 답이다.
-      if (!first && p.asked) { const w = readAnswer(p.asked, q, d.today(), p.draft.currency); if (fits(w, p.asked === "name")) return use(w!, p.asked === "name", ""); }
+      // 이름을 묻는 중의 「잔액 보여 줘」는 이름이 아니라 부탁이다.
+      const favor = other && p.asked === "name" && /(?:줘|줄래|주세요|해|열어|보여|켜|꺼)[\s.!~]*$/.test(q);
+      if (!first && p.asked && !favor) { const w = readAnswer(p.asked, q, d.today(), p.draft.currency); if (fits(w, p.asked === "name")) return use(w!, p.asked === "name", ""); }
       if (other || isQuestion(q) || isChat(q)) return false;
       const ask = /매출|주문|알려|보여|열어|켜\s*줘|꺼\s*줘|찾아|읽어|잔액|결제/.test(q);
       if (first) { const w = readWords(q, d.today()); return !(ask && !w.price) && !moneyOnly(q, w) && fits(w, true) ? use(w, true, "") : false; }
@@ -372,6 +374,8 @@ export function mountRaviDrop(d: RaviDropDeps) {
     if (wantsSell(text, w)) { mine(); await begin([], w); return true; }
     return false;
   }
+  /** 문의 전화만 지운 글(clean)에 아직 손님이 남았나. */
+  const personal = (raw: string, clean: string) => carriesPersonal(clean) || (clean !== raw && namesCustomer(clean));
   /** 「입금됐어」「결제 5만원」처럼 물건 없이 돈 이야기만 있는 글. */
   const moneyOnly = (q: string, w: Words) => moneyTalk(q) && !(w.name && w.price && w.max);
   /** 하나씩 연다 — 큰 사진 수십 장을 한꺼번에 올려 두지 않는다. */
@@ -396,7 +400,7 @@ export function mountRaviDrop(d: RaviDropDeps) {
       let body = ""; try { const file = await f.open(); body = file.size > 200_000 ? "" : (await file.text()).trim(); } catch (e) { fileTag(f.name); tell(d.errText(e)); continue; }
       if (!body || d.secret(body)) { fileTag(f.name); tell(t(body ? "지갑 단어나 비밀 번호 같아 보여서 읽지 않았어요. 어디에도 보내지 않았어요." : "이 파일은 읽지 못했어요.")); continue; }
       if (await say(body)) continue;
-      fileTag(f.name); const clean = withoutPhone(body), w = carriesPersonal(clean) ? null : readWords(clean, d.today());
+      fileTag(f.name); const clean = withoutPhone(body), w = personal(body, clean) ? null : readWords(clean, d.today());
       if (w?.price && w.name) await begin(held, w); else tell(t("이 글에서 송장이나 상품을 찾지 못했어요."));
     }
     if (!images.length) return used;
@@ -409,7 +413,7 @@ export function mountRaviDrop(d: RaviDropDeps) {
       try { const s = await shrink(file); photos.push({ file: s, url: URL.createObjectURL(s) }); } catch { bad++; }
     }
     wait?.remove();
-    const clean = withoutPhone(text), words = text.trim() && !isQuestion(text) && !sendsMoney(text) && !carriesPersonal(clean) ? readWords(clean, d.today()) : null;
+    const clean = withoutPhone(text), words = text.trim() && !isQuestion(text) && !sendsMoney(text) && !personal(text, clean) ? readWords(clean, d.today()) : null;
     const sell = !!words && !!(words.price || (clean === text && (words.max || (words.name && photos.length && !isChat(text))))) && !nums.length;
     d.me(`${photos.length ? `<span class="rd-pics">${photos.map((p) => `<img src="${p.url}" alt="" />`).join("")}</span>` : ""}${nums.length ? `<span class="rd-file">${svg(I.truck, 26)}<b>${F("송장 사진 {0}장", nums.length)}</b></span>` : ""}${!photos.length && !nums.length ? `<span>${F("사진 {0}장", images.length)}</span>` : ""}${sell ? `<span translate="no">${clip(text)}</span>` : ""}`);
     if (images.length > MANY) tell(tf("사진이 너무 많아 앞의 {0}장만 읽었어요. 나머지 {1}장은 다시 주세요.", MANY, images.length - MANY));
