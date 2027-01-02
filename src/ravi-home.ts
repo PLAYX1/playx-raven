@@ -11,7 +11,7 @@ const labels: Record<RaviMode, string> = {
   sleep: "잠듦 · 느린 숨", idle: "깨어 있음 · 곁에 있어요", listening: "듣는 중 · 편하게 말해 주세요",
   thinking: "생각 중 · 조각을 모아요", speaking: "말하는 중 · 라비의 목소리", joy: "기쁨 · 고마워요",
 };
-export function createRaviHome(api: { afterLanding?(run: () => void): void; wake(): void; wallet(): void; report(): void; send(): void; tools(): void; companion?(mode: RaviMode): void; voiceProvider?(): string; micReason?(): string; invoke?(cmd: string, args?: Record<string, unknown>): Promise<unknown> }) {
+export function createRaviHome(api: { afterLanding?(run: () => void): void; wake(): void; wallet(): void; report(): void; send(): void; tools(): void; files(): void; companion?(mode: RaviMode): void; voiceProvider?(): string; micReason?(): string; invoke?(cmd: string, args?: Record<string, unknown>): Promise<unknown> }) {
   const byId = (id: string) => document.getElementById(id)!;
   const home = byId("ravi-home-slot");
   const conversation = byId("ravi-conversation");
@@ -171,13 +171,18 @@ export function createRaviHome(api: { afterLanding?(run: () => void): void; wake
   byId("ravi-stage").onclick = api.wake;
   byId("ravi-panel-stage").onclick = api.wake;
   byId("ravi-balance").onclick = api.wallet;
-  byId("ravi-plus").onclick = () => {
-    api.tools();
+  // 01-02 ＋ 는 「사진·파일 고르기」가 먼저다(끌어다 놓기를 모르는 사람도 쓸 수 있게). 예전 「라비 도구」는 그 아래 줄.
+  const plus = byId("ravi-plus"), add = byId("ravi-add");
+  const showAdd = (on: boolean) => { add.hidden = !on; plus.setAttribute("aria-expanded", String(on)); if (on) byId("ravi-add-file").focus({ preventScroll: true }); };
+  plus.onclick = () => showAdd(add.hidden);
+  byId("ravi-add-file").onclick = () => { showAdd(false); api.files(); };
+  byId("ravi-add-tools").onclick = () => {
+    showAdd(false); api.tools();
     const tools = byId("ravi-tools") as HTMLDetailsElement;
-    tools.open = !tools.open;
-    byId("ravi-plus").setAttribute("aria-expanded", String(tools.open));
-    if (tools.open) tools.scrollIntoView({ block: "nearest" });
+    tools.open = true; tools.scrollIntoView({ block: "nearest" });
   };
+  document.addEventListener("keydown", event => { if (event.key === "Escape" && !add.hidden) { event.preventDefault(); event.stopImmediatePropagation(); showAdd(false); plus.focus({ preventScroll: true }); } }, true);
+  document.addEventListener("pointerdown", event => { if (!add.hidden && !add.contains(event.target as Node) && !plus.contains(event.target as Node)) showAdd(false); }, true);
   input.addEventListener("input", () => { [rig, small, face].forEach(r => r.pose.level = Math.min(1, input.value.length / 24)); transcript.textContent = input.value; });
   // Capture at the document so the SVG stage never consumes the existing report gesture.
   let gestureLatched = false;
@@ -252,6 +257,7 @@ export function createRaviHome(api: { afterLanding?(run: () => void): void; wake
     background(value: boolean) { background = value; sync(); },
     open(focus?: boolean) { rewarm(); panel.open(focus); },
     message: panel.message,
+    reveal: panel.reveal,
     sent() { turnSpoken = spokenDraft; spokenDraft = false; panel.sent(); },
     page(id: string) {
       if (id === "ravi") panel.open(false);

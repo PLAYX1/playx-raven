@@ -24,7 +24,7 @@ const last4 = (o: WaitOrder) => (o.phone || "").replace(/\D/g, "").slice(-4);
 const short = (o: WaitOrder) => (last4(o) ? `${o.name}(${last4(o)})` : o.name || "");
 export const failText = (t: (s: string) => string, a: ShipAnswer) => a.failed.length ? " · " + t("{0}건은 못 넣었어요 · {1}").replace("{0}", String(a.failed.length)).replace("{1}", [...new Set(a.failed.map((f) => t(f.why)))].join(" ")) : "";
 
-const WHY: Record<Fill["why"], string> = { "": "", none: "맞는 이름을 찾지 못했어요", many: "맞는 주문이 여럿이에요", phone: "이름은 같은데 전화번호가 달라요", name: "전화번호는 같은데 이름을 확인해 주세요", two: "한 줄에 번호가 둘이에요. 송장인 쪽만 골라 주세요", side: "이름이 번호 앞인지 뒤인지 헷갈려요", twice: "한 주문에 송장이 둘이에요" };
+export const WHY: Record<Fill["why"], string> = { "": "", none: "맞는 이름을 찾지 못했어요", many: "맞는 주문이 여럿이에요", phone: "이름은 같은데 전화번호가 달라요", name: "전화번호는 같은데 이름을 확인해 주세요", two: "한 줄에 번호가 둘이에요. 송장인 쪽만 골라 주세요", side: "이름이 번호 앞인지 뒤인지 헷갈려요", twice: "한 주문에 송장이 둘이에요" };
 
 export function mountBulk(box: HTMLElement, d: BulkDeps): { busy: () => boolean } {
   const t = d.t, tf = (s: string, ...v: unknown[]) => t(s).replace(/\{(\d)\}/g, (_, i) => String(v[+i] ?? ""));

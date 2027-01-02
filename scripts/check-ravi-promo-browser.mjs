@@ -100,7 +100,7 @@ try {
     assert.ok(geometry.left>=88&&geometry.top>=80&&geometry.right<=width&&geometry.bottom<=height);
     await page.screenshot({path:resolve(out,`card-${width}x${height}.png`)});
     // Existing plus menu opens the tools containing another entry.
-    await page.click('#ravi-plus'); assert.equal(await page.$eval('#ravi-tools',el=>el.open),true);
+    await page.click('#ravi-plus'); await page.click('#ravi-add-tools'); assert.equal(await page.$eval('#ravi-tools',el=>el.open),true);
     assert.ok(await page.$eval('#ravi-tools',el=>!!el.querySelector('#ravi-tools-promo')));
     // The owner's regression: app request + sample-only shop + no saved order link/key.
     await page.evaluate(()=>{window.__SHOP={name:'플레이엑스',menu:[{name:'샘플 아메리카노',price:.01},{name:'샘플 카페라떼',price:10},{name:'샘플 치즈케이크',price:1}]};});

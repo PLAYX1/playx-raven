@@ -1,0 +1,47 @@
+/* 라비에게 던지기 — 대화창 안 카드(01-02). 대화창은 늘 밝다(ravi-home.css 의 색 변수를 그대로 쓴다). */
+#ravi-panel .rd { margin-top:10px; display:flex; flex-direction:column; gap:10px; font-size:16px; line-height:1.45; word-break:keep-all; overflow-wrap:anywhere; }
+#ravi-panel .rd p { margin:0; }
+/* 카드가 든 말은 말풍선 테두리를 벗긴다 — 상자 속 상자가 되면 이름·번호가 두 줄로 꺾인다. */
+#ravi-panel .msg:has(.rd) { display:block; max-width:100%; padding:0; background:none; border:0; box-shadow:none; }
+#ravi-panel .msg:has(.rd) .ravi-face { float:left; margin:0 9px 4px 0; } #ravi-panel .msg:has(.rd) .msgtxt { display:block; min-height:32px; font-weight:600; word-break:keep-all; } #ravi-panel .msg .rd { clear:both; font-weight:400; }
+#ravi-panel .msg.ai:has(.rd) { position:relative; } #ravi-panel .msg.ai:has(.rd) .ravi-say { position:absolute; top:-2px; right:0; } #ravi-panel .msg.ai:has(.ravi-say):has(.rd) .msgtxt > span:first-child { display:block; padding-right:44px; }
+#ravi-panel .msg.me:has(.rd-pics, .rd-file) { width:fit-content; } #ravi-panel .msg.me .rd-pics:last-child { margin-bottom:0; }
+#ravi-panel .rd-card { background:#fff; border:1px solid #c9d2e0; border-radius:16px; padding:12px; display:flex; flex-direction:column; gap:9px; }
+#ravi-panel .rd-card hr { width:100%; border:0; border-top:1px solid var(--line); margin:2px 0; }
+#ravi-panel .rd-b { font-size:16px; font-weight:700; min-height:48px; padding:0 14px; border:1px solid #8a93a8; border-radius:13px; display:inline-flex; align-items:center; justify-content:center; gap:8px; white-space:nowrap; cursor:pointer; flex:1 1 auto; max-width:100%; }
+#ravi-panel .rd-b svg { flex:none; }
+#ravi-panel .rd-b > span { overflow:hidden; text-overflow:ellipsis; }
+#ravi-panel .rd-go { background:#1f224e; border-color:#1f224e; color:#fff; min-height:52px; flex-grow:2; }
+#ravi-panel .rd-link { border-color:transparent; text-decoration:underline; text-underline-offset:4px; }
+#ravi-panel .rd-r { display:flex; gap:8px; flex-wrap:wrap; }
+#ravi-panel .rd-list { display:flex; flex-direction:column; gap:8px; }
+#ravi-panel .rd-list .rd-b { justify-content:flex-start; flex:none; min-height:52px; }
+#ravi-panel .rd-top { display:flex; gap:12px; align-items:center; }
+#ravi-panel .rd-top img { width:60px; height:60px; object-fit:cover; border-radius:12px; flex:none; }
+#ravi-panel .rd-top div { min-width:0; } #ravi-panel .rd-top span { display:block; color:var(--muted); }
+#ravi-panel .rd-t { font-size:18px; display:block; } #ravi-panel .rd-price { font-size:24px; line-height:1.15; }
+#ravi-panel [data-rd-rate] { color:var(--muted); } #ravi-panel [data-rd-rate]:empty { display:none; }
+#ravi-panel .rd-wide { position:relative; height:124px; } #ravi-panel .rd-wide img { width:100%; height:100%; object-fit:cover; border-radius:12px; display:block; } #ravi-panel .rd-wide span { position:absolute; right:8px; bottom:8px; background:#1f224ee6; color:#fff; border-radius:9px; padding:3px 10px; }
+#ravi-panel .rd-sum { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; }
+#ravi-panel .rd-kv { display:flex; justify-content:space-between; gap:14px; } #ravi-panel .rd-kv span { color:var(--muted); flex:none; } #ravi-panel .rd-kv b { text-align:right; }
+#ravi-panel .rd-q { background:#f3f5fa; border-radius:13px; padding:12px; display:flex; flex-direction:column; gap:8px; } #ravi-panel .rd-q > span { color:var(--muted); }
+#ravi-panel .rd-safe { display:flex; gap:7px; align-items:center; color:var(--muted); } #ravi-panel .rd-safe svg { flex:none; }
+#ravi-panel .rd-hint { color:var(--muted); } #ravi-panel .rd-mid { text-align:center; } #ravi-panel .rd-hint:empty, #ravi-panel .rd-err:empty { display:none; }
+#ravi-panel .rd-cut { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+#ravi-panel .rd-warn { color:#7a4b00; } #ravi-panel .rd-err { color:#a3281a; font-weight:600; }
+#ravi-panel .rd-num { display:flex; flex-wrap:wrap; gap:10px; align-items:center; } #ravi-panel .rd-num b { font-size:18px; font-variant-numeric:tabular-nums; white-space:nowrap; } #ravi-panel .rd-num .rd-b { margin-left:auto; flex:none; } #ravi-panel .rd-num svg { flex:none; }
+#ravi-panel .rd input, #ravi-panel .rd select { font:inherit; color:var(--text); background:#fff; min-height:48px; border:1px solid #8a93a8; border-radius:12px; padding:0 12px; min-width:0; width:100%; box-sizing:border-box; }
+#ravi-panel .rd input:focus-visible, #ravi-panel .rd select:focus-visible { outline:3px solid #a94622; outline-offset:-2px; }
+#ravi-panel .rd input::placeholder { color:var(--muted); opacity:1; }
+#ravi-panel .rd-whos { display:flex; flex-direction:column; gap:8px; }
+#ravi-panel .rd-who { display:block; width:100%; text-align:left; min-height:60px; padding:8px 13px; border:1px solid #8a93a8; border-radius:13px; font-size:16px; cursor:pointer; white-space:normal; } #ravi-panel .rd-who b, #ravi-panel .rd-who span { display:block; } #ravi-panel .rd-who span { color:var(--muted); }
+#ravi-panel .rd-who:hover, #ravi-panel .rd-b:not(.rd-go):hover { background:#f3f5fa; }
+#ravi-panel .rd-row { display:flex; gap:10px; align-items:center; padding:9px 0; border-bottom:1px solid var(--line); } #ravi-panel .rd-row > svg { color:#1f7a4d; flex:none; } #ravi-panel .rd-row > div { flex:1; min-width:0; } #ravi-panel .rd-row b, #ravi-panel .rd-row span { display:block; } #ravi-panel .rd-row div > span { color:var(--muted); font-variant-numeric:tabular-nums; } #ravi-panel .rd-row div > .rd-warn { color:#7a4b00; } #ravi-panel .rd-row .rd-b { flex:none; }
+#ravi-panel .rd-car { display:flex; gap:12px; align-items:center; } #ravi-panel .rd-car span { flex:none; color:var(--muted); }
+#ravi-panel .rd-old { opacity:.62; } #ravi-panel .rd-old .rd-b, #ravi-panel .rd-old .rd-q, #ravi-panel .rd-old .rd-find, #ravi-panel .rd-old :is(.rd-hint,.rd-safe,.rd-warn,.rd-car) { display:none; } #ravi-panel .rd-old:not(:has(.rd-card)) { display:none; }
+#ravi-panel .rd-pics { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:6px; } #ravi-panel .rd-pics img { width:76px; height:76px; object-fit:cover; border-radius:11px; }
+#ravi-panel .rd-file { display:flex; gap:10px; align-items:center; } #ravi-panel .rd-file svg { flex:none; }
+/* 끌어 오는 동안 */
+#ravi-dz { position:absolute; inset:66px 8px 8px; z-index:60; border:3px dashed #1f224e; border-radius:18px; background:#f3f5faf5; color:#1f224e; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:6px; pointer-events:none; word-break:keep-all; }
+#ravi-dz[hidden] { display:none; } #ravi-dz img { width:132px; height:132px; object-fit:contain; } #ravi-dz b { font-size:25px; } #ravi-dz span { font-size:17px; line-height:1.5; }
+#ravi-dz.on { background:#e6eaf6f7; }

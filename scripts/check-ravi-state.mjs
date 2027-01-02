@@ -81,7 +81,7 @@ const nodes = new Map(), listeners = new Map(), timers = new Map(); let timerId 
 function element(id) {
   if (!nodes.has(id)) nodes.set(id, { id, value:'', textContent:'', dataset:{}, attributes:{}, hidden:["ravi-key","rv-send-card"].includes(id), open:false, classList:{toggle(){}},
     append(child) { child.parent = this; }, getClientRects: () => [1],
-    setAttribute(k,v) { this.attributes[k]=v; }, addEventListener(name,fn) { this[name]=fn; }, scrollIntoView() {} });
+    setAttribute(k,v) { this.attributes[k]=v; }, addEventListener(name,fn) { this[name]=fn; }, scrollIntoView() {}, focus() {} });
   return nodes.get(id);
 }
 const fakeRig = {pose:{level:0},mode:m=>currentMode=m,wake:()=>woke++,pause:p=>framePaused=p};
@@ -134,7 +134,7 @@ active='page-home';controller.page('home');assert.equal(element('ravi-conversati
 listeners.get('touchstart')({touches:Array(5)});assert.equal(reports,1);
 listeners.get('touchstart')({touches:Array(5)});assert.equal(reports,1);
 listeners.get('touchend')({touches:[]});listeners.get('touchstart')({touches:Array(5)});assert.equal(reports,2);
-element('ravi-plus').onclick();assert.equal(element('ravi-tools').open,true);
+element('ravi-add').hidden=true;element('ravi-plus').onclick();assert.equal(element('ravi-add').hidden,false);element('ravi-add-tools').onclick();assert.equal(element('ravi-tools').open,true);assert.equal(element('ravi-add').hidden,true);
 for(const id of ['ravi-key','askwrap','rpwrap','sdw','phone-tx-send']){blockedNodes=[element(id)];observer();assert.equal(framePaused,true);}
 blockedNodes=[];element('ravi-key').hidden=false;observer();assert.deepEqual(rigPauses,[true,true,true]);element('ravi-key').hidden=true;observer();assert.equal(framePaused,false);
 panelOpen=false;observer();assert.equal(framePaused,true);assert.equal(rigPauses[0],false,'home rig keeps breathing when panel is folded');panelOpen=true;observer();

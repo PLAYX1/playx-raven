@@ -71,6 +71,7 @@ import { mountRaviLifecycle } from "./ravi-lifecycle";
 import { createPromoCard } from "./ravi-promo-card";
 import { isPromoRequest } from "./ravi-promo";
 import { mountRaviMenu } from "./ravi-menu";
+import { raviReadsFile } from "./ravi-drop-read";
 import { voiceCopy } from "./ravi-voice-copy";
 import { isRaviHelp, raviHelpHtml, raviStarterHtml, RAVI_GREETING, RAVI_ACTIONS, RAVI_SCREENS, raviActionAllowed, containsRaviSecret } from "./ravi-guide";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -132,7 +133,7 @@ import { wireSeedCheck } from "./seed-check";
 import { wireWordsRestore } from "./words-restore";
 import { confirmSeedLeak } from "./seed-leak";
 import { wireOrderDesk } from "./order-desk";
-import { mountGroupBuy } from "./group-buy";
+import { mountGroupBuy, type GroupBuy } from "./group-buy";
 import { walletOriginLine } from "./wallet-origin";
 import { wireMapCard } from "./map-card";
 import { wirePostHelp } from "./ravi-post-help";
@@ -5232,7 +5233,7 @@ async function paintProfile(): Promise<void> {
 }
 
 /// 공동구매 화면은 src/group-buy.ts. 여기는 메뉴판·사진·링크를 이어 줄 뿐이다.
-let groupBuy: { refresh: () => Promise<void> } | null = null;
+let groupBuy: GroupBuy | null = null;
 /** 메뉴판 품목이 바뀌었다 — 이 컴퓨터에 **먼저 적고**(공동구매 현황이 이 파일을 읽는다) 손님 화면까지 올린다. */
 async function gbCommit(): Promise<boolean> {
   clearTimeout(shopSaveTimer);
@@ -5255,8 +5256,8 @@ async function gbWrite(facts: string): Promise<string | null> {
   if (!text) throw new Error(t("라비가 글을 못 썼어요. 한 번 더 눌러 주세요."));
   return text;
 }
-async function loadGroup(): Promise<void> {
-  groupBuy ??= mountGroupBuy($("gb-box"), {
+function groupBook(): GroupBuy {
+  return groupBuy ??= mountGroupBuy($("gb-box"), {
     invoke, errText, escapeHtml, sure, items: () => menuItems, commit: gbCommit,
     upload: async (file) => {
       const r = await uploadArtistPhoto(file, browserPhotoApi((f) => invoke("ipfs_add_file", { file: f }), 1600), () => {}, () => {}).catch((e) => { throw new Error(t(e instanceof PhotoFailure ? photoErrorText(e) : e instanceof Error ? e.message : photoErrorText(e))); });
@@ -5285,7 +5286,44 @@ async function loadGroup(): Promise<void> {
     today: () => { const v = String(todayYmd()); return `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}`; },
     now: () => Math.floor(Date.now() / 1000),
   });
-  await groupBuy.refresh();
+}
+async function loadGroup(): Promise<void> { await groupBook().refresh(); }
+/** 라비에게 그냥 던지기(ravi-drop.ts) — 처음 쓸 때 읽는다. */
+let raviDropReady: Promise<ReturnType<typeof import("./ravi-drop").mountRaviDrop>> | null = null;
+function raviDropMount() {
+  return raviDropReady ??= import("./ravi-drop").then(({ mountRaviDrop }) => {
+    const input = $("chat-q") as HTMLTextAreaElement, photos = browserPhotoApi((f) => invoke("ipfs_add_file", { file: f }), 1600);
+    const r = mountRaviDrop({
+      invoke, errText, escapeHtml,
+      me: (html) => { raviHome?.sent(); chatHtml("me", html); },
+      ai: (text) => { chatSay("ai", text); return $("chat-log").lastElementChild!.querySelector<HTMLElement>(".msgtxt")!; },
+      today: () => { const v = String(todayYmd()); return `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}`; },
+      // 🔴 올리기는 가게 정보 전체를 다시 적는다(shopSnapshot). 화면이 아직 저장된 가게를 못 읽었으면 먼저 읽고, 그래도 다르면 올리지 않는다.
+      shop: async () => {
+        let disk: any; try { disk = await invoke<any>("shop_load"); } catch { return { ok: false, why: "read" }; }
+        if (!disk || !(disk.name || disk.name_en)) return { ok: false, why: "none" };
+        const same = () => !!(($("sh-ko") as HTMLInputElement).value.trim() || ($("sh-en") as HTMLInputElement).value.trim()) && menuItems.length >= (Array.isArray(disk.menu) ? disk.menu.length : 0);
+        if (!same()) await loadShop();
+        if (!same()) return { ok: false, why: "read" };
+        return { ok: true, courier: ($("sh-delivery") as HTMLInputElement)?.checked ?? false, currency: ($("mn-cur") as HTMLSelectElement)?.value || "KRW" };
+      },
+      book: async () => { const b = groupBook(); await b.refresh(); return b; },
+      groups: () => menuItems.filter((m) => m.group && String(m.name || "").trim()).map((m) => String(m.name)),
+      upload: async (file) => String((await uploadArtistPhoto(file, photos, () => {}, () => {}).catch((e) => { throw new Error(t(e instanceof PhotoFailure ? photoErrorText(e) : e instanceof Error ? e.message : photoErrorText(e))); })).cid),
+      openShop: () => { showPage("shop"); shopTab("mine"); }, openSeller: () => { showPage("settings"); jumpToEl("seller-mode"); },
+      openGroup: () => { showPage("shop"); shopTab("group"); },
+      phoneScan: () => { showPage("shop"); shopTab("orders"); setTimeout(() => document.querySelector<HTMLButtonElement>('#od-bulk [data-sh="phone"][aria-expanded="false"]')?.click(), 600); },
+      ordersChanged: () => { void orderDesk?.refresh(); },
+      secret: containsRaviSecret, focus: () => input.focus({ preventScroll: true }), reveal: (m) => raviHome?.reveal(m),
+    });
+    r.onPick((files) => void raviGive(() => r.files(files, input.value)));
+    return r;
+  });
+}
+/** 사진·파일을 라비에게 준다. 대화칸에 적어 둔 글을 같이 썼으면 그 칸을 비운다. */
+async function raviGive(run: () => Promise<boolean>): Promise<void> {
+  const input = $("chat-q") as HTMLTextAreaElement, had = input.value;
+  try { if (await run() && input.value === had) { input.value = ""; } } catch (e) { chatSay("ai", errText(e)); }
 }
 
 /// 홈의 「오늘 가게」 카드. 가게 없음과 조회 실패도 명시한다.
@@ -13316,6 +13354,8 @@ async function chatSendExisting() {
   // 0.9.60 단어만 있는 줄은 위에서 막았다. 글 속에 섞인 복구 단어(번호·쉼표·한글 사이)는 여기서 더 세게 묻는다 —
   //   라비 글은 AI 회사로 나갈 수 있다. 기본은 「보내지 않기」, 「그래도 보내기」는 3초 뒤에야 눌린다.
   if (!(await confirmSeedLeak(q, "ravi"))) return;
+  // 01-02 송장이 적힌 글·상품 칸 채우기는 기기 안에서 바로(ravi-drop.ts). 라비가 맡은 글은 AI 로 가지 않는다.
+  if (await raviDropMount().then((r) => r.say(q)).catch(() => false)) { ($("chat-q") as HTMLInputElement).value = ""; return; }
   // 11-10 화면 설정(글자·밝기·알림 소리·언어)은 라비+ 없이 라비가 바로 바꾼다(ravi-settings.ts).
   const setting = raviSettingIntent(q);
   if (setting) { ($("chat-q") as HTMLInputElement).value = ""; chatSay("me", q); void raviApplySetting(setting); return; }
@@ -20766,7 +20806,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // The original review recalculates fee and requires the owner's existing confirmation.
     await reviewSend();
   };
-  raviHome = createRaviHome({ invoke: rawInvoke, voiceProvider: () => aiProvider || "", micReason: () => { const p = aiProvider || ""; return ["openai", "google", "groq"].includes(p) ? "" : voiceCopy(p ? "unsupported_provider" : "key"); }, afterLanding: afterRaviLanding, wake: wakeRavi, wallet: () => showPage("wallet"), report: () => openReport(), send: () => { void chatSend(); }, tools: () => showPage("ravi"), companion: mode => { void invoke("companion_signal", { kind: mode === "listening" || mode === "speaking" ? "idle" : mode }).catch(() => {}); } });
+  raviHome = createRaviHome({ invoke: rawInvoke, voiceProvider: () => aiProvider || "", micReason: () => { const p = aiProvider || ""; return ["openai", "google", "groq"].includes(p) ? "" : voiceCopy(p ? "unsupported_provider" : "key"); }, afterLanding: afterRaviLanding, wake: wakeRavi, wallet: () => showPage("wallet"), report: () => openReport(), send: () => { void chatSend(); }, tools: () => showPage("ravi"), files: () => void raviDropMount().then((r) => r.choose()), companion: mode => { void invoke("companion_signal", { kind: mode === "listening" || mode === "speaking" ? "idle" : mode }).catch(() => {}); } });
   // 11-30 라비+ 바로 결제 — 보내기는 기존 send_rvn 그대로(암호·같은 주문 두 번 안 나감). 보낸 뒤 잔액·거래를 바로 다시 읽는다.
   mountRaviPlusPay({ invoke, errText, sent: () => { void quietly(refreshOverview); void quietly(paintHomeTxs); void refreshRaviPlus(); } });
   // 12-01 라비+ 열쇠(결제·깨우기로 생김)가 있으면 본인 열쇠 없이도 라비가 대화한다. 로컬 파일만 보니 자주 봐도 싸다.
@@ -22058,9 +22098,32 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // 끌어다 놓기. 🔴 이 셋을 안 묶으면 창에 파일을 떨어뜨려도 아무 일도
   //    안 일어난다 — 만들어 놓고 안 부르는 그 병이다.
-  void listen("drop-enter", () => dropVeil(true));
-  void listen("drop-leave", () => dropVeil(false));
-  void listen<any>("drop-files", (e) => afterRaviLanding(() => { void onDropped(e.payload?.paths || []); }));
+  // 01-02 라비 창이 열려 있고 그 위에 놓으면 라비가 받는다. 라비가 못 읽는 파일(곡·증명서·백업)은 예전 길 그대로.
+  let raviDrop: Awaited<ReturnType<typeof raviDropMount>> | null = null, hovering = false;
+  const dropOver = (e: { payload?: any }) => {
+    hovering = true; const p = e.payload || {};
+    if ($("ravi-panel").hidden) { dropVeil(true); return; }
+    void raviDropMount().then((r) => { raviDrop = r; if (!hovering) return; const on = r.inside(Number(p.x), Number(p.y), Number(p.w)); r.veil(true, on); if (on) dropVeil(false); else if (!$("dropveil").classList.contains("on")) dropVeil(true); });
+  };
+  const dropEnd = () => { hovering = false; dropVeil(false); raviDrop?.veil(false); };
+  void listen<any>("drop-enter", dropOver);
+  void listen<any>("drop-over", dropOver);
+  void listen("drop-leave", dropEnd);
+  void listen<any>("drop-files", (e) => { dropEnd(); afterRaviLanding(() => { void (async () => {
+    const p = e.payload || {}, paths: string[] = p.paths || [];
+    const r = $("ravi-panel").hidden ? null : await raviDropMount();
+    if (!r || !r.inside(Number(p.x), Number(p.y), Number(p.w))) { await onDropped(paths); return; }
+    if (routeBackupDrop(paths)) return;
+    const mine = paths.filter((x) => raviReadsFile(x)), rest = paths.filter((x) => !raviReadsFile(x));
+    if (mine.length) await raviGive(() => r.paths(mine, ($("chat-q") as HTMLTextAreaElement).value));
+    if (rest.length) await onDropped(rest);
+  })(); }); });
+  // 복사한 사진·엑셀 파일을 대화칸에 붙여도 같다.
+  $("chat-q").addEventListener("paste", (ev) => {
+    const files = [...((ev as ClipboardEvent).clipboardData?.files || [])].filter((f) => f.type.startsWith("image/") || raviReadsFile(f.name));
+    if (!files.length || (ev as ClipboardEvent).clipboardData?.getData("text/plain").trim()) return;
+    ev.preventDefault(); void raviGive(async () => (await raviDropMount()).files(files, ($("chat-q") as HTMLTextAreaElement).value));
+  });
   // 엔터로 보낸다. 줄바꿈은 Shift+Enter — 대화창의 기본 약속이다.
   $("tk-text").addEventListener("keydown", (e) => {
     const k = e as KeyboardEvent;

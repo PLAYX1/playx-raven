@@ -4686,7 +4686,7 @@
           <button id="ravi-mic-settings" type="button" hidden></button>
         </div>
         <div class="chat-in">
-          <button id="ravi-plus" type="button" aria-label="라비 도구 열기" aria-expanded="false">＋</button><textarea id="chat-q" rows="2" placeholder="라비에게 말하기" aria-label="라비에게 말하기" autocomplete="off"></textarea><button id="rv-voice" type="button" aria-label="말로 묻기" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
+          <button id="ravi-plus" type="button" aria-label="사진·파일 주기" aria-haspopup="true" aria-controls="ravi-add" aria-expanded="false">＋</button><textarea id="chat-q" rows="2" placeholder="라비에게 말하기" aria-label="라비에게 말하기" autocomplete="off"></textarea><button id="rv-voice" type="button" aria-label="말로 묻기" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
           <button id="chat-go">보내기</button>
         </div>
         <!-- 0.4.8-B AI 열쇠 넣기 카드(라비 화면 안에서 바로). 그리는 것은 main.ts openKeyCard. -->
@@ -6780,6 +6780,7 @@ THE SOFTWARE.</pre></details>
       <div id="ravi-plus-bar" aria-label="라비+" hidden></div>
       <p id="ravi-announcement" class="ravi-sr-only" role="status" aria-live="polite"></p>
       <!-- 11-29 위 두 줄(홍보·묻기 방식)과 늘 떠 있던 「답 읽어 주기」 칩은 여기로. 돈·키·삭제는 여기서도 실제 화면 단추로만 끝난다. -->
+      <div id="ravi-add" role="group" aria-label="사진·파일 주기" hidden><button id="ravi-add-file" type="button">사진·파일 고르기</button><button id="ravi-add-tools" type="button">라비 도구</button></div>
       <div id="ravi-menu" class="ravi-menu" role="group" aria-label="더 보기" hidden>
         <button id="ravi-read" type="button" aria-pressed="false">글로 물어도 답 읽어 주기</button>
         <div class="chat-mode" id="chat-mode">

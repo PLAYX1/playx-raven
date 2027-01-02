@@ -579,15 +579,30 @@ pub fn open_main(app: &tauri::AppHandle) -> Result<(), String> {
             let h = app.clone();
             w.on_window_event(move |e| {
                 if let tauri::WindowEvent::DragDrop(d) = e {
+                    // 라비 창 위에 놓았는지 화면이 가른다. 윈도우만 화면 배율이 곱해진 값을 주고, 맥·리눅스는 이미 화면 단위다(wry 0.55 drag_drop.rs).
+                    let scale = if cfg!(windows) { h.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0) } else { 1.0 };
+                    // 창 폭도 같이 준다 — 「글자 크게」로 화면을 키우면 화면 속 1칸이 창의 1칸과 다르다.
+                    let wide = h.get_webview_window("main").and_then(|w| Some(w.inner_size().ok()?.width as f64 / w.scale_factor().ok()?)).unwrap_or(0.0);
+                    let at = |p: &tauri::PhysicalPosition<f64>| json!({"x": p.x / scale, "y": p.y / scale, "w": wide});
                     let (name, payload) = match d {
-                        tauri::DragDropEvent::Enter { .. } => ("drop-enter", json!({})),
-                        tauri::DragDropEvent::Drop { paths, .. } => {
+                        tauri::DragDropEvent::Enter { position, .. } => ("drop-enter", at(position)),
+                        tauri::DragDropEvent::Over { position } => {
+                            // 끄는 동안 쉴 새 없이 온다 — 1초에 스무 번이면 넉넉하다.
+                            static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                            if now.saturating_sub(LAST.load(std::sync::atomic::Ordering::Relaxed)) < 50 { return; }
+                            LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+                            ("drop-over", at(position))
+                        }
+                        tauri::DragDropEvent::Drop { paths, position } => {
                             let paths: Vec<String> = paths
                                 .iter()
                                 .map(|p| p.to_string_lossy().into_owned())
                                 .collect();
                             crate::dropbox::remember(&paths);
-                            ("drop-files", json!({"paths":paths}))
+                            let mut v = at(position);
+                            v["paths"] = json!(paths);
+                            ("drop-files", v)
                         }
                         _ => ("drop-leave", json!({})),
                     };
