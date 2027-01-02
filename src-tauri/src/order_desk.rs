@@ -387,6 +387,21 @@ pub fn mark_paid(order: &str, got: f64) {
     }
 }
 
+/// 가게 대화가 손님에게 알릴 것(`shop_chat.rs`). 받는 곳은 넘기지 않는다. 없는 주문이면 None.
+pub(crate) fn chat_view(order: &str) -> Option<Value> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let db = load().ok()?;
+    let o = db["orders"].get(order)?;
+    Some(json!({ "key": o["key"], "paid": o["paid"], "got_at": o["got_at"], "closed_at": o["closed_at"], "money": o["money"], "want": o["want"], "refunded": o["refunded"] }))
+}
+
+/// 위와 같은 것을 모든 주문에 대해 한 번에(주문 주소 → 내용). 못 읽으면 빈 것.
+pub(crate) fn chat_views() -> Value {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let db = load().unwrap_or_else(|_| empty());
+    Value::Object(db["orders"].as_object().into_iter().flatten().map(|(a, o)| (a.clone(), json!({ "paid": o["paid"], "got_at": o["got_at"], "closed_at": o["closed_at"], "money": o["money"], "want": o["want"], "refunded": o["refunded"] }))).collect())
+}
+
 pub fn public_got(order: &str, key: &str, handed: bool, now: i64) -> Result<bool, String> {
     with_db(|db| got(db, order, key, handed, now))
 }
@@ -494,7 +509,10 @@ fn desk_view(db: &Value, ship_of: impl Fn(&str) -> Option<Value>) -> Value {
 
 #[tauri::command(async)]
 pub fn od_list(state: tauri::State<'_, crate::server::ServerState>) -> Result<Value, String> {
-    desk_for(&state)
+    let mut v = desk_for(&state)?;
+    v["chats"] = crate::shop_chat::chats();
+    v["chat_broken"] = crate::shop_chat::broken();
+    Ok(v)
 }
 
 pub(crate) fn desk_for(state: &crate::server::ServerState) -> Result<Value, String> {

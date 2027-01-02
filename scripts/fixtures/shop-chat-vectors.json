@@ -1,0 +1,120 @@
+[
+ {
+  "text": "「야생화 꿀 500g」 상품이에요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"item\",\"shop\":\"RMem8GvhCRTBMi7Gr1ZaC4xfEr1RFCRBbR/honey\",\"item\":\"69d2a861f76bbfb7\",\"name\":\"야생화 꿀 500g\",\"price\":\"12.5\",\"cur\":\"RVN\"}",
+  "note": {
+   "t": "item",
+   "shop": "RMem8GvhCRTBMi7Gr1ZaC4xfEr1RFCRBbR/honey",
+   "item": "69d2a861f76bbfb7",
+   "name": "야생화 꿀 500g",
+   "price": "12.5",
+   "cur": "RVN"
+  }
+ },
+ {
+  "text": "「야생화 꿀 500g」 2개 참여할게요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"ask\",\"id\":\"0123456789abcdef0123456789abcdef\",\"shop\":\"RMem8GvhCRTBMi7Gr1ZaC4xfEr1RFCRBbR/honey\",\"item\":\"69d2a861f76bbfb7\",\"name\":\"야생화 꿀 500g\",\"price\":\"12.5\",\"cur\":\"RVN\",\"n\":2,\"to\":{\"name\":\"홍길동\",\"phone\":\"010-0000-0000\",\"address\":\"시험시 시험로 1\",\"memo\":\"\",\"refund\":\"RSjhEe2RrqgoKfGv4NimtPq7RG3uLL3tpQ\",\"agree\":true}}",
+  "note": {
+   "t": "ask",
+   "id": "0123456789abcdef0123456789abcdef",
+   "shop": "RMem8GvhCRTBMi7Gr1ZaC4xfEr1RFCRBbR/honey",
+   "item": "69d2a861f76bbfb7",
+   "name": "야생화 꿀 500g",
+   "price": "12.5",
+   "cur": "RVN",
+   "n": 2,
+   "to": {
+    "name": "홍길동",
+    "phone": "010-0000-0000",
+    "address": "시험시 시험로 1",
+    "memo": "",
+    "refund": "RSjhEe2RrqgoKfGv4NimtPq7RG3uLL3tpQ",
+    "agree": true
+   }
+  }
+ },
+ {
+  "text": "25 RVN을 보내면 참여가 확정돼요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"pay\",\"id\":\"0123456789abcdef0123456789abcdef\",\"a\":\"RWsrT3q2XvWFS17pb7cmtMWvjCq6NPVkRW\",\"rvn\":\"2500000000\",\"fee\":\"25000000\",\"until\":2000,\"won\":21000}",
+  "note": {
+   "t": "pay",
+   "id": "0123456789abcdef0123456789abcdef",
+   "a": "RWsrT3q2XvWFS17pb7cmtMWvjCq6NPVkRW",
+   "rvn": "2500000000",
+   "fee": "25000000",
+   "until": 2000,
+   "won": 21000
+  }
+ },
+ {
+  "text": "지금은 참여를 받을 수 없어요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"no\",\"id\":\"0123456789abcdef0123456789abcdef\",\"why\":\"gone\"}",
+  "note": {
+   "t": "no",
+   "id": "0123456789abcdef0123456789abcdef",
+   "why": "gone"
+  }
+ },
+ {
+  "text": "참여했어요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"state\",\"id\":\"0123456789abcdef0123456789abcdef\",\"v\":1,\"s\":\"paid\",\"have\":14,\"min\":20,\"got\":\"2475000000\",\"back\":\"0\",\"ship\":null}",
+  "note": {
+   "t": "state",
+   "id": "0123456789abcdef0123456789abcdef",
+   "v": 1,
+   "s": "paid",
+   "have": 14,
+   "min": 20,
+   "got": "2475000000",
+   "back": "0",
+   "ship": null
+  }
+ },
+ {
+  "text": "참여했어요. 다 모였어요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"state\",\"id\":\"0123456789abcdef0123456789abcdef\",\"v\":2,\"s\":\"paid\",\"have\":20,\"min\":20,\"got\":\"2475000000\",\"back\":\"0\",\"ship\":null}",
+  "note": {
+   "t": "state",
+   "id": "0123456789abcdef0123456789abcdef",
+   "v": 2,
+   "s": "paid",
+   "have": 20,
+   "min": 20,
+   "got": "2475000000",
+   "back": "0",
+   "ship": null
+  }
+ },
+ {
+  "text": "보냈어요 · CJ대한통운 123412341234\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"state\",\"id\":\"0123456789abcdef0123456789abcdef\",\"v\":3,\"s\":\"sent\",\"have\":14,\"min\":20,\"got\":\"2475000000\",\"back\":\"0\",\"ship\":{\"c\":\"CJ대한통운\",\"no\":\"123412341234\"}}",
+  "note": {
+   "t": "state",
+   "id": "0123456789abcdef0123456789abcdef",
+   "v": 3,
+   "s": "sent",
+   "have": 14,
+   "min": 20,
+   "got": "2475000000",
+   "back": "0",
+   "ship": {
+    "c": "CJ대한통운",
+    "no": "123412341234"
+   }
+  }
+ },
+ {
+  "text": "잘 받았어요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"got\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+  "note": {
+   "t": "got",
+   "id": "0123456789abcdef0123456789abcdef"
+  }
+ },
+ {
+  "text": "「야생화 꿀 500g」 2개 참여할게요.\n새 레이븐볼트에서 카드로 보여요.\nrvshop:v1:{\"t\":\"ask\",\"id\":\"0123456789abcdef0123456789abcdef\",\"shop\":\"RMem8GvhCRTBMi7Gr1ZaC4xfEr1RFCRBbR/honey\",\"item\":\"69d2a861f76bbfb7\",\"name\":\"야생화 꿀 500g\",\"price\":\"12.5\",\"cur\":\"RVN\",\"n\":2,\"to\":null}",
+  "note": {
+   "t": "ask",
+   "id": "0123456789abcdef0123456789abcdef",
+   "shop": "RMem8GvhCRTBMi7Gr1ZaC4xfEr1RFCRBbR/honey",
+   "item": "69d2a861f76bbfb7",
+   "name": "야생화 꿀 500g",
+   "price": "12.5",
+   "cur": "RVN",
+   "n": 2,
+   "to": null
+  }
+ }
+]

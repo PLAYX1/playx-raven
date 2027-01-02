@@ -891,13 +891,16 @@ pub async fn shop_dm_threads(local: Option<bool>, read: Option<HashMap<String, i
     let msgs = all_msgs_in(Inbox::Shop, &shop);
     let mut v = shop_view(&shop);
     // 손님 이름표(kind 0)는 묻지 않는다 — 가게 칸에서 손님 이름을 물으면 「이 가게 = 이 손님들」이 한 번 더 바깥에 남는다. 지문만 보인다.
+    let about = crate::shop_chat::about(msgs.iter().filter(|m| m.members.is_empty()), &shop);
     let threads: Vec<Value> = shop_threads_from(&msgs, &shop, &read.unwrap_or_default())
         .into_iter()
         .map(|t| {
             let npub = crate::talk_social::npub_of(&t.with).unwrap_or_default();
             let mut j = json!(t);
+            crate::shop_chat::dress(&mut j["last"]);
             j["with_npub"] = json!(npub);
             j["with_fp"] = json!(crate::shop_room::fingerprint(&npub));
+            j["about"] = json!(about.get(&t.with));
             j
         })
         .collect();
@@ -930,7 +933,10 @@ pub async fn shop_dm_read(key: String, local: Option<bool>) -> Result<Value, Str
     let npub = crate::talk_social::npub_of(&key).unwrap_or_default();
     v["with_npub"] = json!(npub);
     v["with_fp"] = json!(crate::shop_room::fingerprint(&npub));
-    v["messages"] = json!(list);
+    let mut list = json!(list);
+    list.as_array_mut().into_iter().flatten().for_each(crate::shop_chat::dress);
+    v["messages"] = list;
+    v["orders"] = crate::shop_chat::orders_of(&key);
     v["can_reply"] = json!(can_reply);
     v["reached"] = json!(reached);
     if let Some(w) = why {
@@ -961,6 +967,16 @@ pub async fn shop_dm_send(to: String, text: String) -> Result<Value, String> {
     let out = send_from(Inbox::Shop, &sk, std::slice::from_ref(&to), &Body::Text { text: &text, reply: "" }, "", now()).await;
     crate::words::wipe_bytes(&mut sk);
     out
+}
+
+/// 가게 쪽지함의 1:1 쪽지 전부(`shop_chat.rs`). `far` 면 바깥에서도 받아 온다. 가게 열쇠가 없으면 None.
+pub(crate) async fn shop_msgs(far: bool) -> Option<(String, Vec<Dm>)> {
+    let mut sk = crate::shopkey::key_on_disk()?;
+    let shop = crate::shopkey::pubkey_of(&sk).ok()?;
+    let _ = load_in(Inbox::Shop, &sk, &shop, !far).await;
+    crate::words::wipe_bytes(&mut sk);
+    let list = all_msgs_in(Inbox::Shop, &shop).into_iter().filter(|m| m.members.is_empty()).collect();
+    Some((shop, list))
 }
 
 #[cfg(test)]

@@ -8,10 +8,14 @@ export const ORDER_DESK_COPY: Record<string, [string, string, string]> = {
   "복사했어요": ["Copied", "コピーしました", "已复制"],
   "보냈어요 · {0} {1}": ["Shipped · {0} {1}", "発送済み・{0} {1}", "已发货・{0} {1}"],
   "손님이 받았어요": ["Received by customer", "お客さまが受け取りました", "顾客已收货"],
-  "보낸 뒤 90일이 지나면 받는 곳은 저절로 지워져요. 이 컴퓨터에만 있어요.": [
-    "Addresses are erased 90 days after shipping. They stay only on this computer.",
-    "発送先は発送から90日後に自動で消えます。このパソコンにだけあります。",
-    "收件信息在发货90天后自动删除，仅保存在这台电脑上。"],
+  "보낸 뒤 90일이 지나면 이 목록에서 받는 곳이 지워져요. 대화로 온 주문은 잠긴 쪽지에 남아요.": [
+    "Addresses leave this list 90 days after shipping. For orders made in chat, the locked message stays.",
+    "発送から90日後にこの一覧から発送先が消えます。トークで届いた注文は、ロックされたメッセージに残ります。",
+    "发货90天后，收件信息会从此列表删除。聊天中下的订单仍保留在加锁消息里。"],
+  "대화 주문 기록이 깨져서 따로 옮겨 두고 새로 시작했어요. 그전에 대화로 온 주문은 소식이 저절로 가지 않으니 손님에게 직접 알려 주세요 · {0}": [
+    "The chat order file was damaged, so it was set aside and a new one started. Earlier chat orders won’t get automatic updates, so please tell those customers yourself · {0}",
+    "トーク注文の記録が壊れたため、別に保管して新しく始めました。それより前にトークで届いた注文には自動でお知らせが行かないので、お客さまに直接知らせてください・{0}",
+    "聊天订单记录已损坏，已另存并重新开始。此前的聊天订单不会自动收到通知，请直接告知顾客 · {0}"],
   "확인이 필요한 돈": ["Payments to check", "確認が必要なお金", "需要确认的款项"],
   "돈이 모자라게 왔어요": ["Less than the price arrived", "金額が足りません", "到账金额不足"],
   "물건이나 자리가 다른 손님에게 먼저 갔어요": ["The item or time slot went to another customer first", "商品または予約枠が先に別のお客様に渡りました", "商品或时段已先被其他顾客取得"],

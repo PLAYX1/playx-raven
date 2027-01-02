@@ -258,6 +258,12 @@ async fn tick_inner() {
     crate::groupbuy_pub::sync(&signer, &nk, &cfg.slug, &cfg.area, false).await;
 }
 
+/// 지도에 올려 둔 이 가게의 이름(`발행 주소/가게 주소 이름`). 안 올렸으면 None.
+pub(crate) fn own_shop_id() -> Option<String> {
+    let c = load();
+    (c.registered && fmt::is_slug(&c.slug)).then(|| keys().ok().map(|k| format!("{}/{}", k.0.address, c.slug))).flatten()
+}
+
 /// 이 가게의 무료 고정 링크(`https://ravenvault.ex.erci.se/s/<가게 주소 이름>-<8자리>`).
 fn own_link(cfg: &MapConfig) -> Option<String> {
     keys().ok().map(|k| fmt::shop_link_url(&k.0.address, &slug_for(cfg)))

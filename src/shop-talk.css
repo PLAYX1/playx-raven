@@ -63,3 +63,21 @@ html body #shoptab-talk .st-msg.mine { align-items: flex-end; display: flex; fle
 html body #shoptab-talk .st-threads { align-self: start; }
 html body #shoptab-talk .st-th { border-left: 0; }
 html body #shoptab-talk .st-th.on { box-shadow: inset 3px 0 0 var(--brand); }
+/* 01-02 대화 속 주문 카드 · 자동으로 나간 답 한 줄 · 상품 카드 보내기 */
+#shoptab-talk .st-card2 { width: min(340px, 100%); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text, inherit); }
+#shoptab-talk .st-card2.good { border-color: color-mix(in srgb, var(--ok, #1f7a4d) 60%, var(--line)); }
+#shoptab-talk .st-card2.warn { border-color: var(--warn, #b26a00); }
+#shoptab-talk .st-step { font-size: 17px; font-weight: 700; line-height: 1.4; }
+#shoptab-talk .st-cardrow { display: flex; align-items: center; gap: 12px; font-size: 16px; line-height: 1.4; }
+#shoptab-talk .st-cardrow > div { min-width: 0; overflow-wrap: anywhere; }
+#shoptab-talk .st-pic { width: 56px; height: 56px; flex: none; object-fit: cover; border-radius: 10px; }
+#shoptab-talk .st-sub { font-size: 15px; color: var(--muted); line-height: 1.45; }
+#shoptab-talk .st-fact { display: flex; justify-content: space-between; gap: 12px; font-size: 16px; font-variant-numeric: tabular-nums; }
+#shoptab-talk .st-fact span { color: var(--muted); flex: none; }
+#shoptab-talk .st-fact b { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+#shoptab-talk .st-past { font-size: 15px; color: var(--muted); padding: 2px 4px; }
+#shoptab-talk .st-senditem { flex-wrap: nowrap; }
+#shoptab-talk .st-senditem select { flex: 1; min-width: 0; }
+html body #shoptab-talk .st-card2 button, html body #shoptab-talk #st-item-send { min-height: 44px !important; height: 44px; padding: 0 16px; }
+#shoptab-talk .st-msgs { max-height: max(360px, min(620px, 62vh)); }
+#shoptab-talk .st-about { font-weight: 400; color: var(--muted); }

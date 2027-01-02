@@ -18243,8 +18243,25 @@ async function previewOpen() {
 })();
 
 // 11-28 가게 대화방 — 가게 공지 방 + 가게 쪽지(src/shop-talk.ts). 탭을 처음 열 때 지연 묶음을 읽는다.
-let shopTalk: { refresh(): Promise<void>; quiet(): Promise<void> } | null = null;
+let shopTalk: { refresh(): Promise<void>; quiet(): Promise<void>; open(key: string): Promise<void> } | null = null;
 let shopTalkTick: number | undefined;
+/** 대화 카드의 「송장 넣기·돈 확인하기」 → 「들어온 주문」의 그 줄. */
+async function openOrderAt(address: string) {
+  shopTab("orders");
+  await orderDesk.refresh();
+  const box = document.getElementById("od-box"), id = CSS.escape(address);
+  const el = box?.querySelector<HTMLElement>(`[data-odn="${id}"], [data-odok="${id}"]`);
+  const fold = el?.closest("details"); if (fold) fold.open = true;
+  (el?.closest<HTMLElement>(".od-row") ?? box)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (el?.matches("input") && el.offsetParent) el.focus({ preventScroll: true });
+}
+/** 주문 줄의 「대화하기」 → 그 손님 대화. */
+async function openShopChat(key: string) {
+  shopTab("talk");
+  await openShopTalk();
+  await shopTalk?.open(key);
+  document.getElementById("st-inbox")?.scrollIntoView({ block: "start" });
+}
 async function openShopTalk() {
   const host = document.getElementById("shoptab-talk");
   if (!host) return;
@@ -18257,6 +18274,7 @@ async function openShopTalk() {
         escapeHtml,
         seedGuard: (text: string) => confirmSeedLeak(text),
         sure: (q: string) => sure(q),
+        order: (address: string) => { void openOrderAt(address); },
         shopName: async () => { try { const sh = await invoke<any>("shop_load"); return String(sh?.name || sh?.name_en || ""); } catch { return ""; } },
       });
     }
@@ -20425,8 +20443,13 @@ function 대화알림배선() {
 
 // ── 주문 ──
 /** 보낼 곳 · 손님 질문(order_desk.rs). 1분마다 새 질문이 있나 본다(이 컴퓨터 파일만 읽는다). */
-const orderDesk = wireOrderDesk({ invoke, errText, escapeHtml, sure: (q) => sure(q), refund: (order, got) => { void doRefund(order, got); $("or-refund").scrollIntoView({ behavior: "smooth", block: "center" }); } });
+const orderDesk = wireOrderDesk({ chat: (key) => { void openShopChat(key); }, invoke, errText, escapeHtml, sure: (q) => sure(q), refund: (order, got) => { void doRefund(order, got); $("or-refund").scrollIntoView({ behavior: "smooth", block: "center" }); } });
 setInterval(() => { if (!document.hidden) void orderDesk.refresh(); }, 60_000);
+// 공동구매 작은 사진(손님 앱 안 상품 화면용) — 켠 뒤 한 번, 그 뒤 10분마다 빠진 것만.
+const fillThumbs = () => { void import("./shop-thumbs").then((m) => m.fillShopThumbs((cmd, args) => invoke(cmd, args))).catch(() => {}); };
+setTimeout(fillThumbs, 20_000);
+window.addEventListener("rv-group-saved", () => setTimeout(fillThumbs, 1_500));
+setInterval(() => { if (!document.hidden) fillThumbs(); }, 600_000);
 // 손님 질문이 왔다는 알림(본문 없음). 1분마다 이 컴퓨터 것, 3분마다 이야기 쪽지도 받아 온다 — 가게가 없으면 바깥에 묻지 않는다.
 let shopAsked = -1, shopBeat = 0;
 setInterval(() => {

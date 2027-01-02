@@ -343,7 +343,19 @@ impl Shop {
     /// 8분이 지나 잡아 둔 수량이 풀린 것처럼.
     pub fn drop_hold(&self, order: &str) { crate::stock::release(order) }
     pub fn desk(&self) -> Result<Value, String> { crate::order_desk::desk_for(&self.st) }
+    /// 01-02 가게 대화 한 바퀴(`shop_chat.rs`).
+    pub async fn chat_round(&self) { crate::shop_chat::round(&self.st, true).await }
 }
+/// 시험 가게를 지도에 올린 것처럼 — (가게 대화 공개키, 가게 번호 `주소/이름`). 열쇠는 이 시험 폴더에서 새로 만든다.
+pub fn chat_shop(slug: &str) -> Result<(String, String), String> {
+    crate::shopkey::secret_for_derivation()?;
+    std::fs::write(crate::paths::app_file("map.json"), serde_json::json!({ "registered": true, "slug": slug, "name": "모의 가게", "area": "우리 동네", "category": "food" }).to_string()).map_err(|e| e.to_string())?;
+    Ok((crate::shopkey::pubkey_on_disk().ok_or("열쇠 없음")?, crate::map::own_shop_id().ok_or("가게 번호 없음")?))
+}
+pub fn chat_item_id(name: &str) -> String { crate::groupbuy_pub::item_id(name) }
+pub async fn chat_read(who: &str) -> Result<Value, String> { crate::talk_dm::shop_dm_read(who.into(), Some(true)).await }
+pub async fn chat_send_item(who: &str, item: &str) -> Result<Value, String> { crate::shop_chat::shop_chat_send_item(who.into(), item.into()).await }
+pub async fn chat_say(who: &str, text: &str) -> Result<Value, String> { crate::talk_dm::shop_dm_send(who.into(), text.into()).await }
 pub fn desk_ship(order: &str, carrier: &str, number: &str, now: i64) -> Result<Value, String> { crate::order_desk::od_ship(order.into(), carrier.into(), number.into(), now) }
 pub fn desk_answer(id: i64, text: &str, now: i64) -> Result<(), String> { crate::order_desk::od_answer(id, text.into(), now) }
 pub fn group_view(today: i64, now: i64) -> Result<Value, String> { crate::groupbuy::gb_overview(today, now) }

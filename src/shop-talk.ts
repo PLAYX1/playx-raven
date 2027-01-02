@@ -11,7 +11,8 @@
  */
 import "./shop-talk.css";
 import { DICT } from "./dict";
-import { t, tf } from "./i18n";
+import { lang, t, tf } from "./i18n";
+import { noteHtml, type ChatItem, type ChatOrder, type Note } from "./shop-chat-cards";
 import { NEVER_ASKS } from "./seed-leak-rule";
 import { SHOP_TALK_COPY } from "./shop-talk-copy";
 
@@ -27,6 +28,8 @@ export type ShopTalkDeps = {
   /** 보내기 전 복구 단어 경고. false 면 보내지 않는다. */
   seedGuard: (text: string) => Promise<boolean>;
   sure: (question: string) => Promise<boolean>;
+  /** 「들어온 주문」에서 이 주문을 연다(송장 넣기·확인이 필요한 돈). */
+  order?: (address: string) => void;
   /** 가게 이름(공지 방 이름 기본값). */
   shopName: () => Promise<string>;
 };
@@ -34,8 +37,8 @@ export type ShopTalkDeps = {
 type Room = { id: string; name: string; about: string; created_at: number };
 type Notice = { id: string; at: number; text: string };
 type RoomView = { none?: boolean; shop?: string; npub?: string; fingerprint?: string; room?: Room | null; link?: string; notices?: Notice[]; recent?: number; per_day?: number; reached?: boolean; existed?: boolean };
-type Msg = { id: string; from: string; to: string; at: number; text: string; photo?: boolean };
-type Thread = { key: string; with: string; with_fp?: string; last: Msg; count: number; unread: number; item?: string };
+type Msg = { id: string; from: string; to: string; at: number; text: string; photo?: boolean; /** 대화 속 주문 쪽지(러스트가 규격을 확인하고 받는 곳을 뺀 것) */ note?: Note };
+type Thread = { key: string; with: string; with_fp?: string; /** 대화에서 마지막으로 이야기한 상품 */ about?: string; last: Msg; count: number; unread: number; item?: string };
 /** 주문 화면(web/customer.html)에서 온 질문 — order_desk.rs. 이야기 쪽지와 **한 목록**에 모은다. */
 type Ask = { id: number; item: string; last: number; open: boolean; msgs: { who: "c" | "s"; text: string; at: number }[] };
 type ThreadsView = { none?: boolean; shop?: string; fingerprint?: string; threads: Thread[]; reached?: boolean; why?: string };
@@ -49,7 +52,7 @@ function loadRead(): Record<string, number> {
 function saveRead(v: Record<string, number>) {
   try { localStorage.setItem(READ_KEY, JSON.stringify(v)); } catch { /* 못 적어도 이번 판은 된다 */ }
 }
-const when = (at: number) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const when = (at: number) => new Date(at * 1000).toLocaleString(lang, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 /** 목록 미리보기 — 글자 수로 자르지 않는다(12-02 v4). 줄바꿈만 빈칸으로 펴고, 넘치는 것은 CSS 말줄임. */
 const oneLine = (s: string) => String(s || "").replace(/\s+/g, " ").trim();
 
@@ -104,6 +107,7 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
   let room: RoomView = {};
   let threads: Thread[] = [];
   let asks: Ask[] = [];
+  let items: ChatItem[] = [];
   let openKey = "";
   let busy = false;
 
@@ -267,7 +271,7 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     }
     ul.innerHTML = threads.map((th) => `
       <li><button type="button" class="st-th${th.key === openKey ? " on" : ""}" data-key="${esc(th.key)}">
-        <span class="st-who" translate="no">${esc(nameOf(th))}</span>
+        <span class="st-who" translate="no">${esc(nameOf(th))}${th.about || th.item ? `<span class="st-about"> · ${esc(th.about || th.item)}</span>` : ""}</span>
         <span class="st-last" translate="no">${esc((th.last.from !== th.with ? t("가게") + ": " : "") + (th.last.photo ? t("사진") : oneLine(th.last.text)))}</span>
         <span class="st-time">${esc(when(th.last.at))}</span>
         ${th.unread > 0 ? `<span class="st-badge">${th.unread > 99 ? "99+" : th.unread}</span>` : ""}
@@ -339,7 +343,7 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     paintThreads();
     const chat = $("st-chat");
     try {
-      const v = (await d.invoke<{ messages: Msg[]; can_reply: boolean; with_fp?: string; shop: string }>("shop_dm_read", { key, local })) || { messages: [], can_reply: false, shop: "" };
+      const v = (await d.invoke<{ messages: Msg[]; can_reply: boolean; with_fp?: string; shop: string; orders?: Record<string, ChatOrder> }>("shop_dm_read", { key, local })) || { messages: [], can_reply: false, shop: "" };
       if (openKey !== key) return;
       v.messages ||= [];
       const last = v.messages[v.messages.length - 1];
@@ -353,7 +357,10 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
       threads.sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0));
       badge();
       paintThreads();
-      const bubbles = v.messages.map((m) => `
+      if (local) items = (await d.invoke<ChatItem[]>("shop_chat_items").catch(() => [])) || [];
+      if (openKey !== key) return;
+      const bubbles = v.messages.map((m) => m.note ? `
+        <div class="st-msg${m.from === v.shop ? " mine" : ""}">${noteHtml(m.note, m.from === v.shop, v.orders || {}, items, esc)}${m.note.t === "ask" || m.note.t === "item" ? `<div class="st-when">${esc(when(m.at))}</div>` : ""}</div>` : `
         <div class="st-msg${m.from === v.shop ? " mine" : ""}">
           <div class="st-bubble" translate="no">${m.photo ? esc(t("사진")) : esc(m.text)}</div>
           <div class="st-when">${esc(when(m.at))}</div>
@@ -365,12 +372,16 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
         ${v.can_reply ? `
           <textarea id="st-reply" rows="3" maxlength="4000" placeholder="${esc(t("가게 이름으로 답하기"))}"></textarea>
           <div class="row st-row st-sendrow"><span class="meta" id="st-send-say" role="status"></span><button type="button" id="st-send">${esc(t("답장 보내기"))}</button></div>
+          ${items.length ? `<div class="row st-row st-senditem"><select id="st-item" aria-label="${esc(t("보낼 상품"))}">${items.map((i) => `<option value="${esc(i.item)}" translate="no">${esc(i.name)}</option>`).join("")}</select><button type="button" class="ghost" id="st-item-send">${esc(t("상품 카드 보내기"))}</button></div>` : ""}
           <p class="meta">${esc(t("이 손님 한 분에게만 가요. 여러 손님에게 한꺼번에 보내기는 없어요."))}</p>`
         : `<p class="meta">${esc(t("먼저 말을 건 손님에게만 답할 수 있어요."))}</p>`}`;
       const msgs = host.querySelector<HTMLElement>("#st-msgs");
       if (msgs) msgs.scrollTop = msgs.scrollHeight;
       const send = host.querySelector<HTMLElement>("#st-send");
       if (send) send.onclick = () => void reply(key);
+      chat.querySelectorAll<HTMLElement>("[data-storder]").forEach((b) => { b.onclick = () => d.order?.(b.dataset.storder!); });
+      const pick = host.querySelector<HTMLSelectElement>("#st-item"), give = host.querySelector<HTMLButtonElement>("#st-item-send");
+      if (pick && give) give.onclick = () => void sendItem(key, pick.value, give);
       // 12-02 v3: 빈 칸이면 「답장 보내기」는 눌리지 않는다 · 다시 그릴 때 적던 글은 지키기.
       const ta = host.querySelector<HTMLTextAreaElement>("#st-reply");
       if (ta && send) {
@@ -382,6 +393,14 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
     } catch (e) {
       if (openKey === key) chat.innerHTML = `<p class="meta">${esc(d.errText(e))}</p>`;
     }
+  }
+
+  async function sendItem(key: string, item: string, b: HTMLButtonElement) {
+    if (busy || !item) return;
+    busy = true; b.disabled = true;
+    const sayEl = host.querySelector<HTMLElement>("#st-send-say");
+    try { await d.invoke("shop_chat_send_item", { to: key, item }); busy = false; await openThread(key, true); await loadThreads(true); }
+    catch (e) { if (sayEl) sayEl.textContent = d.errText(e); } finally { busy = false; b.disabled = false; }
   }
 
   async function reply(key: string) {
@@ -414,6 +433,8 @@ export function mountShopTalk(host: HTMLElement, d: ShopTalkDeps) {
   return {
     /** 탭을 열 때마다 — 이 컴퓨터 것 먼저, 바깥 것으로 다시. */
     refresh,
+    /** 주문 목록의 「대화하기」 — 그 손님 대화를 바로 연다. */
+    open: (key: string) => openThread(key),
     /** 뒤에서 가볍게(탭 배지만). 이 컴퓨터 저장분만 본다. */
     quiet: () => loadThreads(true),
   };
