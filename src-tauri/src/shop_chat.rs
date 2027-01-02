@@ -200,7 +200,7 @@ fn load() -> Result<Value, String> {
             let t = now();
             // 베껴 둔 뒤 그 자리에 새로 쓴다. 쓰기가 실패하면 깨진 파일이 그대로 남아 다음에 다시 한다(`since` 없이 빈 기록으로 시작하지 않는다).
             let aside = file().with_file_name(format!("shop-chat.broken-{t}.json"));
-            std::fs::write(&aside, &t_raw).map_err(|_| "가게 대화 기록이 깨졌어요.".to_string())?;
+            crate::ai::write_private(&aside, &t_raw).map_err(|_| "가게 대화 기록이 깨졌어요.".to_string())?;
             let v = json!({ "asks": {}, "since": t, "broken": aside.file_name().and_then(|n| n.to_str()).unwrap_or("") });
             if let Err(e) = crate::ai::write_private(&file(), &serde_json::to_vec(&v).unwrap_or_default()) {
                 let _ = std::fs::remove_file(&aside);
@@ -771,6 +771,12 @@ mod tests {
         std::fs::create_dir_all(file().parent().unwrap()).unwrap();
         std::fs::write(file(), b"{\xff").unwrap();
         assert!(broken().as_str().unwrap().starts_with("shop-chat.broken-"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let copy = file().with_file_name(broken().as_str().unwrap());
+            assert_eq!(std::fs::metadata(copy).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         assert!(!unreadable() && std::fs::read_dir(file().parent().unwrap()).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("broken-")));
         let t = now();
         let mut two = [Take::Make, Take::Make];
