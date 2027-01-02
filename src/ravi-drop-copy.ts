@@ -107,6 +107,10 @@ export const DROP_COPY: Record<string, string[]> = {
   "먹거리면 원산지와 소비기한도 적어 주세요.": ["For food, please add the origin and use-by date too.", "食べ物なら原産地と消費期限も書いてください。", "如果是食品，请也写上产地和保质期。"],
   "송장 {0}개를 모두 맞췄어요. 확인하고 넣어 주세요.": ["All {0} matched. Check them, then enter.", "送り状{0}個をすべて合わせました。確認して入れてください。", "{0} 个运单号全部匹配好了，请确认后填入。"],
   "아니요, 공동구매에 올리기": ["No, post as a group buy", "いいえ、共同購入に載せる", "不是，发布团购"],
-  "송장 번호나 전화번호가 있는 글이라 AI로 보내지 않았어요. 맞는 주문은 찾지 못했어요.": ["This has a tracking or phone number, so I didn’t send it to AI. I found no matching order.", "送り状番号か電話番号があるのでAIには送りませんでした。合う注文は見つかりませんでした。", "里面有运单号或电话号码，所以没有发送给 AI。没有找到匹配的订单。"],
   "사진이 너무 많아 앞의 {0}장만 읽었어요. 나머지 {1}장은 다시 주세요.": ["Too many photos, so I read only the first {0}. Please give me the other {1} again.", "写真が多いので最初の{0}枚だけ読みました。残りの{1}枚はもう一度ください。", "照片太多，只读了前 {0} 张。其余 {1} 张请再给我一次。"],
+  "손님 정보로 보이는 글이라 AI로 보내지 않았어요. 맞는 주문은 찾지 못했어요.": ["This looks like customer details, so I didn’t send it to AI. I found no matching order.", "お客さんの情報のようなのでAIには送りませんでした。合う注文は見つかりませんでした。", "看起来是顾客信息，所以没有发送给 AI。没有找到匹配的订单。"],
+  "가게 화면에 아직 저장하지 않은 것이 있어요. 같이 저장할까요?": ["The shop screen has unsaved changes. Save them too?", "お店の画面にまだ保存していないものがあります。一緒に保存しますか？", "店铺页面还有未保存的内容。要一起保存吗？"],
+  "가게 화면에 아직 저장하지 않은 것이 있어요. 먼저 저장해 주세요.": ["The shop screen has unsaved changes. Please save them first.", "お店の画面にまだ保存していないものがあります。先に保存してください。", "店铺页面还有未保存的内容。请先保存。"],
+  "가게 화면 보기": ["See the shop", "お店の画面を見る", "查看店铺页面"],
+  "같이 저장하고 올리기": ["Save all and post", "一緒に保存して載せる", "一起保存并上架"],
 };

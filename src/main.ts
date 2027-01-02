@@ -5236,10 +5236,10 @@ async function paintProfile(): Promise<void> {
 let groupBuy: GroupBuy | null = null;
 /** 메뉴판 품목이 바뀌었다 — 이 컴퓨터에 **먼저 적고**(공동구매 현황이 이 파일을 읽는다) 손님 화면까지 올린다. */
 async function gbCommit(): Promise<boolean> {
-  clearTimeout(shopSaveTimer);
-  await invoke("shop_save", { shop: shopSnapshot() }); shopDirty = false;
+  await keepShop();
   // 방금 공동구매로 바꾸거나 내린 품목에는 「읽은 개수」가 없다. 다음 저장이 팔린 만큼을 되살리지 않게 지금 적어 둔다.
   menuItems.forEach((m) => { if (m.stock_seen === undefined && m.stock != null) m.stock_seen = m.stock; });
+  shopSeen = shopMark();
   const live = await pushShopLive();
   try { renderMenu(); } catch { /* 메뉴판 탭이 안 열려 있어도 된다 */ }
   await saveMenu().catch(() => {}); // 장터·체인용 사본. 못 올려도 손님 화면은 이미 바뀌었다.
@@ -5298,16 +5298,20 @@ function raviDropMount() {
       me: (html) => { raviHome?.sent(); chatHtml("me", html); },
       ai: (text) => { chatSay("ai", text); return $("chat-log").lastElementChild!.querySelector<HTMLElement>(".msgtxt")!; },
       today: () => { const v = String(todayYmd()); return `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}`; },
-      // 🔴 올리기는 가게 정보 전체를 다시 적는다(shopSnapshot). 폰 관리자 화면도 같은 파일을 고치므로, 늘 파일에서 다시 읽은 뒤에 올린다.
-      //    여기서 방금 고친 것(0.6초 기다리는 저장)이 있으면 그것부터 적는다 — 안 그러면 지운 메뉴가 되살아난다.
-      shop: async () => {
+      // 🔴 올리기는 가게 정보 전체를 다시 적는다(shopSnapshot). 폰 관리자 화면도 같은 파일을 고치므로, 올리기 직전에 늘 파일에서 다시 읽는다.
+      //    여기서 방금 고친 것(0.6초 기다리는 저장)은 먼저 적고, 저장 안 된 초안(AI 로 채우기·새 사진)이 있으면 지우지 않고 멈춰 묻는다.
+      shop: async (mode) => {
         try {
-          if (shopDirty) { clearTimeout(shopSaveTimer); await invoke("shop_save", { shop: shopSnapshot() }); shopDirty = false; }
-          const disk = await invoke<any>("shop_load");
+          let disk = await invoke<any>("shop_load");
           if (!disk || !(disk.name || disk.name_en)) return { ok: false, why: "none" };
-          await loadShop();
-          const plain = (m: any[]) => JSON.stringify(m.map(({ stock_seen: _, ...x }) => x));
-          if (shopDirty || plain(menuItems) !== plain(Array.isArray(disk.menu) ? disk.menu : []) || (disk.name && ($("sh-ko") as HTMLInputElement).value.trim() !== String(disk.name).trim())) return { ok: false, why: "read" };
+          if (mode === "look") { if (shopSeen === null) await loadShop(); }
+          else {
+            if (shopDirty || mode === "keep") await keepShop(); else await shopSaving;
+            if (shopSeen !== null && shopMark() !== shopSeen) return { ok: false, why: "draft" };
+            disk = await invoke<any>("shop_load"); await loadShop();
+            const plain = (m: any[]) => JSON.stringify(m.map(({ stock_seen: _, ...x }) => x));
+            if (shopDirty || plain(menuItems) !== plain(Array.isArray(disk.menu) ? disk.menu : [])) return { ok: false, why: "read" };
+          }
         } catch { return { ok: false, why: "read" }; }
         return { ok: true, courier: ($("sh-delivery") as HTMLInputElement)?.checked ?? false, currency: ($("mn-cur") as HTMLSelectElement)?.value || "KRW" };
       },
@@ -13365,7 +13369,7 @@ async function chatSendExisting() {
   // 🔴 송장·전화번호가 든 글은 주문과 못 맞췄거나 위에서 오류가 나도 AI 로 보내지 않는다.
   if (!ownRoad && carriesPersonal(q)) {
     ($("chat-q") as HTMLInputElement).value = ""; raviHome?.sent(); chatHtml("me", `<span translate="no">${escapeHtml(q).replace(/\n/g, "<br />")}</span>`);
-    chatSay("ai", t("송장 번호나 전화번호가 있는 글이라 AI로 보내지 않았어요. 맞는 주문은 찾지 못했어요.")); return;
+    chatSay("ai", t("손님 정보로 보이는 글이라 AI로 보내지 않았어요. 맞는 주문은 찾지 못했어요.")); return;
   }
   // 11-10 화면 설정(글자·밝기·알림 소리·언어)은 라비+ 없이 라비가 바로 바꾼다(ravi-settings.ts).
   const setting = raviSettingIntent(q);
@@ -18894,10 +18898,24 @@ async function healIcon(): Promise<void> {
 
 // 글자 하나마다 파일을 쓰지는 않는다. 손을 멈추면 쓴다.
 let shopSaveTimer: number | undefined, shopDirty = false;
+/** 마지막으로 읽거나 저장했을 때의 가게 모습. 지금과 다르면 화면에만 있는 것이 있다는 뜻이다. null 이면 아직 안 읽었다. */
+let shopSeen: string | null = null, shopSaving: Promise<void> = Promise.resolve();
+/** 체인 이름은 지갑에서 저절로 채워지고, 안 고친 재고는 팔린 만큼 저절로 준다 — 사람이 고친 것이 아니니 뺀다. */
+function shopMark(): string {
+  const { chain_asset: _, menu, ...rest } = shopSnapshot();
+  return JSON.stringify({ ...rest, menu: (menu as any[]).map(({ stock_seen, stock, ...x }) => ({ ...x, stock: stock != null && stock === stock_seen ? "=" : stock ?? null })) });
+}
+/** 화면의 가게를 지금 적는다. */
+function keepShop(): Promise<void> {
+  clearTimeout(shopSaveTimer); shopDirty = false;
+  const mark = shopMark(), run = invoke("shop_save", { shop: shopSnapshot() }).then(() => { shopSeen = mark; }, (e) => { shopDirty = true; throw e; });
+  shopSaving = run.catch(() => {});
+  return run;
+}
 function saveShop() {
   clearTimeout(shopSaveTimer); shopDirty = true;
   shopSaveTimer = setTimeout(() => {
-    shopDirty = false; invoke("shop_save", { shop: shopSnapshot() }).catch(() => { shopDirty = true; });
+    void keepShop().catch(() => {});
     // 🔴 **손님 화면까지 같이 고친다.**
     //
     // 여태 `shop_save` 만 했다 — 그건 이 컴퓨터의 파일에만 적는 것이고,
@@ -19102,6 +19120,7 @@ async function loadShop() {
     sh.menu.forEach((m: any) => menuItems.push({ ...m, stock_seen: m.stock ?? undefined }));
     renderMenu();
   }
+  shopSeen = shopMark();
 
   // 🔴 **읽었으면 화면을 다시 그린다.** 이 함수는 `await` 로 값을 채우는데,
   //    이 함수를 부르는 쪽은 기다리지 않는다. 그래서 첫 화면·왼쪽 메뉴·

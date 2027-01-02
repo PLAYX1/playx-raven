@@ -57,6 +57,7 @@ async function open({ width = 1280, height = 860, theme = 'light', lang = 'ko', 
     const mine = async (c, a = {}) => {
       if (window.__deskFail && c === 'od_list') { window.__calls.push([c, a]); throw '못 읽음'; }
       if (c === 'ipfs_add_file' && window.__slow) await new Promise(r => setTimeout(r, window.__slow));
+      if (c === 'ai_fill') return { items: [{ name: '라떼', price: 5000 }, { name: '녹차', price: 4500 }] };
       if (c === 'ravi_agent_chat') { window.__calls.push([c, a]); return { text: '네', sources: [], tool_calls: [] }; }
       if (c === 'plugin:event|listen') { (window.__on ??= {})[a.event] ??= []; window.__on[a.event].push(a.handler); return base(c, a); }
       window.__calls.push([c, a]);
@@ -91,7 +92,7 @@ const has = (page, s, sel = '#chat-log') => page.waitForFunction((s, sel) => doc
 const press = async (page, act, v) => { const s = `.rd:not(.rd-old) [data-rd="${act}"]${v ? `[data-v="${v}"]` : ''}`; await page.waitForSelector(s); await page.evaluate(s => [...document.querySelectorAll(s)].at(-1).click(), s); };
 const calls = (page, re) => page.evaluate(s => window.__calls.filter(x => new RegExp(s).test(x[0])), re.source);
 /** AI 로 나가는 명령. 하나라도 불리면 안 된다. */
-const AI = /^(ai_ask_owner|ai_debate|ai_fill|ai_image|ai_promo|ravi_agent_chat|talk_ravi_reply)$/;
+const AI = /^(ai_ask_owner|ai_debate|ai_image|ai_promo|ravi_agent_chat|talk_ravi_reply)$/;
 const shot = async (page, name) => { if (shots) { await wait(300); await page.screenshot({ path: join(shots, name + '.png') }); } };
 /** 마지막 카드가 든 말의 첫 줄이 보이나. */
 const seen = page => page.evaluate(() => { const m = [...document.querySelectorAll('.msg:has(.rd)')].at(-1).getBoundingClientRect(), b = document.querySelector('#chat-log').getBoundingClientRect(); return m.top >= b.top - 1 && m.top < b.bottom - 60; });
@@ -175,8 +176,23 @@ test('폰에서 고친 가게를 덮어쓰지 않는다 · PC에서 방금 지�
 });
 test('손님 정보가 든 글은 못 맞춰도 AI 로 안 간다', async () => {
   const page = await open();
-  for (const x of ['박서준 6012-3456-7890', '박서준 010-7777-1234 서울시 마포구 12 송장 12345678901234', '김하늘 EE123456789KR 010-1234-5678']) { await say(page, x); await page.waitForFunction(() => !document.querySelector('#chat-q').value); await wait(300); }
+  for (const x of ['박서준 6012-3456-7890', '박서준 010-7777-1234 서울시 마포구 12 송장 12345678901234', '김하늘 EE123456789KR 010-1234-5678', '박서준,010-1234-9999,서울시 마포구 월드컵로 12', '박서준 (010)7777-1234 서울 마포구', '김하늘 서울시 마포구 월드컵로 12 101동']) { await say(page, x); await page.waitForFunction(() => !document.querySelector('#chat-q').value); await wait(300); }
   await page.evaluate(() => { window.__deskFail = true; }); await say(page, '송장\n김하늘 010-1234-5678 612345678901\n이바다 010-2222-7777 612345678902'); await has(page, 'AI로 보내지 않았어요'); await shot(page, '18-손님글'); await done(page);
+});
+test('저장 안 된 초안은 지우지 않고 묻는다', async () => {
+  const page = await open({ courier: false, groups: [{ name: '아메리카노', price: 4000 }] });
+  await page.evaluate(() => { document.querySelector('nav a[data-page="shop"]').click(); }); await page.waitForFunction(() => document.querySelector('#page-shop.on')); await wait(300);
+  await page.evaluate(() => { window.__fill = true; const i = document.querySelector('#ai-menu'); i.value = '라떼 녹차'; document.querySelector('#ai-menu-go, [data-ai-menu], #ai-menu ~ button')?.click(); }); await wait(600);
+  const rows = () => page.$$eval('[data-mndel]', x => x.length); assert.equal(await rows(), 3, 'AI 로 채우기가 됐다');
+  await say(page, '꿀사과 5kg 29,000원 20상자 공동구매 올려 줘'); await has(page, '이렇게 보여요'); assert.equal(await rows(), 3, '카드를 펼쳐도 초안이 남는다');
+  await press(page, 'post'); await has(page, '같이 저장할까요?'); assert.equal(await rows(), 3); assert.equal((await calls(page, /shop_save/)).length, 0); await shot(page, '19-초안'); assert.deepEqual(await broken(page), []);
+  await press(page, 'keep'); await has(page, '올렸어요!'); assert.deepEqual(await page.evaluate(() => window.__db.menu.map(m => m.name)), ['아메리카노', '라떼', '녹차', '꿀사과 5kg']); assert.deepEqual(page.errors, []); await page.close();
+});
+test('물은 말에 평범하게 답하기 · 문의 전화가 든 판매 글', async () => {
+  const page = await open({ files: { 'a.jpg': { photo: 1 } } }); await drop(page, ['a.jpg']); await press(page, 'sell'); await has(page, '어떤 상품인지');
+  for (const [q, next] of [['그래놀라', '한 개에 얼마인가요?'], ['3만원으로 해 줘', '모두 몇 개를 파나요?'], ['20개 있어요', '택배비는 얼마인가요?'], ['무료', '이렇게 보여요'], ['주문 마감일 1월 30일까지로 바꿔', '고쳤어요']]) { await say(page, q); await has(page, next); }
+  const t = await page.$eval('.rd:not(.rd-old)', e => e.innerText); for (const w of ['그래놀라', '30,000원', '20개', '1월 30일']) assert.ok(t.includes(w), w + t);
+  await drop(page, ['a.jpg'], '꿀사과 5kg 29,000원 20상자 무료배송 문의 010-1234-5678'); await has(page, '29,000원'); assert.ok(!(await page.$eval('.rd:not(.rd-old)', e => e.innerText)).includes('010')); await done(page);
 });
 test('지갑 단어는 사진과 같이 적어도 · txt 로 줘도 보이지 않는다', async () => {
   const words = ['legal', 'winner', 'thank', 'year', 'wave', 'sausage', 'worth', 'useful', 'legal', 'winner', 'thank', 'yellow'], listed = words.map((w, i) => `${i + 1}. ${w}`).join('\n');

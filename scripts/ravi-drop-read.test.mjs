@@ -82,3 +82,23 @@ test('글만으로 올리기는 분명할 때만', () => {
   for (const s of ['귤 25,000원에 팔렸어', '귤 5kg 25,000원이면 비싸?', '공동구매 어떻게 올려?', '5000 RVN 보내 줘', '어제 귤 25,000원 환불해 줘']) assert.ok(!yes(s), s);
   assert.ok(wantsStop('그만') && wantsStop('취소할래요') && !wantsStop('취소된 주문 보여 줘')); assert.ok(isQuestion('오늘 주문 몇 건이야'));
 });
+const A = (asked, x) => R.readAnswer(asked, x, T, 'KRW');
+test('2차 검토: 손님 정보의 여러 모양', () => {
+  for (const x of ['박서준,010-1234-9999,서울시 마포구 월드컵로 12', '김하늘,010-1234-5678,612345678901', '박서준 (010)7777-1234 서울 마포구', '박서준 010)1234-5678', '박서준 010 - 1234 - 5678', '박서준 010–1234–5678', '박서준 ０１０－１２３４－５６７８', 'TEL010-1234-5678', '김하늘 010-****-5678', '제 친구 번호 010-1234-5678 김하늘', '김하늘 안내 전화 010-1234-5678', '어제 전화 010-1234-5678', '김하늘 서울시 마포구 월드컵로 12 101동 202호', '김하늘 02-123-4567']) assert.ok(R.carriesPersonal(x), x);
+  for (const x of ['노드 IP 192.168.0.100 이거 맞아', '로또 3 12 24 33 40 45', '우리 가게 전화번호 010-1234-5678로 바꿔 줘', '우리 가게 주소 서울시 마포구 월드컵로 12로 바꿔 줘', '1,234,567원이면 얼마야', '오늘 서울시 날씨', '가격 29,000원 20개']) assert.ok(!R.carriesPersonal(x), x);
+  assert.ok(!/010|문의/.test(R.withoutPhone('꿀사과 5kg 29,000원 20상자 문의 010-1234-5678')));
+});
+test('2차 검토: 물은 말에 평범하게 답하면 알아듣는다', () => {
+  for (const x of ['그래놀라', '예가체프', '네스프레소', '응원봉', '함께 먹는 쿠키', '오케이 티셔츠']) assert.equal(A('name', x)?.name, x, x);
+  for (const x of ['3만원으로 해 줘', '3만원 받고 싶어', '3만원이요', '만원']) assert.ok(A('price', x)?.price, x);
+  for (const x of ['20개 있어요', '20상자 남았어', '20개로 해 줘']) assert.equal(A('max', x)?.max, '20', x);
+  for (const x of ['금요일까지 해 줘', '금요일까지 주문 받아요', '주문은 1월 9일까지']) assert.ok(A('deadline', x)?.deadline, x);
+  assert.equal(A('pickup', '1월 12일에 보내요').pickup, '2027-01-12');
+  for (const x of ['고마워', '고마워 라비야', '네 감사합니다', '친구에게 29,000 RVN 보내 줄래', '500 RVN 보내', '5000원 보내 줘', '점심에 5만원 썼어']) assert.equal(A('price', x), null, x);
+  assert.ok(R.wantsEdit('주문 마감일 1월 10일로 바꿔')); const w = r('꿀사과 5kg 29,000원 20상자 있어요'); assert.equal(w.name, '꿀사과 5kg'); assert.ok(!R.isChat('꿀사과 5kg 29,000원 20상자 있어요'));
+});
+test('2차 검토: 택배비 별도 금액 · 제외 · 공동구매라고 말한 물건', () => {
+  const a = r('귤 10상자, 택배비 별도 4천원'); assert.equal(a.price, undefined); assert.equal(a.info.ship, '4,000원'); const b = r('귤 1만원 무료배송 도서산간 제외'); assert.equal(b.info.ship, undefined); assert.equal(b.name, '귤'); assert.equal(b.price, '10000');
+  for (const x of ['충전기', '함께 먹는 쿠키', '게임 의자', '코인 티셔츠']) { const q = `${x} 2만원 10개 공동구매 올려 줘`; assert.equal(r(q).name, x); assert.ok(R.wantsSell(q, r(q)), q); }
+  assert.equal(r('귤 만원 10개').price, '10000'); assert.equal(r('귤 만원 10개').name, '귤');
+});

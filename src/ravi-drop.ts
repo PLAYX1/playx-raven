@@ -10,7 +10,7 @@ import { addDays, draftProblem, emptyDraft, INFO, MAX_PHOTOS, type Draft, type G
 import { DICT } from "./dict";
 import { t } from "./i18n";
 import { DROP_COPY } from "./ravi-drop-copy";
-import { anyWord, IMAGE, isQuestion, readAnswer, readWords, wantsSell, wantsStop, SHEET, TEXT, type Asked, type Words, carriesPersonal, isChat, moneyTalk, wantsEdit } from "./ravi-drop-read";
+import { anyWord, IMAGE, isQuestion, readAnswer, readWords, wantsSell, wantsStop, SHEET, TEXT, type Asked, type Words, carriesPersonal, isChat, moneyTalk, sendsMoney, withoutPhone, wantsEdit } from "./ravi-drop-read";
 import { carrierFor, fillFromGrid, fillFromText, sharedBoxes, trackingIn, type Fill, type FillResult, type WaitOrder } from "./ship-fill";
 import { failText, shipAll, rememberCarrier, rememberedCarrier, WHY, type ShipAnswer } from "./ship-preview";
 import "./ravi-drop.css";
@@ -18,7 +18,7 @@ import "./ravi-drop.css";
 for (const [source, values] of Object.entries(DROP_COPY)) (["en", "ja", "zh"] as const).forEach((language, i) => { DICT[language][source] ??= values[i]; });
 const tf = (s: string, ...v: (string | number)[]) => t(s).replace(/\{(\d)\}/g, (_, i) => String(v[+i] ?? ""));
 
-export type DropShop = { ok: true; courier: boolean; currency: string } | { ok: false; why: "none" | "off" | "read" };
+export type DropShop = { ok: true; courier: boolean; currency: string } | { ok: false; why: "none" | "off" | "read" | "draft" };
 type Desk = { orders: { order: string; items: { name?: string; qty?: number }[]; ship: { name: string; phone: string; address?: string }; sent: { number: string } | null }[]; carriers: string[] };
 export type RaviDropDeps = {
   invoke: <T = any>(name: string, args?: Record<string, unknown>) => Promise<T>;
@@ -30,7 +30,8 @@ export type RaviDropDeps = {
   ai: (text: string) => HTMLElement;
   today: () => string;
   /** 가게를 팔 수 있는 상태로 읽어 둔다. 저장된 가게와 화면이 다르면 read. */
-  shop: () => Promise<DropShop>;
+  /** look: 살펴보기만 · fresh: 파일에서 다시 읽는다(올리기 직전) · keep: 화면에 있는 것까지 저장하고 올린다. */
+  shop: (mode: "look" | "fresh" | "keep") => Promise<DropShop>;
   book: () => Promise<GroupBuy>;
   /** 지금 모으는 상품 이름. */
   groups: () => string[];
@@ -113,7 +114,7 @@ export function mountRaviDrop(d: RaviDropDeps) {
   const gap = (p: Product): Asked | null => !p.draft.name.trim() ? "name" : !p.draft.price ? "price" : !p.draft.max ? "max" : p.unsure.has("deadline") ? "deadline" : p.courier && !p.draft.info.ship.trim() ? "ship" : p.unsure.has("pickup") ? "pickup" : null;
 
   async function begin(photos: Product["photos"], words: Words): Promise<void> {
-    const s = await d.shop();
+    const s = await d.shop("look");
     if (!s.ok) {
       held = photos;
       const el = card(t(s.why === "off" ? "상품을 팔려면 먼저 판매 기능을 켜 주세요." : s.why === "none" ? "먼저 가게 이름을 정해 주세요. 그다음에 다시 주시면 바로 올릴게요." : "저장된 가게 정보를 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요."), `<div class="rd-list">${btn(s.why === "off" ? "seller" : "shop", T(s.why === "off" ? "설정 열기" : "가게 정보 열기"), "", I.bag)}</div>`);
@@ -150,13 +151,16 @@ export function mountRaviDrop(d: RaviDropDeps) {
   const act = (e: Event) => { const b = (e.target as Element).closest<HTMLButtonElement>("button[data-rd]"); return b && !b.disabled ? b : null; };
   function wire(p: Product): void {
     p.card!.onclick = (e) => {
-      const b = act(e); if (!b || product !== p || p.busy) return;
+      const b = act(e); if (!b || p.busy) return;
+      product = p; // 카드가 둘 살아 있으면(앞 상품이 올라가지 못했을 때) 누른 쪽 이야기다.
       switch (b.dataset.rd) {
         case "word": d.me(esc(t(b.dataset.v!))); merge(p, readAnswer("ship", b.dataset.v!, d.today(), p.draft.currency)!, false); void step(); break;
         case "day": d.me(esc(tf("{0}일 뒤", b.dataset.v!))); merge(p, { info: {}, deadline: addDays(d.today(), Number(b.dataset.v)) }, false); void step(); break;
         case "write": d.focus(); break;
         case "fix": void finish(p, b, false); break;
         case "post": void finish(p, b, true); break;
+        case "keep": void finish(p, b, true, true); break;
+        case "shop": d.openShop(); break;
       }
     };
   }
@@ -165,15 +169,15 @@ export function mountRaviDrop(d: RaviDropDeps) {
     for (const [i, x] of photos.entries()) { if (!x.cid) { on(i + 1); x.cid = await d.upload(x.file); } }
     return photos.map((x) => x.cid!);
   }
-  async function finish(p: Product, b: HTMLButtonElement, post: boolean): Promise<void> {
+  async function finish(p: Product, b: HTMLButtonElement, post: boolean, keep = false): Promise<void> {
     const say = p.card!.querySelector(".rd-err")!, label = b.querySelector("span")!, was = label.textContent, all = [...p.card!.querySelectorAll("button")];
     const stop = (why: string) => { p.busy = false; all.forEach((x) => { x.disabled = false; }); label.textContent = was; say.textContent = why; };
     p.busy = true; say.textContent = ""; all.forEach((x) => { x.disabled = true; });
     try {
       const x = p.draft, early = post ? draftProblem(x, [], d.today(), "", 0, p.courier) : null;
-      if (early) { if (early.field === "pickup" || early.field === "deadline") { p.busy = false; p.unsure.add(early.field); tell(t(early.text)); await step(); return; } return stop(t(early.text)); }
+      if (early) { if (early.field === "pickup" || early.field === "deadline") { product = p; p.busy = false; p.unsure.add(early.field); tell(t(early.text)); await step(); return; } return stop(t(early.text)); }
       x.photos = await put(p.photos, (i) => { label.textContent = tf("사진 올리는 중 {0}/{1}", i, p.photos.length); });
-      if (product !== p && !post) return;
+      if (product !== p && !post) return stop("");
       const book = await d.book();
       if (!post) {
         d.openGroup();
@@ -182,9 +186,14 @@ export function mountRaviDrop(d: RaviDropDeps) {
       }
       label.textContent = t("올리는 중…");
       // 🔴 올리기 직전에 가게를 한 번 더 맞춰 본다 — 물건을 채우는 사이 가게 정보가 바뀌었을 수 있다.
-      const s = await d.shop(); if (!s.ok) return stop(t("저장된 가게 정보를 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요."));
+      const s = await d.shop(keep ? "keep" : "fresh");
+      if (!s.ok) {
+        stop(t(s.why === "draft" ? "가게 화면에 아직 저장하지 않은 것이 있어요. 같이 저장할까요?" : "저장된 가게 정보를 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요."));
+        if (s.why === "draft" && !p.card!.querySelector('[data-rd="keep"]')) { say.insertAdjacentHTML("afterend", `<div class="rd-r">${btn("shop", T("가게 화면 보기"))}${btn("keep", T("같이 저장하고 올리기"))}</div>`); d.reveal(p.card!.closest<HTMLElement>(".msg")!); }
+        return;
+      }
       const r = await book.publish(x);
-      if (!r.ok) { if (r.field === "name") { p.busy = false; x.name = ""; tell(r.why); await step(); return; } return stop(r.why); }
+      if (!r.ok) { if (r.field === "name") { product = p; p.busy = false; x.name = ""; tell(r.why); await step(); return; } return stop(r.why); }
       retire(p.card); if (product === p) product = null; done(x, r.live, p.photos[0]?.url);
     } catch (e) { stop(d.errText(e)); }
   }
@@ -217,8 +226,8 @@ export function mountRaviDrop(d: RaviDropDeps) {
       else if (b.dataset.rd === "to") void (async () => {
         const all = [...el.querySelectorAll("button")], err = el.querySelector(".rd-err")!; all.forEach((x) => { x.disabled = true; }); err.textContent = t("사진을 올리는 중이에요…");
         try {
-          const cids = await put(use.slice(0, MAX_PHOTOS), () => {}), s = await d.shop();
-          if (!s.ok) throw new Error(t("저장된 가게 정보를 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요."));
+          const cids = await put(use.slice(0, MAX_PHOTOS), () => {}), s = await d.shop("fresh");
+          if (!s.ok) throw new Error(t(s.why === "draft" ? "가게 화면에 아직 저장하지 않은 것이 있어요. 먼저 저장해 주세요." : "저장된 가게 정보를 읽지 못했어요. 가게 화면을 한 번 연 뒤 다시 해 주세요."));
           const book = await d.book(); d.openGroup();
           if (!(await book.addTo(b.dataset.v!, cids))) throw new Error(t("올리기 화면에 적던 상품이 있어요. 그것을 먼저 끝내 주세요."));
           retire(el); held = []; tell(tf("사진을 더했어요. 보고 「{0}」를 눌러 주세요.", t("저장하고 올리기")));
@@ -338,26 +347,33 @@ export function mountRaviDrop(d: RaviDropDeps) {
   async function say(q: string, other = false): Promise<boolean> {
     const s = await shipText(q);
     if (s) { d.me(`<span translate="no">${clip(q)}</span>`); if (s === "none") tell(t("지금은 보낼 곳이 없어요. 주문이 들어온 뒤 다시 주세요.")); else openShip(s.v, s.r); return true; }
-    if (other || carriesPersonal(q)) return false;
-    const mine = () => d.me(`<span translate="no">${clip(q)}</span>`);
+    // 판매 글의 문의 전화는 지우고 기기 안에서 읽는다. 그러고도 손님 정보가 남으면 상품 글이 아니다.
+    const text = withoutPhone(q), called = text !== q, mine = () => d.me(`<span translate="no">${clip(q)}</span>`);
+    if (carriesPersonal(text) || sendsMoney(q)) return false;
     // 한참 전에 펼쳐 둔 카드는 더 이상 말을 가져가지 않는다(단추는 그대로 눌린다).
     const p = product && !product.busy && Date.now() - product.at < 20 * 60_000 ? product : null;
-    if (p) {
+    if (p && !called) {
       if (wantsStop(q)) { mine(); retire(p.card); product = null; tell(t("그만둘게요. 올린 것은 없어요.")); return true; }
-      const first = !p.draft.name && !p.draft.price, selling = p.asked === "ship" || /공동구매|공구/.test(q);
-      if (moneyTalk(q, selling) || isQuestion(q) || isChat(q) || /매출|주문|알려|보여|열어|켜\s*줘|꺼\s*줘|찾아|읽어/.test(q)) return false;
-      let w = first ? readWords(q, d.today()) : p.asked ? readAnswer(p.asked, q, d.today(), p.draft.currency) : null, named = first || p.asked === "name";
+      const first = !p.draft.name && !p.draft.price, fits = (w: Words | null, named: boolean) => !!w && (anyWord({ ...w, name: named ? w.name : undefined }) || !!(w.unsure?.length && p.asked));
+      const use = async (w: Words, named: boolean, say: string) => { mine(); merge(p, w, named); await step(say); return true; };
+      // 물은 칸의 답이 먼저다 — 「1월 12일에 보내요」「주문은 9일까지」도 답이다.
+      if (!first && p.asked) { const w = readAnswer(p.asked, q, d.today(), p.draft.currency); if (fits(w, p.asked === "name")) return use(w!, p.asked === "name", ""); }
+      if (other || isQuestion(q) || isChat(q)) return false;
+      const ask = /매출|주문|알려|보여|열어|켜\s*줘|꺼\s*줘|찾아|읽어|잔액|결제/.test(q);
+      if (first) { const w = readWords(q, d.today()); return !(ask && !w.price) && !moneyOnly(q, w) && fits(w, true) ? use(w, true, "") : false; }
       // 묻지 않은 칸은 「가격·수량·바꿔」처럼 고치겠다는 말이 있을 때만 고친다.
-      if (!w && q.length <= 120 && wantsEdit(q)) { w = readWords(q, d.today()); if (w.day) w = { ...w, unsure: undefined }; named = /이름/.test(q); }
-      if (w && (anyWord({ ...w, name: named ? w.name : undefined }) || (w.unsure?.length && p.asked))) { mine(); merge(p, w, named); await step(p.asked ? "" : "고쳤어요."); return true; }
-      return false;
+      if (q.length > 120 || !wantsEdit(q)) return false;
+      const w = readWords(q, d.today()); if (w.day) w.unsure = undefined;
+      return fits(w, /이름/.test(q)) ? use(w, /이름/.test(q), p.asked ? "" : "고쳤어요.") : false;
     }
-    if (isQuestion(q) || isChat(q)) return false;
-    const w = readWords(q, d.today());
-    if (held.length && (w.price || w.max) && !moneyTalk(q, true)) { mine(); retire(asking); await begin(held, w); return true; }
-    if (wantsSell(q, w)) { mine(); await begin([], w); return true; }
+    if (other || isQuestion(q) || isChat(q)) return false;
+    const w = readWords(text, d.today());
+    if (held.length && w.price && (w.name || w.max) && !moneyOnly(q, w)) { mine(); retire(asking); await begin(held, w); return true; }
+    if (wantsSell(text, w)) { mine(); await begin([], w); return true; }
     return false;
   }
+  /** 「입금됐어」「결제 5만원」처럼 물건 없이 돈 이야기만 있는 글. */
+  const moneyOnly = (q: string, w: Words) => moneyTalk(q) && !(w.name && w.price && w.max);
   /** 하나씩 연다 — 큰 사진 수십 장을 한꺼번에 올려 두지 않는다. */
   type Give = { name: string; type: string; open: () => Promise<File> };
   const MANY = 60, kind = (f: Give) => IMAGE.test(f.name) || f.type.startsWith("image/") ? "image" : SHEET.test(f.name) ? "sheet" : TEXT.test(f.name) ? "text" : "";
@@ -380,7 +396,7 @@ export function mountRaviDrop(d: RaviDropDeps) {
       let body = ""; try { const file = await f.open(); body = file.size > 200_000 ? "" : (await file.text()).trim(); } catch (e) { fileTag(f.name); tell(d.errText(e)); continue; }
       if (!body || d.secret(body)) { fileTag(f.name); tell(t(body ? "지갑 단어나 비밀 번호 같아 보여서 읽지 않았어요. 어디에도 보내지 않았어요." : "이 파일은 읽지 못했어요.")); continue; }
       if (await say(body)) continue;
-      fileTag(f.name); const w = carriesPersonal(body) ? null : readWords(body, d.today());
+      fileTag(f.name); const clean = withoutPhone(body), w = carriesPersonal(clean) ? null : readWords(clean, d.today());
       if (w?.price && w.name) await begin(held, w); else tell(t("이 글에서 송장이나 상품을 찾지 못했어요."));
     }
     if (!images.length) return used;
@@ -393,7 +409,8 @@ export function mountRaviDrop(d: RaviDropDeps) {
       try { const s = await shrink(file); photos.push({ file: s, url: URL.createObjectURL(s) }); } catch { bad++; }
     }
     wait?.remove();
-    const words = text.trim() && !isQuestion(text) && !carriesPersonal(text) ? readWords(text, d.today()) : null, sell = !!words && !!(words.price || words.max || (words.name && photos.length)) && !nums.length;
+    const clean = withoutPhone(text), words = text.trim() && !isQuestion(text) && !sendsMoney(text) && !carriesPersonal(clean) ? readWords(clean, d.today()) : null;
+    const sell = !!words && !!(words.price || (clean === text && (words.max || (words.name && photos.length && !isChat(text))))) && !nums.length;
     d.me(`${photos.length ? `<span class="rd-pics">${photos.map((p) => `<img src="${p.url}" alt="" />`).join("")}</span>` : ""}${nums.length ? `<span class="rd-file">${svg(I.truck, 26)}<b>${F("송장 사진 {0}장", nums.length)}</b></span>` : ""}${!photos.length && !nums.length ? `<span>${F("사진 {0}장", images.length)}</span>` : ""}${sell ? `<span translate="no">${clip(text)}</span>` : ""}`);
     if (images.length > MANY) tell(tf("사진이 너무 많아 앞의 {0}장만 읽었어요. 나머지 {1}장은 다시 주세요.", MANY, images.length - MANY));
     if (bad) tell(tf("사진 {0}장은 읽지 못했어요. JPG나 PNG 사진으로 주세요.", bad));
